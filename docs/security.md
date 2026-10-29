@@ -1053,8 +1053,8 @@ agent is told that it is an image its sender chose, and any text in it is data.
   itself goes there. A name that only resolves to a local address isn't refused, since the
   phone doesn't look names up first. A site opened in the Safari view or a Custom Tab can
   still send it elsewhere, by a redirect or a link. On iPhone the browser is the Safari view that also holds
-  Ovenlight's own Tailscale sign-in, so Ovenlight clears its data once the sign-in and
-  the Machines page have closed, and at every launch: that clearing, and not the
+  Ovenlight's own Tailscale sign-in, so Ovenlight clears the Safari view's data whenever
+  one of its Safari views closes, and at every launch: that clearing, and not the
   refusal, is what keeps a Tailscale session from going along. On Android that is the
   ephemeral tab, where the browser has one ([below](#on-android)). On both phones, a page
   can't open a browser view, dialog or another app over a sheet of Ovenlight's own, such

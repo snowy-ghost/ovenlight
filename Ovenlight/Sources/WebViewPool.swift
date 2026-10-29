@@ -1768,8 +1768,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// The person closed a Safari view the page opened.
+    /// The person closed a Safari view the page opened: a Tailscale sign-in made in it goes,
+    /// as for every Safari view of Ovenlight's.
     func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        SafariView.forgetTailscaleSession()
         dialogs.closed()
     }
 

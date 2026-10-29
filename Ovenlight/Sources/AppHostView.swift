@@ -219,22 +219,11 @@ private struct AppPage: View {
         .announcing(coverStatus)
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .login(let url):
-                SafariView(url: url).ignoresSafeArea()
-                    // As at the root: closed with the iPhone still waiting, on to the Machines page.
-                    .onDisappear {
-                        if self.sheet == nil, node.state == .awaitingApproval { self.sheet = .approve } else { SafariView.forgetTailscaleSession() }
-                    }
-            case .approve:
-                SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
-                    .onDisappear(perform: SafariView.forgetTailscaleSession)
+            case .login(let url): TailscaleSheet(signIn: url, sheet: $sheet)
+            case .approve: TailscaleSheet(signIn: nil, sheet: $sheet)
             case .invite(let machine, let app): InviteComposer(machine: machine, app: app)
             default: EmptyView()
             }
-        }
-        .onChange(of: node.state) { _, state in
-            // As at the root: the sign-in page stays until the iPhone is approved.
-            if state.endsSignIn, case .login = sheet { sheet = nil }
         }
         .sheet(item: $feedback) { capture in
             FeedbackSheet(app: app, screenshot: capture.image, pageURL: capture.pageURL)

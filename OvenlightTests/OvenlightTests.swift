@@ -183,6 +183,62 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(cleared, 2)
     }
 
+    /// Every Safari view of Ovenlight's shares its browser data with the others, so each one
+    /// forgets a Tailscale sign-in made in it as it closes: the pricing, Terms and Privacy
+    /// pages, the Machines page and any other. Only the sign-in page keeps it, for the
+    /// Machines page.
+    @MainActor func testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage() {
+        let saved = SafariView.forgetTailscaleSession
+        defer { SafariView.forgetTailscaleSession = saved }
+        var cleared = 0
+        SafariView.forgetTailscaleSession = { cleared += 1 }
+        let pages = [AppLinks.tailscalePricing, PilotLightView.terms, AppLinks.privacyPolicy, OwnerApprovalPrompt.machinesPage]
+        for url in pages {
+            SafariView.dismantleUIViewController(SFSafariViewController(url: url), coordinator: SafariView(url: url).makeCoordinator())
+        }
+        XCTAssertEqual(cleared, pages.count)
+        let signIn = URL(string: "https://login.tailscale.com/a/abc123")!
+        SafariView.dismantleUIViewController(SFSafariViewController(url: signIn),
+                                             coordinator: SafariView(url: signIn, keepsSession: true).makeCoordinator())
+        XCTAssertEqual(cleared, pages.count)
+    }
+
+    /// The sign-in page closed while the iPhone waits for approval hands its sign-in to the
+    /// Machines page, which clears it as it closes. Closed any other way, the sign-in goes.
+    @MainActor func testTheSignInPageHandsItsSignInToTheMachinesPage() {
+        let saved = SafariView.forgetTailscaleSession
+        defer { SafariView.forgetTailscaleSession = saved }
+        var cleared = 0
+        SafariView.forgetTailscaleSession = { cleared += 1 }
+        var sheet: RootSheet?
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        guard case .approve = sheet else { return XCTFail("on to the Machines page") }
+        XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
+        let machines = OwnerApprovalPrompt.machinesPage
+        SafariView.dismantleUIViewController(SFSafariViewController(url: machines), coordinator: SafariView(url: machines).makeCoordinator())
+        XCTAssertEqual(cleared, 1)
+
+        sheet = nil
+        TailscaleSheet.signInClosed(&sheet, state: .ready)
+        XCTAssertNil(sheet)
+        XCTAssertEqual(cleared, 2)
+        sheet = .settings
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        guard case .settings = sheet else { return XCTFail("another sheet took its place") }
+        XCTAssertEqual(cleared, 3)
+    }
+
+    /// A Safari view a page opened forgets a sign-in made in it once the person closes it.
+    @MainActor func testAPagesSafariViewForgetsTheSignInAsItCloses() {
+        let saved = SafariView.forgetTailscaleSession
+        defer { SafariView.forgetTailscaleSession = saved }
+        var cleared = 0
+        SafariView.forgetTailscaleSession = { cleared += 1 }
+        let page = WebCoordinator(app: WebApp(name: "Notes", startURL: URL(string: "https://\(host)/")!), node: nil)
+        page.safariViewControllerDidFinish(SFSafariViewController(url: URL(string: "https://example.com/")!))
+        XCTAssertEqual(cleared, 1)
+    }
+
     /// A starter copy (an invite still being claimed) is the invite's signed page: it can send
     /// nothing out through Safari, whose view loads over the phone's own internet.
     func testAStarterOpensNoOtherSite() {

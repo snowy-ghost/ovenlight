@@ -289,16 +289,47 @@ struct OwnerApprovalPrompt: View {
 }
 
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
-/// rather than Safari, whose cookies are separate, so approving can use the sign-in. RootView
-/// dismisses the sign-in page once the node connects, which with device approval means once
-/// the iPhone is approved. The Machines page stays until Done. Both forget the sign-in once
-/// they have closed (`forgetTailscaleSession`), since a Safari view a page opens shares it.
+/// rather than Safari, whose cookies are separate, so approving can use the sign-in. The
+/// sign-in page closes once the node connects, which with device approval means once the
+/// iPhone is approved. The Machines page stays until Done. The launcher and an open app each
+/// show it as their own `sheet`.
+struct TailscaleSheet: View {
+    /// The sign-in page, or nil for the Machines page.
+    let signIn: URL?
+    @Binding var sheet: RootSheet?
+    @ObservedObject private var node = NodeManager.shared
+
+    var body: some View {
+        if let signIn {
+            SafariView(url: signIn, keepsSession: true).ignoresSafeArea()
+                .onDisappear { Self.signInClosed(&sheet, state: node.state) }
+                .onChange(of: node.state) { _, state in
+                    if state.endsSignIn, case .login = sheet { sheet = nil }
+                }
+        } else {
+            SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
+        }
+    }
+
+    /// The sign-in page closed. With the iPhone still waiting and no other sheet in its place,
+    /// on to the Machines page, in the same browser, which keeps the sign-in: it stays until
+    /// Done, for an app waiting too. Otherwise the sign-in goes.
+    static func signInClosed(_ sheet: inout RootSheet?, state: NodeState) {
+        if sheet == nil, state == .awaitingApproval { sheet = .approve } else { SafariView.forgetTailscaleSession() }
+    }
+}
+
+/// A web page in a Safari view inside Ovenlight. Every one shares its browser data with the
+/// others, a page's own included, so each forgets a Tailscale sign-in made in it once it has
+/// closed (`forgetTailscaleSession`), unless it `keepsSession`: only the sign-in page, which
+/// `TailscaleSheet` hands on to the Machines page or clears itself.
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
+    var keepsSession = false
 
-    /// Clears the browser data every Safari view of Ovenlight shares. Called after the sign-in
-    /// and Machines page have closed, never between them: the Machines page uses the sign-in.
-    /// A test swaps it to see when.
+    /// Clears the browser data every Safari view of Ovenlight shares. Called as each one closes,
+    /// but never between the sign-in and the Machines page, which uses the sign-in. A test
+    /// swaps it to see when.
     static var forgetTailscaleSession: () -> Void = { clearSharedData() }
 
     /// Whether the clear of `clearSharedData` is still running: a Safari view a page opens waits
@@ -319,11 +350,22 @@ struct SafariView: UIViewControllerRepresentable {
         }
     }
 
+    final class Coordinator {
+        let keepsSession: Bool
+        init(keepsSession: Bool) { self.keepsSession = keepsSession }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(keepsSession: keepsSession) }
+
     func makeUIViewController(context: Context) -> SFSafariViewController {
         SFSafariViewController(url: url)
     }
 
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: SFSafariViewController, coordinator: Coordinator) {
+        if !coordinator.keepsSession { forgetTailscaleSession() }
+    }
 }
 
 struct AppTile: View {
