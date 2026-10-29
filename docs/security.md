@@ -595,7 +595,10 @@ somewhere that isn't the owner's, so it is sealed like a message.
   share a chunk name across people, so a removed guest can still ask the relay whether an
   answer their phone once held is still in someone's copy, and learn when a shared page
   changes, though nothing new about it. A relay that withholds the record can keep a
-  removed guest's copy for those 30 days.
+  removed guest's copy for those 30 days. While the purchase doesn't count, the relay
+  takes no record or index, so a removal made then reaches it only if the purchase counts
+  again. Otherwise the copy goes with the rest at Retention's 30 days, and
+  the phone drops its own within 30 days ([Keep Warm](#keep-warm)).
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   while the connector writes that invite's starter itself: Pilot Light active, Keep Warm
   not off, and not a group invite. Anyone holding a link can derive the starter's name and
