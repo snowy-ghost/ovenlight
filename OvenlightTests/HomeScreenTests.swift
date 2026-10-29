@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Ovenlight
 
@@ -122,5 +123,77 @@ final class NewAppDotTests: XCTestCase {
         reopened.markOpened(notes.id)
         await reopened.mergeDiscovered([DiscoveredApp(host: "notes.tailabc123.ts.net", manifest: OvenlightManifest(name: "Notes 2", version: 1))])
         XCTAssertFalse(self.registry().apps.contains(where: \.isNew))
+    }
+}
+
+/// A form's footers and warnings read at 4.5:1 on the warm paper in light mode.
+@MainActor
+final class FooterContrastTests: XCTestCase {
+    private func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
+        func lin(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    /// The footer's darkest pixel against the paper behind it, which is the words' own color
+    /// wherever a stroke covers a pixel whole.
+    private func footerContrast<Content: View>(_ footer: Content, style: UIUserInterfaceStyle, file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
+        let form = Form {
+            Section {
+                Color.clear.frame(height: 1)
+            } footer: {
+                FormFooter { footer }
+            }
+            .ovenlightRows()
+        }
+        .ovenlightGroupedBackground()
+        let host = UIHostingController(rootView: form)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene, file: file, line: line)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        try await_(0.5)
+        let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let cg = try XCTUnwrap(image.cgImage, file: file, line: line)
+        let (w, h) = (cg.width, cg.height)
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = try XCTUnwrap(CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), file: file, line: line)
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        func at(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+            let i = (y * w + x) * 4
+            return (CGFloat(pixels[i]) / 255, CGFloat(pixels[i + 1]) / 255, CGFloat(pixels[i + 2]) / 255)
+        }
+        // The paper, in the bottom corner; the footer is in the top part, under the one row.
+        let paper = luminance(at: at(w - 2, h - 2))
+        var extreme = paper
+        for y in 0..<(h / 4) {
+            for x in 0..<w {
+                let value = luminance(at: at(x, y))
+                if abs(value - paper) > abs(extreme - paper) { extreme = value }
+            }
+        }
+        window.isHidden = true
+        let (hi, lo) = (max(paper, extreme), min(paper, extreme))
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    private func luminance(at c: (CGFloat, CGFloat, CGFloat)) -> CGFloat { luminance(c.0, c.1, c.2) }
+
+    private func await_(_ seconds: TimeInterval) throws {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds))
+    }
+
+    func testFootersAndWarningsReadAtFourPointFiveToOneInLightMode() throws {
+        let words = "Anyone with the link can join, so share it only in a chat you trust. It works once, on one phone, for seven days."
+        let footer = try footerContrast(Text(words).font(.footnote), style: .light)
+        let warning = try footerContrast(Label(words, systemImage: "").labelStyle(.warning).font(.footnote), style: .light)
+        XCTAssertGreaterThanOrEqual(footer, 4.5, "a footer")
+        XCTAssertGreaterThanOrEqual(warning, 4.5, "a warning")
     }
 }

@@ -431,12 +431,14 @@ struct AddAppView: View {
                             .onChange(of: text) { refused = false }
                             .announcing(isInsecure ? Self.insecureWarning : nil)
                     } footer: {
-                        if isInsecure {
-                            ProblemLabel(Self.insecureWarning)
-                        } else if refused {
-                            ProblemLabel(AppAddress.notYourComputer)
-                        } else {
-                            Text("Ovenlight fetches the app’s name and icon from its web manifest. Each app gets its own private storage.")
+                        FormFooter {
+                            if isInsecure {
+                                ProblemLabel(Self.insecureWarning)
+                            } else if refused {
+                                ProblemLabel(AppAddress.notYourComputer)
+                            } else {
+                                Text("Ovenlight fetches the app’s name and icon from its web manifest. Each app gets its own private storage.")
+                            }
                         }
                     }
                     .ovenlightRows()
@@ -516,10 +518,12 @@ struct SettingsView: View {
                         lockAfterPicker
                     }
                 } footer: {
-                    if lock.noPasscode {
-                        Text("Ovenlight can’t lock until this \(ConnectionCopy.device) has a passcode. Set one in the Settings app.")
-                    } else {
-                        Text("How long Ovenlight can stay in the background before it locks, if at all.")
+                    FormFooter {
+                        if lock.noPasscode {
+                            Text("Ovenlight can’t lock until this \(ConnectionCopy.device) has a passcode. Set one in the Settings app.")
+                        } else {
+                            Text("How long Ovenlight can stay in the background before it locks, if at all.")
+                        }
                     }
                 }
                 .ovenlightRows()

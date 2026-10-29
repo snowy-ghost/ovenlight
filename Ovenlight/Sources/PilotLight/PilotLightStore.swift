@@ -1139,10 +1139,12 @@ struct SleepAlertSheet: View {
                     change { $0.on = on; $0.isDefault = false }
                 })
             } footer: {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let failure { ProblemLabel(failure) }
-                    if readOnly, failure != offline { Text(offline) }
-                    if let note = alert.defaultNote { Text(note) }
+                FormFooter {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let failure { ProblemLabel(failure) }
+                        if readOnly, failure != offline { Text(offline) }
+                        if let note = alert.defaultNote { Text(note) }
+                    }
                 }
             }
             .ovenlightRows()
@@ -1160,12 +1162,14 @@ struct SleepAlertSheet: View {
                                    displayedComponents: .hourAndMinute)
                     }
                 } footer: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let problem = alert.quiet?.problem { ProblemLabel(problem) }
-                        if alert.quiet != nil, let zone = SleepAlert.zone(utcOffset: status.utcOffset) {
-                            Text(PilotLightCopy.computersZone(zone))
+                    FormFooter {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let problem = alert.quiet?.problem { ProblemLabel(problem) }
+                            if alert.quiet != nil, let zone = SleepAlert.zone(utcOffset: status.utcOffset) {
+                                Text(PilotLightCopy.computersZone(zone))
+                            }
+                            Text(PilotLightCopy.quietFooter(status.computer, apps: apps))
                         }
-                        Text(PilotLightCopy.quietFooter(status.computer, apps: apps))
                     }
                 }
                 .ovenlightRows()

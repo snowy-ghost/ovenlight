@@ -724,4 +724,11 @@ extension Color {
     /// paper, this is 4.5:1 or more on it, its rows and the system backgrounds, light and dark.
     /// With Increase Contrast, 4.5:1 or more over the welcome's light too.
     static let secondaryText = Color("SecondaryText")
+    /// The system's secondary label, darker in light mode (left alone in dark and with
+    /// Increase Contrast): 3.2:1 on the warm paper, this 4.7:1, in the same hue. For warnings
+    /// and form footers, whose words have to stay legible beside the row text.
+    static let footerText = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark || trait.accessibilityContrast == .high
+            ? .secondaryLabel : UIColor(red: 60 / 255, green: 60 / 255, blue: 67 / 255, alpha: 0.75)
+    })
 }

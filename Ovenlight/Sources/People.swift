@@ -86,10 +86,12 @@ struct SharingPeopleList: View {
                 } header: {
                     if groups.count > 1 { Text(group.machine.adminHost) }
                 } footer: {
-                    if group.id == groups.last?.id {
-                        // A connector that doesn't note opens can't order them.
-                        Text((group.machine.guests.openedSince == nil ? "" : "Those who opened your apps most recently come first. ")
-                             + "Removing someone also removes their devices from your Tailscale network.")
+                    FormFooter {
+                        if group.id == groups.last?.id {
+                            // A connector that doesn't note opens can't order them.
+                            Text((group.machine.guests.openedSince == nil ? "" : "Those who opened your apps most recently come first. ")
+                                 + "Removing someone also removes their devices from your Tailscale network.")
+                        }
                     }
                 }
                 .ovenlightRows()
@@ -311,7 +313,9 @@ struct SharingPersonView: View {
                     } header: {
                         Text("Devices")
                     } footer: {
-                        Text("Swipe to remove a device they no longer use, such as an old phone. It leaves your Tailscale network.")
+                        FormFooter {
+                            Text("Swipe to remove a device they no longer use, such as an old phone. It leaves your Tailscale network.")
+                        }
                     }
                     .ovenlightRows()
                 }
@@ -497,14 +501,16 @@ struct MoveDeviceSheet: View {
                 } header: {
                     Text(SharingCopy.someoneNew)
                 } footer: {
-                    if let error {
-                        ProblemLabel(error)
-                    } else if let namesake {
-                        Label(SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above"), systemImage: "person.2.fill")
-                            .labelStyle(.warning)
-                    } else {
-                        Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
-                                                    to: chosen, in: machine.guests))
+                    FormFooter {
+                        if let error {
+                            ProblemLabel(error)
+                        } else if let namesake {
+                            Label(SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above"), systemImage: "person.2.fill")
+                                .labelStyle(.warning)
+                        } else {
+                            Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
+                                                        to: chosen, in: machine.guests))
+                        }
                     }
                 }
                 .ovenlightRows()

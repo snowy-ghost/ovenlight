@@ -32,7 +32,9 @@ struct SharedSettingsSections: View {
             } header: {
                 Text("Shared with You")
             } footer: {
-                Text("Leaving removes their apps and everything they stored on this \(ConnectionCopy.device).")
+                FormFooter {
+                    Text("Leaving removes their apps and everything they stored on this \(ConnectionCopy.device).")
+                }
             }
             .ovenlightRows()
             .leaveConfirmation($leaving)
@@ -44,7 +46,9 @@ struct SharedSettingsSections: View {
                     dismiss()
                 }
             } footer: {
-                Text("Open apps that run on your own computers. You’ll sign in once to connect them.")
+                FormFooter {
+                    Text("Open apps that run on your own computers. You’ll sign in once to connect them.")
+                }
             }
             .ovenlightRows()
         }
