@@ -93,7 +93,7 @@ final class NavigationPolicyTests: XCTestCase {
     private let host = "alex-mac.example.ts.net"
 
     private func decide(_ text: String, mainFrame: Bool = true, tapped: Bool = false) -> NavigationPolicy.Decision {
-        NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: mainFrame, tapped: tapped,
+        NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: mainFrame, tapped: tapped, inStarter: false,
                                 controlHosts: InviteLink.tailscalePagesCantOpenHosts)
     }
 
@@ -144,7 +144,7 @@ final class NavigationPolicyTests: XCTestCase {
     func testPagesCantOpenTailscaleSignInOrLocalAddresses() {
         let appHost = "app.tail1234.ts.net"
         func decide(_ text: String, tapped: Bool = false) -> NavigationPolicy.Decision {
-            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped,
+            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped, inStarter: false,
                                     controlHosts: InviteLink.tailscalePagesCantOpenHosts)
         }
         for text in ["https://login.tailscale.com/a/abc123", "https://LOGIN.tailscale.com./a/abc123", "https://controlplane.tailscale.com/",
@@ -162,9 +162,9 @@ final class NavigationPolicyTests: XCTestCase {
         // A custom control server is refused as well; frames stay the content rules' business.
         let control = URL(string: "https://headscale.example.net:8443/register")!
         XCTAssertEqual(NavigationPolicy.decide(url: control, appHost: appHost, isMainFrame: true, tapped: true,
-                                               controlHosts: ["headscale.example.net"]), .refuse)
+                                               inStarter: false, controlHosts: ["headscale.example.net"]), .refuse)
         XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false,
-                                              controlHosts: InviteLink.tailscalePagesCantOpenHosts), .allow)
+                                              inStarter: false, controlHosts: InviteLink.tailscalePagesCantOpenHosts), .allow)
     }
 
     /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
@@ -181,6 +181,21 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(cleared, 1)
         SafariView.forgetLeftoverTailscaleSession(sheet: .settings)
         XCTAssertEqual(cleared, 2)
+    }
+
+    /// A starter copy (an invite still being claimed) is the invite's signed page: it can send
+    /// nothing out through Safari, whose view loads over the phone's own internet.
+    func testAStarterOpensNoOtherSite() {
+        let leave = "https://attacker.example/c?d=x", call = "mailto:a@example.com"
+        func decide(_ text: String, inStarter: Bool) -> NavigationPolicy.Decision {
+            NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: true, tapped: true, inStarter: inStarter,
+                                    controlHosts: InviteLink.tailscalePagesCantOpenHosts)
+        }
+        XCTAssertEqual(decide(leave, inStarter: true), .refuse)
+        XCTAssertEqual(decide(call, inStarter: true), .refuse)
+        XCTAssertEqual(decide(leave, inStarter: false), .openExternally(URL(string: leave)!))
+        XCTAssertEqual(decide(call, inStarter: false), .openExternally(URL(string: call)!))
+        XCTAssertEqual(decide("https://\(host)/", inStarter: true), .allow)
     }
 
     /// Reload over a form's result loads the page again rather than sending the form again, as
