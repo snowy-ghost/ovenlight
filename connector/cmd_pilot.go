@@ -319,8 +319,8 @@ func pilotLine(v *pilotView) string {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
 	if v.TwoOwners != nil {
-		return pilotStanding(v) + " But notifications and the sleep alert reach no phone while this computer's apps are signed in to two " +
-			"Tailscale accounts: `ovenlight doctor` says which."
+		return pilotStanding(v) + " But notifications and the sleep alert reach neither account's phones while this computer's apps are signed in to two " +
+			"Tailscale accounts: `ovenlight doctor` says which app to sign in again."
 	}
 	return pilotStanding(v)
 }
