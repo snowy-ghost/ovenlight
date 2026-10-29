@@ -24,11 +24,11 @@ class NavigationPolicyTests {
         assertEquals(NavigationPolicy.Decision.Allow, decide("https://Alex-Mac.example.ts.net.:443/cards"))
     }
 
-    /** Another port or scheme of the app's computer, such as its node's admin API, is another site. */
+    /** Another port or scheme of the app's computer, such as its node's admin API, is another site, and a tailnet name is refused rather than looked up in public DNS. */
     @Test
     fun testAnotherPortOfTheAppsComputerIsAnotherSite() {
         for (text in listOf("https://alex-mac.example.ts.net:8443/api/apps", "http://alex-mac.example.ts.net/cards")) {
-            assertEquals(text, NavigationPolicy.Decision.OpenExternally(URI(text)), decide(text))
+            assertEquals(text, NavigationPolicy.Decision.Refuse, decide(text))
         }
         assertEquals(NavigationPolicy.Decision.Refuse, decide("blob:https://alex-mac.example.ts.net:8443/6f1c"))
     }
@@ -66,7 +66,7 @@ class NavigationPolicyTests {
         assertEquals(NavigationPolicy.Decision.Allow, decide(url.toString(), mainFrame = false))
     }
 
-    /** A page can't raise Tailscale's approval page, or reach this phone's own network, in the browser Ovenlight's sign-in used. */
+    /** A page can't raise Tailscale's approval page, or reach this phone's own network or a tailnet name, in the browser Ovenlight's sign-in used. */
     @Test
     fun testPagesCantOpenTailscaleSignInOrLocalAddresses() {
         val appURL = URI("https://app.tail1234.ts.net/")
@@ -80,10 +80,12 @@ class NavigationPolicyTests {
                 "http://app.localhost/", "http://localhost.localdomain:3000/", "http://LocalHost6:8080/", "http://localhost6.localdomain6/",
                 "http://ip6-localhost/", "http://ip6-loopback/", "http://[::1]/", "http://[fe80::1]/", "http://[fd7a:115c:a1e0::1]/", "http://[::ffff:192.168.1.1]/",
                 "https://100.101.102.103/", "http://100.64.0.1/",
+                // The browser would look a tailnet name up in public DNS, and another port of the app's own host is another site.
+                "https://budget.tail1234.ts.net/", "https://app.tail1234.ts.net:8443/api/apps", "https://Other.Tail9.TS.net./", "https://ts.net/",
             )) {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.Refuse, decide(text, tapped))
             }
-            for (text in listOf("https://example.com/", "https://budget.tail1234.ts.net/", "http://172.32.0.1/", "http://100.128.0.1/", "http://8.8.8.8/", "https://notlocalhost.com/")) {
+            for (text in listOf("https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/", "http://8.8.8.8/", "https://notlocalhost.com/")) {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.OpenExternally(URI(text)), decide(text, tapped))
             }
         }

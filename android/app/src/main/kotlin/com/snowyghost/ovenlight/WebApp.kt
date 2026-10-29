@@ -402,12 +402,18 @@ object NavigationPolicy {
     /** Whether [host], in lower case, is a name for this phone itself, which the phone dials past the node. */
     fun isLocalhostName(host: String): Boolean = host in loopbackNames || host.endsWith(".localhost")
 
-    /** Whether [url] names one of [controlHosts], this phone, or a local or tailnet address written as an IP address. A name that resolves to one isn't known without a lookup, and opens in the browser as a link from any site can. */
+    /**
+     * Whether [url] names one of [controlHosts], this phone, a name under `ts.net` (the browser
+     * would look it up in public DNS, where it isn't, and the app's own origin is allowed before
+     * this), or a local or tailnet address written as an IP address. Any other name that resolves
+     * to one isn't known without a lookup, and opens in the browser as a link from any site can.
+     */
     private fun isSignInOrLocal(url: URI, controlHosts: Set<String>): Boolean {
         // OkHttp reads the host as Chromium does; java.net.URI has none for `2130706433` or `0x7f.1`.
         val host = Discovery.normalizedHost(url.toString().toHttpUrlOrNull()?.host ?: url.bareHost ?: return true)
         if (host in controlHosts) return true
         if (isLocalhostName(host)) return true
+        if (host == "ts.net" || host.endsWith(".ts.net")) return true
         val address = if (':' in host) ipv6(host) else ipv4(host)
         return address != null && address.let(::isLocalOrTailnet)
     }
