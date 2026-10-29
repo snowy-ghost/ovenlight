@@ -219,6 +219,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		poke: make(chan struct{}, 1), ending: make(chan struct{}), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, wake: wakeWatch{boot: sinceBoot}, loc: time.Local,
 		relay: &push.Relay{Base: relayURL()}}
 	data, err := jsonfile.ReadFile(p.path)
+	damaged := false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -228,18 +229,23 @@ func openPilot(stateDir string) (*pilot, error) {
 		if err == nil && p.st.Sign != "" {
 			_, err = p.signer()
 		}
-		// The owner's phone sends the purchase again, so starting fresh beats keeping every
-		// app offline.
+		// What reads is kept, the connector's ID and key above all, which the relay and the
+		// invite links already out know it by, and the owner's phone sends the purchase
+		// again: that beats keeping every app offline.
 		if err != nil {
 			if err := os.Rename(p.path, p.path+".damaged"); err != nil {
 				return nil, err
 			}
-			log.Printf("Pilot Light: %s is damaged (%v), so it's moved to %s.damaged and Pilot Light starts fresh: opening Ovenlight on your phone sends your purchase again",
+			log.Printf("Pilot Light: %s is damaged (%v), so it's moved to %s.damaged and Pilot Light keeps what reads of it: opening Ovenlight on your phone sends your purchase again",
 				p.path, err, filepath.Base(p.path))
-			p.st = pilotState{}
+			p.st = salvagePilot(data)
+			if _, err := p.signer(); err != nil {
+				p.st.Sign = ""
+			}
+			damaged = true
 		}
 	}
-	if p.st.Connector == "" || p.st.Sign == "" {
+	if damaged || p.st.Connector == "" || p.st.Sign == "" {
 		if p.st.Connector == "" {
 			b := make([]byte, 16)
 			rand.Read(b)
@@ -264,6 +270,20 @@ func openPilot(stateDir string) (*pilot, error) {
 	p.lastBeat = p.st.Sent
 	p.dirty.Store(true)
 	return p, nil
+}
+
+// salvagePilot is what reads of a damaged pilot-light.json, field by field.
+func salvagePilot(data []byte) pilotState {
+	var st pilotState
+	var fields map[string]json.RawMessage
+	json.Unmarshal(data, &fields)
+	for k, v := range fields {
+		one, _ := json.Marshal(map[string]json.RawMessage{k: v})
+		if json.Unmarshal(one, &pilotState{}) == nil {
+			json.Unmarshal(one, &st)
+		}
+	}
+	return st
 }
 
 // signer is the connector's Ed25519 key, whose public half every invite link carries.

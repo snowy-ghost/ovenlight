@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -2649,23 +2650,39 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	}
 }
 
-// A damaged pilot-light.json is moved aside and Pilot Light starts fresh, so every app
-// still comes up: the owner's phone sends the purchase again.
-func TestDamagedPilotLightStartsFresh(t *testing.T) {
-	for name, data := range map[string]string{"unreadable": "{not json", "a damaged key": `{"connector": "c1", "sign": "AAAA"}`} {
+// A damaged pilot-light.json is moved aside and Pilot Light keeps what reads of it, the
+// connector's ID and key above all, so every app still comes up and the relay and the
+// invite links out still know the connector: the owner's phone sends the purchase again.
+func TestDamagedPilotLightKeepsWhatReads(t *testing.T) {
+	seed := base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize))
+	for _, c := range []struct {
+		name, data, connector, sign string
+		alertedAt                   int64
+	}{
+		{"unreadable", "{not json", "", "", 0},
+		{"a damaged key", `{"connector": "c1", "sign": "AAAA", "alertedAt": 5}`, "c1", "", 5},
+		{"a damaged field", `{"connector": "c1", "sign": "` + seed + `", "lastAt": "soon", "alertedAt": 5}`, "c1", seed, 5},
+	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "pilot-light.json")
-		os.WriteFile(path, []byte(data), 0o600)
+		os.WriteFile(path, []byte(c.data), 0o600)
 		p, err := openPilot(dir)
 		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Fatalf("%s: %v", c.name, err)
 		}
 		p.counts.flush()
-		if aside, err := os.ReadFile(path + ".damaged"); err != nil || string(aside) != data {
-			t.Errorf("%s: set aside %q, %v", name, aside, err)
+		if aside, err := os.ReadFile(path + ".damaged"); err != nil || string(aside) != c.data {
+			t.Errorf("%s: set aside %q, %v", c.name, aside, err)
 		}
-		if _, err := p.signer(); err != nil || p.st.Connector == "" || p.st.Connector == "c1" {
-			t.Errorf("%s: started with %+v, %v", name, p.st, err)
+		again, err := openPilot(dir)
+		if err != nil {
+			t.Fatalf("%s: reopening: %v", c.name, err)
+		}
+		again.counts.flush()
+		_, err = p.signer()
+		if st := again.st; err != nil || st.Connector == "" || c.connector != "" && st.Connector != c.connector || c.sign != "" && st.Sign != c.sign ||
+			c.sign == "" && st.Sign == seed || st.AlertedAt != c.alertedAt || st.LastAt != 0 || !reflect.DeepEqual(st, p.st) {
+			t.Errorf("%s: kept %+v, then %+v, %v", c.name, p.st, st, err)
 		}
 	}
 }
