@@ -340,6 +340,9 @@ func cmdGuests(args []string) error {
 	if list.SyncError != "" {
 		fmt.Printf("\nNot synced with the tailnet: %s\n", list.SyncError)
 	}
+	if list.PolicyWarning != "" {
+		fmt.Printf("\nWarning: %s (ovenlight doctor says what to change).\n", list.PolicyWarning)
+	}
 	return nil
 }
 

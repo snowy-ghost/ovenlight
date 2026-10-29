@@ -40,6 +40,7 @@ const (
 	claimGrace          = time.Hour           // a device that joined just before expiry may still claim
 	reconcileEvery      = 3 * time.Minute
 	relistAfter         = reconcileEvery / 2 // a list lacking a device counts again only this long after the first: lists seconds apart may show one glitch twice
+	policyEvery         = time.Hour          // how often the guest sync rechecks the tailnet policy (see checkPolicy)
 	appKeyTTL           = 10 * time.Minute
 	defaultControl      = "https://controlplane.tailscale.com"
 	sharingFileName     = "sharing.json"
@@ -184,7 +185,12 @@ type sharing struct {
 	// device of each registration, keyed by app and device, kept in memory: a restart
 	// waits for one more list.
 	pushMissed map[[2]string]time.Time
-	now        func() time.Time // the clock the guest list and the sync go by
+	// policyRisks is what the tailnet policy lets guest devices reach beyond their apps, as
+	// of policyAt, and policyErr why the last check couldn't read it (see checkPolicy).
+	policyRisks []string
+	policyAt    time.Time
+	policyErr   string
+	now         func() time.Time // the clock the guest list and the sync go by
 }
 
 func sharingPath(stateDir string) string { return filepath.Join(stateDir, sharingFileName) }
@@ -1040,6 +1046,30 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 		}
 	}
 	return r
+}
+
+// keyTags are the tags of the invite keys that may still join: every invite whose key
+// hasn't been deleted, open or not.
+func (st *sharingState) keyTags() []string {
+	var out []string
+	for _, inv := range slices.Concat(st.Invites, st.Groups) {
+		if inv.KeyID != "" {
+			out = append(out, policy.GuestTag(inv.App))
+		}
+	}
+	return out
+}
+
+// openLinks are the open invites anyone holding the link can join with, several devices
+// each: group links and review invites.
+func (st *sharingState) openLinks() []Invite {
+	var out []Invite
+	for _, inv := range slices.Concat(st.Invites, st.Groups) {
+		if inv.open() && (inv.Group || inv.Reusable) {
+			out = append(out, inv)
+		}
+	}
+	return out
 }
 
 // spentKeys lists the invites whose keys can't be used any more (claimed, canceled or

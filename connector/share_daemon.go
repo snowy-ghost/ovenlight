@@ -647,12 +647,17 @@ type guestList struct {
 	Tagged       *taggedDevices `json:"taggedDevices,omitempty"`
 	LastSync     time.Time      `json:"lastSync,omitzero"`
 	SyncError    string         `json:"syncError,omitempty"`
+	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps,
+	// as of the last check (see checkPolicy).
+	PolicyWarning string `json:"policyWarning,omitempty"`
 }
 
 func (d *daemon) guestList() guestList {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	return buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr, d.sh.now())
+	l := buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr, d.sh.now())
+	l.PolicyWarning = policyWarning(d.sh.policyRisks)
+	return l
 }
 
 func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDevices, lastSync time.Time, syncErr string, now time.Time) guestList {
@@ -1186,6 +1191,19 @@ func (d *daemon) syncOnce() string {
 	for _, inv := range spent {
 		d.deleteInviteKey(ctx, api, inv, true)
 	}
+	// A rule the owner adds later may let guest devices reach more than their apps, as
+	// anyone holding an invite's key could join with a stock client: checked on the first
+	// sync, then hourly, while a guest device or a key that may still join is in the tailnet.
+	d.sh.mu.Lock()
+	keyTags, due := d.sh.st.keyTags(), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
+	d.sh.mu.Unlock()
+	guests := len(keyTags) > 0 || slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return slices.ContainsFunc(dev.Tags, policy.IsGuestTag) })
+	switch {
+	case !guests:
+		d.notePolicy(nil, nil, false)
+	case due:
+		d.checkPolicy(ctx, api, policyDevices(devices), keyTags)
+	}
 	return fmt.Sprintf("synced with %d devices: %d guests removed, %d invites expired, %d unclaimed",
 		len(devices), len(res.Removed), len(res.Expired), len(res.Unclaimed))
 }
@@ -1207,6 +1225,86 @@ func anchorNodes(apps []NodeStatus) (anchors []NodeStatus, what string) {
 		return anchors, "shareable apps"
 	}
 	return anchors, "apps"
+}
+
+// policyReader is the part of the API checkPolicy reads, which Headscale has none of.
+type policyReader interface {
+	GetPolicy(ctx context.Context) (tsapi.Policy, error)
+}
+
+// checkPolicy reads the tailnet policy and returns what in it lets guest devices reach more
+// than their apps (policy.GuestExposure), noting the answer for status, guests and the
+// admin API. keyTags are the tags of the invite keys that may still join.
+func (d *daemon) checkPolicy(ctx context.Context, api controlAPI, devices []policy.Device, keyTags []string) ([]string, error) {
+	pr, ok := api.(policyReader)
+	if !ok {
+		return nil, nil
+	}
+	live, err := pr.GetPolicy(ctx)
+	var risks []string
+	if err == nil {
+		risks, err = policy.GuestExposure(live.Body, devices, keyTags)
+	}
+	d.notePolicy(risks, err, true)
+	return risks, err
+}
+
+// notePolicy keeps a policy check's answer and logs each change. A policy it couldn't read
+// or parse says nothing either way, so the risks found last stay. Without guests nothing
+// is checked, and the next sync with guests checks at once.
+func (d *daemon) notePolicy(risks []string, err error, checked bool) {
+	d.sh.mu.Lock()
+	defer d.sh.mu.Unlock()
+	d.sh.policyAt = time.Time{}
+	if checked {
+		d.sh.policyAt = d.sh.now()
+	}
+	if err != nil {
+		if msg := withAuthHint(err).Error(); msg != d.sh.policyErr {
+			d.sh.policyErr = msg
+			log.Printf("policy check: couldn't read the tailnet policy: %s", msg)
+		}
+		return
+	}
+	was := d.sh.policyRisks
+	d.sh.policyRisks, d.sh.policyErr = risks, ""
+	switch {
+	case len(risks) > 0 && !slices.Equal(risks, was):
+		log.Printf("policy check: %s", policyWarning(risks))
+	case len(risks) == 0 && len(was) > 0:
+		log.Printf("policy check: the tailnet policy keeps guest devices to their apps again")
+	}
+}
+
+// policyWarning is what status, guests and doctor say of risks, "" for none.
+func policyWarning(risks []string) string {
+	if len(risks) == 0 {
+		return ""
+	}
+	return "the tailnet policy lets guest devices reach more than their apps: " + strings.Join(risks, ". ")
+}
+
+// phonePolicyWarning is the admin API's policyWarning, short enough for a phone to show.
+const phonePolicyWarning = "Your tailnet policy lets guest devices reach more than their apps: run ovenlight doctor on your computer to see what to change."
+
+// policyFix is the manual edit that keeps guest devices to their apps again, naming the
+// open links anyone holding them can join with.
+func policyFix(st *sharingState) string {
+	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member, or to the users, groups and tags that need it. " +
+		"Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
+	var links []string
+	for _, inv := range st.openLinks() {
+		kind := "review invite"
+		if inv.Group {
+			kind = "group invite"
+		}
+		links = append(links, fmt.Sprintf("%s %s (%s)", kind, inv.ID, inv.To))
+	}
+	if len(links) > 0 {
+		fix += " Anyone holding these open links can still join: " + strings.Join(links, ", ") +
+			". Cancel any whose holders you don't all know (`ovenlight share --cancel <id>`)."
+	}
+	return fix
 }
 
 // dropRemovedGuests ends open connections of guests who are no longer admitted.

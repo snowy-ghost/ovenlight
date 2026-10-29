@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tailscale/hujson"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -44,6 +45,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	t.Helper()
 	f := tsapitest.New()
 	t.Cleanup(f.Close)
+	f.Policy = writtenPolicy(t, "coach")
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config", "config.json")
 	if err := tsapi.SaveCredentials(credentialsPath(configPath), f.TokenCredentials()); err != nil {
@@ -537,6 +539,123 @@ func TestSyncRemovesAGuestOnlyOnALaterList(t *testing.T) {
 	d.syncOnce()
 	if d.sh.guestFor("nSam", "coach") != nil {
 		t.Error("kept on a list fetched relistAfter after the first miss")
+	}
+}
+
+// writtenPolicy is the policy Ovenlight writes for apps on the fake's first one.
+func writtenPolicy(t *testing.T, apps ...string) []byte {
+	t.Helper()
+	body, _, _, err := policy.Plan(tsapitest.New().Policy, nil, policy.Config{Owner: "alex@example.com", Apps: apps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// withRule is body with one more acls rule.
+func withRule(t *testing.T, body []byte, rule map[string]any) []byte {
+	t.Helper()
+	std, err := hujson.Standardize(slices.Clone(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(std, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["acls"] = append(doc["acls"].([]any), rule)
+	out, _ := json.Marshal(doc)
+	return out
+}
+
+// warningsOf is the guest list's policy warning, as the control socket and the admin API
+// carry it.
+func warningsOf(t *testing.T, d *daemon) (cli, api string) {
+	t.Helper()
+	var got [2]struct {
+		PolicyWarning string `json:"policyWarning"`
+	}
+	for i, v := range []any{d.guestList(), d.guestList().view()} {
+		b, _ := json.Marshal(v)
+		json.Unmarshal(b, &got[i])
+	}
+	return got[0].PolicyWarning, got[1].PolicyWarning
+}
+
+const policyPath = "GET /api/v2/tailnet/-/acl"
+
+// An owner's later rule can let guest devices reach more than their apps, as anyone
+// holding a forwarded invite's key could join with a stock client: the sync rechecks the
+// policy, at most hourly, and warns until the rule goes.
+func TestSyncWarnsOfAPolicyLettingGuestsReachMore(t *testing.T) {
+	d, f := testDaemon(t)
+	written := writtenPolicy(t, "coach")
+	f.SetPolicy(withRule(t, written, map[string]any{"action": "accept", "src": []string{"*"}, "dst": []string{"tag:nas:*"}}))
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
+	f.Mu.Unlock()
+	d.syncOnce()
+	if cli, api := warningsOf(t, d); !strings.Contains(cli, `"*"`) || !strings.Contains(cli, "tag:nas") || api == "" {
+		t.Errorf("warning = %q, admin API %q", cli, api)
+	}
+	d.syncOnce()
+	if n := f.RequestCount(policyPath); n != 1 {
+		t.Errorf("policy read %d times by two syncs, want once", n)
+	}
+	// A policy it can't read says nothing either way.
+	f.SetPolicy([]byte("{"))
+	advance(d, time.Hour)
+	d.syncOnce()
+	if cli, _ := warningsOf(t, d); f.RequestCount(policyPath) != 2 || !strings.Contains(cli, "tag:nas") {
+		t.Errorf("an hour on, with a policy it can't parse: %d reads, warning %q", f.RequestCount(policyPath), cli)
+	}
+	f.SetPolicy(written)
+	advance(d, time.Hour)
+	d.syncOnce()
+	if cli, api := warningsOf(t, d); f.RequestCount(policyPath) != 3 || cli != "" || api != "" {
+		t.Errorf("two hours on, with the policy Ovenlight writes: %d reads, warning %q, admin API %q", f.RequestCount(policyPath), cli, api)
+	}
+}
+
+// doctor reads the policy itself, and fails one that lets guest devices reach more.
+func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
+	d, f := testDaemon(t)
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
+	f.Mu.Unlock()
+	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
+	if checks := sharingChecks(cfg, d.configPath, d.stateDir, nil); slices.ContainsFunc(checks, func(c Check) bool { return c.ID == "sharing-policy" }) {
+		t.Errorf("the policy Ovenlight writes: %+v", checks)
+	}
+	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"autogroup:tagged"}, "dst": []string{"tag:nas:*"}}))
+	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "autogroup:tagged") ||
+		!strings.Contains(c.Fix, "autogroup:member") {
+		t.Errorf("doctor: %+v", c)
+	}
+}
+
+// The policy Ovenlight writes, with several apps, a review invite and a group link, keeps
+// guest devices to their apps.
+func TestSyncFindsTheWrittenPolicySafe(t *testing.T) {
+	d, f := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
+	f.SetPolicy(writtenPolicy(t, "coach", "notes"))
+	if _, err := d.createInvite(guestRef{To: "App Review"}, "coach", "terminal", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.createGroupInvite("Book club", "notes", "terminal"); err != nil {
+		t.Fatal(err)
+	}
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "n", NodeID: "nnotes"},
+		{ID: "k", NodeID: "nKim", Tags: []string{guestTag, policy.GuestTag("notes")}}}
+	f.Mu.Unlock()
+	d.syncOnce()
+	if f.RequestCount(policyPath) == 0 {
+		t.Error("the sync didn't check the policy")
+	}
+	if cli, api := warningsOf(t, d); cli != "" || api != "" {
+		t.Errorf("warning = %q, admin API %q", cli, api)
 	}
 }
 

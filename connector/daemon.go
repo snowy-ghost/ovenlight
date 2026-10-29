@@ -664,6 +664,9 @@ type controlReply struct {
 	Message string                `json:"message,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
 	SyncError string `json:"syncError,omitempty"`
+	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as
+	// of the last check (see checkPolicy).
+	PolicyWarning string `json:"policyWarning,omitempty"`
 	// Processes are the supervised apps' processes, by slug, in every status reply.
 	Processes map[string]ProcessStatus `json:"processes"`
 	// EnvError is why the login shell's environment can't be read for the apps' commands,
@@ -739,7 +742,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 		}
 	case "status":
 		d.sh.mu.Lock()
-		reply.SyncError = d.sh.syncErr
+		reply.SyncError, reply.PolicyWarning = d.sh.syncErr, policyWarning(d.sh.policyRisks)
 		d.sh.mu.Unlock()
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()

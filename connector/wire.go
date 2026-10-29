@@ -127,6 +127,9 @@ type guestListView struct {
 	Tagged       *taggedDevices `json:"taggedDevices,omitempty"` // as of lastSync
 	LastSync     time.Time      `json:"lastSync,omitzero"`
 	SyncError    string         `json:"syncError,omitempty"`
+	// PolicyWarning, one sentence, says the tailnet policy lets guest devices reach more
+	// than their apps. Phones before it ignore it.
+	PolicyWarning string `json:"policyWarning,omitempty"`
 }
 
 type shareView struct {
@@ -228,8 +231,12 @@ func deviceViewOf(d tsapi.Device) deviceView {
 }
 
 func (l guestList) view() guestListView {
-	return guestListView{Can: []string{"group", "move"}, Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view), GroupInvites: views(l.GroupInvites, Invite.view),
+	v := guestListView{Can: []string{"group", "move"}, Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view), GroupInvites: views(l.GroupInvites, Invite.view),
 		Unclaimed: views(l.Unclaimed, deviceViewOf), OpenedSince: l.OpenedSince, Tagged: l.Tagged, LastSync: l.LastSync, SyncError: l.SyncError}
+	if l.PolicyWarning != "" {
+		v.PolicyWarning = phonePolicyWarning
+	}
+	return v
 }
 
 func (r shareResult) view() shareView {

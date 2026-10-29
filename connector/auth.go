@@ -135,7 +135,7 @@ func checkSecretShape(c tsapi.Credentials) error {
 // tailnet must hold one of the running connector's app nodes the guest sync goes by (see
 // anchorNodes), once any knows its ID.
 func verifyCredentials(c tsapi.Credentials, stateDir string) error {
-	devices, err := credentialAccess(c)
+	devices, _, err := credentialAccess(c)
 	if err != nil {
 		return err
 	}
@@ -151,22 +151,23 @@ func verifyCredentials(c tsapi.Credentials, stateDir string) error {
 	return nil
 }
 
-// credentialAccess makes those calls quietly and returns the devices it listed.
-func credentialAccess(c tsapi.Credentials) ([]tsapi.Device, error) {
+// credentialAccess makes those calls quietly and returns the devices and policy it read.
+func credentialAccess(c tsapi.Credentials) ([]tsapi.Device, tsapi.Policy, error) {
 	client, err := tsapi.New(c, nil)
 	if err != nil {
-		return nil, err
+		return nil, tsapi.Policy{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	devices, err := client.Devices(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("listing devices failed: %w", err)
+		return nil, tsapi.Policy{}, fmt.Errorf("listing devices failed: %w", err)
 	}
-	if _, err := client.GetPolicy(ctx); err != nil {
-		return nil, fmt.Errorf("reading the policy file failed (an OAuth client needs the policy_file scope): %w", err)
+	pol, err := client.GetPolicy(ctx)
+	if err != nil {
+		return nil, tsapi.Policy{}, fmt.Errorf("reading the policy file failed (an OAuth client needs the policy_file scope): %w", err)
 	}
-	return devices, nil
+	return devices, pol, nil
 }
 
 func cmdAuthStatus(args []string) error {
