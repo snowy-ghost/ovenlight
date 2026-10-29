@@ -1234,7 +1234,9 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	want := usable && on && len(owners) > 0
 	line := lineKey(proof, owners)
 	if !want && watched == "" && ended != nil {
-		if wait := now.Sub(ended.At); wait < 0 || wait >= endedWait {
+		// A clock set back by less than endedWait asks that much later, and one set back
+		// further at once.
+		if wait := now.Sub(ended.At); wait <= -endedWait || wait >= endedWait {
 			watched = ended.Proof // asked once more, as a watch is ended
 		}
 	}
