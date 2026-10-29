@@ -236,14 +236,14 @@ object MediaCapturePolicy {
     enum class PermissionDecision { Prompt, Grant, Deny }
 
     fun decide(
-        type: MediaCaptureType, scheme: String, host: String, app: WebApp,
+        type: MediaCaptureType, origin: URI, app: WebApp,
         ownersHosts: Set<String>, locked: Boolean, onScreen: Boolean,
     ): PermissionDecision {
         if (locked || !onScreen) return PermissionDecision.Deny
         val own = type == MediaCaptureType.Microphone && !app.isShared &&
             (app.discovered || Discovery.normalizedHost(app.host) in ownersHosts) &&
-            scheme.lowercase() == "https" &&
-            Discovery.normalizedHost(host) == Discovery.normalizedHost(app.host)
+            origin.scheme.equals("https", ignoreCase = true) &&
+            NavigationPolicy.isAppOrigin(origin, app.startURL)
         return if (own) PermissionDecision.Grant else PermissionDecision.Prompt
     }
 }
