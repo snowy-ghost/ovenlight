@@ -470,8 +470,8 @@ and one sealed again under another invite's key, which the phone refuses.
 ## Joining, on the phone
 
 1. Ovenlight checks the link (version 1, or 2 for a group link, an https control server, every required field,
-   a plain DNS host) and asks "Join Riley's Echo Board?", warning when the control
-   server isn't Tailscale's.
+   a plain DNS host, and Tailscale's own control server when the host is under `ts.net`)
+   and asks "Join Riley's Echo Board?", warning when the control server isn't Tailscale's.
 2. It starts a guest node with the key and waits for it to run. The key is
    preauthorized, so the node never waits for the owner.
 3. It checks that the node is in the network the invite names (its MagicDNS suffix
