@@ -672,8 +672,9 @@ func endGroup(pgid int, grace time.Duration, exited <-chan struct{}) {
 // its leader's pid, and when the leader started, which tells it from a later process
 // given the same pid.
 type groupRecord struct {
-	PGID  int   `json:"pgid"`
-	Start int64 `json:"start"` // as processStart gives it
+	PGID  int    `json:"pgid"`
+	Start int64  `json:"start"`          // as processStart gives it
+	Boot  string `json:"boot,omitempty"` // as bootID gives it
 }
 
 func writeGroupRecord(path string, pid int) error {
@@ -681,8 +682,16 @@ func writeGroupRecord(path string, pid int) error {
 	if err != nil {
 		return err
 	}
-	data, _ := json.Marshal(groupRecord{PGID: pid, Start: start})
+	data, _ := json.Marshal(groupRecord{PGID: pid, Start: start, Boot: bootID()})
 	return os.WriteFile(path, data, 0o600)
+}
+
+// bootID names this boot on Linux, whose start times count from the boot, so a record
+// from before a reboot can't match a process now. Elsewhere it's "": the start times
+// tell boots apart.
+func bootID() string {
+	id, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(id))
 }
 
 // endOrphans ends the process groups a connector that didn't stop cleanly (a panic, a
@@ -738,7 +747,7 @@ func strayGroup(logDir, slug string) int {
 // leads reports whether the recorded process is still running and leads its group.
 func leads(rec groupRecord) bool {
 	start, err := processStart(rec.PGID)
-	return err == nil && start == rec.Start && processGroup(rec.PGID) == rec.PGID
+	return err == nil && start == rec.Start && rec.Boot == bootID() && processGroup(rec.PGID) == rec.PGID
 }
 
 // endStrayGroup is endGroup for a group whose leader isn't this process's child.
