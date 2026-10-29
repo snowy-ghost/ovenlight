@@ -717,6 +717,32 @@ func TestAlertSettingsCheckInAtOnce(t *testing.T) {
 	}
 }
 
+// A change that lands while a check-in reads the settings goes in the next one, a minute
+// on, rather than waiting out the five.
+func TestAlertSettingsChangedMidCheckIn(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ny := zone(t, "America/New_York")
+	d.pilot.loc = ny
+	clock.t = time.Date(2026, 10, 27, 22, 50, 0, 0, ny)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	clock.add(2 * time.Minute)
+	d.pilot.lid.at = time.Time{} // the next check-in asks again
+	d.pilot.lid.check = func() (bool, error) {
+		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
+		return false, nil
+	}
+	d.pilot.pokeHeartbeat()
+	d.heartbeat()
+	clock.add(time.Minute)
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if len(beats) != 3 || beats[2].Body["quietUntil"] == nil {
+		t.Fatalf("a minute after quiet hours were set mid-check-in: %d check-ins", len(beats))
+	}
+}
+
 // The first lid check is waited for, failed or not. A later one that's slow holds up only
 // the caller that runs it, the others answering from the last good result, or no. A check
 // that fails, as a command past lidCheckTimeout does, leaves that answer standing, and

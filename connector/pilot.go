@@ -1114,6 +1114,14 @@ func (d *daemon) heartbeat() { d.checkInFor(0) }
 func (d *daemon) checkInFor(grace time.Duration) {
 	p := d.pilot
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
+	// Taken before anything is read, so a change that lands meanwhile pokes the next
+	// check-in, and put back unless this one goes.
+	dirty, going := p.dirty.Swap(false), false
+	defer func() {
+		if dirty && !going {
+			p.dirty.Store(true)
+		}
+	}()
 	p.mu.Lock()
 	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
 	watched, last, refused, full := p.st.Watched, p.lastBeat, p.refused, p.lineFull
@@ -1140,7 +1148,6 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	owners := sealable(devices)
 	want := usable && on && len(owners) > 0
 	line := lineKey(proof, owners)
-	dirty := p.dirty.Load()
 	again := time.Hour
 	if mayHold {
 		again = time.Minute
@@ -1176,7 +1183,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	case grace == 0 && want && watched == proof && since < p.every && !dirty && refused != proof:
 		return
 	}
-	p.dirty.Store(false)
+	going = true
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if grace > 0 {
