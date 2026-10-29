@@ -166,9 +166,11 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 			return nil, true, fmt.Errorf("%s: %w", path, err)
 		}
 		// Only a hand edit lists a slug twice, since every write replaces an app by its
-		// slug. 1.1.2 served such a config, so it still loads.
+		// slug. 1.1.2 served such a config with the last of them, so it still loads, and
+		// keeps that one.
 		if j := slices.IndexFunc(apps, func(a App) bool { return a.Slug == app.Slug }); j >= 0 {
-			log.Printf("%s: %q and %q both have the slug %s: serving %q", path, apps[j].Name, app.Name, app.Slug, apps[j].Name)
+			log.Printf("%s: %q and %q both have the slug %s: serving %q", path, apps[j].Name, app.Name, app.Slug, app.Name)
+			apps[j] = app
 			continue
 		}
 		apps = append(apps, app)
