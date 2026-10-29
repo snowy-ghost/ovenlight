@@ -220,11 +220,11 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
     if (removing.isNotEmpty()) {
         val refs = removing
         val who = if (refs.size == 1) name(refs[0]) else stringResource(R.string.people_they)
-        val invited = refs.any { ref -> machines.any { it.id == ref.machineID && it.guests.hasOpenInvites(ref.person) } }
+        fun invited(review: Boolean) = refs.any { ref -> machines.any { it.id == ref.machineID && it.guests.hasOpenInvites(ref.person, review) } }
         val copies = machines.any { machine ->
             SharingCopy.keepsCopies(machine.guests.guests.filter { guest -> guest.isActive && refs.any { it.machineID == machine.id && it.person == guest.person } }, machine.apps)
         }
-        val message = stringResource(SharingCopy.removal(copies), who) + if (invited) " " + stringResource(R.string.people_invites_canceled) else ""
+        val message = stringResource(SharingCopy.removal(copies), who) + if (invited(review = false)) SharingCopy.invitesCanceled(review = invited(review = true)) else ""
         val links = machines.flatMap { openGroups(refs, it) }.toSet().size
         RemoveConfirmation(
             if (refs.size == 1) stringResource(R.string.remove_title, name(refs[0])) else englishPluralResource(R.plurals.people_remove_several_title, refs.size, refs.size),
@@ -373,7 +373,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name)
             is Removal.Device -> stringResource(SharingCopy.removalOfDevice(SharingCopy.keepsCopies(person.guests.filter { it.deviceId == removal.id }, machine?.apps.orEmpty())), name)
             Removal.Everything -> stringResource(SharingCopy.removal(SharingCopy.keepsCopies(person.guests, machine?.apps.orEmpty())), name) +
-                if (machine?.guests?.hasOpenInvites(page.personID) == true) " " + stringResource(R.string.people_invites_canceled) else ""
+                if (machine?.guests?.hasOpenInvites(page.personID) == true) SharingCopy.invitesCanceled(review = machine.guests.hasOpenInvites(page.personID, review = true)) else ""
         }
         RemoveConfirmation(title, message, openGroups(removal).size, onDismiss = { removing = null }) { stopping -> remove(removal, stopping) }
     }

@@ -181,6 +181,11 @@ object SharingCopy {
     fun openLinks(labels: List<String>) =
         "Anyone with the ${if (labels.size == 1) "link" else "links"} for ${ConnectionCopy.listed(labels)} can still join."
 
+    const val cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
+
+    /** What a removal adds when the person has unused invites; a review invite is said so, as canceling it alone is. */
+    fun invitesCanceled(review: Boolean) = " Their unused invites are canceled too." + if (review) " $cancelReview" else ""
+
     const val thisIsSomeoneElse = "This is someone else…"
     const val someoneYouShareWith = "Someone you share with"
     const val someoneNew = "Someone new"

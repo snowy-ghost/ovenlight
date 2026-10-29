@@ -4,6 +4,7 @@ import java.net.URI
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppMenuPlanTests {
@@ -83,6 +84,13 @@ class AppMenuPlanTests {
             "Sam already has an invite. Use a name that tells them apart, like Sam L.",
             SharingCopy.namesakeWarning(sam, listed = false, place = "above"),
         )
+    }
+
+    /** Removing a reviewer cancels the review invite too, and says what that means. */
+    @Test
+    fun testRemovingAReviewerSaysTheReviewNeedsTheInvite() {
+        assertEquals(" Their unused invites are canceled too.", SharingCopy.invitesCanceled(review = false))
+        assertTrue(SharingCopy.invitesCanceled(review = true).endsWith(" " + SharingCopy.cancelReview))
     }
 
     @Test
