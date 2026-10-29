@@ -297,12 +297,15 @@ struct TailscaleSheet: View {
     /// The sign-in page, or nil for the Machines page.
     let signIn: URL?
     @Binding var sheet: RootSheet?
+    /// The open app it's over, or nil over the launcher.
+    var over: WebApp?
     @ObservedObject private var node = NodeManager.shared
+    @EnvironmentObject private var router: Router
 
     var body: some View {
         if let signIn {
             SafariView(url: signIn, keepsSession: true).ignoresSafeArea()
-                .onDisappear { Self.signInClosed(&sheet, state: node.state) }
+                .onDisappear { Self.signInClosed(&sheet, state: node.state, router: router, over: over) }
                 .onChange(of: node.state) { _, state in
                     if state.endsSignIn, case .login = sheet { sheet = nil }
                 }
@@ -311,11 +314,16 @@ struct TailscaleSheet: View {
         }
     }
 
-    /// The sign-in page closed. With the iPhone still waiting and no other sheet in its place,
-    /// on to the Machines page, in the same browser, which keeps the sign-in: it stays until
-    /// Done, for an app waiting too. Otherwise the sign-in goes.
-    static func signInClosed(_ sheet: inout RootSheet?, state: NodeState) {
-        if sheet == nil, state == .awaitingApproval { sheet = .approve } else { SafariView.forgetTailscaleSession() }
+    /// The sign-in page closed. With the iPhone still waiting and no other sheet or app in its
+    /// place (a notification or link can open one), on to the Machines page, in the same
+    /// browser, which keeps the sign-in: it stays until Done, for an app waiting too. Otherwise
+    /// the sign-in goes.
+    static func signInClosed(_ sheet: inout RootSheet?, state: NodeState, router: Router, over app: WebApp?) {
+        if sheet == nil, router.openOrOpening?.id == app?.id, state == .awaitingApproval {
+            sheet = .approve
+        } else {
+            SafariView.forgetTailscaleSession()
+        }
     }
 }
 

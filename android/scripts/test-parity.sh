@@ -85,6 +85,7 @@ testASheetOverTheAppTakesThePagesSafariViewAway  # iPhone only, as above
 testClosingTheAppForGoodTakesThePagesSafariViewAway  # iPhone only, as above
 testThePagesSafariViewStaysUnderTheLockWithItsSignIn  # iPhone only, as above
 testEveryWebPageInSafariGoesThroughSafariController  # iPhone only, as above
+testAnAppOpenedOverTheSignInOpensInsteadOfTheMachinesPage  # iPhone only: Android hands off as the sign-in tab returns, which already skips the Machines page once something else has opened (MainActivity.returnedFromTab)
 EOF
 }
 

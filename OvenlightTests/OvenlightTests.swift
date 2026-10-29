@@ -576,19 +576,40 @@ final class SafariClearTests: XCTestCase {
     /// The sign-in page closed while the iPhone waits for approval hands its sign-in to the
     /// Machines page, which clears it as it closes (above). Closed any other way, the sign-in goes.
     func testTheSignInPageHandsItsSignInToTheMachinesPage() {
+        let router = Router()
         var sheet: RootSheet?
-        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval, router: router, over: nil)
         guard case .approve = sheet else { return XCTFail("on to the Machines page") }
         XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
+        router.openApp = notes
+        sheet = nil
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval, router: router, over: notes)
+        guard case .approve = sheet else { return XCTFail("on to the Machines page, over the app") }
+        XCTAssertEqual(cleared, 0)
 
         sheet = nil
-        TailscaleSheet.signInClosed(&sheet, state: .ready)
+        TailscaleSheet.signInClosed(&sheet, state: .ready, router: router, over: notes)
         XCTAssertNil(sheet)
         XCTAssertEqual(cleared, 1)
         sheet = .settings
-        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval, router: router, over: nil)
         guard case .settings = sheet else { return XCTFail("another sheet took its place") }
         XCTAssertEqual(cleared, 2)
+    }
+
+    /// An app opened over the waiting sign-in (a notification, a link) takes its place: the
+    /// sign-in goes, and the app opens rather than the Machines page.
+    func testAnAppOpenedOverTheSignInOpensInsteadOfTheMachinesPage() {
+        let router = Router()
+        router.present(.login(URL(string: "https://login.tailscale.com/a/abc123")!))
+        router.sheetAppeared()
+        router.open(photos)
+        XCTAssertNil(router.sheet)
+        TailscaleSheet.signInClosed(&router.sheet, state: .awaitingApproval, router: router, over: nil)
+        XCTAssertNil(router.sheet, "the Machines page took the app's place")
+        XCTAssertEqual(cleared, 1)
+        router.sheetDismissed()
+        XCTAssertEqual(router.openApp?.id, photos.id)
     }
 }
 
