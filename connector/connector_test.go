@@ -469,6 +469,18 @@ func TestConfigRoundTrip(t *testing.T) {
 	}
 }
 
+// A config edited by hand to list a slug twice is refused, naming both apps, since the
+// daemon would serve one and a command change the other.
+func TestConfigRefusesASlugTwice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"apps": [{"name": "A", "slug": "x", "port": 3000}, {"name": "B", "slug": "x", "port": 4000}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), `"A" and "B"`) {
+		t.Fatalf("loaded: %v", err)
+	}
+}
+
 // A name 1.1.2 saved still loads: the name rules apply where a name is written, so an
 // update never takes a published app offline over its name.
 func TestOlderNamesStillLoad(t *testing.T) {
