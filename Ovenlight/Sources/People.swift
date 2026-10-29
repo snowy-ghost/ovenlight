@@ -546,6 +546,7 @@ struct MoveDeviceSheet: View {
             }
         }
         .holdingLinks(working)
+        .interactiveDismissDisabled(working)
     }
 
     private func move() async {

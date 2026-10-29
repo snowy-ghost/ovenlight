@@ -235,6 +235,8 @@ private struct JoinInviteView: View {
                 .background(Circle().fill(Color.groupedBackground).padding(2))
                 .offset(x: 8, y: 8)
                 .transition(.scale.combined(with: .opacity))
+                // The heading under it says the same.
+                .accessibilityHidden(true)
         default:
             EmptyView()
         }
