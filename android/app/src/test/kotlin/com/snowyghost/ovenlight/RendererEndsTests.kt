@@ -68,24 +68,22 @@ class RendererEndsTests {
 
     /**
      * Random runs of every event the rule meets, from fixed seeds. After each event: the page is
-     * stopped exactly when three on-screen ends came, each within a minute of the one before,
-     * since the last Try Again or Reload; ends days apart never stop it; and dialogs the person
-     * stopped stay stopped through any replacement until Try Again or Reload.
+     * stopped exactly when three ends the person saw came, each within a minute of the one before,
+     * since the last Try Again or Reload, and ends days apart never stop it.
      */
     @Test
     fun testRendererEndsKeepTheirRuleThroughAnyOrderOfEvents() {
         val waits = longArrayOf(1, 30, 59, 60, 61, 3_600, 2 * 86_400)
         // Ends and waits come most often, so runs of ends, close and far apart, build up.
-        val events = intArrayOf(0, 0, 0, 1, 2, 3, 4, 4, 4, 4, 5, 6, 7)
+        val events = intArrayOf(0, 0, 0, 1, 2, 2, 2, 2, 3)
         var stoppedSteps = 0
         var spreadSteps = 0
         for (seed in listOf(1L, 7L, 42L, 1_009L, 2_026L)) {
             val random = Random(seed)
             val ends = RendererEnds { clock }
             val id = UUID.randomUUID()
-            // The on-screen ends since the last Try Again or Reload, and the person's stop.
+            // The ends the person saw since the last Try Again or Reload.
             val counted = mutableListOf<Long>()
-            var dialogsStopped = false
             repeat(400) { step ->
                 val event = events[random.nextInt(events.size)]
                 val at = "seed $seed, step $step, event $event"
@@ -95,20 +93,11 @@ class RendererEndsTests {
                         counted += clock
                     }
                     1 -> ends.ended(id, seen = false)
-                    // A load finished: AppPage tells the rule nothing.
-                    2 -> Unit
-                    // A replacement made mid-window: page() hands it what the pool holds for the app.
-                    3 -> assertEquals("the replacement's stop ($at)", dialogsStopped, ends.of(id).dialogsStopped)
-                    4 -> clock += waits[random.nextInt(waits.size)] * 1_000 + random.nextInt(1_000)
+                    2 -> clock += waits[random.nextInt(waits.size)] * 1_000 + random.nextInt(1_000)
                     // Try Again and Reload.
-                    5, 6 -> {
+                    3 -> {
                         ends.startOver(id)
                         counted.clear()
-                        dialogsStopped = false
-                    }
-                    7 -> {
-                        ends.of(id).dialogsStopped = true
-                        dialogsStopped = true
                     }
                 }
                 val gaps = counted.zipWithNext { a, b -> b - a }
@@ -118,7 +107,6 @@ class RendererEndsTests {
                     assertFalse("ends a minute and more apart never stop it ($at)", ends.exhausted(id))
                     if (counted.size > RendererEnds.MAX) spreadSteps += 1
                 }
-                assertEquals("the person's stop ($at)", dialogsStopped, ends.of(id).dialogsStopped)
                 if (stopped) stoppedSteps += 1
             }
         }

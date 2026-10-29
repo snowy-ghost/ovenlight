@@ -403,6 +403,33 @@ class WebViewPoolTests {
     }
 
     /**
+     * The person stopped a page whose renderer then ends on screen: the page that replaces it
+     * takes the stop from the pool, and stays stopped (see [RendererEnds]).
+     */
+    @Test
+    fun testAStoppedPageStaysStoppedThroughItsRenderersEnd() {
+        val app = recipes()
+        val first = open(app) { live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { first.hasLoadedOnce.value } }
+        onMain {
+            first.edges.quietDialogs()
+            assertTrue(first.view.webViewRenderProcess!!.terminate())
+        }
+        waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
+        // As the app's screen takes the replacement.
+        val second = onMain {
+            pool.onScreen = null
+            pool.page(app).also {
+                pool.onScreen = app.id
+                it.reopened(fromLauncher = false)
+            }
+        }
+        assertNotSame(first, second)
+        assertTrue("still stopped", onMain { second.edges.quiet })
+    }
+
+    /**
      * A copy's page that moved to a blob: document it made gives way as any copy page does,
      * under an empty page the copy answers: the first look that finds the computer goes live,
      * and nothing the document sends reaches the computer once the address is back.
