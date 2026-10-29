@@ -1455,6 +1455,125 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertFalse(coordinator.dialogs.stopped, "and turns the dialogs back on")
     }
 
+    /// iOS reclaims a page's process in the background, hours or days apart: an end more than a
+    /// minute after the one before starts the count over, so an app that loads fine is never
+    /// stopped by them. Three ends, each within a minute of the one before, still stop it.
+    func testRendererEndsStopAPageOnlyWhenThreeComeWithinAMinute() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        var now = ContinuousClock.now
+        coordinator.rendererEnds = RendererEnds(now: { now })
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        func end() {
+            coordinator.pretend(gate: .ready)
+            coordinator.webViewWebContentProcessDidTerminate(webView)
+        }
+        for round in 1...2 {
+            end()
+            let again = await loaded(coordinator)
+            XCTAssertTrue(again, "the page loads fine again (\(round))")
+            now += .seconds(61)
+        }
+        end()
+        XCTAssertNil(coordinator.loadError, "ends more than a minute apart never stop the page")
+        let again = await loaded(coordinator)
+        XCTAssertTrue(again, "and it loads again")
+        now += .seconds(61)
+        for _ in 1...2 {
+            end()
+            XCTAssertNil(coordinator.loadError)
+            now += .seconds(59)
+        }
+        end()
+        XCTAssertEqual(coordinator.loadError, ConnectionCopy.pageFailed, "three, each within a minute of the one before")
+    }
+
+    /// Random runs from fixed seeds, on a clock of the test's. The page stops exactly when three
+    /// on-screen ends came, each within a minute of the one before, since the last Try Again or
+    /// Reload (or since the coordinator was made). Ends days apart never stop it. The dialogs the
+    /// person stopped stay stopped until Try Again or Reload, or the app opened again
+    /// (`PageDialogs`), whatever the renderer does.
+    func testRendererEndsKeepTheirRuleThroughAnyOrderOfEvents() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        for seed: UInt64 in [3, 11, 64, 1999] {
+            var random = SeededGenerator(state: seed)
+            var now = ContinuousClock.now
+            var (coordinator, webView) = open(server)
+            coordinator.rendererEnds = RendererEnds(now: { now })
+            // The model: the on-screen ends counted, each within a minute of the one before.
+            var ends: [ContinuousClock.Instant] = []
+            var stopped = false
+            var dialogsStopped = false
+            func startOver() {
+                ends = []
+                stopped = false
+                dialogsStopped = false
+            }
+            func check(_ what: String) {
+                XCTAssertEqual(coordinator.loadError == ConnectionCopy.pageFailed, stopped, "\(what) (seed \(seed))")
+                if dialogsStopped { XCTAssertTrue(coordinator.dialogs.stopped, "\(what): the stopped dialogs came back (seed \(seed))") }
+            }
+            for _ in 0..<60 {
+                switch random.next() % 10 {
+                case 0, 1:
+                    coordinator.pretend(gate: .ready)
+                    coordinator.webViewWebContentProcessDidTerminate(webView)
+                    guard !stopped else { check("an end once stopped"); continue }
+                    let apart = ends.last.map { $0.duration(to: now) > RendererEnds.gap } ?? true
+                    ends = apart ? [now] : ends + [now]
+                    stopped = ends.count == 3
+                    if apart { XCTAssertNil(coordinator.loadError, "an end over a minute after the last never stops the page (seed \(seed))") }
+                    check("an end on screen")
+                case 2:
+                    // In the background, with the page still in its window: iOS's to reclaim.
+                    overlay.update(isLocked: false, isActive: false)
+                    coordinator.pretend(gate: .ready)
+                    coordinator.webViewWebContentProcessDidTerminate(webView)
+                    overlay.update(isLocked: false, isActive: true)
+                    check("an end off screen")
+                case 3:
+                    if !stopped {
+                        let done = await loaded(coordinator, within: 5)
+                        XCTAssertTrue(done, "seed \(seed)")
+                    }
+                    check("a load finished")
+                case 4:
+                    // The pool let it go, and the app opens anew.
+                    coordinator.stop()
+                    (coordinator, webView) = open(server)
+                    coordinator.rendererEnds = RendererEnds(now: { now })
+                    startOver()
+                    check("a new coordinator")
+                case 5:
+                    // Closed and opened again: the same coordinator, which turns the dialogs back on.
+                    coordinator.appeared()
+                    dialogsStopped = false
+                    check("opened again")
+                case 6:
+                    let seconds: [UInt64] = [1 + random.next() % 59, 61 + random.next() % 3600, 3600 + random.next() % (3 * 86_400)]
+                    now += .seconds(Int64(seconds[Int(random.next() % 3)]))
+                    check("time went by")
+                case 7:
+                    // Try Again or Reload.
+                    coordinator.reload()
+                    startOver()
+                    check("Try Again or Reload")
+                default:
+                    coordinator.dialogs.stopped = true
+                    dialogsStopped = true
+                    check("dialogs stopped")
+                }
+            }
+            coordinator.stop()
+        }
+    }
+
     /// A frame of another site sends the top page to a document of its own (`top.location`
     /// set to a `data:` address, which WebKit allows once the person has tapped, as a script
     /// Ovenlight runs in the frame counts as): the app's page stays.

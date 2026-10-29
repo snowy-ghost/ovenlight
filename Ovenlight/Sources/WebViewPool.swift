@@ -307,11 +307,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
     private static let maxFailedLoads = 2
-    /// Times the page's process ended on screen since the person's last Try Again or Reload,
-    /// which starts over: a page that ends it on every load, finished or not, would be loaded
-    /// for good.
-    private var processEnds = 0
-    private static let maxProcessEnds = 2
+    /// The page's process ending on screen, counted by `RendererEnds`' rule. Not private, for tests.
+    var rendererEnds = RendererEnds()
     /// First pages the connector answered for because the app itself was down.
     private var appDownLoads = 0
     /// One of them was just cancelled, which WebKit reports as a failed load.
@@ -441,7 +438,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Try Again, and Reload from the app menu. A page that already loaded stays on screen
     /// while the path is checked again, and so does a copy (see `lookAgain`).
     func reload() {
-        processEnds = 0
+        rendererEnds.startOver()
         // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
         dialogs.stopped = false
         restart()
@@ -1334,8 +1331,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// and load errors come back. On screen the path is checked and the page loads again, or
     /// a copy's page shows again at once; off screen the pool drops the view, and the next
     /// open starts over, unless a download is under way: it runs outside the page, and
-    /// dropping the view would cancel it. A page whose process ends again and again stops
-    /// at an error whose Try Again starts over.
+    /// dropping the view would cancel it. A page whose process keeps ending stops at an error
+    /// whose Try Again starts over (`RendererEnds`).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // The page from before went with its process, all an entry's clearing waits for: the
         // copy's page loads in a new one. Leaving shows the copy's page again, and the next
@@ -1345,8 +1342,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
         guard webView.window != nil || isDownloading else { return WebViewPool.shared.discard(app.id) }
-        processEnds += 1
-        guard processEnds <= Self.maxProcessEnds else { return fail(ConnectionCopy.pageFailed, "page process ended") }
+        // In the background iOS ends a page's process as it likes, hours or days apart.
+        if rendererEnds.stopped || isOnScreen && rendererEnds.ended() { return fail(ConnectionCopy.pageFailed, "page process ended") }
         if copyMade != nil { Task { _ = await showCopy() } } else { restart() }
     }
 
@@ -2077,6 +2074,43 @@ struct PageNavigations {
         since = at
         count = 1
         return true
+    }
+}
+
+/// A page's renderer ends, the coordinator's for its app. An end counts only while the page is
+/// on screen. An end more than `gap` after the previous counted end starts the count over. The
+/// third end, each within `gap` of the one before, stops the page on This page couldn't load
+/// with no further reload. A finished load doesn't start the count over: only Try Again or
+/// Reload does. Dialogs the person stopped stay stopped across a renderer end: only Try Again
+/// or Reload turns them back on.
+struct RendererEnds {
+    static let limit = 3
+    static let gap: Duration = .seconds(60)
+
+    private(set) var stopped = false
+    private var count = 0
+    private var last: ContinuousClock.Instant?
+    private let now: () -> ContinuousClock.Instant
+
+    init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+    }
+
+    /// Counts an end on screen; true once the page stops.
+    mutating func ended() -> Bool {
+        guard !stopped else { return true }
+        let at = now()
+        count = last.map { $0.duration(to: at) <= Self.gap } == true ? count + 1 : 1
+        last = at
+        stopped = count >= Self.limit
+        return stopped
+    }
+
+    /// Try Again or Reload.
+    mutating func startOver() {
+        stopped = false
+        count = 0
+        last = nil
     }
 }
 
