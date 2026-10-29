@@ -5298,3 +5298,20 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 		t.Error("Lee's starter went up after Keep Warm turned off")
 	}
 }
+
+// fit counts a body once however many copies name it, as the index names it once: two
+// people's copies of one app, sharing its script, fit in three objects.
+func TestMailboxFitCountsABodyOnce(t *testing.T) {
+	was := maxBoxObjects
+	t.Cleanup(func() { maxBoxObjects = was })
+	maxBoxObjects = 3
+	r := &boxRound{tooLarge: map[string]bool{}, outcome: map[string]int{}}
+	for _, who := range []string{"alex", "sam"} {
+		r.targets = append(r.targets, &boxTarget{key: push.BoxManifest + "/" + who, app: "coach",
+			man: mailbox.Manifest{Kind: mailbox.KindCopy, Entries: []mailbox.Entry{{Entry: copies.Entry{Path: "/app.js", Body: "shared"}}}}})
+	}
+	r.fit()
+	if r.tooLarge["coach"] || len(r.targets) != 2 {
+		t.Errorf("left out %v, %d targets kept", r.tooLarge, len(r.targets))
+	}
+}

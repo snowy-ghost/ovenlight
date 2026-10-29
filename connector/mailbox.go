@@ -990,6 +990,7 @@ func (r *boxRound) fit() {
 	for {
 		more := map[string]int{}
 		total := len(r.names())
+		counted := map[string]bool{} // the new bodies, which the index names once each
 		for _, t := range r.targets {
 			if t.revocation() {
 				continue
@@ -999,7 +1000,8 @@ func (r *boxRound) fit() {
 				total++
 			}
 			for _, h := range t.bodies() {
-				if !held[h] {
+				if !held[h] && !counted[h] {
+					counted[h] = true
 					more[t.app]++
 					total++
 				}
