@@ -1377,8 +1377,7 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// A page whose process ends on every load is loaded again twice, then stops at an error
-    /// whose Try Again starts over, rather than loading for as long as it is on screen. A load
-    /// that finishes in between starts the count again.
+    /// whose Try Again starts over, rather than loading for as long as it is on screen.
     func testAPageWhoseProcessKeepsEndingStopsLoading() async throws {
         let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
         defer { server.stop() }
@@ -1400,6 +1399,37 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertNil(coordinator.loadError, "Try Again starts over")
         end()
         XCTAssertNil(coordinator.loadError)
+    }
+
+    /// A page that loads fine and ends its own process afterwards, every time, doesn't start
+    /// the count over by loading: past the limit it stays at the error until Try Again. The
+    /// dialogs the person stopped stay stopped through each restart, and Try Again alone turns
+    /// them back on.
+    func testAPageWhoseRendererKeepsEndingStaysStoppedUntilTryAgain() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.dialogs.stopped = true
+        func end() {
+            coordinator.pretend(gate: .ready)
+            coordinator.webViewWebContentProcessDidTerminate(webView)
+        }
+        for round in 1...2 {
+            end()
+            XCTAssertNil(coordinator.loadError)
+            XCTAssertTrue(coordinator.dialogs.stopped, "stays stopped through the restart (\(round))")
+            let again = await loaded(coordinator)
+            XCTAssertTrue(again, "the page loads fine again (\(round))")
+        }
+        end()
+        XCTAssertEqual(coordinator.loadError, ConnectionCopy.pageFailed, "the loads that finished didn't start the count over")
+        XCTAssertTrue(coordinator.dialogs.stopped)
+        coordinator.reload()
+        XCTAssertNil(coordinator.loadError, "Try Again starts over")
+        XCTAssertFalse(coordinator.dialogs.stopped, "and turns the dialogs back on")
     }
 
     /// A frame of another site sends the top page to a document of its own (`top.location`

@@ -304,8 +304,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
     private static let maxFailedLoads = 2
-    /// Times the page's process ended on screen since a load that finished, which Try Again
-    /// starts over: a page that ends it on every load would be loaded for good.
+    /// Times the page's process ended on screen since the person's last Try Again or Reload,
+    /// which starts over: a page that ends it on every load, finished or not, would be loaded
+    /// for good.
     private var processEnds = 0
     private static let maxProcessEnds = 2
     /// First pages the connector answered for because the app itself was down.
@@ -441,9 +442,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         restart()
     }
 
+        // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
+        dialogs.stopped = false
     /// Loads the page again, from Try Again or after its process ended.
     private func restart() {
-        dialogs.stopped = false
         failedLoads = 0
         appDownLoads = 0
         loadError = nil
@@ -1280,7 +1282,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         loadError = nil
         failedLoads = 0
         appDownLoads = 0
-        processEnds = 0
         if copyMade == nil {
             firstPage = nil
             if returnTo != nil { liveAfterCopy += 1 }
@@ -1547,7 +1548,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// The page's dialogs in a row, and whether the person stopped them.
-    private var dialogs = PageDialogs()
+    var dialogs = PageDialogs()
 
     /// An answer that also marks when the dialog closed, for the run of dialogs.
     private func pageAnswer<Value: Sendable>(fallback: Value, _ handler: @escaping @MainActor (Value) -> Void) -> DialogAnswer<Value> {
