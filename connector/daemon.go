@@ -262,6 +262,7 @@ func lockStateDir(stateDir string) (*os.File, error) {
 // other mutators do, so it waits for a reload or conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
+	d.procs.halt()
 	d.awaitHeartbeatEnd()
 	d.opMu.Lock()
 	defer d.opMu.Unlock()

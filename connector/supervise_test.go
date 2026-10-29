@@ -99,6 +99,22 @@ func TestSupervisorRunsTheCommandWithPortHostAndDir(t *testing.T) {
 	}
 }
 
+// Once shutdown halts the supervisors, a process that exits isn't started again, while
+// shutdown waits seconds before stopping them.
+func TestSupervisorHaltedStartsNoneAgain(t *testing.T) {
+	s, dir := testSupervisors(t, quick)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "exit 3", Dir: dir}})
+	restarts := func() int { st, _ := procStatus(s, "coach"); return st.Restarts }
+	waitFor(t, func() bool { return restarts() >= 1 }, "a restart")
+	s.halt()
+	time.Sleep(50 * time.Millisecond) // a start under way when it halted
+	before := restarts()
+	time.Sleep(300 * time.Millisecond)
+	if after := restarts(); after != before {
+		t.Fatalf("restarted %d times after the halt", after-before)
+	}
+}
+
 // A process that exits at once is started again after a wait that doubles up to the
 // cap, never in a hot loop.
 func TestSupervisorBacksOff(t *testing.T) {
