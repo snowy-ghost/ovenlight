@@ -917,6 +917,8 @@ struct InviteResultView: View {
     /// `sent` runs only once a way to send it was used: a sheet canceled leaves the link unsent.
     static func shareSheet(for message: String, subject: String, sent: @escaping () -> Void) -> UIActivityViewController {
         let sheet = UIActivityViewController(activityItems: [InviteMessage(message: message, subject: subject)], applicationActivities: nil)
+        // Copy Link, under Send Invite, copies the link with its local-only and expiry options.
+        sheet.excludedActivityTypes = [.copyToPasteboard]
         sheet.completionWithItemsHandler = { _, completed, _, _ in if completed { sent() } }
         return sheet
     }
