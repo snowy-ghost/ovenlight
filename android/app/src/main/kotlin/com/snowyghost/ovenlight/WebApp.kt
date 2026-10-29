@@ -368,7 +368,7 @@ object NavigationPolicy {
     /**
      * [tapped]: a link activated in the main frame. Other apps (mailto, tel...) open only then, never from a script or a frame.
      * [controlHosts]: Tailscale's pages and every control server this phone registers with (NodeManager.controlHosts).
-     * [inStarter]: the page is a starter copy, an invite's signed page while its claim waits, which sends nothing out:
+     * [inStarter]: the page is a starter copy, an invite's signed page while its claim waits, which opens nothing else:
      * no other site or app opens, whose view would load whatever the page put in the address.
      */
     fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean, controlHosts: Set<String>, inStarter: Boolean): Decision {
@@ -396,7 +396,7 @@ object NavigationPolicy {
     /** The usual names for this phone itself, beside every name under `.localhost`. */
     private val loopbackNames = setOf("localhost", "localhost.localdomain", "localhost6", "localhost6.localdomain6", "ip6-localhost", "ip6-loopback")
 
-    /** Whether [url] names one of [controlHosts], this phone or a computer on a local or tailnet address. */
+    /** Whether [url] names one of [controlHosts], this phone, or a local or tailnet address written as an IP address. A name that resolves to one isn't known without a lookup, and opens in the browser as a link from any site can. */
     private fun isSignInOrLocal(url: URI, controlHosts: Set<String>): Boolean {
         // OkHttp reads the host as Chromium does; java.net.URI has none for `2130706433` or `0x7f.1`.
         val host = Discovery.normalizedHost(url.toString().toHttpUrlOrNull()?.host ?: url.bareHost ?: return true)
