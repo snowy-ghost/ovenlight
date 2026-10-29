@@ -69,7 +69,8 @@ class NodeManagerTests {
     @Test
     fun testSigningOutRemovesTheAppsFoundOnYourComputers() = runTest {
         val clients = FakeClients()
-        val nodes = manager(clients)
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
         val deleted = mutableListOf<UUID>()
         val webData = object : AppRegistry.WebData {
             override fun discard(app: UUID) {}
@@ -98,7 +99,9 @@ class NodeManagerTests {
         clients.beforeAnswer = { held.await() }
         val late = launch { nodes.owner.rediscover() }
         runCurrent()
+        preferences.putString(NodeManager.HOST_NAME_KEY, "old-device-name")
         nodes.disableOwner()
+        assertNull("the next sign-in picks a new device name", preferences.getString(NodeManager.HOST_NAME_KEY))
         held.complete(Unit)
         late.join()
         runCurrent()

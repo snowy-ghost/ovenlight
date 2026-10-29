@@ -848,6 +848,8 @@ class NodeManager(
         clients.forget(Membership.ownerID)
         // Once the node has stopped, so no discovery from before can bring them back.
         rememberOwnerSuffix(null)
+        // The next sign-in, on this tailnet or another, shows up under a new name.
+        preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
         preferences.remove(SIGN_OUT_PENDING_KEY)
     }
