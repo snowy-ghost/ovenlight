@@ -141,7 +141,7 @@ func cmdNotify(args []string) error {
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(sent)
 	}
-	fmt.Println(notifiedLine(sent))
+	fmt.Println(notifiedLine(sent, reply.PilotLight != nil && reply.PilotLight.TwoOwners != nil))
 	return nil
 }
 
@@ -152,12 +152,17 @@ var phoneLineHelp = fmt.Sprintf("Pilot Light's relay sends this computer's notif
 	"To make room, remove guests who no longer use your apps: "+
 	"ovenlight guests shows when each last opened them, and ovenlight revoke <name> removes one.", push.LinePhones, push.SleepPlaces)
 
-// notifiedLine says where a notify went, for notify.
-func notifiedLine(sent notified) string {
+// notifiedLine says where a notify went, for notify, and for none whether that's since
+// the computer's apps are signed in to two Tailscale accounts (pilotView.TwoOwners).
+func notifiedLine(sent notified, twoOwners bool) string {
 	switch {
 	case sent.Devices == 0 && sent.PhoneLimit > 0:
 		return fmt.Sprintf("Sent to no phone: the relay's line of %d phones for this computer is full, and the phones it's for are past it. %s",
 			push.LinePhones, phoneLineHelp)
+	case sent.Devices == 0 && twoOwners:
+		return "Sent to no phone: this computer's apps are signed in to two Tailscale accounts, so no one owns it, " +
+			"and neither account's phones get notifications from it. Run ovenlight doctor to see which app to sign in again. " +
+			"A guest's phone takes them once it opens the app in Ovenlight."
 	case sent.Devices == 0:
 		return "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there."
 	case sent.PhoneLimit > 0:

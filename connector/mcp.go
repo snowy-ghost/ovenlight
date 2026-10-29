@@ -80,7 +80,7 @@ func schema(props map[string]any, required ...string) map[string]any {
 
 var mcpTools = []mcpTool{
 	{"guide", "The guide to building an app that works and feels at home in Ovenlight, and to the steps only the person can do. Read it before building or changing an app.", schema(map[string]any{}), toolAnnotations{Title: "Read the building guide", ReadOnlyHint: true, IdempotentHint: true}},
-	{"status", "Published apps, their tailnet nodes and URLs, each node's HTTPS certificate (certificate is fetching, ready or failed; when it failed, the person turns on MagicDNS and HTTPS Certificates on the Tailscale admin console's DNS page), whether each app answers locally, sharing (guests, pending invites, feedback count), updates (update: the last check, a release waiting its turn, and a failed update or belowSecure, a known security problem in the running release, which the person should hear about), and Pilot Light (pilotLight: active, or refused when its relay turned the owner's purchase down, and apps, each app's counts over the last 7 days: refused, notifications not sent for want of Pilot Light; waits, how long each guest waited for this computer to accept an invite; missing and old, the times phones opened the app with no copy or an old one while this computer couldn't be reached; copiesOff, the times they found none because Keep Warm keeps no copy for that person, which `ovenlight publish --slug <slug> --keep-warm everyone` changes for free; and tooLarge, an app whose copies pass 64 MiB or would take the mailbox past the 155,000 files it can hold, which Pilot Light's mailbox leaves out). Guest-written feedback is fenced as in feedback_list.", schema(map[string]any{}), toolAnnotations{Title: "Show apps and status", ReadOnlyHint: true, IdempotentHint: true}},
+	{"status", "Published apps, their tailnet nodes and URLs, each node's HTTPS certificate (certificate is fetching, ready or failed; when it failed, the person turns on MagicDNS and HTTPS Certificates on the Tailscale admin console's DNS page), whether each app answers locally, sharing (guests, pending invites, feedback count), updates (update: the last check, a release waiting its turn, and a failed update or belowSecure, a known security problem in the running release, which the person should hear about), and Pilot Light (pilotLight: active, or refused when its relay turned the owner's purchase down, and apps, each app's counts over the last 7 days: refused, notifications not sent for want of Pilot Light; waits, how long each guest waited for this computer to accept an invite; missing and old, the times phones opened the app with no copy or an old one while this computer couldn't be reached; copiesOff, the times they found none because Keep Warm keeps no copy for that person, which `ovenlight publish --slug <slug> --keep-warm everyone` changes for free; and tooLarge, an app whose copies pass 64 MiB or would take the mailbox past the 155,000 files it can hold, which Pilot Light's mailbox leaves out). Guest-written feedback, and the Tailscale logins and names the nodes report, are fenced as in feedback_list.", schema(map[string]any{}), toolAnnotations{Title: "Show apps and status", ReadOnlyHint: true, IdempotentHint: true}},
 	{"doctor", "Checks with machine-readable failures and fixes: app not listening, another copy holding an app's port, bound to 0.0.0.0, node needs login, no HTTPS certificate, shareable apps missing an owner, API token or tag, and a login shell whose environment the apps' commands can't get, or apps still running without it. actor says whether you or the person applies each fix, and url is where the person does it.", schema(map[string]any{}), toolAnnotations{Title: "Check the setup", IdempotentHint: true, OpenWorldHint: true}},
 	{"check_app", "How one published app will look and work in Ovenlight: whether its node has its HTTPS certificate, another copy holding its port, whether it listens only on 127.0.0.1, whether / answers with the app's tailnet name as Host (Vite and other dev servers refuse names they don't know), whether it serves its own files (the source, .env and database files in its folder), lets other websites call it (CORS), or shows a framework's debug pages, redirects to other sites or a sign-in page, the viewport, safe-area padding and overscroll-behavior, the icon and theme color, and localhost URLs. ok is false on any failure; each finding has a fix, and actor says whether you or the person applies it.",
 		schema(map[string]any{"slug": map[string]any{"type": "string"}}, "slug"), toolAnnotations{Title: "Check an app", IdempotentHint: true, OpenWorldHint: true}},
@@ -343,18 +343,35 @@ func fenced(s, fence string) string {
 	return "<untrusted-" + fence + ">" + s + "</untrusted-" + fence + ">"
 }
 
-// fenceStatus fences what guests wrote in status, their feedback, and leaves only how
-// long each of Pilot Light's waits was: who waited, a name someone joining with a group
-// invite may have typed, and when stay with the owner's phones and terminal.
+// fenceStatus fences what others chose in status: guests' feedback, and each node's
+// Tailscale user and name, which whoever signed the node in chose (a leaked login link's
+// taker, say), as are the logins that leave the computer two owners. Only an owner
+// recorded in the config goes unfenced. It leaves only how long each of Pilot Light's
+// waits was: who waited, a name someone joining with a group invite may have typed, and
+// when stay with the owner's phones and terminal.
 func fenceStatus(out *statusOut, fence string) {
 	for i, f := range out.Sharing.LatestFeedback {
 		out.Sharing.LatestFeedback[i] = fenceGuestText(f, fence)
+	}
+	for i := range out.Apps {
+		a := &out.Apps[i]
+		a.OwnerName, a.NodeUser = fenced(a.OwnerName, fence), fenced(a.NodeUser, fence)
+		if a.Owner != out.Sharing.Owner {
+			a.Owner = fenced(a.Owner, fence)
+		}
 	}
 	if v := out.PilotLight; v != nil {
 		for i := range v.Apps {
 			for j, w := range v.Apps[i].Waits {
 				v.Apps[i].Waits[j] = claimWait{Seconds: w.Seconds}
 			}
+		}
+		if two := v.TwoOwners; two != nil {
+			fenced2 := &twoOwners{First: fenced(two.First, fence)}
+			for _, o := range two.Others {
+				fenced2.Others = append(fenced2.Others, appLogin{o.Slug, fenced(o.Login, fence)})
+			}
+			v.TwoOwners = fenced2
 		}
 	}
 }

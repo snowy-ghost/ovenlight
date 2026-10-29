@@ -916,11 +916,10 @@ func TestAllClearGoesWhereTheAlertWent(t *testing.T) {
 	}
 }
 
-// A restart after the alert went, with no owner recorded: no app's node has named the
-// owner yet, so no phone of theirs is known. No check-in goes until one does, so the
-// relay keeps its watch and when its alert went: the check-in that finds the phones is
+// A restart after the alert went, with no owner recorded: the owner is the person coach's
+// saved login names, so a check-in goes before its node is back and finds their phone. It's
 // answered alertedAt, and the all-clear goes, just once.
-func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
+func TestAllClearAfterARestartWithNoOwnerRecorded(t *testing.T) {
 	d, relay, clock, coach, phone := restartWithNoOwner(t)
 	ctx := context.Background()
 	relay.mu.Lock()
@@ -929,10 +928,6 @@ func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
 	clock.add(40 * time.Minute)
 	d.heartbeat()
 	d.allClear(ctx)
-	if beats, sends := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/send")); beats != 1 || sends != 0 {
-		t.Fatalf("before the node names the owner: %d check-ins after the first, %d all-clears", beats-1, sends)
-	}
-
 	d.mu.Lock()
 	d.nodes["coach"] = coach
 	d.mu.Unlock()
@@ -942,8 +937,8 @@ func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
 		d.allClear(ctx)
 	}
 	sends := relay.calls("/v1/send")
-	if len(sends) != 1 || len(relay.calls("/v1/heartbeat")) != 2 {
-		t.Fatalf("all-clears once the phones are reachable: %d, not 1", len(sends))
+	if len(sends) != 1 {
+		t.Fatalf("%d all-clears, not 1", len(sends))
 	}
 	var up push.UpMessage
 	openMessage(t, phone, sends[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &up)
@@ -953,30 +948,31 @@ func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
 }
 
 // With no owner recorded, a node that comes back from a restart needing its login again
-// never names the owner, and serves nobody: no check-in goes, so the relay's watch sends
-// the alert.
+// still counts as the owner its saved login names, and serves nobody: no check-in goes,
+// so the relay's watch sends the alert.
 func TestARestartWithNoOwnerAndASignedOutNodeSendsTheAlert(t *testing.T) {
 	d, relay, clock, coach, _ := restartWithNoOwner(t)
-	clock.add(time.Minute)
-	d.heartbeat()
-	coach.mu.Lock()
-	coach.owner, coach.backend, coach.signedIn = "", "NeedsLogin", true // its saved state, but no network map
-	coach.mu.Unlock()
+	coach.applyStatus(signedOut(coach)) // its saved state, but no network map
 	d.mu.Lock()
 	d.nodes["coach"] = coach
 	d.mu.Unlock()
+	if !d.oneOwner().is(ownerID.Login) {
+		t.Errorf("the owner is %+v", d.oneOwner())
+	}
+	before := len(relay.calls("/v1/heartbeat"))
 	for range 30 {
 		clock.add(time.Minute)
 		d.heartbeat()
 	}
-	if beats := relay.calls("/v1/heartbeat"); len(beats) != 1 || d.pilot.st.Watched == "" {
-		t.Fatalf("%d check-ins after the restart, watched %q", len(beats)-1, d.pilot.st.Watched)
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != before || d.pilot.st.Watched == "" {
+		t.Fatalf("%d check-ins with the node signed out, watched %q", len(beats)-before, d.pilot.st.Watched)
 	}
 }
 
 // restartWithNoOwner is pilotDaemon with no owner recorded: coach's node is the owner's
 // untagged one, and the relay watches for the owner's phone. Then the connector restarts,
-// and coach's node, returned, isn't back yet, as before reload starts it.
+// and coach's node, returned, isn't back yet, as after reload reads the config and before
+// it starts the node.
 func restartWithNoOwner(t *testing.T) (*daemon, *fakeRelay, *testClock, *appNode, device) {
 	t.Helper()
 	d, relay, clock := pilotDaemon(t)
@@ -985,9 +981,8 @@ func restartWithNoOwner(t *testing.T) (*daemon, *fakeRelay, *testClock, *appNode
 	d.cfg.Owner = ""
 	d.mu.Unlock()
 	coach.setOwner("")
-	coach.mu.Lock()
-	coach.tags, coach.owner = nil, ownerID.Login
-	coach.mu.Unlock()
+	saveLogin(t, d.stateDir, "coach", ownerID.Login)
+	coach.applyStatus(signedInAs(coach, ownerID.Login))
 	if rec := register(coach, ownerID, phone.body(true)); rec.Code != http.StatusOK {
 		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
 	}
@@ -1005,6 +1000,8 @@ func restartWithNoOwner(t *testing.T) (*daemon, *fakeRelay, *testClock, *appNode
 	d.pilot = again
 	d.mu.Lock()
 	delete(d.nodes, "coach")
+	d.persons = nil
+	d.adoptPersonsLocked(savedPersons(d.stateDir, d.cfg.Apps))
 	d.mu.Unlock()
 	return d, relay, clock, coach, phone
 }

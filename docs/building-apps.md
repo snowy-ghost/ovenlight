@@ -498,7 +498,9 @@ and `--path`, or `--everyone`.
 - Keep the title short: the phone already shows the app's name above it.
 - To try it, `ovenlight notify <slug> --to <the owner's login> --title Test`. "Sent to no
   phone" means the owner's phone hasn't registered yet: ask them to open the app in
-  Ovenlight once.
+  Ovenlight once. When it says this computer's apps are signed in to two Tailscale
+  accounts, no one owns it and neither account's phones get its notifications: run
+  `ovenlight doctor` to see which app to sign in again.
 
 ## The loop
 

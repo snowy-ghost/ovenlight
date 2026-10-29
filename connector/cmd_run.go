@@ -26,14 +26,18 @@ import (
 // resolveRun applies publish's --run and --dir, each nil when not given, to the app's
 // command (existing is the zero App for a new app). The command runs in dir when it is
 // given; else an app keeps the directory it runs in, and an app's first command runs in
-// the current directory. An empty run removes the command.
+// the current directory. An empty run removes the command; an empty dir is refused,
+// since it would quietly mean the current directory.
 func resolveRun(existing App, run, dir *string) (string, string, error) {
+	if dir != nil && strings.TrimSpace(*dir) == "" {
+		return "", "", errors.New("--dir is empty: give the directory to run the app's command in, or . for this one")
+	}
 	cmd, cwd := existing.Run, existing.Dir
 	if run != nil {
 		cmd = strings.TrimSpace(*run)
 	}
 	if cmd == "" {
-		if dir != nil && *dir != "" {
+		if dir != nil {
 			return "", "", errors.New("--dir is where the app's command runs, and it has none: give one with --run")
 		}
 		return "", "", nil

@@ -132,6 +132,18 @@ export GOTOOLCHAIN
 GOCACHE="$(go env GOCACHE)"
 GOMODCACHE="$(go env GOMODCACHE)"
 export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOFLAGS=-mod=readonly
+# Nor does anything else go reads from the environment (CC, the CGO_ flags, GOEXPERIMENT,
+# GOAMD64, GOARM64 and the rest): build and notices unset it all, so a release takes go's
+# defaults and only what they're passed. go env names them, and the ones for one GOARCH
+# only when given it.
+unset_go=()
+for v in $({ GOARCH=amd64 go env -json; GOARCH=arm64 go env -json; } |
+  sed -n 's/^[[:space:]]*"\([A-Z0-9_]*\)":.*/\1/p' | sort -u); do
+  case "$v" in
+  GOTOOLCHAIN | GOCACHE | GOMODCACHE | GOENV | GOWORK | GOFLAGS) ;;
+  *) unset_go+=(-u "$v") ;;
+  esac
+done
 
 # Check the tree and the credentials before minutes of building. A dry run's tree is clean
 # too, since sign-connector.sh checks the keys at its commit.
@@ -201,8 +213,8 @@ EOF
   fi
 }
 
-# build <binary> <env>...: go build in that environment. A dry run writes a stand-in instead,
-# which holds release_keys as the binary embeds it.
+# build <binary> <env>...: go build in that environment and no other. A dry run writes a
+# stand-in instead, which holds release_keys as the binary embeds it.
 build() {
   local out="$1"
   shift
@@ -213,15 +225,15 @@ build() {
     chmod +x "$out"
     return
   fi
-  (cd "$conn" && env "$@" go build -trimpath -tags "$BUILD_TAGS" -ldflags "-X main.releaseVersion=$version" -o "$out" .)
+  (cd "$conn" && env "${unset_go[@]}" "$@" go build -trimpath -tags "$BUILD_TAGS" -ldflags "-X main.releaseVersion=$version" -o "$out" .)
 }
 
-# notices <env>...: the notices of what that build links.
+# notices <env>...: the notices of what that build links, in the same environment.
 notices() {
   if [ -n "$dry" ]; then
     echo "A dry run's stand-in."
   else
-    env "$@" "$root/scripts/third-party-notices.sh" "$conn" -tags "$BUILD_TAGS"
+    env "${unset_go[@]}" "$@" "$root/scripts/third-party-notices.sh" "$conn" -tags "$BUILD_TAGS"
   fi
 }
 
