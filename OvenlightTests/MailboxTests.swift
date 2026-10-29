@@ -560,6 +560,20 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
     }
 
+    /// A wake in a launch whose stamps aren't read yet, as before `warm` is done, still leaves the newer
+    /// direct copy on disk where it is.
+    func testAMailboxCopyDoesntReplaceANewerDirectOneBeforeTheStampsAreRead() async throws {
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mailbox-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let launched = CopyStore(root: store.root)
+        let wake = Mailbox(relay: relay, session: StubProtocol.session(), store: launched,
+                           ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
+        let fetched = await wake.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .unchanged)
+        XCTAssertEqual(launched.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
+    }
+
     /// A mailbox copy ages from when the computer made it: one a relay serves at 29 days,
     /// while it withholds a revocation, lasts one more day.
     func testAMailboxCopyAgesFromWhenItWasMade() async throws {
@@ -1364,6 +1378,14 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
     private let us = Locale(identifier: "en_US")
 
+    /// An offset beyond a day either way isn't a zone: it reads as none, and `zone` never multiplies it.
+    func testAnOffsetBeyondADayReadsAsNone() throws {
+        XCTAssertNil(try status(["utcOffset": Int.max]).utcOffset)
+        XCTAssertNil(try status(["utcOffset": 1441]).utcOffset)
+        XCTAssertEqual(try status(["utcOffset": -1440]).utcOffset, -1440)
+        XCTAssertEqual(try status(["utcOffset": 840]).utcOffset, 840)
+    }
+
     func testTheSleepAlertRowShowsTheSetting() throws {
         let quiet = try status(["alerts": true, "alertsDefault": false, "quiet": ["from": "23:00", "to": "07:00"], "utcOffset": -300,
                                 "computer": "Riley’s Mac"])
@@ -1595,6 +1617,19 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
 /// StoreKit through the test session and PilotLight.storekit.
 final class PilotLightStoreKitTests: XCTestCase {
+    /// One refresh that reads no subscription, as StoreKit can for a moment, isn't a reason to
+    /// take the reminder away: a trial that is over, or won't renew, says so itself.
+    @MainActor
+    func testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder() async throws {
+        let center = UNUserNotificationCenter.current()
+        addTeardownBlock { center.removePendingNotificationRequests(withIdentifiers: [TrialReminder.id]) }
+        try await center.add(UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content,
+                                                   trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
+        await TrialReminder.update(for: nil, willAutoRenew: true)
+        let pending = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        XCTAssertTrue(pending)
+    }
+
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))

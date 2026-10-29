@@ -152,6 +152,21 @@ final class PushMessageTests: XCTestCase {
         XCTAssertNil(PushPresentation.of(blank, now: blank.at, seenBefore: false))
     }
 
+    /// The extension out of time shows what Apple delivered, quietly, with the sealed message and
+    /// its tap target left off.
+    func testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime() {
+        let arrived = UNMutableNotificationContent()
+        arrived.title = "Notification"
+        arrived.sound = .default
+        arrived.interruptionLevel = .timeSensitive
+        arrived.userInfo = ["s": "sealed", "key": "k"]
+        let shown = PushRendering.unopened(arrived)
+        XCTAssertEqual(shown.title, "Notification")
+        XCTAssertNil(shown.sound)
+        XCTAssertEqual(shown.interruptionLevel, .passive)
+        XCTAssertTrue(shown.userInfo.isEmpty)
+    }
+
     /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the
     /// alert does.
     func testAnUpOpensOnlyUnderAnOwnersKey() throws {
@@ -358,6 +373,20 @@ final class PushMessageTests: XCTestCase {
                               now.addingTimeInterval(700))
         XCTAssertEqual(down.title, "Riley’s Mac can’t be reached")
         XCTAssertEqual(down.interruptionLevel, .active, "the alert sounds")
+    }
+
+    /// A computer whose clock runs a few minutes ahead: an older alert that comes late still
+    /// shows what is newer, not itself as news.
+    func testALateAlertFromAClockAFewMinutesAheadStillShowsWhatIsNewer() throws {
+        let (render, cleanup) = try sleepAlerts(#function)
+        defer { cleanup() }
+        let now = Date(timeIntervalSince1970: 1_760_301_300)
+        let up = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": \#(1_760_301_300 + 60)}"#, now)
+        let late = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": \#(1_760_301_300 + 30)}"#,
+                              now.addingTimeInterval(5))
+        XCTAssertEqual(late.title, up.title)
+        XCTAssertEqual(late.interruptionLevel, .passive)
+        XCTAssertNil(late.sound)
     }
 
     func testSeenForgetsAfterADay() throws {

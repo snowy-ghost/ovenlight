@@ -56,9 +56,12 @@ struct SharingPeopleList: View {
                 if let problem = sharing.problem {
                     SharingProblemView(problem: problem)
                 } else {
-                    ContentUnavailableView("No One Yet", systemImage: "person.2",
-                                           description: Text("People you share apps with appear here."))
-                        .ovenlightRows()
+                    ContentUnavailableView {
+                        Label("No One Yet", systemImage: "person.2")
+                    } description: {
+                        FormFooter { Text("People you share apps with appear here.") }
+                    }
+                    .ovenlightRows()
                 }
             }
             ForEach(groups) { group in
@@ -84,7 +87,7 @@ struct SharingPeopleList: View {
                         }
                     }
                 } header: {
-                    if groups.count > 1 { Text(group.machine.adminHost) }
+                    if groups.count > 1 { FormHeader { Text(group.machine.adminHost) } }
                 } footer: {
                     FormFooter {
                         if group.id == groups.last?.id {
@@ -269,7 +272,7 @@ struct SharingPersonView: View {
             }
             if let machine, let person {
                 let since = machine.guests.openedSince
-                Section("Apps") {
+                Section {
                     ForEach(machine.apps.filter { app in person.guests.contains { $0.app == app.slug } }) { app in
                         let guests = person.guests.filter { $0.app == app.slug }
                         HStack(spacing: 12) {
@@ -281,6 +284,8 @@ struct SharingPersonView: View {
                                 .tint(.red)
                         }
                     }
+                } header: {
+                    FormHeader { Text("Apps") }
                 }
                 .ovenlightRows()
                 let devices = Dictionary(grouping: person.guests, by: \.deviceId).values
@@ -311,7 +316,7 @@ struct SharingPersonView: View {
                                 }
                         }
                     } header: {
-                        Text("Devices")
+                        FormHeader { Text("Devices") }
                     } footer: {
                         FormFooter {
                             Text("Swipe to remove a device they no longer use, such as an old phone. It leaves your Tailscale network.")
@@ -464,6 +469,12 @@ struct MoveDeviceSheet: View {
     /// after Face ID.
     private var namesake: GuestPerson? { chosen == nil ? GuestPerson.namesake(of: name, in: machine.guests) : nil }
 
+    /// Why Move waits, under the name, while an error isn't showing there instead.
+    private var namesakeWarning: String? {
+        guard let namesake, error == nil else { return nil }
+        return SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above")
+    }
+
     private var target: AdminMoveTarget? {
         if let chosen { return .person(chosen.id) }
         guard namesake == nil else { return nil }
@@ -474,7 +485,7 @@ struct MoveDeviceSheet: View {
         NavigationStack {
             Form {
                 if !choices.isEmpty {
-                    Section(SharingCopy.someoneYouShareWith) {
+                    Section {
                         ForEach(choices) { choice in
                             Button {
                                 chosen = choice
@@ -487,6 +498,8 @@ struct MoveDeviceSheet: View {
                             .tint(.primary)
                             .accessibilityAddTraits(chosen?.id == choice.id ? .isSelected : [])
                         }
+                    } header: {
+                        FormHeader { Text(SharingCopy.someoneYouShareWith) }
                     }
                     .ovenlightRows()
                 }
@@ -499,13 +512,13 @@ struct MoveDeviceSheet: View {
                         .onChange(of: name) { if !name.isEmpty { chosen = nil } }
                         .onSubmit { Task { await move() } }
                 } header: {
-                    Text(SharingCopy.someoneNew)
+                    FormHeader { Text(SharingCopy.someoneNew) }
                 } footer: {
                     FormFooter {
                         if let error {
                             ProblemLabel(error)
-                        } else if let namesake {
-                            Label(SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above"), systemImage: "person.2.fill")
+                        } else if let namesakeWarning {
+                            Label(namesakeWarning, systemImage: "person.2.fill")
                                 .labelStyle(.warning)
                         } else {
                             Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
@@ -518,6 +531,7 @@ struct MoveDeviceSheet: View {
             .ovenlightGroupedBackground()
             .navigationTitle(SharingCopy.moveTitle(SharingCopy.device(of: person.name, joined: joined, titled: true)))
             .announcing(error)
+            .announcing(namesakeWarning)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(done ? "Done" : "Cancel") { dismiss() } }

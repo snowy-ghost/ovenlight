@@ -216,10 +216,12 @@ struct InviteLink: Codable, Equatable, Hashable {
     }
 
     /// A multi-label DNS name: letters, digits and hyphens, no port, and no IP address however
-    /// it's written (iOS dials `0x7f.0.0.1` as loopback, past the proxy).
+    /// it's written (iOS dials `0x7f.0.0.1` as loopback, past the proxy), and no localhost name
+    /// (`app.localhost` is loopback too).
     static func isDNSName(_ host: String) -> Bool {
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, host.count <= 253, !host.allSatisfy({ $0.isNumber || $0 == "." }), IPv4Address(host) == nil else {
+        guard labels.count >= 2, host.count <= 253, !host.allSatisfy({ $0.isNumber || $0 == "." }), IPv4Address(host) == nil,
+              !NavigationPolicy.isLocalhostName(host.lowercased()) else {
             return false
         }
         return labels.allSatisfy { label in

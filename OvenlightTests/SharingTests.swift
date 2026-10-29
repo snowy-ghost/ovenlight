@@ -97,6 +97,14 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "app=echo-board", with: "app=..%2Fetc")), .invalidField("app"))
     }
 
+    func testRefusesLocalhostNamesAsInviteHosts() {
+        for host in ["echo.localhost", "app.echo.localhost", "ECHO.LOCALHOST"] {
+            XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: host)),
+                           .invalidField("host"), host)
+        }
+        XCTAssertTrue(InviteLink.isDNSName("localhost.tailabc123.ts.net"), "only a name that ends in localhost is loopback")
+    }
+
     func testLocalHTTPControlOnlyForDevelopmentOnThisMachine() throws {
         let local = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2F127.0.0.1%3A18092")
         XCTAssertEqual(error(local), .insecureControl)
@@ -243,6 +251,36 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(NodeManager.hasNoLogin(in: dir), "logged in")
         try Data("not json".utf8).write(to: file)
         XCTAssertFalse(NodeManager.hasNoLogin(in: dir), "unreadable")
+    }
+
+    /// A node started only to log out takes no traffic: it doesn't poll, so no look or hook runs for
+    /// a device that is leaving.
+    @MainActor
+    func testTheNodeStartedOnlyToLogOutDoesntPoll() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
+        var polling: Bool?
+        node.sendLogout = { [weak node] _ in polling = node?.pollTask != nil }
+        await node.logOutAndForget()
+        XCTAssertEqual(polling, false, "the logout was sent by a node that was started")
+        XCTAssertFalse(node.isRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
+    /// The invite counts as sent when the share sheet says a way to send it was used, not when it
+    /// opens: a sheet canceled leaves the link unsent, so closing still asks.
+    func testAnInviteCountsAsSentOnlyWhenTheShareSheetCompletes() {
+        var sent = 0
+        let sheet = InviteResultView.shareSheet(for: "Join Chores", subject: "Chores in Ovenlight") { sent += 1 }
+        let handler = sheet.completionWithItemsHandler
+        XCTAssertNotNil(handler)
+        handler?(nil, false, nil, nil)
+        XCTAssertEqual(sent, 0, "canceled")
+        handler?(.message, true, nil, nil)
+        XCTAssertEqual(sent, 1)
     }
 
     func testJoinKeyOnlyUntilJoined() {

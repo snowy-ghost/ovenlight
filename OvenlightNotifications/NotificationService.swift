@@ -28,6 +28,6 @@ final class NotificationService: UNNotificationServiceExtension {
     /// text with its sound, so a quiet one goes instead, as for a message that can't be opened.
     override func serviceExtensionTimeWillExpire() {
         guard let arrived = waiting.withLock({ $0?.arrived }) else { return }
-        finish(with: PushRendering.content(for: arrived, keys: [], seen: PushSeen(defaults: .standard), now: .now))
+        finish(with: PushRendering.unopened(arrived))
     }
 }

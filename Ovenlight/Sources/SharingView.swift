@@ -48,9 +48,12 @@ struct SharingProblemView: View {
     let problem: String?
 
     var body: some View {
-        ContentUnavailableView("No Computers Answered", systemImage: "desktopcomputer.trianglebadge.exclamationmark",
-                               description: Text(problem ?? "Your computers may be asleep or offline. Wake one, or run ovenlight doctor on it."))
-            .ovenlightRows()
+        ContentUnavailableView {
+            Label("No Computers Answered", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+        } description: {
+            FormFooter { Text(problem ?? "Your computers may be asleep or offline. Wake one, or run ovenlight doctor on it.") }
+        }
+        .ovenlightRows()
     }
 }
 
@@ -251,9 +254,12 @@ struct SharingList: View {
     var body: some View {
         List {
             if !sharing.isAvailable {
-                ContentUnavailableView("Not Connected", systemImage: "network.slash",
-                                       description: Text("Ovenlight needs to be connected to your computers to manage sharing."))
-                    .ovenlightRows()
+                ContentUnavailableView {
+                    Label("Not Connected", systemImage: "network.slash")
+                } description: {
+                    FormFooter { Text("Ovenlight needs to be connected to your computers to manage sharing.") }
+                }
+                .ovenlightRows()
             } else if sharing.machines.isEmpty {
                 if sharing.isLoading {
                     HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
@@ -271,7 +277,7 @@ struct SharingList: View {
                         }
                     }
                 } header: {
-                    Text(sharing.machines.count > 1 ? machine.adminHost : "Apps")
+                    FormHeader { Text(sharing.machines.count > 1 ? machine.adminHost : "Apps") }
                 } footer: {
                     FormFooter {
                         if let problem = machine.problem { ProblemLabel(problem) }
@@ -457,7 +463,7 @@ struct SharingAppView: View {
                 }
                 .ovenlightRows()
                 if app.shareable {
-                    Section("People") {
+                    Section {
                         if people.isEmpty {
                             Text("No one yet").foregroundStyle(Color.secondaryText)
                         }
@@ -478,6 +484,8 @@ struct SharingAppView: View {
                                 Button("Remove \(person.name)", systemImage: "person.fill.xmark", role: .destructive) { removing = person }
                             }
                         }
+                    } header: {
+                        FormHeader { Text("People") }
                     }
                     .ovenlightRows()
                     if !invites.isEmpty {
@@ -495,7 +503,7 @@ struct SharingAppView: View {
                                     }
                             }
                         } header: {
-                            Text("Open Invites")
+                            FormHeader { Text("Open Invites") }
                         } footer: {
                             FormFooter {
                                 Text("Swipe to cancel an invite no one has used.")
@@ -653,7 +661,7 @@ struct InviteComposer: View {
                                     .disabled(working)
                                 }
                             } header: {
-                                Text("Someone You’ve Shared With")
+                                FormHeader { Text("Someone You’ve Shared With") }
                             } footer: {
                                 FormFooter {
                                     Text("Choose someone here and your apps see them as one person, on every device.")
@@ -691,6 +699,8 @@ struct InviteComposer: View {
                 .onAppear { if case .anyone = target { focused = true } }
             }
             .presentationDetents(choices.isEmpty ? [.medium] : [.medium, .large])
+            // A swipe meanwhile would lose the link, which shows once.
+            .interactiveDismissDisabled(working)
             // From the first tap, and while a Create that failed says why.
             .holdingLinks(working || error != nil)
         }
@@ -706,7 +716,7 @@ struct InviteComposer: View {
                 .focused($focused)
                 .onSubmit { Task { await create() } }
         } header: {
-            Text("Someone New")
+            FormHeader { Text("Someone New") }
         } footer: {
             FormFooter {
                 if let namesakeWarning {
@@ -843,9 +853,8 @@ struct InviteResultView: View {
                     }
                     VStack(spacing: 10) {
                         // A button rather than a ShareLink, so however it's activated, VoiceOver
-                        // included, the link counts as sent.
+                        // included, the link counts as sent once the share sheet says it went.
                         Button {
-                            sent = true
                             share()
                         } label: {
                             Label("Send Invite", systemImage: "square.and.arrow.up")
@@ -901,8 +910,15 @@ struct InviteResultView: View {
     private func share() {
         var top = OverlayPresenter.pageWindow?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
-        let message = InviteMessage(message: result.message, subject: "\(appName) in Ovenlight")
-        top?.present(UIActivityViewController(activityItems: [message], applicationActivities: nil), animated: true)
+        let sheet = Self.shareSheet(for: result.message, subject: "\(appName) in Ovenlight") { sent = true }
+        top?.present(sheet, animated: true)
+    }
+
+    /// `sent` runs only once a way to send it was used: a sheet canceled leaves the link unsent.
+    static func shareSheet(for message: String, subject: String, sent: @escaping () -> Void) -> UIActivityViewController {
+        let sheet = UIActivityViewController(activityItems: [InviteMessage(message: message, subject: subject)], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, completed, _, _ in if completed { sent() } }
+        return sheet
     }
 }
 
@@ -975,9 +991,12 @@ struct FeedbackInbox: View {
     var body: some View {
         List {
             if items.isEmpty {
-                ContentUnavailableView("No Feedback Yet", systemImage: "exclamationmark.bubble",
-                                       description: Text("People send it with Send Feedback in an open app’s menu."))
-                    .ovenlightRows()
+                ContentUnavailableView {
+                    Label("No Feedback Yet", systemImage: "exclamationmark.bubble")
+                } description: {
+                    FormFooter { Text("People send it with Send Feedback in an open app’s menu.") }
+                }
+                .ovenlightRows()
             }
             ForEach(items, id: \.1.id) { machine, item in
                 NavigationLink {

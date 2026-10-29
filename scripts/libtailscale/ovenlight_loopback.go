@@ -26,8 +26,10 @@ import (
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/proxymux"
 	"tailscale.com/net/socks5"
+	"tailscale.com/net/tsaddr"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/logger"
+	"tailscale.com/wgengine/netstack"
 )
 
 type guardedProxy struct {
@@ -135,8 +137,8 @@ type upstream interface {
 	// endpoints are where the node last found itself reachable from outside, as
 	// host prefixes: the phone's own addresses and its router's public ones.
 	endpoints() []netip.Prefix
-	// dial connects to an IP literal through the node: netstack for peers, the
-	// default network for anything else.
+	// dial connects to an IP literal through the node: netstack for Tailscale's
+	// ranges, the default network for anything else.
 	dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
 }
 
@@ -567,6 +569,32 @@ func (n *tsnetNode) isPeer(ctx context.Context, ip netip.Addr) bool {
 	return n.peer(ctx, func(p *ipnstate.PeerStatus) bool { return slices.Contains(p.TailscaleIPs, ip) }) != nil
 }
 
+// dial goes to an address in Tailscale's ranges only through the node's netstack, as
+// tsnet dials a peer. tsnet's dialer sends one missing from the live netmap out the
+// phone's own network, so a peer that left since isPeer's status gets no connection
+// rather than whatever answers there.
 func (n *tsnetNode) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
-	return n.s.Dial(ctx, "tcp", addr.String())
+	ip := addr.Addr()
+	if !tsaddr.CGNATRange().Contains(ip) && !tsaddr.TailscaleULARange().Contains(ip) {
+		return n.s.Dial(ctx, "tcp", addr.String())
+	}
+	var ns *netstack.Impl
+	if sys := n.s.Sys(); sys != nil {
+		impl, _ := sys.Netstack.GetOK()
+		ns, _ = impl.(*netstack.Impl)
+	}
+	if ns == nil {
+		return nil, errors.New("node not started")
+	}
+	v4, v6 := n.s.TailscaleIPs()
+	src := v4
+	if ip.Is6() {
+		src = v6
+	}
+	c, err := ns.DialContextTCPWithBind(ctx, src, addr)
+	if err != nil {
+		// Not a nil *gonet.TCPConn in the interface.
+		return nil, err
+	}
+	return c, nil
 }

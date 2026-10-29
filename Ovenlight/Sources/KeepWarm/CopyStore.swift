@@ -315,9 +315,10 @@ struct CopyStore: Sendable {
 
     /// Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made
     /// after it, or after it came if that's sooner, as `made(of:)` keeps it, from the computer or
-    /// the mailbox. From its stamp: one not read yet holds nothing back.
+    /// the mailbox. From its stamp, read from disk when not known yet (`readStamp`), so a copy
+    /// `warm` hasn't read still holds back an older one. Off the main thread.
     func holdsNewer(than copy: CopyManifest, in storeID: UUID) -> Bool {
-        guard case .copy(let here) = stamps.withLock({ $0[storeID] }), here.person == copy.person else { return false }
+        guard let here = readStamp(for: storeID), here.person == copy.person else { return false }
         return min(here.made, here.fetched) > copy.made
     }
 

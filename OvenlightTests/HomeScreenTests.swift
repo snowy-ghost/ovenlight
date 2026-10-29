@@ -134,19 +134,10 @@ final class FooterContrastTests: XCTestCase {
         return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
     }
 
-    /// The footer's darkest pixel against the paper behind it, which is the words' own color
-    /// wherever a stroke covers a pixel whole.
-    private func footerContrast<Content: View>(_ footer: Content, style: UIUserInterfaceStyle, file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
-        let form = Form {
-            Section {
-                Color.clear.frame(height: 1)
-            } footer: {
-                FormFooter { footer }
-            }
-            .ovenlightRows()
-        }
-        .ovenlightGroupedBackground()
-        let host = UIHostingController(rootView: form)
+    /// The darkest pixel in the top `fraction` of the window against the paper behind it, which
+    /// is the words' own color wherever a stroke covers a pixel whole.
+    private func contrast<Root: View>(of root: Root, style: UIUserInterfaceStyle, scanning fraction: Int, file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
+        let host = UIHostingController(rootView: root)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene, file: file, line: line)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
@@ -169,10 +160,10 @@ final class FooterContrastTests: XCTestCase {
             let i = (y * w + x) * 4
             return (CGFloat(pixels[i]) / 255, CGFloat(pixels[i + 1]) / 255, CGFloat(pixels[i + 2]) / 255)
         }
-        // The paper, in the bottom corner; the footer is in the top part, under the one row.
+        // The paper, in the bottom corner; the words are in the top part, under the one row.
         let paper = luminance(at: at(w - 2, h - 2))
         var extreme = paper
-        for y in 0..<(h / 4) {
+        for y in 0..<(h / fraction) {
             for x in 0..<w {
                 let value = luminance(at: at(x, y))
                 if abs(value - paper) > abs(extreme - paper) { extreme = value }
@@ -181,6 +172,43 @@ final class FooterContrastTests: XCTestCase {
         window.isHidden = true
         let (hi, lo) = (max(paper, extreme), min(paper, extreme))
         return (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// A form's one empty row with `words` for its footer.
+    private func footerContrast<Content: View>(_ footer: Content, style: UIUserInterfaceStyle, file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
+        try contrast(of: Form {
+            Section {
+                Color.clear.frame(height: 1)
+            } footer: {
+                FormFooter { footer }
+            }
+            .ovenlightRows()
+        }
+        .ovenlightGroupedBackground(), style: style, scanning: 4, file: file, line: line)
+    }
+
+    /// A form's one empty row with `words` for its header.
+    private func headerContrast<Content: View>(_ header: Content, style: UIUserInterfaceStyle, file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
+        try contrast(of: Form {
+            Section {
+                Color.clear.frame(height: 1)
+            } header: {
+                FormHeader { header }
+            }
+            .ovenlightRows()
+        }
+        .ovenlightGroupedBackground(), style: style, scanning: 4, file: file, line: line)
+    }
+
+    /// An empty state on the paper whose title and icon are blank, so its description is all there is.
+    private func descriptionContrast<Content: View>(_ description: Content, style: UIUserInterfaceStyle, file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
+        try contrast(of: ContentUnavailableView {
+            Color.clear.frame(width: 1, height: 1)
+        } description: {
+            FormFooter { description }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.groupedBackground), style: style, scanning: 1, file: file, line: line)
     }
 
     private func luminance(at c: (CGFloat, CGFloat, CGFloat)) -> CGFloat { luminance(c.0, c.1, c.2) }
@@ -195,5 +223,13 @@ final class FooterContrastTests: XCTestCase {
         let warning = try footerContrast(Label(words, systemImage: "").labelStyle(.warning).font(.footnote), style: .light)
         XCTAssertGreaterThanOrEqual(footer, 4.5, "a footer")
         XCTAssertGreaterThanOrEqual(warning, 4.5, "a warning")
+    }
+
+    func testSectionHeadersAndEmptyStateDescriptionsReadAtFourPointFiveToOneInLightMode() throws {
+        let words = "People you share apps with appear here, and Ovenlight needs to be connected to your computers to manage sharing."
+        let header = try headerContrast(Text(words), style: .light)
+        let description = try descriptionContrast(Text(words), style: .light)
+        XCTAssertGreaterThanOrEqual(header, 4.5, "a section header")
+        XCTAssertGreaterThanOrEqual(description, 4.5, "an empty state's description")
     }
 }

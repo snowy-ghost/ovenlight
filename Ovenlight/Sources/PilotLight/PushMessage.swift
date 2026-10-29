@@ -83,8 +83,8 @@ struct PushPresentation: Equatable {
     /// How old a message may be and still interrupt: a day for an app's, which waits at
     /// Apple while the iPhone is off, and 45 minutes for the sleep alert, which is sealed at
     /// the computer's last check-in, or with the end of quiet hours it was held to, and sent
-    /// at worst that long after (two missed check-ins at 600 s, the relay's deploy hold and
-    /// its late wait).
+    /// at worst that long after (two missed five-minute check-ins and a minute, the relay's
+    /// deploy hold and its late wait).
     static let appNews: TimeInterval = 24 * 3600
     static let alertNews: TimeInterval = 45 * 60
 
@@ -175,10 +175,12 @@ extension PushSeen {
         return newest.at > sent || (allClear && newest.at == sent) ? newest : nil
     }
 
-    /// Notes what was shown for `key`: from a clock ahead of the phone's, as sent now.
+    /// Notes what was shown for `key`: from a clock ahead of the phone's by more than the
+    /// slack a relay's may be (`quietSlack`), as sent that far ahead. A few minutes ahead
+    /// stays as sent, so an older message that comes late is still older than this one.
     func shown(_ key: String, at: Date, title: String, body: String, now: Date) {
         var all = newest(now: now)
-        let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970)
+        let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970 + PushPresentation.quietSlack)
         if let held = all[key], held.at > sent { return }
         all[key] = Newest(at: sent, title: title, body: body)
         defaults.set(try? JSONEncoder().encode(all), forKey: Self.newestKey)
@@ -230,11 +232,18 @@ enum PushRendering {
         }
     }
 
-    private static func unopened(_ content: UNMutableNotificationContent) -> UNNotificationContent {
-        content.userInfo = [:]
+    private static func quieted(_ content: UNMutableNotificationContent) -> UNNotificationContent {
         content.sound = nil
         content.interruptionLevel = .passive
         return content
+    }
+
+    /// What Apple delivered, quietly and opening nothing: for a message that can't be opened or
+    /// shown, and for the extension out of time.
+    static func unopened(_ delivered: UNNotificationContent) -> UNNotificationContent {
+        let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+        content.userInfo = [:]
+        return quieted(content)
     }
 
     /// The notification as it shows: the sealed message opened and laid out, or what Apple
@@ -244,10 +253,10 @@ enum PushRendering {
     /// it. The sealed form stays with a message that opens, for a tap to open again.
     static func content(for delivered: UNNotificationContent, keys: [PushKeys.AppKey], seen: PushSeen,
                         now: Date) -> UNNotificationContent {
-        let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         guard let sealed = delivered.userInfo["s"] as? String, let message = open(sealed, keys: keys) else {
-            return unopened(content)
+            return unopened(delivered)
         }
+        let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         // A computer's alert and its all-clear go under its key, so the second replaces the
         // first: one that comes out of order can't show nothing, so it shows what is newer.
         let key = message.key.flatMap { !$0.isEmpty && (message.kind == "down" || message.kind == "up") ? $0 : nil }
@@ -257,12 +266,10 @@ enum PushRendering {
             content.body = newer.body
             content.threadIdentifier = PushPresentation.computers
             content.userInfo = ["s": sealed, "key": key]
-            content.sound = nil
-            content.interruptionLevel = .passive
-            return content
+            return quieted(content)
         }
         guard let shown = PushPresentation.of(message, now: now, seenBefore: seen.note(message.id, now: now)) else {
-            return unopened(content)
+            return unopened(delivered)
         }
         if let key { seen.shown(key, at: message.at, title: shown.title, body: shown.body, now: now) }
         content.title = shown.title
@@ -271,11 +278,7 @@ enum PushRendering {
         content.threadIdentifier = shown.thread
         content.userInfo = ["s": sealed]
         if shown.thread == PushPresentation.computers, let key = message.key, !key.isEmpty { content.userInfo["key"] = key }
-        if shown.quiet {
-            content.sound = nil
-            content.interruptionLevel = .passive
-        }
-        return content
+        return shown.quiet ? quieted(content) : content
     }
 }
 

@@ -299,7 +299,16 @@ struct SafariView: UIViewControllerRepresentable {
     /// Clears the browser data every Safari view of Ovenlight shares. Called after the sign-in
     /// and Machines page have closed, never between them: the Machines page uses the sign-in.
     /// A test swaps it to see when.
-    static var forgetTailscaleSession: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
+    static var forgetTailscaleSession: () -> Void = { clearSharedData() }
+
+    /// Whether the clear of `clearSharedData` is still running: a Safari view a page opens waits
+    /// for it, since one opened meanwhile could still see the sign-in.
+    private(set) static var isClearing = false
+
+    static func clearSharedData() {
+        isClearing = true
+        SFSafariViewController.DataStore.default.clearWebsiteData { Task { @MainActor in isClearing = false } }
+    }
 
     /// At launch, before a page can raise a Safari view: a sign-in an earlier version, or a
     /// kill with the sign-in or Machines page up, left behind. Not while either is up again.
@@ -443,12 +452,7 @@ struct AddAppView: View {
                 } else {
                     Section {
                         Text(AppAddress.signInFirst)
-                        if !node.ownerEnabled {
-                            Button("Use My Own Computers") {
-                                node.enableOwner()
-                                dismiss()
-                            }
-                        } else if case .needsLogin(let url) = node.state {
+                        if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {
                             Button(ConnectionCopy.approveDevice) { router.present(.approve) }
@@ -525,6 +529,8 @@ struct SettingsView: View {
                     }
                 }
                 .ovenlightRows()
+                // The picker is the row's own control, read once by VoiceOver, not as a value beside a label.
+                .labeledContentStyle(.automatic)
                 SharedSettingsSections()
                 if node.ownerEnabled {
                     Section {
@@ -580,7 +586,7 @@ struct SettingsView: View {
                     }
                     .ovenlightRows()
                 }
-                Section("Support") {
+                Section {
                     Button { mail = .contactUs() } label: {
                         Label { Text("Contact Us") } icon: {
                             SettingsSymbol(systemName: "envelope.fill", color: .blue)
@@ -601,6 +607,8 @@ struct SettingsView: View {
                             SettingsSymbol(systemName: "doc.text.fill", color: .gray)
                         }
                     }
+                } header: {
+                    FormHeader { Text("Support") }
                 }
                 .tint(.primary)
                 .ovenlightRows()
@@ -658,7 +666,7 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Details") {
+            Section {
                 LabeledContent("Status", value: node.state.summary)
                 if let account = node.status?.account {
                     LabeledContent("Tailscale Account", value: account.loginName)
@@ -667,6 +675,8 @@ struct AdvancedSettingsView: View {
                     LabeledContent("Tailnet", value: tailnet)
                 }
                 LabeledContent("This \(ConnectionCopy.device)", value: node.deviceName)
+            } header: {
+                FormHeader { Text("Details") }
             }
             .ovenlightRows()
         }

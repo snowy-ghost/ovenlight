@@ -1730,8 +1730,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard isOnScreen else { return }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A page that kept leaving for another site brought a new Safari view the moment
-            // the last one closed. None opens once the person stops the page's dialogs.
-            guard !dialogs.stopped, raised == nil else { return }
+            // the last one closed. None opens once the person stops the page's dialogs, or while
+            // the sign-in's browser data is still being cleared: the page's next try lands after.
+            guard !dialogs.stopped, raised == nil, !SafariView.isClearing else { return }
             presentPageSheet(ask: "Open Another Website?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
                              goAhead: "Open") { [weak self] in
                 guard let self else { return }

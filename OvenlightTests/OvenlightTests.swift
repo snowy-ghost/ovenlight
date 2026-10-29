@@ -1,5 +1,6 @@
 import AVFoundation
 import LocalAuthentication
+import SafariServices
 import SwiftUI
 import WebKit
 import XCTest
@@ -338,6 +339,23 @@ final class PageOverSheetsTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(signIn.presentedViewController, "the page's Safari view went over the sheet")
         await withCheckedContinuation { done in signIn.dismiss(animated: false) { done.resume() } }
+    }
+
+    /// The Safari view shares the data of Ovenlight's sign-in, which clears after the sign-in
+    /// closes: a page's own Safari view waits for the clear, and its next try opens.
+    func testAPagesSafariViewWaitsForTheSignInToBeCleared() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let link = URL(string: "https://example.com/")!
+        SafariView.forgetTailscaleSession()
+        coordinator.openExternally(link)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(top.presentedViewController, "the page's Safari view opened before the clear finished")
+        for _ in 0..<100 where top.presentedViewController == nil {
+            coordinator.openExternally(link)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, "and the next try opens")
+        await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
     }
 
     /// With Ovenlight inactive (the app switcher, Control Center) the privacy cover is over the
@@ -820,7 +838,11 @@ final class AppRegistryTests: XCTestCase {
         let nodes = NodeManager.shared
         let registry = makeRegistry(dir)
         let hook = nodes.onOwnerForgotten
-        nodes.onOwnerForgotten = { await registry.removeDiscovered() }
+        var forgettingWhenForgotten: Bool?
+        nodes.onOwnerForgotten = {
+            forgettingWhenForgotten = nodes.owner.forgetting
+            await registry.removeDiscovered()
+        }
         defer { nodes.onOwnerForgotten = hook }
         // Signing out deletes the owner's node state: the test host's own waits aside.
         let state = NodeManager.stateDirectory(for: Membership.ownerID)
@@ -873,6 +895,8 @@ final class AppRegistryTests: XCTestCase {
         await nodes.finishSignOut()
         XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "its login doesn't come back")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
+        XCTAssertEqual(forgettingWhenForgotten, true, "the node logs out and forgets first, as a Sign Out does")
+        XCTAssertFalse(nodes.owner.forgetting, "and may start again after")
     }
 
     func testAMissingFileIsEmptyAndSaves() throws {

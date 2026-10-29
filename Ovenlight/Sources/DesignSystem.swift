@@ -341,13 +341,16 @@ extension PrimitiveButtonStyle where Self == OvenlightProminentButtonStyle {
     static var ovenlightProminent: OvenlightProminentButtonStyle { OvenlightProminentButtonStyle() }
 }
 
-/// A section's footer in `Color.footerText`: the system's is 3.2:1 on the warm paper. Not set
-/// on the form, where it would take the row text's color too.
+/// A section's footer or header, or an empty state's description, in `Color.footerText`: the
+/// system's is 3.2:1 on the warm paper. Not set on the form, where it would take the row
+/// text's color too.
 struct FormFooter<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View { content.foregroundStyle(Color.footerText) }
 }
+
+typealias FormHeader<Content: View> = FormFooter<Content>
 
 /// A warning: the symbol in orange, the words in `Color.footerText`, since orange text is too
 /// faint to read on a light background. Not `.secondary`, which in a form footer, already

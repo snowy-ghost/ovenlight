@@ -281,7 +281,9 @@ final class MembershipNode: ObservableObject {
     private var proxy: ProxyConfiguration?
     private var cachedSession: URLSession?
     private(set) var stores: [UUID: WKWebsiteDataStore] = [:]
-    private var pollTask: Task<Void, Never>?
+    private(set) var pollTask: Task<Void, Never>?
+    /// Sends the logout request of `logOutAndForget`; tests replace it.
+    var sendLogout: (URLRequest) async -> Void = { _ = try? await URLSession.shared.data(for: $0) }
     /// The last start or stop. Each one waits for the one before, so two nodes never
     /// share a directory and a stop never races the start it follows.
     private var lifecycle: Task<Void, Never>?
@@ -403,7 +405,9 @@ final class MembershipNode: ObservableObject {
         await task.value
     }
 
-    private func launch(_ settings: Settings, generation current: Int) async {
+    /// Starts the node. `forLogout` is for one started only to log out: it takes no traffic, so
+    /// it neither routes the front proxy and the web views to itself nor polls and looks.
+    private func launch(_ settings: Settings, generation current: Int, forLogout: Bool = false) async {
         do {
             let directory = try NodeManager.makeStateDirectory(for: id)
             if NodeManager.hasNoLogin(in: directory) { registeredWith = settings.authKey }
@@ -426,6 +430,7 @@ final class MembershipNode: ObservableObject {
             cachedSession = nil
             loginLostPolls = 0
             absence = PeerAbsence()
+            guard !forLogout else { return }
             // The front proxy goes on to the new node, closing what went through the old one,
             // and live data stores pick up the route without recreating their web views.
             front.setUpstream(.init(host: ip, port: port.rawValue, username: "tsnet", password: loopback.proxyCredential))
@@ -513,10 +518,10 @@ final class MembershipNode: ObservableObject {
         await inOrder { [self] in
             guard node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() else { return }
             generation += 1
-            await launch(settings, generation: generation)
+            await launch(settings, generation: generation, forLogout: true)
         }
         if let request = localAPIRequest("logout", method: "POST", timeout: 5) {
-            _ = try? await URLSession.shared.data(for: request)
+            await sendLogout(request)
         }
         await stop()
         try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id))
@@ -1128,8 +1133,10 @@ final class NodeManager: ObservableObject {
     /// unset, and the next launch finishes it.
     func finishSignOut() async {
         guard !ownerEnabled, UserDefaults.standard.bool(forKey: Self.signOutPendingKey) else { return }
-        try? FileManager.default.removeItem(at: Self.stateDirectory(for: Membership.ownerID))
+        // As `disableOwner` does: a saved login logs out first, so the device doesn't stay listed.
+        await owner.forget()
         await forgetOwner()
+        await owner.startAfresh(starting: false)
     }
 
     // MARK: Lifecycle

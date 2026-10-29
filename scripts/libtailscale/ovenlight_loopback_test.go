@@ -308,6 +308,27 @@ func TestOvenlightRefusesTheRoutersPublicAddress(t *testing.T) {
 	}
 }
 
+// A peer that has just left the netmap is no longer one tsnet's dialer finds, so it
+// would dial the address out the phone's own network: a tailnet address goes only
+// through the node's netstack, and a node that hasn't started has none to dial.
+func TestOvenlightATailnetAddressIsDialedOnlyThroughTheNetstack(t *testing.T) {
+	srv := &tsnet.Server{Dir: t.TempDir(), ControlURL: "http://127.0.0.1:1", Ephemeral: true, Logf: func(string, ...any) {}}
+	defer srv.Close()
+	n := &tsnetNode{s: srv}
+	for _, s := range []string{"100.101.102.103:80", "[fd7a:115c:a1e0::9]:443"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		c, err := n.dial(ctx, netip.MustParseAddrPort(s))
+		cancel()
+		if err == nil {
+			c.Close()
+			t.Errorf("%s connected", s)
+		}
+		if srv.Sys() != nil {
+			t.Fatalf("%s went through tsnet's dialer, which starts the node", s)
+		}
+	}
+}
+
 func TestOvenlightServesOnlyTCP(t *testing.T) {
 	p, own, _ := newProxy(t)
 	for _, network := range []string{"udp", "udp4", "udp6", "tcp4", "tcp6", "ip"} {
