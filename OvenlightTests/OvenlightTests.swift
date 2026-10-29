@@ -120,17 +120,16 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide("data:text/plain," + pad), .allow)
     }
 
-    func testOnlyTheAppsOwnPagesPopUpAPost() {
+    /// A popup loads in the app's own view as Ovenlight's load, so only the app's own pages
+    /// may make one: one from a frame of another site, or with no frame, is dropped.
+    func testOnlyTheAppsOwnPagesOpenAPopupInPlace() {
         var post = URLRequest(url: URL(string: "https://alex-mac.example.ts.net/api/notes")!)
         post.httpMethod = "POST"
         post.httpBody = Data("x".utf8)
         let own = NavigationPolicy.popupRequest(post, fromScheme: "https", host: "Alex-Mac.example.ts.net.", appHost: host)
-        XCTAssertEqual(own.httpMethod, "POST")
+        XCTAssertEqual(own?.httpMethod, "POST")
         for (scheme, other) in [("https", "widget.example.com"), ("http", host), (nil, nil)] as [(String?, String?)] {
-            let sent = NavigationPolicy.popupRequest(post, fromScheme: scheme, host: other, appHost: host)
-            XCTAssertEqual(sent.httpMethod, "GET")
-            XCTAssertNil(sent.httpBody)
-            XCTAssertEqual(sent.url, post.url)
+            XCTAssertNil(NavigationPolicy.popupRequest(post, fromScheme: scheme, host: other, appHost: host), "\(String(describing: other))")
         }
     }
 

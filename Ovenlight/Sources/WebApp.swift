@@ -311,13 +311,11 @@ enum NavigationPolicy {
     }
 
     /// A popup loaded in the app's own view goes out as Ovenlight's load, without the
-    /// cross-site marking the connector checks. Only the app's own pages keep the method
-    /// and body; a popup from a frame of another site becomes a plain GET, which is all
-    /// that site could send the app anyway.
-    static func popupRequest(_ request: URLRequest, fromScheme scheme: String?, host: String?, appHost: String) -> URLRequest {
-        let own = scheme == "https" && Discovery.normalizedHost(host ?? "") == Discovery.normalizedHost(appHost)
-        guard !own, let url = request.url else { return request }
-        return URLRequest(url: url)
+    /// cross-site marking the connector checks and with the app's SameSite cookies, so only
+    /// the app's own https pages may make one. A popup from a frame of another site is
+    /// dropped (nil), as one for another host is.
+    static func popupRequest(_ request: URLRequest, fromScheme scheme: String?, host: String?, appHost: String) -> URLRequest? {
+        scheme == "https" && Discovery.normalizedHost(host ?? "") == Discovery.normalizedHost(appHost) ? request : nil
     }
 }
 

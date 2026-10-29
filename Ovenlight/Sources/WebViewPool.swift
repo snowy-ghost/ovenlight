@@ -1422,18 +1422,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     // MARK: UI
 
-    /// `window.open` and `target=_blank`: same-app links stay here, others leave the app
-    /// under the same rules as any navigation.
+    /// `window.open` and `target=_blank`: same-app links from the app's own pages stay here,
+    /// others leave the app under the same rules as any navigation.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
         switch NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: true, tapped: Self.isTap(action),
                                       inStarter: showsStarter, controlHosts: NodeManager.shared.controlHosts) {
         case .allow where Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host):
-            // sourceFrame is declared nonnull but can be nil for navigations the app started.
+            // sourceFrame is declared nonnull but can be nil for navigations the app started:
+            // dropped, as a popup from a frame of another site is.
             let origin = (action.sourceFrame as WKFrameInfo?)?.securityOrigin
-            webView.load(NavigationPolicy.popupRequest(action.request, fromScheme: origin?.protocol,
-                                                       host: origin?.host, appHost: app.host))
+            if let request = NavigationPolicy.popupRequest(action.request, fromScheme: origin?.protocol,
+                                                           host: origin?.host, appHost: app.host) {
+                webView.load(request)
+            }
         case .allow, .refuse:
             break
         case .openExternally(let external):
