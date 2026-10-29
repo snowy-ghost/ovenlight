@@ -495,8 +495,7 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 // keeps it none. A guest's slot with no registration keeps a revocation, and holds no
 // copy. One whose phone registered a new key for the app goes. An owner's slot takes a
 // copy only as the computer's one owner's (see oneOwnerLocked): with two people's nodes it
-// turns off, its phone still reaching the app, and while that isn't known it holds what
-// it holds.
+// turns off, its phone still reaching the app.
 func (r *boxRound) plan() {
 	d := r.d
 	nodes := map[string]*appNode{}
@@ -523,9 +522,6 @@ func (r *boxRound) plan() {
 	for _, key := range keys {
 		slot, had := r.rec.Slots[key]
 		reg, isLive := live[key]
-		if !r.owner.known && (isLive && reg.Owner || slot.For != nil && slot.For.Owner) {
-			continue
-		}
 		if isLive {
 			if to := recipient(reg.Registration); !reflect.DeepEqual(slot.For, to) {
 				slot.For = to
@@ -604,8 +600,9 @@ func (r *boxRound) reachesAs(slot mailbox.Slot, reg keyed, isLive bool, app App,
 }
 
 // planStarters has each starter slot keep its open invite's starter, built as the person
-// invited, and drops one whose invite closed or went to someone else: it leaves the index
-// at once, so its new build is written ahead only once the relay deleted it.
+// invited, and drops one whose invite closed or went to someone else, or that was built
+// under a name the node no longer has: it leaves the index at once, so its new build is
+// written ahead only once the relay deleted it.
 func (r *boxRound) planStarters(nodes map[string]*appNode) {
 	d := r.d
 	keeps := func(slug string) (App, bool) {
@@ -622,6 +619,10 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 	d.sh.mu.Unlock()
 	for key, slot := range r.rec.Slots {
 		if !strings.HasPrefix(key, push.BoxStarter+"/") {
+			continue
+		}
+		if n := nodes[slot.App]; n != nil && n.DNSName() != "" && n.DNSName() != slot.Host {
+			r.drop[key] = true
 			continue
 		}
 		if _, ok := keeps(slot.App); !ok || !slices.ContainsFunc(invites, func(inv Invite) bool {
