@@ -267,6 +267,8 @@ a node's key expires within 30 days.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
+  The page's own script reads the key in the browser, though, so whoever controls
+  ovenlight.app could take invites opened before Ovenlight is installed.
 - A device belongs to one person. A device already admitted to any of your apps can only
   claim that person's invites; any other invite stays unused. The exception is an invite
   for someone who has never had a device, opened on a phone that holds another of your
