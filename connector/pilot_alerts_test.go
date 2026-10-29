@@ -540,9 +540,20 @@ func TestAllClearOwedAcrossRestarts(t *testing.T) {
 	d.allClear(ctx)
 	first := opened(0)
 
-	// Restarted before the retry, it sends the same all-clear again once it's due.
+	// Restarted before the retry, it waits for the config, which names the owner's phones,
+	// and sends the same all-clear again once it's due.
 	clock.add(time.Minute)
 	restart()
+	d.mu.Lock()
+	d.loaded = false
+	d.mu.Unlock()
+	d.allClear(ctx)
+	if n := len(sends()); n != 1 {
+		t.Fatalf("all-clears before the config loads: %d, not 1", n)
+	}
+	d.mu.Lock()
+	d.loaded = true
+	d.mu.Unlock()
 	d.allClear(ctx)
 	if n := len(sends()); n != 2 {
 		t.Fatalf("all-clears after a restart: %d, not 2", n)
