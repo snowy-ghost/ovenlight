@@ -43,8 +43,9 @@ const (
 // reach the phones with their answer lost, or are refused 400, 402 or 403 by a faulty
 // relay version for a while, its check-ins too; the alarm's send still under way as a
 // check-in or stop lands, delivering after its answer; restarts, reboots, uninstalls,
-// and a month off that outlasts the relay's marker; the alert turned off and on, and quiet
-// hours; the computer's clock drifting and set hours either way; in some runs a relay
+// and a month off that outlasts the relay's marker; purchases that lapse, whose watch the
+// relay's alarm sends nothing for, and new ones a phone hands on; the alert turned off and
+// on, and quiet hours; the computer's clock drifting and set hours either way; in some runs a relay
 // whose Date or alertedAt lies; and in some a relay split between this version and the
 // live one, 87abdbb, which ignores the connector's echo, answers alertedAt on two
 // check-ins and none on a stop. Two phones, one on the iPhone's rules and one on
@@ -65,21 +66,26 @@ const (
 //     reached the relay since with a check-in, an empty one or a stop, or one of those
 //     overtook the alarm's send that delivered it (endedWait on, with the alert off),
 //     whatever answers were lost and refusals came, unless the relay's marker passed
-//     relayKeep first, the live version forgot it after two answers both lost, or the
-//     all-clear's day of tries ran out (checked once a run, after a stretch with the
-//     relay well);
+//     relayKeep first, the live version forgot it after two answers both lost, the
+//     all-clear's day of tries ran out or the purchase lapsed with it (checked once a run,
+//     after a stretch with the relay well);
 //  7. with the alert off, a stretch of three minutes awake with the relay well ends any
 //     watch the relay holds, a check-in with no answer's included, unless the clock was
-//     set forward through a run of refusals, which ends it early (see recentLocked);
+//     set forward through a run of refusals, which ends it early (see recentLocked), or
+//     the watch's purchase lapsed;
 //  8. a phone gets at most one all-clear for each alert: retries and restarts send the
 //     same id and at, which the phones take quietly in its own place (superseder and
 //     PushPresentation.of on the iPhone, superseded and of on Android);
-//  9. each all-clear answers an alert the relay delivered.
+//  9. each all-clear answers an alert the relay delivered;
+//  10. a refusal under an older purchase never changes the stored one's standing: a lapsed
+//     purchase the connector holds refused stays so until a phone hands one on, which the
+//     connector takes, and a 402 under an older purchase settles every request under it.
 //
 // (1) and (2) hold for stamps made on the relay's honest time, or, before the first answer
 // after a start, on a clock under a day behind or a few minutes ahead: a phone that took a
 // message stamped otherwise is left out of them for the day it remembers it. (6), (8) and
-// (9) hold while no answer's alertedAt lies. (6) lands an overtaken send just after the
+// (9) hold while no answer's alertedAt lies. A phone hands a purchase on only once the
+// stored one lapsed, so every older purchase in (10) has lapsed too. (6) lands an overtaken send just after the
 // answer that overtook it: the connector asks once more endedWait on by its own clock, so
 // a clock set forward meanwhile can ask before a slow send lands, and after an
 // uninstall's stop nothing asks. A failure names its seed: -stamp-seed and
@@ -238,14 +244,23 @@ type stampWorld struct {
 	// lifted is when a hold on the purchase lifted with an all-clear owed that no send has
 	// tried since.
 	lifted time.Time
+	// stored is the purchase the owner's phone last handed on, watchProof the one whose
+	// check-in armed the relay's watch, lapsed those the store no longer counts, which the
+	// relay refuses 402 and whose watch its alarm sends nothing for, and settled the older
+	// purchases a 402 answered a request under. refused is whether the connector has held
+	// the stored purchase refused since it lapsed, its last start.
+	stored, watchProof string
+	lapsed, settled    map[string]bool
+	refused            bool
 	// What became of each alert the relay delivered, by its alertedAt: the last one, those
 	// an answer that reached the connector told (and lies, those that lied), those this
 	// version took a check-in or stop for while it held them, or that one overtook the
 	// send of, and those lost before an answer told them, to relayKeep, to the live
-	// version or to the all-clear's day.
+	// version, to the all-clear's day or to a lapse of the purchase.
 	last                                 int64
 	sent, told, lied, reached, overtaken map[int64]bool
 	expired, lostToLive, dayEnded        map[int64]bool
+	lostToLapse                          map[int64]bool
 }
 
 type relayAlerted struct {
@@ -301,9 +316,10 @@ func (w *stampWorld) open(token, sealed string) (*alertPhone, *stampMsg) {
 func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	var body struct {
-		Every      int64 `json:"every"`
-		QuietUntil int64 `json:"quietUntil"`
-		AlertedAt  int64 `json:"alertedAt"` // the one the connector last heard
+		Proof      string `json:"proof"`
+		Every      int64  `json:"every"`
+		QuietUntil int64  `json:"quietUntil"`
+		AlertedAt  int64  `json:"alertedAt"` // the one the connector last heard
 		Down       []struct {
 			To     struct{ APNs struct{ Token string } }
 			Sealed string
@@ -356,6 +372,16 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			w.refusedAt[w.clock.now().Unix()] = w.now
 		}
 	}
+	if w.lapsed[body.Proof] && mode != "cut" && mode != "busy" && mode != "refuse" {
+		mode = "lapsed"
+	}
+	if w.settled[body.Proof] {
+		w.bad = "(10) a request under an older purchase went after the relay refused one 402"
+		return
+	}
+	if (mode == "lapsed" || mode == "refuse" && w.refusal == http.StatusPaymentRequired) && body.Proof != w.stored {
+		w.settled[body.Proof] = true
+	}
 	if live {
 		mode += " (live)"
 	}
@@ -386,6 +412,10 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		rw.Write([]byte(`{"error": "busy", "code": "busy"}`))
 		return
+	case "lapsed":
+		rw.WriteHeader(http.StatusPaymentRequired)
+		rw.Write([]byte(`{"error": "refused", "code": "not_subscribed"}`))
+		return
 	case "refuse":
 		code := map[int]string{http.StatusBadRequest: "bad_request", http.StatusPaymentRequired: "not_subscribed", http.StatusForbidden: "too_many_connectors"}[w.refusal]
 		rw.WriteHeader(w.refusal)
@@ -402,7 +432,7 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		w.watch = nil
 		if len(down) > 0 {
 			quiet := time.Unix(body.QuietUntil, 0)
-			w.watch, w.due = down, maxOf(w.now, quiet).Add(time.Duration(2*body.Every+60)*time.Second)
+			w.watch, w.watchProof, w.due = down, body.Proof, maxOf(w.now, quiet).Add(time.Duration(2*body.Every+60)*time.Second)
 			w.due = w.due.Add(time.Duration(w.rng.IntN(int(relayAlarmLate/time.Minute)+1)) * time.Minute)
 		}
 		if w.flight != nil {
@@ -498,6 +528,11 @@ func (w *stampWorld) alarm() {
 		return
 	}
 	if w.watch == nil || w.now.Before(w.due) {
+		return
+	}
+	if w.lapsed[w.watchProof] {
+		w.event("relay's alarm sends nothing for a lapsed purchase")
+		w.watch = nil
 		return
 	}
 	w.seq++
@@ -602,7 +637,15 @@ func (w *stampWorld) daemon(event string, call func()) {
 	p = w.d.pilot
 	p.mu.Lock()
 	alertedAt, owed, stillHeld := p.st.AlertedAt, p.st.AllClear, p.heldLocked(p.st.Proof)
+	_, refused := p.standing()
+	stored := p.st.Proof
 	p.mu.Unlock()
+	if w.lapsed[w.stored] && stored == w.stored {
+		if w.refused && !refused {
+			w.fail("(10) a refusal under an older purchase made the stored one, which lapsed, count again")
+		}
+		w.refused = refused
+	}
 	switch {
 	case owed == nil || stillHeld:
 		w.lifted = time.Time{}
@@ -674,7 +717,7 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 	d, _, _ := pilotDaemon(t)
 	start := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	w := &stampWorld{t: t, seed: seed, rng: rng, d: d, now: start, clock: &testClock{t: start, boot: time.Hour}, msgs: map[string]*stampMsg{},
-		lastTrusted: true, rough: rng.IntN(3) == 0, split: rng.IntN(3) == 0, on: true,
+		lastTrusted: true, rough: rng.IntN(3) == 0, split: rng.IntN(3) == 0, on: true, lapsed: map[string]bool{}, settled: map[string]bool{}, lostToLapse: map[int64]bool{},
 		sent: map[int64]bool{}, told: map[int64]bool{}, lied: map[int64]bool{}, reached: map[int64]bool{}, overtaken: map[int64]bool{},
 		expired: map[int64]bool{}, lostToLive: map[int64]bool{}, dayEnded: map[int64]bool{}, refusedAt: map[int64]time.Time{}}
 	hostile := rng.IntN(3) == 0
@@ -685,7 +728,8 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 		{name: "Android phone", android: true, dev: newDevice(t, "b2"), seen: map[string]int64{}, got: map[int64]map[string]bool{}}}
 	register(d.nodes["coach"], ownerID, w.phones[0].dev.body(true))
 	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nPixel"}, w.phones[1].dev.body(true))
-	d.pilot.setProof(signedTransaction(monthly, start.Add(300*24*time.Hour)))
+	w.stored = signedTransaction(monthly, start.Add(300*24*time.Hour))
+	d.pilot.setProof(w.stored)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.event("start: rough %v, hostile %v, split %v", w.rough, hostile, w.split)
@@ -751,7 +795,7 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 				w.fail("restart: %v", err)
 			}
 			w.attach(again)
-			d.pilot, w.anchor = again, ""
+			d.pilot, w.anchor, w.refused = again, "", false
 		case k < 77:
 			// Now and then the owner turns it off as the relay's alarm sends.
 			race := w.on && w.watch != nil && rng.IntN(3) == 0
@@ -784,6 +828,17 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 				w.lieAlertedAt = []int64{w.now.AddDate(10, 0, 0).Unix(), w.now.AddDate(-1, 0, 0).Unix(), rng.Int64N(1 << 32)}[rng.IntN(3)]
 			}
 			w.event("the relay lies for %d answers: Date off %v, alertedAt %d", w.lies, w.skew, w.lieAlertedAt)
+		case k >= 86 && k < 88:
+			if w.lapsed[w.stored] {
+				w.handOn()
+				break
+			}
+			w.event("the purchase lapses")
+			w.lapsed[w.stored] = true
+			w.lostToLapse[w.last] = true
+			if w.flight != nil {
+				w.lostToLapse[w.flightAt.Unix()] = true
+			}
 		default:
 			for _, ph := range w.phones {
 				w.deliver(ph)
@@ -798,6 +853,27 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 	}
 }
 
+// handOn has the owner's phone hand a new purchase on, as it does once the connector
+// holds the stored one refused, and checks (10): the connector takes it.
+func (w *stampWorld) handOn() {
+	p := w.d.pilot
+	p.mu.Lock()
+	_, refused := p.standing()
+	p.mu.Unlock()
+	if !refused {
+		return
+	}
+	proof := signedTransaction(monthly, w.now.Add(300*24*time.Hour))
+	w.daemon("a phone hands a new purchase on", func() { p.setProof(proof) })
+	p.mu.Lock()
+	stored := p.st.Proof
+	p.mu.Unlock()
+	if stored != proof {
+		w.fail("(10) a purchase handed on with the stored one refused was dropped")
+	}
+	w.stored, w.refused = proof, false
+}
+
 // offStretch is three minutes awake with the relay well, after which (7) no watch is left
 // with the alert off, and if a request in them overtook the alarm's send, endedWait more,
 // after which (6) the alert it delivered has its all-clear.
@@ -806,7 +882,7 @@ func (w *stampWorld) offStretch() {
 	w.well = true
 	before := w.last
 	w.minutes(3, true)
-	if l := w.last; l != before && w.overtaken[l] && len(w.lied) == 0 {
+	if l := w.last; l != before && w.overtaken[l] && len(w.lied) == 0 && !w.lostToLapse[l] && !w.lapsed[w.stored] {
 		w.minutes(int(endedWait/time.Minute), true)
 		for _, ph := range w.phones {
 			if len(ph.got[l]) == 0 {
@@ -815,7 +891,7 @@ func (w *stampWorld) offStretch() {
 		}
 	}
 	w.well = false
-	if w.watch == nil {
+	if w.watch == nil || w.lapsed[w.watchProof] {
 		return
 	}
 	p := w.d.pilot
@@ -837,6 +913,9 @@ func (w *stampWorld) settle() {
 	w.event("awake with the relay well")
 	w.well = true
 	for range 2 * 24 * 60 {
+		if w.lapsed[w.stored] {
+			w.handOn()
+		}
 		// With the alert off, only a send its own request overtook gets the connector's ear.
 		p := w.d.pilot
 		p.mu.Lock()
@@ -849,7 +928,7 @@ func (w *stampWorld) settle() {
 		w.minutes(1, true)
 	}
 	w.well = false
-	if l := w.last; l != 0 && len(w.lied) == 0 && (w.reached[l] || w.told[l] || w.overtaken[l]) && !w.expired[l] && !w.lostToLive[l] && !w.dayEnded[l] {
+	if l := w.last; l != 0 && len(w.lied) == 0 && (w.reached[l] || w.told[l] || w.overtaken[l]) && !w.expired[l] && !w.lostToLive[l] && !w.dayEnded[l] && !w.lostToLapse[l] {
 		for _, ph := range w.phones {
 			if len(ph.got[l]) == 0 {
 				w.fail("(6) the %s never got the all-clear for the relay's last alert, %d", ph.name, l)

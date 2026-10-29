@@ -203,8 +203,8 @@ type pilot struct {
 	// line of push.SleepLinePhones: sent again only hourly, or once the purchase or the
 	// phones change.
 	lineFull string
-	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
-	// takes one: no request but the heartbeat's, and askRenewal's hourly ask within
+	// unpaid is the purchase the relay last answered 402 not_subscribed for while it was
+	// the stored one, until it takes one: no request but the heartbeat's, and askRenewal's hourly ask within
 	// refusedWhile, goes under it (see hold) until a phone hands it on.
 	unpaid string
 	// heard is when the relay last answered about the stored purchase, or was last asked
@@ -472,8 +472,9 @@ func (p *pilot) hold(proof string) error {
 
 func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid == proof && !p.ask }
 
-// paid notes how the relay answered a request under proof: a 402 not_subscribed is kept,
-// and anything it took clears one, letting the heartbeat, the mailbox and at once the
+// paid notes how the relay answered a request under proof: a 402 not_subscribed for the
+// stored purchase is kept, one for an older purchase leaving the stored one's standing as
+// it is, and anything it took clears one, letting the heartbeat, the mailbox and at once the
 // all-clear owed go again. Any answer about the stored purchase is the one a phone
 // handing it on asked for (ask), but for the relay's failure or its rate limit, after
 // which askRenewal asks again.
@@ -489,7 +490,7 @@ func (p *pilot) paid(proof string, err error) {
 		p.ask = false
 	}
 	switch {
-	case e != nil && e.Code == push.CodeNotSubscribed:
+	case e != nil && e.Code == push.CodeNotSubscribed && proof == p.st.Proof:
 		p.unpaid = proof
 		p.refuseLocked(proof)
 	case err == nil && p.unpaid == proof:
@@ -603,7 +604,7 @@ func (p *pilot) askRenewal(ctx context.Context) {
 // otherwise leaves the stored one: the owner's phones hand one on only to a computer
 // whose Pilot Light isn't active. Either way a proof handed on in place of a refused one,
 // or the refused one again, has askRenewal ask the relay at once, whose answer says until
-// when it counts.
+// when it counts, and lifts the hold on the all-clear owed, which goes again at once.
 func (p *pilot) setProof(proof string) error {
 	if err := push.CheckProof(proof); err != nil {
 		return err
@@ -613,7 +614,7 @@ func (p *pilot) setProof(proof string) error {
 	active, refused := p.standing()
 	if active || proof == p.st.Proof {
 		if refused {
-			p.ask, p.heard = true, time.Time{}
+			p.ask, p.heard, p.upNext, p.upWait = true, time.Time{}, time.Time{}, allClearWait
 			p.pokeHeartbeat()
 		}
 		return nil
@@ -621,7 +622,7 @@ func (p *pilot) setProof(proof string) error {
 	if err := p.saveLocked(func(st *pilotState) { st.Proof, st.Until = proof, nil }); err != nil {
 		return err
 	}
-	p.ask, p.heard = true, time.Time{}
+	p.ask, p.heard, p.upNext, p.upWait = true, time.Time{}, time.Time{}, allClearWait
 	p.pokeHeartbeat()
 	p.pokeMailbox()
 	return nil
@@ -1510,12 +1511,17 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		} else {
 			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		}
+		lapsed := len(down) == 0 && proof != st.Proof && e.Code == push.CodeNotSubscribed
 		// A refused stop under an older purchase is timed by the stored purchase's run, as
 		// two runs would keep beginning each other afresh.
-		if r := st.Refusal; r == nil || r.Proof != proof && !(len(down) == 0 && r.Proof == st.Proof) {
+		if r := st.Refusal; !lapsed && (r == nil || r.Proof != proof && !(len(down) == 0 && r.Proof == st.Proof)) {
 			st.Refusal = &refusal{Proof: proof, At: now}
 		}
-		if len(down) == 0 {
+		if lapsed {
+			// An older purchase that lapsed holds no watch the relay sends, so its stop, or
+			// the ask after one, is done.
+			st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, nil
+		} else if len(down) == 0 {
 			// A refused stop can be the relay's own fault too, so the watch it may hold
 			// stays, and the stop goes again each minute, as does the ask after one
 			// (Ended), until the run passes refusedWhile or another purchase is watching.
@@ -1610,7 +1616,7 @@ func (p *pilot) stopWatch() error {
 		// not certain, to reach the relay before the stop, which refuses it then.
 		time.Sleep(stopAfterCut)
 	}
-	alertedAt, err := sendStop(p.relay, watched, p.connectorID(), heard)
+	alertedAt, took, err := sendStop(p.relay, watched, p.connectorID(), heard)
 	if err != nil {
 		return err
 	}
@@ -1619,8 +1625,10 @@ func (p *pilot) stopWatch() error {
 	p.cut = false
 	now := p.now().Round(0)
 	if err := p.saveLocked(func(st *pilotState) {
-		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
-		st.Ended = &sentCheckIn{Proof: watched, At: now}
+		st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, nil
+		if took {
+			st.Ended = &sentCheckIn{Proof: watched, At: now}
+		}
 		p.oweAllClearLocked(st, alertedAt, 0, now) // as a check-in's answer would
 	}); err != nil {
 		return err
@@ -1630,15 +1638,16 @@ func (p *pilot) stopWatch() error {
 }
 
 // sendStop tells the relay to stop the watch held under proof for this connector, echoing
-// heard, and returns the alertedAt it answers.
-func sendStop(relay *push.Relay, proof, connector string, heard int64) (int64, error) {
+// heard, and returns the alertedAt it answers and whether it took the stop. One it refused
+// for good is done too.
+func sendStop(relay *push.Relay, proof, connector string, heard int64) (int64, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	beat, err := relay.Stop(ctx, proof, connector, heard)
 	if err != nil && !refusedForGood(err) {
-		return 0, fmt.Errorf("telling the relay this connector is stopping: %w", err)
+		return 0, false, fmt.Errorf("telling the relay this connector is stopping: %w", err)
 	}
-	return beat.AlertedAt, nil
+	return beat.AlertedAt, err == nil, nil
 }
 
 // awaitHeartbeatEnd waits, a few seconds at most, for the heartbeat loop's last request,

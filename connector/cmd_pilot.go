@@ -213,7 +213,7 @@ func stopWatchHere(stateDir string) error {
 	if err != nil || proof == "" {
 		return err
 	}
-	_, err = sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
+	_, _, err = sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
 	return err
 }
 
