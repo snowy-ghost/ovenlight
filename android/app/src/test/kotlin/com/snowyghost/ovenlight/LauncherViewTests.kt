@@ -109,10 +109,19 @@ class LauncherViewTests {
     @Test
     fun testGuestsSeeNoNetworkName() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_sign_in_again_body")
+        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body")
         val labels = R.string::class.java.fields.filter { it.name.startsWith("launcher_") && it.name !in ownerOnly }
         assertTrue(labels.size > 20)
         for (field in labels) CopyRules.assertNeutral(context.getString(field.getInt(null), "Riley"))
+    }
+
+    /** TalkBack reads the approval card in the same words, with the three dots said instead of their glyph. */
+    @Test
+    fun testTheApprovalCardIsReadInTheSameWords() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val shown = context.getString(R.string.launcher_approve_body, "Pixel")
+        val spoken = context.getString(R.string.launcher_approve_body_spoken, "Pixel")
+        assertEquals(shown.replace("open its \u2022\u2022\u2022 menu", "open its three-dot menu"), spoken)
     }
 
     @Test

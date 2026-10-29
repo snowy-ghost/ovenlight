@@ -54,7 +54,7 @@ class PageDownloadsTests {
     // Made in the test, once the folder is.
     private val downloads by lazy {
         PageDownloads(
-            app, URI("https://$host/"), folder, scope, mayStart = { onScreen && !locked }, isLocked = { locked },
+            app, URI("https://$host/"), folder, scope, mayStart = { onScreen && !locked },
             client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
         )
     }
@@ -183,7 +183,7 @@ class PageDownloadsTests {
         held = java.util.concurrent.CountDownLatch(1)
         var busy = false
         val downloads = PageDownloads(
-            app, URI("https://$host/"), folder, scope, mayStart = { true }, isLocked = { false },
+            app, URI("https://$host/"), folder, scope, mayStart = { true },
             client = { server }, freeBytes = { free }, busy = { busy = it }, now = { clock },
         )
         downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)

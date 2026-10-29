@@ -24,6 +24,8 @@ class AppLifecycle(
     private val now: () -> Long,
     /** Ovenlight left (true) or came back (false): nodes stop polling and pages' timers pause. */
     private val setAway: (Boolean) -> Unit,
+    /** Ovenlight left: every page's microphone and camera streams end, since none may run while the person is elsewhere. */
+    private val stopCapture: () -> Unit,
     private val closeNodes: suspend () -> Unit,
     /** Back in front: start closed nodes, look for apps and icons. */
     private val cameToFront: suspend () -> Unit,
@@ -87,6 +89,7 @@ class AppLifecycle(
     private fun leave(from: Long) {
         leftAt = from
         setAway(true)
+        stopCapture()
         away = scope.launch {
             // A frozen process wakes here late or not at all, so the clock decides, not the timer.
             while (!closeIsDue()) delay(from + CLOSE_AFTER_MILLIS - now())

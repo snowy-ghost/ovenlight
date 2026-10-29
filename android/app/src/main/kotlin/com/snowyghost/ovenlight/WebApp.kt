@@ -386,7 +386,9 @@ object NavigationPolicy {
             }
             // A frame of another site can make one too: the page shows only the app's own.
             "blob" -> if (!isMainFrame || isAppOrigin(url, appURL)) Decision.Allow else Decision.Refuse
-            "about", "data", "javascript" -> Decision.Allow
+            // A frame of another site can make a data: page too, which would replace the app's own: only a frame shows one.
+            "data" -> if (isMainFrame) Decision.Refuse else Decision.Allow
+            "about", "javascript" -> Decision.Allow
             // Never Ovenlight's own scheme: a page could hand it an invite of its choosing.
             else -> if (tapped && isMainFrame && !inStarter && !isOvenlightLink(url) && scheme !in androidRefuses) {
                 Decision.OpenExternally(url)

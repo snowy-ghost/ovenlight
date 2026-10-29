@@ -1080,7 +1080,7 @@ class PushMessageTests {
         assertEquals("a count past 999", "It may be asleep or offline. A and 999 more aren’t live until it’s back.", alert(listOf("A"), more = Int.MAX_VALUE).body)
 
         val old = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}""")
-        assertTrue("an alert the relay sends again later interrupts nobody", PushPresentation.of(old, sealedAt.plusSeconds(51 * 60), seenBefore = false)!!.quiet)
+        assertTrue("an alert the relay sends again later interrupts nobody", PushPresentation.of(old, sealedAt.plusSeconds(54 * 60), seenBefore = false)!!.quiet)
     }
 
     /** The iPhone's content extension, as Android's handler: it opens, shows under the app, comes quietly the second time, and shows nothing it can't open. */
@@ -1281,9 +1281,9 @@ class PushMessageTests {
         val sounds = Instant.ofEpochSecond(until + 11 * 60)
         assertFalse("held to the end of quiet hours", PushPresentation.of(alert(until), sounds, seenBefore = false)!!.quiet)
         assertTrue("without until, the same alert is old", PushPresentation.of(alert(null), sounds, seenBefore = false)!!.quiet)
-        assertTrue("past until by more than 50 minutes", PushPresentation.of(alert(until), Instant.ofEpochSecond(until + 51 * 60), seenBefore = false)!!.quiet)
-        assertTrue("an until before at counts from at", PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 51 * 60), seenBefore = false)!!.quiet)
-        assertFalse(PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 49 * 60), seenBefore = false)!!.quiet)
+        assertTrue("past until by more than 53 minutes", PushPresentation.of(alert(until), Instant.ofEpochSecond(until + 54 * 60), seenBefore = false)!!.quiet)
+        assertTrue("an until before at counts from at", PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 54 * 60), seenBefore = false)!!.quiet)
+        assertFalse(PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 52 * 60), seenBefore = false)!!.quiet)
     }
 
     /** As on the iPhone, only the sleep alert counts from its `until`: another message's far-future one doesn't keep it news. */
@@ -1299,16 +1299,15 @@ class PushMessageTests {
     }
 
     /**
-     * The sleep alert sounds for 50 minutes from its `at`: the relay's worst case for a real
-     * alert ([PushPresentation.alertNews]) and delivery slack.
+     * The sleep alert sounds for 53 minutes from its `at` ([PushPresentation.alertNews]).
      */
     @Test
-    fun testAnAlertIsFreshForFiftyMinutes() {
+    fun testAnAlertIsFreshForFiftyThreeMinutes() {
         val sealedAt = Instant.ofEpochSecond(1_760_300_000)
         val down = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "$computerKey", "id": "d", "at": 1760300000}""")
-        assertFalse("the relay's worst case, 48 minutes", PushPresentation.of(down, sealedAt.plusSeconds(48 * 60), seenBefore = false)!!.quiet)
-        assertFalse(PushPresentation.of(down, sealedAt.plusSeconds(49 * 60), seenBefore = false)!!.quiet)
-        assertTrue(PushPresentation.of(down, sealedAt.plusSeconds(51 * 60), seenBefore = false)!!.quiet)
+        assertFalse("inside the window", PushPresentation.of(down, sealedAt.plusSeconds(51 * 60), seenBefore = false)!!.quiet)
+        assertFalse(PushPresentation.of(down, sealedAt.plusSeconds(52 * 60), seenBefore = false)!!.quiet)
+        assertTrue(PushPresentation.of(down, sealedAt.plusSeconds(54 * 60), seenBefore = false)!!.quiet)
         assertTrue("shown already", PushPresentation.of(down, sealedAt.plusSeconds(60), seenBefore = true)!!.quiet)
     }
 

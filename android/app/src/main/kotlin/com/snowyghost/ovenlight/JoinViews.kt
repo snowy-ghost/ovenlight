@@ -251,8 +251,10 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
     val use = { value: String ->
         try {
             found(InviteLink.parse(value))
+            true
         } catch (e: InviteLink.ParseError) {
             error = e.message
+            false
         }
     }
     Column(
@@ -263,7 +265,8 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
         // The clipboard is read only on a tap, and Android says when it is.
         val nothingToPaste = stringResource(R.string.join_nothing_to_paste)
         FilledTonalButton(
-            onClick = { clipboardText(context).let { if (it.isBlank()) error = nothingToPaste else use(it) } },
+            // An invite that parsed is the guest's key: it doesn't stay on the clipboard for other apps or paired devices to read.
+            onClick = { clipboardText(context).let { if (it.isBlank()) error = nothingToPaste else if (use(it)) clearClipboard(context, it) } },
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         ) {
             Icon(painterResource(R.drawable.ic_content_paste), contentDescription = null, modifier = Modifier.size(20.dp))
@@ -324,6 +327,11 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
 private fun clipboardText(context: Context): String {
     val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return ""
     return if (clip.itemCount == 0) "" else clip.getItemAt(0).text?.toString().orEmpty()
+}
+
+/** Empties the clipboard if it still holds [text], as pasted: a copy the person made since stays. */
+private fun clearClipboard(context: Context, text: String) {
+    if (clipboardText(context) == text) context.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip()
 }
 
 /** A link that isn't an invite Ovenlight can use, and why. */

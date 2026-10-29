@@ -113,6 +113,7 @@ class JoinViewsTests {
         composeRule.onNodeWithText("Continue").assertIsNotEnabled()
         clipboard.setPrimaryClip(ClipData.newPlainText(null, "Pizza night? Here's Echo Board: $link"))
         tap("Paste")
+        assertFalse("the invite is off the clipboard once it parsed", clipboard.hasPrimaryClip())
         inEveryLook(ConnectionCopy.joinTitle("Riley", "Echo Board"), "Join", "Not now")
         showing = false
         composeRule.waitForIdle()
@@ -130,6 +131,17 @@ class JoinViewsTests {
         composeRule.onNode(hasSetTextAction()).performTextInput("https://ovenlight.app/support")
         tap("Continue")
         inEveryLook(InviteLink.ParseError.NotAnInvite.message, "Invite link")
+    }
+
+    /** What was pasted stays on the clipboard unless it was an invite. */
+    @Test
+    fun testTextThatIsntAnInviteStaysOnTheClipboard() {
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, "Pizza night at 7"))
+        show(JoinRequest())
+        tap("Paste")
+        inEveryLook(InviteLink.ParseError.NotAnInvite.message, "Invite link")
+        assertEquals("Pizza night at 7", clipboard.primaryClip?.getItemAt(0)?.text.toString())
     }
 
     @Test

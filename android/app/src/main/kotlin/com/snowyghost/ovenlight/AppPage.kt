@@ -156,7 +156,7 @@ class AppPage(
     /** Its downloads, refetched on its route with its profile's cookies (PageDownloads.kt). */
     val downloads = PageDownloads(
         app.id, app.startURL, DownloadShelf.folder(context), scope,
-        mayStart = { edges.mayDownload }, isLocked = { pool.isLocked.value },
+        mayStart = { edges.mayDownload },
         // Over a copy, the copy answers, as it does the page: the route is cleared.
         client = {
             val proxied = TailnetCore.client(routeKey).apply { keepWarm?.server?.let { addInterceptor(it.downloads) } }

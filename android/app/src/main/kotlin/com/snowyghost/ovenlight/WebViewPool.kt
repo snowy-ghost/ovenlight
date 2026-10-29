@@ -249,28 +249,21 @@ object MediaCapturePolicy {
 
 /**
  * Which downloads go ahead: only the app's own files (its origin, or a blob or data URL its
- * pages made), and none while Ovenlight is locked. An http(s) one is checked by its URL alone,
+ * pages made). An http(s) one is checked by its URL alone,
  * since Android can't tell which frame started it (docs/security.md). A download leaves
  * Ovenlight only through Ovenlight's Save, Share and Open sheet.
  */
 object DownloadPolicy {
     /**
-     * [fromAppPage]: the page script's report of the click that started it. iOS's WebKit names
-     * the frame of an `<a download>`; Android's DownloadListener names none, so an http(s)
-     * download is checked by its URL alone, which must be of the app's own origin
-     * ([NavigationPolicy.isAppOrigin]), as a blob URL must. A report reaches Ovenlight only from
-     * the main frame of the app's origin, on the channel offered to it (PageBridge), carrying
-     * what the page script there takes from frames of that same origin; no frame of another
-     * origin has a way to send one. So a data URL goes ahead only with a report.
+     * iOS's WebKit names the frame of an `<a download>`; Android's DownloadListener names none, so
+     * an http(s) download is checked by its URL alone, which must be of the app's own origin
+     * ([NavigationPolicy.isAppOrigin]), as a blob URL must. A data URL needs no check: it has no
+     * origin, and only a report from the app's page (PageBridge, which no frame of another origin
+     * can send) ever matches one with WebView's start. The lock is [PageDownloads]'s `mayStart`.
      */
-    fun allows(url: URI, fromAppPage: Boolean, appURL: URI, locked: Boolean): Boolean {
-        if (locked) return false
-        return when (url.scheme?.lowercase()) {
-            "http", "https", "blob" -> NavigationPolicy.isAppOrigin(url, appURL)
-            // Has no origin of its own: only one the app's own page started.
-            "data" -> fromAppPage
-            else -> false
-        }
+    fun allows(url: URI, appURL: URI): Boolean = when (url.scheme?.lowercase()) {
+        "http", "https", "blob" -> NavigationPolicy.isAppOrigin(url, appURL)
+        else -> false
     }
 
     /**

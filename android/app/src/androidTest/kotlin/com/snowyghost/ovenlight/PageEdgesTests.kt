@@ -110,7 +110,7 @@ class PageEdgesTests {
             val activity = composeRule.activity
             view = WebView(activity)
             WebViewSetup.configure(view)
-            val lifecycle = AppLifecycle(scope, SystemClock::elapsedRealtime, setAway = {}, closeNodes = {}, cameToFront = {})
+            val lifecycle = AppLifecycle(scope, SystemClock::elapsedRealtime, setAway = {}, stopCapture = {}, closeNodes = {}, cameToFront = {})
             // No camera or microphone for these pages: Android's permission is never held.
             val capture = PageCapture(
                 app, ownersHosts = { emptySet() }, isLocked = { locked.value }, isOnScreen = { shown }, mayRaise = { edges.mayRaise }, scope = scope,

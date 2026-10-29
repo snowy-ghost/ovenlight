@@ -342,10 +342,12 @@ class SharingViewTests {
         show(state(listOf(reviewed)), SharingPage.People)
         // App Review joined last and opened nothing since, so it's last; its open review invite keeps it out of a selection.
         text("Those who opened your apps most recently come first. Removing someone also removes their devices from your Tailscale network.").assertIsDisplayed()
+        assertEquals("the reason shows only while choosing", 0, composeRule.onAllNodesWithText(SharingCopy.cancelReview, substring = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Kim").performTouchInput { longClick() }
         composeRule.onNodeWithText("1 selected").assertIsDisplayed()
         composeRule.onNode(hasText("Kim") and isToggleable()).assertIsOn()
         composeRule.onNode(hasText("App Review") and isToggleable()).assertIsNotEnabled()
+        text(SharingCopy.cancelReview).assertIsDisplayed()
         composeRule.onNodeWithText("Sam").performClick()
         composeRule.onNodeWithText("App Review").performClick()
         composeRule.onNodeWithText("2 selected").assertIsDisplayed()
@@ -376,6 +378,28 @@ class SharingViewTests {
         composeRule.waitForIdle()
         assertEquals(listOf("Remove Sam’s device"), confirmed)
         assertEquals("the device that joined first", listOf("DELETE /v1/guests/n1"), requests.map { it.line() })
+    }
+
+    /** Two devices that joined the same day are told apart by the time; one on a day of its own keeps the date alone. */
+    @Test
+    fun testDevicesJoinedTheSameDayAreToldApartByTime() {
+        val morning = ago(3).atZone(ZoneId.systemDefault()).withHour(9).withMinute(5).toInstant()
+        val evening = morning.plusSeconds(10 * 3600)
+        val day = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+        val time = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a", Locale.US)
+        val twice = machine.copy(
+            guests = machine.guests.copy(
+                guests = machine.guests.guests + listOf(
+                    AdminGuest("n5", "p2", "Kim", "book-club", claimedAt = morning, lastOpened = morning),
+                    AdminGuest("n6", "p2", "Kim", "book-club", claimedAt = evening, lastOpened = evening),
+                ),
+            ),
+        )
+        show(state(listOf(twice)), SharingPage.Person(machine.id, "p2"))
+        val zone = ZoneId.systemDefault()
+        composeRule.onNodeWithContentDescription("Joined ${time.format(morning.atZone(zone))} options").performScrollTo()
+        composeRule.onNodeWithContentDescription("Joined ${time.format(evening.atZone(zone))} options").performScrollTo()
+        composeRule.onNodeWithContentDescription("Joined ${day.format(ago(30).atZone(zone))} options").performScrollTo()
     }
 
     /**

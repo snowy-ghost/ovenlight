@@ -186,7 +186,9 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
                         val selected = ref in selection
                         row(person.id) { shape ->
                             SettingsRow(
-                                shape, person.name, supporting = person.summary(machine.guests.openedSince),
+                                shape, person.name,
+                                // The checkbox is off for them: while choosing, the row says why.
+                                supporting = if (selecting && !selectable) SharingCopy.cancelReview else person.summary(machine.guests.openedSince),
                                 leading = if (selecting) ({ Checkbox(checked = selected, onCheckedChange = null, enabled = selectable) }) else null,
                                 selected = if (selecting) selected else null,
                                 trailing = if (selecting) {
@@ -322,9 +324,12 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             val devices = person.guests.groupBy { it.deviceId }.values.sortedBy { guests -> guests.minOf { it.claimedAt } }
             if (devices.size > 1) {
                 SettingsGroup(header = stringResource(R.string.person_devices), footer = { Footer(stringResource(R.string.person_devices_footer)) }) {
+                    // Two devices that joined the same day would read alike, so those also say the time.
+                    val days = devices.groupingBy { guests -> joinedDay.format(guests.minOf { it.claimedAt }.atZone(ZoneId.systemDefault())) }.eachCount()
                     for (guests in devices) {
                         row(guests.first().deviceId) { shape ->
-                            val joined = stringResource(R.string.person_joined, joinedDay.format(guests.minOf { it.claimedAt }.atZone(ZoneId.systemDefault())))
+                            val at = guests.minOf { it.claimedAt }.atZone(ZoneId.systemDefault())
+                            val joined = stringResource(R.string.person_joined, (if (days.getValue(joinedDay.format(at)) > 1) joinedTime else joinedDay).format(at))
                             SettingsRow(
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
                                 trailing = {
@@ -512,3 +517,6 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
 
 /** "Oct 14, 2026", as iOS's abbreviated date; the app isn't localized, so it's English as the rest. */
 private val joinedDay = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+
+/** "Oct 14, 2026, 3:42 PM", for two devices of one person that joined the same day. */
+private val joinedTime = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a", Locale.US)

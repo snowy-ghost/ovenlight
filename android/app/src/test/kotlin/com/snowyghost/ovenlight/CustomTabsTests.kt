@@ -25,7 +25,7 @@ class CustomTabsTests {
     private val context = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
     private val job = Job()
     private var away = false
-    private val lifecycle = AppLifecycle(CoroutineScope(job), { 0L }, setAway = { away = it }, closeNodes = {}, cameToFront = {})
+    private val lifecycle = AppLifecycle(CoroutineScope(job), { 0L }, setAway = { away = it }, stopCapture = {}, closeNodes = {}, cameToFront = {})
 
     @After
     fun tearDown() = job.cancel()

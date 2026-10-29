@@ -220,7 +220,7 @@ class AppModel(context: Context) {
             nodes.pollingPaused = it
             pool.timersPaused = it
             KeepWarmSession.setAway(it)
-        }, closeNodes = nodes::closeAll,
+        }, stopCapture = pool::stopCapture, closeNodes = nodes::closeAll,
         cameToFront = { didBecomeActive(context) },
     )
 

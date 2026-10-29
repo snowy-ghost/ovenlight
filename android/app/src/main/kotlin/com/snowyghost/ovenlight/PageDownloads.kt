@@ -89,7 +89,6 @@ class PageDownloads(
     private val scope: CoroutineScope,
     /** Only while this holds may a download start ([PageEdges.mayDownload]). */
     private val mayStart: () -> Boolean,
-    private val isLocked: () -> Boolean,
     /** A client through the proxy on the app's route key, with the profile's cookies. */
     private val client: () -> OkHttpClient,
     /** Bytes a download may still take where [folder] lives ([DownloadShelf.freeBytes]). */
@@ -127,7 +126,7 @@ class PageDownloads(
             "http", "https" -> {
                 // As Chromium writes it: java.net.URI refuses some of an app's own addresses.
                 val uri = NavigationPolicy.pageURI(url)
-                if (uri == null || !DownloadPolicy.allows(uri, fromAppPage = false, appURL = appURL, locked = isLocked())) return log("refused a download from another site")
+                if (uri == null || !DownloadPolicy.allows(uri, appURL)) return log("refused a download from another site")
                 fetch(url, userAgent, contentDisposition, mimetype, contentLength)
             }
             "blob", "data" -> {
@@ -202,16 +201,13 @@ class PageDownloads(
             val read = reads.remove(url) ?: return later()
             started.remove(url)
             val uri = runCatching { URI(url) }.getOrNull() ?: return
-            if (!DownloadPolicy.allows(uri, fromAppPage = true, appURL = appURL, locked = isLocked())) return log("refused a blob download")
+            if (!DownloadPolicy.allows(uri, appURL)) return log("refused a blob download")
             val type = read.blob.type.ifEmpty { start.type }
             save(read.blob.name) { DataURL.Decoded(type, read.blob.bytes) }
         } else {
             val click = clicks.remove(url) ?: return later()
             started.remove(url)
-            // A data URL has no origin of its own: only the app's page reporting the click counts.
-            // The page's text isn't parsed, since a page can write one java.net.URI refuses.
-            val uri = URI("data:,")
-            if (!DownloadPolicy.allows(uri, fromAppPage = true, appURL = appURL, locked = isLocked())) return log("refused a data download")
+            // A data URL has no origin of its own: only the app's page reporting the click matched it.
             save(click.name) { DataURL.decode(url) }
         }
     }

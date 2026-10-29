@@ -338,8 +338,9 @@ class PilotLightStore(
     /** Android shows Ovenlight's notifications: on Android 13 and later only once the person allowed them. */
     private val notificationsAllowed: () -> Boolean = { true },
     /**
-     * A purchase this phone handed on turned a computer's Pilot Light on: this phone registers
-     * again, so the connectors that now have something to send say so, and push starts.
+     * A purchase this phone handed on turned a computer's Pilot Light on, or the sheet turned its
+     * sleep alert on: this phone registers again, so the connectors that now have something to
+     * send say so, and push starts.
      */
     private val turnedOn: () -> Unit = {},
     /** Opens Play's page for the subscription (see [openManage]). */
@@ -466,7 +467,10 @@ class PilotLightStore(
         get() = preferences.getBoolean(BUYING_KEY)
         set(value) = if (value) preferences.putBoolean(BUYING_KEY, true) else preferences.remove(BUYING_KEY)
 
-    /** The last token acknowledged, so an acknowledgment is never sent twice. */
+    /** The token whose acknowledgment is on its way to Play, so a second answer meanwhile doesn't send it again. */
+    private var acknowledging: String? = null
+
+    /** The last token Play took the acknowledgment of. */
     private var acknowledged: String?
         get() = preferences.getString(ACKNOWLEDGED_KEY)
         set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
@@ -611,7 +615,14 @@ class PilotLightStore(
         when {
             bought == null -> {}
             bought.acknowledged -> acknowledged = bought.token
-            acknowledged != bought.token -> if (billing().acknowledge(bought.token)) acknowledged = bought.token
+            acknowledged != bought.token && acknowledging != bought.token -> {
+                acknowledging = bought.token
+                try {
+                    if (billing().acknowledge(bought.token)) acknowledged = bought.token
+                } finally {
+                    acknowledging = null
+                }
+            }
         }
         if (unsettled) settleLater()
     }
@@ -729,6 +740,8 @@ class PilotLightStore(
                     mutableAway.value -= host
                     mutableAlertProblems.value -= host
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
+                    // The computer now has an alert to send: a phone it has no address for registers again, not at the next return.
+                    if (answer.status.sleepAlert?.on == true && !last.on) turnedOn()
                 }
                 is PilotLightAnswer.Refused -> mutableAlertProblems.value += host to AlertProblem.Refused(answer.message)
                 // No answer: its last settings show again, with why, and the sheet stays editable to try again.
@@ -1016,7 +1029,7 @@ object PilotLightCopy {
 
     fun tooOld(apps: List<String>): String {
         val which = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
-        return "$which needs the latest Ovenlight for Pilot Light. Install it there."
+        return "$which needs the latest Ovenlight for Pilot Light. It updates itself within a few days, or you can install it there now."
     }
 
     /** A computer whose purchase the relay turned down: it ended, or the store couldn't confirm it. */
@@ -1046,7 +1059,7 @@ object PilotLightCopy {
         for (wait in counts.waits) parts += "${wait.name} waited ${waited(wait.seconds)} to join"
         if (counts.missing > 0) parts += times(counts.missing, "opening with no copy", "openings with no copy")
         if (counts.old > 0) parts += times(counts.old, "opening with an old copy", "openings with an old copy")
-        if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by a guest without a copy", "openings by guests without a copy")
+        if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by someone Keep Warm keeps no copy for", "openings by people Keep Warm keeps no copy for")
         if (counts.tooLarge) parts += "too large to keep a copy of"
         if (parts.isEmpty()) return "Nothing missed this week."
         return parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."

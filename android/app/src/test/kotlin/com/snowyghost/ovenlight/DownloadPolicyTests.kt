@@ -17,29 +17,24 @@ import org.junit.Test
 class DownloadPolicyTests {
     private val host = "coach.tailabc123.ts.net"
 
-    private fun allows(text: String, fromAppPage: Boolean = true, locked: Boolean = false): Boolean =
-        DownloadPolicy.allows(URI(text), fromAppPage = fromAppPage, appURL = URI("https://$host/"), locked = locked)
+    private fun allows(text: String): Boolean = DownloadPolicy.allows(URI(text), appURL = URI("https://$host/"))
 
     @Test
     fun testOnlyTheAppsOwnFilesDownload() {
         assertTrue(allows("https://coach.tailabc123.ts.net/export.csv"))
-        // On Android every http(s) download is this case: the DownloadListener names no frame.
-        assertTrue("a response needs no report", allows("https://coach.tailabc123.ts.net/export.csv", fromAppPage = false))
+        // On Android every http(s) download is checked by its URL alone: the DownloadListener names no frame.
         assertTrue(allows("blob:https://coach.tailabc123.ts.net/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"))
-        assertTrue(allows("data:text/csv,a,b"))
-        assertFalse("a data URL is the app's only when its page started it", allows("data:text/csv,a,b", fromAppPage = false))
         assertFalse(allows("https://cdn.example.com/export.csv"))
         assertFalse(allows("blob:https://widget.example.com/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"))
-        assertFalse("nothing under the lock screen", allows("https://coach.tailabc123.ts.net/export.csv", locked = true))
         assertFalse(allows("javascript:void(0)"))
     }
 
     /** Another port or scheme of the app's computer, such as its node's admin API, downloads nothing. */
     @Test
     fun testAnotherPortOfTheAppsComputerDownloadsNothing() {
-        assertTrue(allows("https://Coach.tailabc123.ts.net:443/export.csv", fromAppPage = false))
-        assertFalse(allows("https://coach.tailabc123.ts.net:8443/api/apps", fromAppPage = false))
-        assertFalse(allows("http://coach.tailabc123.ts.net/export.csv", fromAppPage = false))
+        assertTrue(allows("https://Coach.tailabc123.ts.net:443/export.csv"))
+        assertFalse(allows("https://coach.tailabc123.ts.net:8443/api/apps"))
+        assertFalse(allows("http://coach.tailabc123.ts.net/export.csv"))
         assertFalse(allows("blob:https://coach.tailabc123.ts.net:8443/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"))
     }
 

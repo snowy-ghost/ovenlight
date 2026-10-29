@@ -151,7 +151,7 @@ class PageScriptTests {
                 app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { onScreen }, mayRaise = { onScreen }, scope = scope,
                 permissions = { needed, _, done -> asked += needed; done(true) }, holds = { true }, stillCapturing = { _ -> false }, destroy = {},
             )
-            downloads = PageDownloads(app.id, app.startURL, temp.root, scope, mayStart = { true }, isLocked = { false }, client = { refetch }, freeBytes = { DownloadShelf.freeBytes(context) })
+            downloads = PageDownloads(app.id, app.startURL, temp.root, scope, mayStart = { true }, client = { refetch }, freeBytes = { DownloadShelf.freeBytes(context) })
             view.webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest) = capture.onPermissionRequest(request)
             }

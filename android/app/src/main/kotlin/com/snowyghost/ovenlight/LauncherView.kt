@@ -74,6 +74,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -464,7 +465,7 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
         }
         NodeState.AwaitingApproval -> LauncherCard(
             R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
-            card, action = approve,
+            card, action = approve, spoken = approveSpoken(state.deviceName),
         )
         else -> Unit
     }
@@ -492,6 +493,10 @@ internal fun approveBody(deviceName: String): AnnotatedString {
     }
 }
 
+/** [approveBody] as TalkBack reads it: the menu's glyph is said in words, not as bullets. */
+@Composable
+internal fun approveSpoken(deviceName: String): String = stringResource(R.string.launcher_approve_body_spoken, deviceName)
+
 /** The launcher's cards, and an invite joining: white on the light, a step up from the dark. */
 internal val cardColor: Color
     @Composable get() = MaterialTheme.colorScheme.let { if (isSystemInDarkTheme()) it.surfaceContainerHigh else it.surfaceContainerLowest }
@@ -509,6 +514,8 @@ internal fun LauncherCard(
     action: () -> Unit,
     /** Closes a card that can be put away. */
     close: (() -> Unit)? = null,
+    /** What TalkBack reads for [body], when the body has a glyph that reads badly. */
+    spoken: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = container), modifier = modifier.fillMaxWidth()) {
@@ -522,7 +529,10 @@ internal fun LauncherCard(
                     IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close), tint = colors.onSurfaceVariant) }
                 }
             }
-            body?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
+            body?.let {
+                val read = if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = read)
+            }
             Button(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(button, style = MaterialTheme.typography.titleMedium)
             }
