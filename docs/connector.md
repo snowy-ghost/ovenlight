@@ -711,6 +711,13 @@ found, or neither finds the problem, look here.
 - **Sharing fails with 401 Unauthorized, or `doctor` says the API credential doesn't
   work.** Access tokens expire. `ovenlight auth status --check` tests the one you stored,
   and `ovenlight auth set` replaces it ([Share an app](#share-an-app)).
+- **`status`, `guests` or `doctor` says the tailnet policy lets guest devices reach more
+  than their apps.** A rule in your policy, such as one whose source is `"*"` or
+  `autogroup:tagged`, includes guest devices, so anyone holding an invite link could join
+  with Tailscale's own app and reach what that rule allows. The connector checks on its
+  first guest sync, then hourly, and before each new invite, and makes no new invites
+  until the rule changes. `doctor` names each rule and the edit to make in the admin
+  console (Access controls).
 - **A friend can't open an app you shared.** See
   [Support](https://ovenlight.app/support#friend-cant-open).
 
@@ -774,7 +781,8 @@ to use an app list and state directory other than the installed connector's
 - `ovenlight share --cancel <id>`: withdraws an open invite.
 - `ovenlight guests [--all] [--sync] [--json]`: your guests, when each last opened each
   app, and open invites. `--all` adds removed guests, and `--sync` checks the tailnet's
-  device list first.
+  device list first. It warns while your tailnet policy lets guest devices reach more
+  than their apps ([Troubleshooting](#troubleshooting)).
 - `ovenlight guests --move <device ID> --to "<Name>"`: puts a phone that opened someone
   else's invite under the right person. `--existing`, or `--person <ID>` in place of
   `--to`, names someone you already share with ([Share an app](#share-an-app)).

@@ -35,8 +35,10 @@ Ovenlight is built so that:
 
 Out of scope: anything running as you on the computer, a coding agent with a shell
 included, can do what you can. On Windows, that includes administrator rights
-([On the computer](#on-the-computer)). A tailnet admin can change the policy, and an app
-that listens on a LAN address can be reached around the connector. The computer's other
+([On the computer](#on-the-computer)). A tailnet admin can change the policy (the connector
+warns and stops new invites while a change lets guest devices reach more than their apps:
+[Later changes](#later-changes)), and an app that listens on a LAN address can be reached
+around the connector. The computer's other
 accounts can reach an app on `127.0.0.1` directly too, so they must belong to people you
 trust. And every device signed in to Tailscale as you, such as a server you keep on or a
 NAS, reaches your apps as you, along with everything on it: its other accounts and its
@@ -149,6 +151,11 @@ leaves their edit alone.
 
 - `setup-sharing --rollback` restores the last backup, unless the backup would let guest
   devices reach more than their apps while a guest device or an open invite exists.
+- The connector rechecks the live policy on its first guest sync, then hourly while a
+  guest device or an invite key that may still join is in the tailnet, and before every
+  new invite. While a rule lets guest devices reach more than their apps, `status`,
+  `guests` and `doctor` warn, and it refuses new invites. It never edits the policy for
+  this: `doctor` says what to change.
 - `setup-sharing --owner <login>` changes the recorded owner. The new owner gets a rule
   of their own letting them reach the app nodes, and the earlier owner's rule stays as
   it is, with a note in the plan; remove it in the admin console when they no longer

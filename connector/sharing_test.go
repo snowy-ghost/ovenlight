@@ -431,10 +431,10 @@ func TestReconcile(t *testing.T) {
 		t.Error("a present guest was removed")
 	}
 	// A later list without the device removes the guest, and running again changes nothing more.
-	if again := st.reconcile(devices, []string{"coach"}, t0); len(again.Removed) != 1 || !strings.Contains(again.Removed[0], "Kim") || st.Guests[1].Active() || !st.Guests[1].DeviceGone {
+	if again := st.reconcile(devices, []string{"coach"}, t0.Add(relistAfter)); len(again.Removed) != 1 || !strings.Contains(again.Removed[0], "Kim") || st.Guests[1].Active() || !st.Guests[1].DeviceGone {
 		t.Errorf("second reconcile removed %v, guests %+v", again.Removed, st.Guests)
 	}
-	if again := st.reconcile(devices, []string{"coach"}, t0); again.changed() {
+	if again := st.reconcile(devices, []string{"coach"}, t0.Add(2*relistAfter)); again.changed() {
 		t.Errorf("third reconcile changed %+v", again)
 	}
 }
@@ -450,7 +450,7 @@ func TestReconcileNeedsTwoListsToRemoveAGuest(t *testing.T) {
 		list    []tsapi.Device
 		removed bool
 	}{{without, false}, {with, false}, {without, false}, {without, true}} {
-		res := st.reconcile(step.list, []string{"coach"}, t0)
+		res := st.reconcile(step.list, []string{"coach"}, t0.Add(time.Duration(i)*reconcileEvery))
 		if got := len(res.Removed) == 1; got != step.removed || st.Guests[0].Active() == step.removed {
 			t.Fatalf("list %d: removed %v, guest active %v", i+1, res.Removed, st.Guests[0].Active())
 		}

@@ -581,7 +581,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, quote func(string) stri
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
 	}
-	return append(checks, sharingChecks(cfg, configPath, reply)...)
+	return append(checks, sharingChecks(cfg, configPath, stateDir, reply)...)
 }
 
 // updateStale is how long without a verified update check doctor warns after, and
@@ -735,9 +735,9 @@ func nodeHost(app App, reply *controlReply) string {
 	return ""
 }
 
-// sharingChecks covers what invites need: the owner recorded, an API credential, and
-// shareable apps running as tagged nodes.
-func sharingChecks(cfg *Config, configPath string, reply *controlReply) []Check {
+// sharingChecks covers what invites need: the owner recorded, an API credential, a tailnet
+// policy that keeps guest devices to their apps, and shareable apps running as tagged nodes.
+func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply) []Check {
 	shareable := false
 	for _, app := range cfg.Apps {
 		shareable = shareable || app.Shareable
@@ -755,12 +755,13 @@ func sharingChecks(cfg *Config, configPath string, reply *controlReply) []Check 
 	if reply == nil || !reply.Dev {
 		if creds, err := tsapi.LoadCredentials(credentialsPath(configPath)); err != nil {
 			checks = append(checks, Check{ID: "sharing-credential", Status: statusFail, Message: err.Error(), Fix: "ovenlight auth set", Actor: actorPerson, URL: consoleKeys})
-		} else if _, err := credentialAccess(creds); err != nil {
+		} else if devices, pol, err := credentialAccess(creds); err != nil {
 			checks = append(checks, Check{ID: "sharing-credential", Status: statusFail,
 				Message: "the Tailscale API credential (" + creds.Type + " " + creds.Fingerprint() + ") doesn't work: " + err.Error(),
 				Fix:     "ovenlight auth set, with a new API access token if this one expired", Actor: actorPerson, URL: consoleKeys})
 		} else {
 			checks = append(checks, Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"})
+			checks = append(checks, policyChecks(pol.Body, devices, stateDir)...)
 		}
 	}
 	if reply == nil {
@@ -789,6 +790,21 @@ func sharingChecks(cfg *Config, configPath string, reply *controlReply) []Check 
 		}
 	}
 	return checks
+}
+
+// policyChecks fail a policy that lets guest devices reach more than their apps, as the
+// connector's own check does (see checkPolicy), with the guest records' keys. Records it
+// can't read count none: status says why.
+func policyChecks(body []byte, devices []tsapi.Device, stateDir string) []Check {
+	st, _ := loadSharingState(sharingPath(stateDir))
+	risks, err := policy.GuestExposure(body, policyDevices(devices), st.keyTags())
+	switch {
+	case err != nil:
+		return []Check{{ID: "sharing-policy", Status: statusWarn, Message: "couldn't check what the tailnet policy lets guest devices reach: " + err.Error()}}
+	case len(risks) > 0:
+		return []Check{{ID: "sharing-policy", Status: statusFail, Message: policyWarning(risks), Fix: policyFix(&st), Actor: actorPerson}}
+	}
+	return nil
 }
 
 // plain is the quote for a login shown as it is.

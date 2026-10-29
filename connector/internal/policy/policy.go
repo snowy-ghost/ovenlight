@@ -1220,14 +1220,23 @@ func mayBeGuests(entries []string, hosts map[string]string) []string {
 	return out
 }
 
-// CheckRestore refuses to restore a backup as it is when it would let guest devices
-// reach more than their own app's node on the shared port, or get tags, node attributes
-// or route approvals, while guests may be on the tailnet: a device carries a guest tag,
-// or an unexpired auth key does (keyTags are the tags of those keys: an open invite).
+// CheckRestore refuses to restore a backup as it is when GuestExposure finds anything.
 func CheckRestore(backup []byte, devices []Device, keyTags []string) error {
-	d, err := parseDoc(backup)
-	if err != nil {
+	reasons, err := GuestExposure(backup, devices, keyTags)
+	if err != nil || len(reasons) == 0 {
 		return err
+	}
+	return &Refusal{Reasons: reasons, Suggestion: "  Guest devices may reach only their own app's node, on port " + strconv.Itoa(DefaultPort) + ".\n  Revoke the guests (`ovenlight revoke <name>`) and cancel their open invites\n  (`ovenlight share --cancel <id>`; `ovenlight guests` lists both). Guest devices that\n  never claimed an invite can't be revoked: delete them in the Tailscale admin console\n  (Machines). Then run it again,\n  or edit the backup's rules like that and restore it by hand in the admin console (Access controls)."}
+}
+
+// GuestExposure says, one reason each, what in a policy lets guest devices reach more
+// than their own app's node on the shared port, or get tags, node attributes or route
+// approvals, while guests may be on the tailnet: a device carries a guest tag, or an
+// unexpired auth key does (keyTags are the tags of those keys: an open invite).
+func GuestExposure(body []byte, devices []Device, keyTags []string) ([]string, error) {
+	d, err := parseDoc(body)
+	if err != nil {
+		return nil, err
 	}
 	cfg := Config{}.withDefaults()
 	guests := slices.ContainsFunc(keyTags, IsGuestTag)
@@ -1235,7 +1244,7 @@ func CheckRestore(backup []byte, devices []Device, keyTags []string) error {
 		guests = guests || slices.ContainsFunc(dev.Tags, IsGuestTag)
 	}
 	if !guests {
-		return nil
+		return nil, nil
 	}
 	reasons := d.hazards(cfg)
 	for _, r := range d.rules {
@@ -1248,10 +1257,7 @@ func CheckRestore(backup []byte, devices []Device, keyTags []string) error {
 			reasons = append(reasons, fmt.Sprintf("%s lets %s reach %s, guest devices included", r.label(), quoteAll(may), r.dstSummary()))
 		}
 	}
-	if len(reasons) == 0 {
-		return nil
-	}
-	return &Refusal{Reasons: reasons, Suggestion: "  Guest devices may reach only their own app's node, on port " + strconv.Itoa(cfg.Port) + ".\n  Revoke the guests (`ovenlight revoke <name>`) and cancel their open invites\n  (`ovenlight share --cancel <id>`; `ovenlight guests` lists both). Guest devices that\n  never claimed an invite can't be revoked: delete them in the Tailscale admin console\n  (Machines). Then run it again,\n  or edit the backup's rules like that and restore it by hand in the admin console (Access controls)."}
+	return reasons, nil
 }
 
 // GrantedApps are the slugs of the apps whose node some rule of the policy lets someone

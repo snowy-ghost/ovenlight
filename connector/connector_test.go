@@ -710,7 +710,7 @@ func TestDoctorCredentialAndKeyExpiry(t *testing.T) {
 	d, f := testDaemon(t)
 	cfg := &Config{Owner: "alex@example.com", Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}}
 	credential := func() Check {
-		for _, c := range sharingChecks(cfg, d.configPath, nil) {
+		for _, c := range sharingChecks(cfg, d.configPath, d.stateDir, nil) {
 			if c.ID == "sharing-credential" {
 				return c
 			}

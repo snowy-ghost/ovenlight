@@ -1310,13 +1310,19 @@ func TestSweepPushDeletedDevice(t *testing.T) {
 		t.Fatalf("registrations after one list: %v", left)
 	}
 	d.syncOnce()
+	if left := devices(); len(left) != 4 {
+		t.Fatalf("registrations after a second list seconds later: %v", left)
+	}
+	advance(d, relistAfter)
+	d.syncOnce()
 	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(devices(), want) {
 		t.Fatalf("registrations after the second list: %v, want %v", devices(), want)
 	}
 }
 
 // One list missing a device may be incomplete, so it drops nothing: a registration goes
-// when the next list lacks its device too, and a device back in between clears the note.
+// when a list relistAfter later lacks its device too, and a device back in between clears
+// the note.
 func TestSweepPushWaitsForASecondList(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -1336,6 +1342,7 @@ func TestSweepPushWaitsForASecondList(t *testing.T) {
 		{[]tsapi.Device{coach}, true},        // lacking it again is a first list
 		{[]tsapi.Device{coach}, false},       // and a second in a row drops it
 	} {
+		advance(d, relistAfter)
 		f.Mu.Lock()
 		f.Devices = step.list
 		f.Mu.Unlock()

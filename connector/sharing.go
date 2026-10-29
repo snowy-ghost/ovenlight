@@ -39,6 +39,8 @@ const (
 	maxNameTaken        = 3                   // name_taken answers a device gets on a group invite before it is refused it
 	claimGrace          = time.Hour           // a device that joined just before expiry may still claim
 	reconcileEvery      = 3 * time.Minute
+	relistAfter         = reconcileEvery / 2 // a list lacking a device counts again only this long after the first: lists seconds apart may show one glitch twice
+	policyEvery         = time.Hour          // how often the guest sync rechecks the tailnet policy (see checkPolicy)
 	appKeyTTL           = 10 * time.Minute
 	defaultControl      = "https://controlplane.tailscale.com"
 	sharingFileName     = "sharing.json"
@@ -151,9 +153,10 @@ type sharingState struct {
 	// unclaimedSince is when the sync first saw each unclaimed guest device, on the
 	// monotonic clock, so time asleep doesn't count (see reconcile).
 	unclaimedSince map[string]time.Time
-	// missed is the active guests' devices the last sync's list lacked, kept in memory: a
-	// restart forgets it, which only waits for one more list (see reconcile).
-	missed map[string]bool
+	// missed is when the sync fetched the first of the lists in a row that lack each active
+	// guest's device, kept in memory: a restart forgets it, which only waits for one more
+	// list (see reconcile).
+	missed map[string]time.Time
 }
 
 // groupsFile is groups.json.
@@ -182,10 +185,16 @@ type sharing struct {
 	// a group link can't be asked about names without end. Memory is enough: a restart
 	// lets a few more.
 	nameTaken map[[2]string]int
-	// pushMissed is the registrations, keyed by app and device, the last sync's list lacked
-	// the device of, kept in memory: a restart waits for one more list.
-	pushMissed map[[2]string]bool
-	now        func() time.Time // the clock the guest list is read by
+	// pushMissed is when the sync fetched the first of the lists in a row that lack the
+	// device of each registration, keyed by app and device, kept in memory: a restart
+	// waits for one more list.
+	pushMissed map[[2]string]time.Time
+	// policyRisks is what the tailnet policy lets guest devices reach beyond their apps, as
+	// of policyAt, and policyErr why the last check couldn't read it (see checkPolicy).
+	policyRisks []string
+	policyAt    time.Time
+	policyErr   string
+	now         func() time.Time // the clock the guest list and the sync go by
 }
 
 func sharingPath(stateDir string) string { return filepath.Join(stateDir, sharingFileName) }
@@ -941,8 +950,9 @@ func (r syncResult) changed() bool { return len(r.Removed)+len(r.Expired)+len(r.
 // Only devices with a guest tag of apps are listed, so a second connector's guests never
 // show up here.
 // now is when the device list was fetched: a guest who claimed after that is missing
-// from it, not gone. A guest is removed only when a later sync's list lacks the device
-// too (see missed), since one list may be incomplete, and a device that reappears is kept.
+// from it, not gone. A guest is removed only when a list fetched relistAfter or more after
+// the first that lacked the device lacks it too (see missed), since one list may be
+// incomplete, and a device that reappears is kept.
 func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now time.Time) syncResult {
 	var r syncResult
 	ours := func(tag string) bool {
@@ -953,14 +963,15 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 		present[d.NodeID] = d
 	}
 	known := map[string]bool{}
-	missed := map[string]bool{}
+	missed := map[string]time.Time{}
 	for i := range st.Guests {
 		g := &st.Guests[i]
 		known[g.DeviceID] = true
 		_, inTailnet := present[g.DeviceID]
+		first, seen := st.missed[g.DeviceID]
 		switch {
-		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App) && !st.missed[g.DeviceID]:
-			missed[g.DeviceID] = true
+		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App) && (!seen || now.Sub(first) < relistAfter):
+			missed[g.DeviceID] = cmp.Or(first, now)
 		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App):
 			at := now
 			g.RemovedAt, g.RemovedWhy, g.DeviceGone = &at, "device deleted from the tailnet", true
@@ -1039,6 +1050,30 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 		}
 	}
 	return r
+}
+
+// keyTags are the tags of the invite keys that may still join: every invite whose key
+// hasn't been deleted, open or not.
+func (st *sharingState) keyTags() []string {
+	var out []string
+	for _, inv := range slices.Concat(st.Invites, st.Groups) {
+		if inv.KeyID != "" {
+			out = append(out, policy.GuestTag(inv.App))
+		}
+	}
+	return out
+}
+
+// openLinks are the open invites anyone holding the link can join with, several devices
+// each: group links and review invites.
+func (st *sharingState) openLinks() []Invite {
+	var out []Invite
+	for _, inv := range slices.Concat(st.Invites, st.Groups) {
+		if inv.open() && (inv.Group || inv.Reusable) {
+			out = append(out, inv)
+		}
+	}
+	return out
 }
 
 // spentKeys lists the invites whose keys can't be used any more (claimed, canceled or

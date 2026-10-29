@@ -915,8 +915,9 @@ type sharingSummary struct {
 	GroupInvites   int            `json:"groupInvites"`  // open group links, apart from the invites
 	Feedback       int            `json:"feedback"`
 	LatestFeedback []feedbackView `json:"latestFeedback,omitempty"`
-	SyncError      string         `json:"syncError,omitempty"`  // the running connector's last guest sync
-	StateError     string         `json:"stateError,omitempty"` // sharing.json couldn't be read
+	SyncError      string         `json:"syncError,omitempty"`     // the running connector's last guest sync
+	PolicyWarning  string         `json:"policyWarning,omitempty"` // the running connector's last policy check
+	StateError     string         `json:"stateError,omitempty"`    // sharing.json couldn't be read
 }
 
 type statusOut struct {
@@ -948,7 +949,7 @@ func collectStatus(p *paths) (*statusOut, error) {
 	if reply != nil {
 		processes = reply.Processes
 		out.PID, out.Dev, out.DaemonVersion, out.LoginEnvError = reply.PID, reply.Dev, reply.Version, reply.EnvError
-		out.Sharing.SyncError = reply.SyncError
+		out.Sharing.SyncError, out.Sharing.PolicyWarning = reply.SyncError, reply.PolicyWarning
 		out.PilotLight = reply.PilotLight
 		for _, st := range reply.Apps {
 			live[st.Slug] = st
@@ -1151,6 +1152,9 @@ func cmdStatus(args []string) error {
 			fmt.Println("  No Tailscale API credential: invites and revoking need one (ovenlight auth set).")
 		} else if s.SyncError != "" {
 			fmt.Printf("  Not synced with the tailnet: %s\n", s.SyncError)
+		}
+		if s.PolicyWarning != "" {
+			fmt.Printf("  Warning: %s (ovenlight doctor says what to change).\n", s.PolicyWarning)
 		}
 	}
 	if s.StateError != "" {
