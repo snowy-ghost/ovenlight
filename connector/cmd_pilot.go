@@ -161,8 +161,7 @@ func notifiedLine(sent notified, twoOwners bool) string {
 			push.LinePhones, phoneLineHelp)
 	case sent.Devices == 0 && twoOwners:
 		return "Sent to no phone: this computer's apps are signed in to two Tailscale accounts, so no one owns it, " +
-			"and neither account's phones get notifications from it. Run ovenlight doctor to see which app to sign in again. " +
-			"A guest's phone takes them once it opens the app in Ovenlight."
+			"and neither account's phones get notifications from it. Run ovenlight doctor to see which app to sign in again."
 	case sent.Devices == 0:
 		return "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there."
 	case sent.PhoneLimit > 0:
