@@ -754,9 +754,9 @@ class SharingViewTests {
         assertEquals(2, dismissed)
     }
 
-    /** Backing out of the Sharesheet sends nothing, so the link still counts as unsent; an app picked there sends it. */
+    /** The invite counts as sent when the Sharesheet says an app was picked, not when it opens: backing out of it leaves the link unsent, so closing still asks. */
     @Test
-    fun testOnlyAnAppPickedInTheSharesheetSendsTheLink() {
+    fun testAnInviteCountsAsSentOnlyWhenTheShareSheetCompletes() {
         val link = "https://ovenlight.app/join#v=1&invite=i9"
         answer = {
             FetchResponse(
