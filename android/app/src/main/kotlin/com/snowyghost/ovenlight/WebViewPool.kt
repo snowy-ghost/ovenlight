@@ -32,6 +32,9 @@ class WebViewPool(
     /** Apps whose dropped page showed its copy, with what the copy knew, so the next one opens it at once as it was. */
     private val showedCopy = mutableMapOf<UUID, AppPage.ShownCopy>()
 
+    /** How often each app's page lost its renderer on screen since a load last finished (see [RendererEnds]). */
+    internal val rendererEnds = RendererEnds()
+
     /** Goes up when a page is replaced, so its app's screen fetches the new one. */
     val revision = MutableStateFlow(0)
 
@@ -75,7 +78,8 @@ class WebViewPool(
         touch(app.id)
         val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id))
         pages[app.id] = page
-        page.start()
+        // A page whose renderer keeps ending stops at an error whose Try Again starts over.
+        if (rendererEnds.exhausted(app.id)) page.failRenderer() else page.start()
         trim(keeping = maxLive)
         return page
     }
@@ -351,5 +355,31 @@ object DownloadPolicy {
             if (used > bytes) return substring(0, end)
             end = next
         }
+    }
+}
+
+/**
+ * Counts, per app, how often its page lost its renderer on screen without a load finishing in
+ * between. A page replaced after the first [MAX] loads again; the next stops at an error, where
+ * a renderer that ends on every load would otherwise load for as long as the app is open.
+ */
+internal class RendererEnds {
+    private val counts = mutableMapOf<UUID, Int>()
+
+    /** Notes one more end and says whether the page may load again. */
+    fun ended(id: UUID): Boolean {
+        counts[id] = (counts[id] ?: 0) + 1
+        return !exhausted(id)
+    }
+
+    fun exhausted(id: UUID): Boolean = (counts[id] ?: 0) > MAX
+
+    /** A load finished, or Try Again: the count starts over. */
+    fun reset(id: UUID) {
+        counts.remove(id)
+    }
+
+    companion object {
+        const val MAX = 2
     }
 }
