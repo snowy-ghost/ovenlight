@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1206,6 +1207,39 @@ func TestAllClearGoesWhereTheAlertWent(t *testing.T) {
 	}
 	if msgs := sends[0].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != mac.token {
 		t.Fatalf("the all-clear went to %v", msgs)
+	}
+}
+
+// A phone added under a check-in whose answer was lost may have had the alert that
+// check-in armed, so the all-clear goes to it too.
+func TestAllClearGoesWhereALostCheckInsAlertWent(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	mac, ipad := newDevice(t, "a1"), newDevice(t, "d4")
+	register(d.nodes["coach"], ownerID, mac.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPad"}, ipad.body(true))
+	relay.mu.Lock()
+	relay.lostAnswers = 1
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.alertedAt = clock.now().Unix() + 600
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(context.Background())
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 {
+		t.Fatalf("all-clears: %d, not 1", len(sends))
+	}
+	var to []string
+	for _, m := range sends[0].Body["messages"].([]any) {
+		to = append(to, tokenOf(m))
+	}
+	if slices.Sort(to); !slices.Equal(to, []string{mac.token, ipad.token}) {
+		t.Fatalf("the all-clear went to %v", to)
 	}
 }
 

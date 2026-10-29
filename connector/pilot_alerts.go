@@ -378,20 +378,26 @@ type owedAllClear struct {
 }
 
 // oweAllClearLocked notes an all-clear for the alertedAt a check-in's or stop's answer
-// carried, once each, owed to the phones the alert went to (all of them when none are recorded).
+// carried, once each, owed to the phones the alert went to (all of them when none are
+// recorded), and to those of the check-ins with no answer before it, unanswered, as the
+// relay may have taken one.
 // The phones order a computer's alert and all-clear by at, and a tie goes to the alert:
 // it takes at, the stamp of the alert the check-in carried, newer than any the relay
 // sent before, or a stamp of its own after an empty check-in or a stop. alertedAt only tells one alert from
 // the next. p.mu is held.
-func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.Time) {
+func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.Time, unanswered *sentCheckIn) {
 	if alertedAt == 0 || alertedAt == st.AlertedAt {
 		return
 	}
 	if at == 0 {
 		at, _ = p.stampLocked(st, now)
 	}
+	to := st.AlertTo
+	if to != nil && unanswered != nil {
+		to = withIDs(to, unanswered.To)
+	}
 	st.AlertedAt = alertedAt
-	st.AllClear = &owedAllClear{ID: push.NewID(), At: at, Until: now.Add(allClearFor), To: st.AlertTo}
+	st.AllClear = &owedAllClear{ID: push.NewID(), At: at, Until: now.Add(allClearFor), To: to}
 	p.upNext, p.upWait = time.Time{}, allClearWait
 }
 
