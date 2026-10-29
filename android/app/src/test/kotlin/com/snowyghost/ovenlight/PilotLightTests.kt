@@ -1142,6 +1142,37 @@ class PilotLightTests {
         assertEquals(1, posted.size)
     }
 
+    /**
+     * With notifications denied, in Android's settings or for Pilot Light's channel, the test
+     * would only be dropped, so the one a purchase owes stays owed until Android lets it show.
+     */
+    @Test
+    fun testTheTestNotificationWaitsWhileNotificationsAreDenied() = runTest {
+        val keys = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
+        val notices = FakeNotices()
+        val posted = mutableListOf<String>()
+        // As the app wires it: what OvenlightApp passes as `shows`.
+        suspend fun send() = PilotLightTest.sendIfDue(
+            "play:t1", FakeAddress.fid(1), keys, sealing, preferences,
+            shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) },
+        ) { posted += it; true }
+        notices.enabled = false
+        assertFalse("denied for the app: kept for later", send())
+        notices.enabled = true
+        notices.blocked += PushChannels.PILOT_LIGHT
+        assertFalse("denied for Pilot Light's channel: kept for later", send())
+        assertTrue(posted.isEmpty())
+        assertNull("still owed, not counted", preferences.getString(PilotLightTest.SENT_KEY))
+        notices.blocked.clear()
+        assertTrue("allowed since", send())
+        assertEquals(1, posted.size)
+        assertTrue("counted once it reached the phone", send())
+        assertEquals(1, posted.size)
+        assertEquals("another purchase's own", false, PilotLightTest.sendIfDue(
+            "play:t2", FakeAddress.fid(1), keys, sealing, preferences, shows = { false },
+        ) { posted += it; true })
+    }
+
     /** The test after a purchase opens only with this phone's own key: no connector holds it. */
     @Test
     fun testTheTestOpensOnlyWithTheSelfKey() = runTest {
