@@ -1,12 +1,14 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import android.view.View
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -24,6 +27,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowViewRootImpl
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.annotation.GraphicsMode
 
@@ -90,8 +96,9 @@ class PageSheetsTests {
     fun testThePromptNamesTheAppOrTheHostAsking() {
         val answers = mutableListOf<Boolean>()
         var prompt by mutableStateOf(PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it }))
-        show { CapturePromptDialog(capturePromptTitle(prompt, "Recipe Box"), answer = prompt.answer::invoke) }
+        val window = showPrompt { prompt }
         inEveryLook { assertShows("Allow Recipe Box to use the camera?", "Allow", "Don’t allow") }
+        focus(window(), true)
         composeRule.onNodeWithText("Allow").performClick()
         assertEquals("Allow does nothing at first, so a page's double tap can't land on it", emptyList<Boolean>(), answers)
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
@@ -110,5 +117,60 @@ class PageSheetsTests {
             prompt = each
             inEveryLook { assertShows(title) }
         }
+    }
+
+    /** Android only: a go-ahead counts once its window has focus and has waited since it showed or last took focus. */
+    @Test
+    fun testAGoAheadCountsAfterTheWaitWithFocus() {
+        assertFalse("just shown", goAheadCounts(focused = true, sinceMillis = 1_000, nowMillis = 1_000))
+        assertFalse("a moment short", goAheadCounts(focused = true, sinceMillis = 1_000, nowMillis = 1_000 + PROMPT_DELAY_MILLIS - 1))
+        assertTrue("waited", goAheadCounts(focused = true, sinceMillis = 1_000, nowMillis = 1_000 + PROMPT_DELAY_MILLIS))
+        assertFalse("waited, but another window has the focus", goAheadCounts(focused = false, sinceMillis = 1_000, nowMillis = 100_000))
+    }
+
+    /**
+     * Android only: a page's alert over the capture question, closed again, then a double tap: the second tap
+     * must not land on Allow, since Allow's wait starts over as its window takes focus back.
+     */
+    @Test
+    fun testAllowWaitsAgainOnceItsWindowTakesFocusBack() {
+        val answers = mutableListOf<Boolean>()
+        val prompt = PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it })
+        val window = showPrompt { prompt }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
+        composeRule.onNodeWithText("Allow").performClick()
+        assertEquals("Allow does nothing while its window has no focus", emptyList<Boolean>(), answers)
+
+        focus(window(), true)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
+        focus(window(), false)
+        composeRule.onNodeWithText("Allow").performClick()
+        assertEquals("Allow does nothing while a page's alert has the focus", emptyList<Boolean>(), answers)
+        focus(window(), true)
+        composeRule.onNodeWithText("Allow").performClick()
+        assertEquals("The window just took focus back", emptyList<Boolean>(), answers)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
+        composeRule.onNodeWithText("Allow").performClick()
+        assertEquals(listOf(true), answers)
+    }
+
+    /** Shows the capture question for [prompt] and returns its dialog's root view, as of the last composition. */
+    private fun showPrompt(prompt: () -> PageCapture.Prompt): () -> View {
+        var window: View? = null
+        show {
+            val shown = prompt()
+            CapturePromptDialog(capturePromptTitle(shown, "Recipe Box"), { window = LocalView.current.rootView }, shown.answer::invoke)
+        }
+        composeRule.waitForIdle()
+        return { window!! }
+    }
+
+    /** Robolectric has no window manager to move focus, so ViewRootImpl is told what it would be told. */
+    private fun focus(window: View, focused: Boolean) {
+        composeRule.runOnUiThread {
+            val root = ReflectionHelpers.callInstanceMethod<Any>(window, "getViewRootImpl")
+            (Shadow.extract<Any>(root) as ShadowViewRootImpl).callWindowFocusChanged(focused)
+        }
+        composeRule.waitForIdle()
     }
 }

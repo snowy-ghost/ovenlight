@@ -420,6 +420,29 @@ class PageLoopTests {
     }
 
     /**
+     * A page's alert isn't shown over the camera question, which a page's double tap could
+     * reach once the alert closed; once the person has answered, the page may ask again.
+     */
+    @Test
+    fun testAPagesAlertIsAnsweredAtOnceOverTheCameraQuestion() {
+        composeRule.setContent {
+            PageEdgesLayer(edges, app.name)
+            CapturePrompt(capture, edges, app.name)
+        }
+        edges.chrome.onPermissionRequest(AskForCamera())
+        composeRule.onNodeWithText("Allow Recipe Box to use the camera?").assertIsDisplayed()
+        val over = alert("Tap twice to continue")
+        assertTrue("answered at once, with its fallback", over())
+        assertNull("not shown over the question", edges.dialog.value)
+
+        composeRule.onNodeWithText("Don’t allow").performClick()
+        val after = alert("Another question")
+        composeRule.waitForIdle()
+        assertFalse(after())
+        composeRule.onNodeWithText("Another question").assertIsDisplayed()
+    }
+
+    /**
      * After a page's confirm, what the page starts next goes through: a link to another site,
      * a file input's question and a camera question, each shown while the page's own dialog
      * before it may still be closing.
