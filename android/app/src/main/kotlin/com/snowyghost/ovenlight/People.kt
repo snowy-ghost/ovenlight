@@ -252,13 +252,14 @@ private sealed interface Removal {
  * with removing them from an app, a device they no longer use, or everything.
  */
 @Composable
-internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, scroll: ScrollState, back: () -> Unit, scope: CoroutineScope) {
+internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, place: SharingPlace, scroll: ScrollState, back: () -> Unit, scope: CoroutineScope) {
     val resources = LocalResources.current
     val machines by state.machines.collectAsState()
     fun person(machines: List<OwnerSharing.Machine>) =
         machines.firstOrNull { it.id == page.machineID }?.let { machine -> GuestPerson.all(machine.guests.guests).firstOrNull { it.id == page.personID } }
     val machine = machines.firstOrNull { it.id == page.machineID }
-    var moving by remember { mutableStateOf<Moving?>(null) }
+    // On the screen's place, so the lock keeps the move sheet open.
+    var moving by place::moving
     // While the move sheet is up, the person as it was when it opened: a move can take them off the list.
     val person = person(machines) ?: moving?.person
     var removing by remember { mutableStateOf<Removal?>(null) }
@@ -407,7 +408,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
  * A device "This is someone else" moves, with the machine and person as they were when the sheet
  * opened (the move can take the person off the list), and when it joined when they have several.
  */
-private data class Moving(val machine: OwnerSharing.Machine, val person: GuestPerson, val deviceID: String, val joined: Instant? = null)
+internal data class Moving(val machine: OwnerSharing.Machine, val person: GuestPerson, val deviceID: String, val joined: Instant? = null)
 
 /**
  * "This is someone else": a guest device, with every app it has, goes to someone the owner

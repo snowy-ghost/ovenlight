@@ -767,6 +767,20 @@ class SharingViewTests {
         composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
     }
 
+    /** Android only: the lock takes the screen apart, and the move sheet open on a person's page comes back open. */
+    @Test
+    fun testTheMoveSheetComesBackAfterTheLock() {
+        val place = SharingPlace(SharingPage.List).apply { pages += SharingPage.Person(machine.id, "p2") }
+        var locked by mutableStateOf(false)
+        composeRule.setContent { OvenlightTheme { if (!locked) SharingScreen(state(flow = MutableStateFlow(listOf(groupMachine))), place, onClose = {}, scope = rememberCoroutineScope()) } }
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Who uses Kim’s device?").assertIsDisplayed()
+        assertEquals("Kim", place.moving?.person?.name)
+        composeRule.runOnIdle { locked = true }
+        composeRule.runOnIdle { locked = false }
+        inDialog("Who uses Kim’s device?").assertIsDisplayed()
+    }
+
     /** The screen opens where its place says, as after the lock took it apart. */
     @Test
     fun testTheScreenComesBackToItsPage() {

@@ -470,7 +470,7 @@ sealed interface SharingPage {
 
 /**
  * Where People & sharing is: its pages, from the list or one app's people, how far each is
- * scrolled, and the selection in People. The router's sheet holds it, so the lock, which takes
+ * scrolled, and the selection in People and the move open on a person's page. The router's sheet holds it, so the lock, which takes
  * the screen apart, keeps it (as [JoinRequest] keeps the join screen's invite).
  */
 @Stable
@@ -478,6 +478,9 @@ class SharingPlace(root: SharingPage) {
     val pages = mutableStateListOf(root)
     var selecting by mutableStateOf(false)
     internal val selection = mutableStateListOf<PersonRef>()
+
+    /** The device move open on a person's page, with the machine and person as they were when it opened. */
+    internal var moving by mutableStateOf<Moving?>(null)
 
     // Each page keeps its place while others open over it, as Settings does under Acknowledgements.
     internal val scrolls = mutableMapOf<SharingPage, ScrollState>()
@@ -507,7 +510,7 @@ fun SharingScreen(state: SharingState, place: SharingPlace, onClose: () -> Unit,
             SharingPage.List -> SharingListPage(state, scroll, open, leave)
             is SharingPage.App -> SharingAppPage(state, page, scroll, open, leave, scope)
             SharingPage.People -> SharingPeopleList(state, place, scroll, open, leave, scope)
-            is SharingPage.Person -> SharingPersonView(state, page, scroll, leave, scope)
+            is SharingPage.Person -> SharingPersonView(state, page, place, scroll, leave, scope)
             is SharingPage.Feedback -> FeedbackInbox(state, page, place.lists.getOrPut(page) { LazyListState() }, shots, open, leave)
             is SharingPage.FeedbackItem -> FeedbackDetail(state, page, scroll, shots, leave)
         }

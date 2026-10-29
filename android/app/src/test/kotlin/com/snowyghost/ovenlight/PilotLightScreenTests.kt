@@ -69,6 +69,7 @@ class PilotLightScreenTests {
         composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = true, plans = listOf(yearly), computers = computers), onBack = {}) } }
         assertShows(PilotLightCopy.COPY_LINE)
         composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
+        composeRule.onNodeWithContentDescription("Copy a line for your agent about book-club").assertExists()
         composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
         composeRule.onNodeWithText(PilotLightCopy.COPIED).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         active = true
@@ -254,6 +255,21 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.SLEEP_ALERT)
         state = state.copy(computers = alerting(SleepAlert(on = true)), active = false)
         assertLacks(PilotLightCopy.SLEEP_ALERT)
+    }
+
+    /** The lock takes the screen apart: the sleep alert sheet open on the Settings sheet's place comes back open. */
+    @Test
+    fun testTheSleepAlertSheetComesBackAfterTheLock() {
+        val state = PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true, utcOffset = 0), "riley-mini"), appsOn = { listOf("Recipes") }, phoneOffset = 0)
+        val place = RootSheet.Settings(SettingsPage.PilotLight)
+        var locked by mutableStateOf(false)
+        composeRule.setContent { Looked(look.value) { if (!locked) PilotLightScreen(state, onBack = {}, alertHost = place.alertHost) } }
+        openSheet()
+        assertShows(PilotLightCopy.alertSwitch("riley-mini"))
+        assertEquals(mac, place.alertHost.value)
+        composeRule.runOnIdle { locked = true }
+        composeRule.runOnIdle { locked = false }
+        assertShows(PilotLightCopy.alertSwitch("riley-mini"))
     }
 
     /**

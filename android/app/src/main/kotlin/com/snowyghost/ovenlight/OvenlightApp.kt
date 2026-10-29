@@ -747,6 +747,9 @@ sealed class RootSheet {
      */
     class Settings(first: SettingsPage = SettingsPage.List) : RootSheet() {
         val pages = mutableStateListOf(first)
+
+        /** The computer whose sleep alert sheet is open on Pilot Light, kept for the same reason. */
+        val alertHost = mutableStateOf<String?>(null)
         override val id: String get() = "settings"
     }
 
@@ -850,7 +853,7 @@ private fun ScreenLayer(model: AppModel) {
             }
             ScreenBack(shownState, shown = screen != null, back = close)
             when (shown) {
-                is RootSheet.Settings -> SettingsView(model, shown.pages, onClose = close)
+                is RootSheet.Settings -> SettingsView(model, shown.pages, shown.alertHost, onClose = close)
                 is RootSheet.Join -> JoinFlowView(model, shown.request, onClose = close)
                 is RootSheet.Sharing -> SharingView(model, shown.place, onClose = close)
                 is RootSheet.People -> SharingView(model, shown.place, onClose = close)

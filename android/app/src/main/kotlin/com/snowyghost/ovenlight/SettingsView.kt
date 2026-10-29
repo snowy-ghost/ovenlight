@@ -55,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -150,7 +151,7 @@ data class SettingsState(
 
 /** Settings (SettingsView in LauncherView.swift, and SharedSettings.swift). */
 @Composable
-fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, onClose: () -> Unit) {
+fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertHost: MutableState<String?>, onClose: () -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current as? MainActivity
     val nodes = model.nodes
@@ -209,7 +210,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, onClos
         rate = { StorePage.open(context) },
         notices = { withContext(Dispatchers.IO) { Acknowledgements.notices { context.assets.open(it) } } },
         pilotLightOn = pilotLightOn,
-        pilotLight = { onBack -> PilotLightPage(model, onBack) },
+        pilotLight = { onBack -> PilotLightPage(model, alertHost, onBack) },
     )
     SettingsScreen(state, onClose, pages)
 }
