@@ -464,6 +464,12 @@ struct MoveDeviceSheet: View {
     /// after Face ID.
     private var namesake: GuestPerson? { chosen == nil ? GuestPerson.namesake(of: name, in: machine.guests) : nil }
 
+    /// Why Move waits, under the name, while an error isn't showing there instead.
+    private var namesakeWarning: String? {
+        guard let namesake, error == nil else { return nil }
+        return SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above")
+    }
+
     private var target: AdminMoveTarget? {
         if let chosen { return .person(chosen.id) }
         guard namesake == nil else { return nil }
@@ -504,8 +510,8 @@ struct MoveDeviceSheet: View {
                     FormFooter {
                         if let error {
                             ProblemLabel(error)
-                        } else if let namesake {
-                            Label(SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above"), systemImage: "person.2.fill")
+                        } else if let namesakeWarning {
+                            Label(namesakeWarning, systemImage: "person.2.fill")
                                 .labelStyle(.warning)
                         } else {
                             Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
@@ -518,6 +524,7 @@ struct MoveDeviceSheet: View {
             .ovenlightGroupedBackground()
             .navigationTitle(SharingCopy.moveTitle(SharingCopy.device(of: person.name, joined: joined, titled: true)))
             .announcing(error)
+            .announcing(namesakeWarning)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(done ? "Done" : "Cancel") { dismiss() } }
