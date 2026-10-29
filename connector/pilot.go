@@ -618,12 +618,9 @@ func (p *pilot) setProof(proof string) error {
 		}
 		return nil
 	}
-	st := p.st
-	st.Proof, st.Until = proof, nil
-	if err := jsonfile.Save(p.path, st); err != nil {
+	if err := p.saveLocked(func(st *pilotState) { st.Proof, st.Until = proof, nil }); err != nil {
 		return err
 	}
-	p.st = st
 	p.ask, p.heard = true, time.Time{}
 	p.pokeHeartbeat()
 	p.pokeMailbox()
@@ -1620,14 +1617,15 @@ func (p *pilot) stopWatch() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.cut = false
-	st, now := p.st, p.now().Round(0)
-	st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
-	st.Ended = &sentCheckIn{Proof: watched, At: now}
-	p.oweAllClearLocked(&st, alertedAt, 0, now) // as a check-in's answer would
-	if err := jsonfile.Save(p.path, st); err != nil {
+	now := p.now().Round(0)
+	if err := p.saveLocked(func(st *pilotState) {
+		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
+		st.Ended = &sentCheckIn{Proof: watched, At: now}
+		p.oweAllClearLocked(st, alertedAt, 0, now) // as a check-in's answer would
+	}); err != nil {
 		return err
 	}
-	p.st, p.acked = st, st.AlertedAt
+	p.acked = p.st.AlertedAt
 	return nil
 }
 
