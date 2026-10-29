@@ -309,6 +309,16 @@ private final class LoadRecorder: WKWebView {
 /// A page runs under the sheets of Ovenlight's own, such as Tailscale's sign-in over a copy.
 @MainActor
 final class PageOverSheetsTests: XCTestCase {
+    /// Starts from a bare window: a Safari view or sheet an earlier class left up would make a
+    /// `present` here silently not take.
+    override func setUp() async throws {
+        guard let root = OverlayPresenter.pageWindow?.rootViewController else { return }
+        for _ in 0..<5 {
+            guard let presented = root.presentedViewController else { return }
+            await withCheckedContinuation { done in presented.dismiss(animated: false) { done.resume() } }
+        }
+    }
+
     /// A page's web view on the top controller of Ovenlight's own window, unlocked.
     private func pageOnTop() throws -> (coordinator: WebCoordinator, top: UIViewController, overlay: OverlayPresenter) {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
