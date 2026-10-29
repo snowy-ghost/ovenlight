@@ -842,6 +842,15 @@ final class MediaCapturePolicyTests: XCTestCase {
         XCTAssertEqual(decide(.camera, in: app, from: nil), .deny)
     }
 
+    /// A frame whose origin can't be read (a `data:` page, a sandboxed frame) is named as a
+    /// frame of the app, never as the app: its dialogs and its camera question go through the
+    /// same rule.
+    func testAFrameWithNoReadableOriginIsNamedAsAFrameOfTheApp() {
+        XCTAssertEqual(MediaCapturePolicy.asker(nil, in: app), "A frame in Coach")
+        XCTAssertEqual(MediaCapturePolicy.asker(URL(string: "https://coach.tailabc123.ts.net")!, in: app), "Coach", "the app's own frame is the app")
+        XCTAssertEqual(MediaCapturePolicy.asker(URL(string: "https://ads.example.com")!, in: app), "ads.example.com in Coach")
+    }
+
     /// A camera or microphone refused in Settings would fail the page's request without a
     /// word: Ovenlight names the one to allow, the camera first.
     func testARefusedCameraOrMicrophoneSaysWhereToAllowIt() {

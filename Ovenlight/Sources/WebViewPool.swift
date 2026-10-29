@@ -1509,10 +1509,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         presentPageDialog(alert, answer: answer)
     }
 
-    /// What a panel is titled: the app, or as the camera question names it, the frame of
-    /// another site in it that raised the panel.
+    /// What a panel is titled: the app, or as the camera question names it, the frame in it
+    /// that raised the panel.
     private func panelTitle(of frame: WKFrameInfo) -> String {
-        frame.securityOrigin.url.map { MediaCapturePolicy.asker($0, in: app) } ?? app.name
+        MediaCapturePolicy.asker(frame.securityOrigin.url, in: app)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -2082,9 +2082,11 @@ enum MediaCapturePolicy {
         return .grant
     }
 
-    /// Who the question names: the app, or the frame of another site (another port of the
-    /// app's computer too) in it.
-    static func asker(_ origin: URL, in app: WebApp) -> String {
+    /// Who the question or dialog names: the app, or the frame of another site (another port of
+    /// the app's computer too) in it. A frame whose origin can't be read (a `data:` page, a
+    /// sandboxed frame) is only a frame of the app: the app's own name would pass it off as the app.
+    static func asker(_ origin: URL?, in app: WebApp) -> String {
+        guard let origin else { return "A frame in \(app.name)" }
         guard !NavigationPolicy.isAppOrigin(origin, app.startURL) else { return app.name }
         return (origin.host ?? "") + (origin.port.map { ":\($0)" } ?? "") + " in \(app.name)"
     }
