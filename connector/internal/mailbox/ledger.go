@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"time"
@@ -86,8 +88,8 @@ type Recipient struct {
 const RevocationKept = 30 * 24 * time.Hour
 
 // OpenLedger reads the ledger at path. A missing file is an empty ledger, and so is a
-// damaged one, which it logs: the next round sends everything again, under new sequence
-// numbers, and the revocations it held are lost.
+// damaged one, which it logs and keeps aside: the next round sends everything again, under
+// new sequence numbers, and the revocations it held are lost.
 func OpenLedger(path string) (*Ledger, error) {
 	l := &Ledger{path: path}
 	data, err := jsonfile.ReadFile(path)
@@ -97,7 +99,8 @@ func OpenLedger(path string) (*Ledger, error) {
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, &l.f); err != nil {
-			log.Printf("Pilot Light: the mailbox's ledger %s is damaged, so the mailbox starts over: %v", path, err)
+			log.Printf("Pilot Light: the mailbox's ledger %s is damaged, so it's kept as %s.damaged and the mailbox starts over: %v", path, filepath.Base(path), err)
+			os.Rename(path, path+".damaged") // the next save writes a new one, kept aside or not
 			l.f = Record{}
 		}
 	}

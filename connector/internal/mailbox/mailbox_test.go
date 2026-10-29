@@ -253,9 +253,13 @@ func TestLedger(t *testing.T) {
 	} else if now, _ := os.Stat(path); !os.SameFile(saved, now) {
 		t.Error("once a save went through, an edit that changed nothing saved the ledger")
 	}
-	// A damaged ledger starts over: the next round sends everything, under seqs from the clock.
+	// A damaged ledger is kept aside and starts over: the next round sends everything, under
+	// seqs from the clock.
 	os.WriteFile(path, []byte("{"), 0o600)
 	if l, err := OpenLedger(path); err != nil || len(l.Read().Slots) != 0 {
 		t.Fatalf("damaged: %v", err)
+	}
+	if kept, err := os.ReadFile(path + ".damaged"); err != nil || string(kept) != "{" {
+		t.Errorf("the damaged ledger isn't kept aside: %q %v", kept, err)
 	}
 }
