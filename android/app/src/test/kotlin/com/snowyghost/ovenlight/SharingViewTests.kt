@@ -132,6 +132,15 @@ class SharingViewTests {
 
     private fun text(text: String) = composeRule.onNodeWithText(text).performScrollTo()
 
+    private fun focusEveryWindow() {
+        val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+        val names = global.javaClass.getMethod("getViewRootNames").invoke(global) as Array<*>
+        names.map { global.javaClass.getMethod("getRootView", String::class.java).invoke(global, it) as android.view.View }.forEach { decor ->
+            val root = android.view.View::class.java.getMethod("getViewRootImpl").invoke(decor)
+            root.javaClass.getDeclaredMethod("windowFocusChanged", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(root, true)
+        }
+    }
+
     private fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
     private fun Request.line() = "$method ${url.encodedPath}${url.encodedQuery?.let { "?$it" }.orEmpty()}"
@@ -403,6 +412,33 @@ class SharingViewTests {
         draft.result = null
         draft.sending = true
         assertTrue("a send under way stays", draft.holdsLinks)
+    }
+
+    /** The Sharesheet's open time lives with the composer, so a window made anew while it is up still sees a copy made there. */
+    @Test
+    fun testACopyMadeInTheSharesheetCountsAfterTheWindowIsMadeAnew() {
+        val composer = InviteComposer(machine, club)
+        composer.result = AdminShareResult(
+            AdminInvite("i9", "Jo", "p9", "book-club", AdminInvite.sent, expires = now.plusSeconds(86_400)),
+            link = "https://ovenlight.app/join#v=1", sentMessage = "Join my app: https://ovenlight.app/join#v=1",
+        )
+        var window by mutableStateOf(0)
+        composeRule.setContent {
+            OvenlightTheme { androidx.compose.runtime.key(window) { InviteComposerDialog(composer, state(), rememberCoroutineScope(), onDismiss = {}) } }
+        }
+        inDialog("Send invite").performClick()
+        composeRule.waitForIdle()
+        assertFalse("backing out of it sends nothing", composer.linkUsed)
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("", "Join my app: https://ovenlight.app/join#v=1"))
+        ClipDescription::class.java.getMethod("setTimestamp", Long::class.javaPrimitiveType)
+            .invoke(clipboard.primaryClipDescription, System.currentTimeMillis() + 5_000)
+        window += 1
+        composeRule.waitForIdle()
+        // Android shows the clipboard only to a window with focus, which Robolectric's windows never get by themselves.
+        focusEveryWindow()
+        composeRule.waitForIdle()
+        assertTrue("the copy there counts", composer.linkUsed)
     }
 
     @Test
