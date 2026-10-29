@@ -6,8 +6,10 @@
 package copies
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +27,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
 // Version is the manifest's format.
@@ -43,6 +46,7 @@ const (
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
 	maxBody      = 8 << 20
 	maxCopy      = 32 << 20
+	maxManifest  = 1<<20 - 2<<10 // the mailbox's maxManifest, less 1 KiB for the manifest's fields besides its entries and whoami
 	parallel     = 4
 	fetchTimeout = 10 * time.Second
 	buildTimeout = 30 * time.Second
@@ -51,6 +55,10 @@ const (
 	maxPath      = 2048             // longer paths, queries included, aren't recorded
 	maxAccept    = 256
 )
+
+// entryExtra is what the mailbox adds to each entry of a copy's manifest, as JSON: its
+// body's chunk name and key (see mailbox.Entry).
+var entryExtra = len(`,"chunk":"","key":""`) + base64.RawURLEncoding.EncodedLen(seal.NameSize) + base64.StdEncoding.EncodedLen(32)
 
 // ErrUnavailable is a build that got no answer worth keeping: the app didn't answer, or
 // answered only with errors. The member's last copy stays as it was.
@@ -544,26 +552,28 @@ func wanted(rs []Request, now time.Time) []Request {
 }
 
 // budget is how many bytes of bodies and kept headers a build may still keep, so bodies
-// past maxCopy are never written, nor a manifest that large.
+// past maxCopy are never written, and how many bytes its manifest may still take, so the
+// mailbox's relay never refuses one past its cap.
 type budget struct {
-	mu   sync.Mutex
-	left int64
+	mu             sync.Mutex
+	left, manifest int64
 }
 
-func (b *budget) take(n int64) bool {
+func (b *budget) take(e *Entry) bool {
+	n, m := e.weight(), e.manifestSize()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if n > b.left {
+	if n > b.left || m > b.manifest {
 		return false
 	}
-	b.left -= n
+	b.left, b.manifest = b.left-n, b.manifest-m
 	return true
 }
 
 func (b *budget) spent() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.left <= 0
+	return b.left <= 0 || b.manifest <= int64(entryExtra)
 }
 
 // outcome is what asking the app for one path came to.
@@ -580,18 +590,18 @@ type result struct {
 	entry   *Entry // when kept, or a failed path's last answer
 }
 
-// replay asks the app for every path, a few at a time, within maxCopy. A path that failed
-// this time keeps its last answer, when the copy had one from the last requestTTL. A path
-// that's gone doesn't, since the member may no longer be allowed it. The start page, once
-// the member has opened it, is ErrNoCopy when it's gone and was already refusedSince
-// refusalGrace ago, and otherwise keeps its last answer as if it had failed, which it
-// reports as refused, as do the paths gone with it, since the refusal may be a moment's.
-// A build with nothing new and something failed is ErrUnavailable, or ErrNoAnswer when
-// no request got a response, so the member's last copy stays. It also returns the paths
-// the app answered, and the ones no longer worth asking.
+// replay asks the app for every path, a few at a time, within maxCopy and maxManifest. A
+// path that failed this time keeps its last answer, when the copy had one from the last
+// requestTTL. A path that's gone doesn't, since the member may no longer be allowed it.
+// The start page, once the member has opened it, is ErrNoCopy when it's gone and was
+// already refusedSince refusalGrace ago, and otherwise keeps its last answer as if it had
+// failed, which it reports as refused, as do the paths gone with it, since the refusal may
+// be a moment's. A build with nothing new and something failed is ErrUnavailable, or
+// ErrNoAnswer when no request got a response, so the member's last copy stays. It also
+// returns the paths the app answered, and the ones no longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
 	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
-	b := &budget{left: maxCopy}
+	b := &budget{left: maxCopy, manifest: maxManifest - int64(len(whoami))}
 	var heard atomic.Bool
 	ask := fetch
 	fetch = func(ctx context.Context, path, accept string) (*http.Response, error) {
@@ -612,7 +622,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	now := s.Now()
 	keepLast := func(i int) *Entry {
 		e, ok := last[requests[i].Path]
-		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(e.weight()) {
+		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(&e) {
 			return nil
 		}
 		return &e
@@ -712,7 +722,7 @@ func (s *Store) fetchOne(ctx context.Context, m *member, r Request, host string,
 	}
 	sum := sha256.Sum256(body)
 	e := &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hex.EncodeToString(sum[:]), Size: int64(len(body))}
-	if !b.take(e.weight()) || s.writeBody(m, e.Body, body) != nil {
+	if !b.take(e) || s.writeBody(m, e.Body, body) != nil {
 		return result{outcome: failed}
 	}
 	return result{outcome: kept, entry: e}
@@ -725,6 +735,17 @@ func (e *Entry) weight() int64 {
 		n += int64(len(name) + len(value))
 	}
 	return n
+}
+
+// manifestSize is what an entry takes of its copy's manifest as the mailbox writes it: its
+// JSON, with <, > and & as themselves, the newline standing for the comma before the next,
+// and entryExtra.
+func (e *Entry) manifestSize() int64 {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.Encode(e)
+	return int64(b.Len() + entryExtra)
 }
 
 // copiedHeaders are the response headers a copy keeps: what the body is, and the security

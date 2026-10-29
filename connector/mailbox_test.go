@@ -5204,3 +5204,31 @@ func TestMailboxManifestPastTheRelaysCap(t *testing.T) {
 		t.Errorf("sent %v, left out %v", s.relay.object(slotOf(t, owner.device)) != nil, s.d.pilot.box.tooLargeApps()["coach"])
 	}
 }
+
+// A guest's many long paths, each answered with a long header, keep their copy under the
+// relay's cap with its start page, so the owner's copy, and theirs, still go.
+func TestMailboxAGuestsLongPathsStayUnderTheCap(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.notesCSP = "default-src 'self'; script-src 'self' " + strings.Repeat("https://cdn.example.com ", 80)
+	a.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	for i := range 256 {
+		s.send("coach", samDev, http.MethodGet, fmt.Sprintf("/notes/%03d-%s", i, strings.Repeat("x", 2000)), "")
+	}
+	s.round(mailboxPace)
+	s.write("coach")
+	s.round(mailboxPace)
+	s.round(mailboxPace)
+	plain, err := seal.OpenManifest(tablet.priv, s.relay.object(slotOf(t, tablet.device)))
+	if err != nil || len(plain) > maxManifest || len(s.manifest(tablet).Entries) < 2 || !s.current(tablet) {
+		t.Errorf("Sam's manifest: %d bytes, %d entries, current %v, %v", len(plain), len(s.manifest(tablet).Entries), s.current(tablet), err)
+	}
+	if !s.current(owner) || s.d.pilot.box.tooLargeApps()["coach"] {
+		t.Errorf("the owner's copy current %v, the app left out %v", s.current(owner), s.d.pilot.box.tooLargeApps()["coach"])
+	}
+}
