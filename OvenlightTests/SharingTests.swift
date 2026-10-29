@@ -97,6 +97,14 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "app=echo-board", with: "app=..%2Fetc")), .invalidField("app"))
     }
 
+    func testRefusesLocalhostNamesAsInviteHosts() {
+        for host in ["echo.localhost", "app.echo.localhost", "ECHO.LOCALHOST"] {
+            XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: host)),
+                           .invalidField("host"), host)
+        }
+        XCTAssertTrue(InviteLink.isDNSName("localhost.tailabc123.ts.net"), "only a name that ends in localhost is loopback")
+    }
+
     func testLocalHTTPControlOnlyForDevelopmentOnThisMachine() throws {
         let local = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2F127.0.0.1%3A18092")
         XCTAssertEqual(error(local), .insecureControl)
