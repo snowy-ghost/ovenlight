@@ -1771,6 +1771,17 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	if c := findCheck(t, runDoctor(cfg, p.state, p.config, plain), "login-environment"); c.Actor != actorAgent || c.Fix != "ovenlight restart coach" {
 		t.Errorf("doctor, healed: %+v", c)
 	}
+
+	// Two owners show in status with Pilot Light off, and once with it on.
+	two := &twoOwners{First: "alex@example.com", Others: []appLogin{{"notes", "sam@work.example"}}}
+	reply.Store(&controlReply{OK: true, Processes: map[string]ProcessStatus{}, PilotLight: &pilotView{TwoOwners: two}})
+	if text := status(); strings.Count(text, twoOwnersLine(two)) != 1 || strings.Contains(text, "Pilot Light:") {
+		t.Errorf("status text, two owners, Pilot Light off:\n%s", text)
+	}
+	reply.Store(&controlReply{OK: true, Processes: map[string]ProcessStatus{}, PilotLight: &pilotView{TwoOwners: two, Active: true}})
+	if text := status(); strings.Count(text, "two Tailscale accounts") != 1 || !strings.Contains(text, "Pilot Light: on") {
+		t.Errorf("status text, two owners, Pilot Light on:\n%s", text)
+	}
 }
 
 // A unix socket's path has a limit, which a long --state would pass.

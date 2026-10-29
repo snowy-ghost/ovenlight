@@ -191,6 +191,9 @@ func cmdPilotLight(args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(reply.PilotLight)
 	}
+	if v := reply.PilotLight; v != nil && v.TwoOwners != nil {
+		fmt.Println(twoOwnersLine(v.TwoOwners))
+	}
 	fmt.Println(pilotLine(reply.PilotLight))
 	for _, line := range pilotRelayLines(reply.PilotLight, time.Now()) {
 		fmt.Println(line)
@@ -322,14 +325,17 @@ func pilotLine(v *pilotView) string {
 	if v == nil {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
-	if v.TwoOwners != nil {
-		return pilotStanding(v) + " But notifications and the sleep alert reach neither account's phones while this computer's apps are signed in to two " +
-			"Tailscale accounts: `ovenlight doctor` says which app to sign in again."
-	}
 	return pilotStanding(v)
 }
 
-// pilotStanding is pilotLine for a running connector, without what two owners stop.
+// twoOwnersLine says, for status and pilot-light, that two people's nodes leave the
+// computer no owner, whether or not Pilot Light is on.
+func twoOwnersLine(two *twoOwners) string {
+	return "No one owns this computer: its apps are signed in to two Tailscale accounts (" + two.String() + "), so the admin API turns both away, " +
+		"and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again."
+}
+
+// pilotStanding is pilotLine for a running connector.
 func pilotStanding(v *pilotView) string {
 	devices := plural(v.Devices, "phone") + " registered"
 	var alert string

@@ -2992,8 +2992,10 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	if two == nil || two.First != ownerID.Login || !slices.Equal(two.FirstApps, []string{"coach"}) || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
 		t.Fatalf("the pilot view's two owners: %+v", two)
 	}
-	if line := pilotLine(reply.PilotLight); !strings.Contains(line, "notifications and the sleep alert reach neither account's phones") || !strings.Contains(line, "ovenlight doctor") {
-		t.Errorf("pilot-light says %q", line)
+	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com), "+
+		"so the admin API turns both away, and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again." ||
+		strings.Contains(pilotLine(reply.PilotLight), "two Tailscale accounts") {
+		t.Errorf("pilot-light says %q, then %q", line, pilotLine(reply.PilotLight))
 	}
 	// Its fix gives the command that publishes the app again as it is, since unpublishing forgets it.
 	cfg := d.config()
