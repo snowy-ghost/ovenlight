@@ -645,7 +645,9 @@ somewhere that isn't the owner's, so it is sealed like a message.
 
 ## Feedback
 
-Owner and guests can post feedback to `/__ovenlight/feedback`:
+Only Ovenlight itself posts feedback: the connector refuses a post with `Origin` or
+`Sec-Fetch-Site`, which a web page's requests carry, so an app's own page can't post in
+its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
 
 - a note of up to 4000 characters, with control characters other than newlines and
   tabs stripped;

@@ -287,7 +287,7 @@ longer takes its address. How messages are sealed:
 
 ### `POST /__ovenlight/feedback`
 
-Owner and guests. Body:
+Owner and guests, from Ovenlight itself. Body:
 
 ```json
 {"note": "The timer skips a second", "pageUrl": "https://interview-coach.example.ts.net/q/3", "screenshotPngBase64": "..."}
@@ -295,7 +295,8 @@ Owner and guests. Body:
 
 A note, a screenshot or both. Answers `{"id"}` on success, 400 (`bad_request`, or
 `too_large` over a size limit) for a bad body, 405 `bad_request` for a method other
-than POST, 429 (`rate_limited`) over the rate limit or while the same person's previous
+than POST, 403 `bad_request` for a request with `Origin` or `Sec-Fetch-Site`, as a page
+sends, 429 (`rate_limited`) over the rate limit or while the same person's previous
 upload is still running, and 500 `internal` when the screenshot can't be stored. There
 is no 507: a full inbox makes room instead. Limits: [security.md](security.md#feedback).
 
