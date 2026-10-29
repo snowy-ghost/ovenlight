@@ -232,9 +232,7 @@ private struct AppPage: View {
         .leaveConfirmation($leaving, before: onLeave)
         .onAppear {
             // Reopening an app that couldn't reach its computer, or couldn't load, tries again.
-            if !coordinator.hasLoadedOnce, [.unreachable, .notConnected].contains(coordinator.gate) || coordinator.loadError != nil {
-                coordinator.reload()
-            }
+            if coordinator.retriesOnReopen { coordinator.reload() }
         }
         // Closed to the launcher, the page keeps running in the pool, but records nothing.
         .onDisappear { WebViewPool.stopCapture(in: webView) }
