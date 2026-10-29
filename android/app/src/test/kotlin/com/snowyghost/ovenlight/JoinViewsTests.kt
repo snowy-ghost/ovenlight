@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
@@ -181,6 +182,17 @@ class JoinViewsTests {
         tap("Continue")
         composeRule.waitForIdle()
         assertEquals("typed in, so never read", link, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+
+        // Something long pasted, then typed over: the last edit was typing, so the clipboard isn't read.
+        request.invite = null
+        composeRule.waitForIdle()
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performTextInput("Pizza night at 7, bring a friend")
+        field.performTextClearance()
+        for (part in link.chunked(4)) field.performTextInput(part)
+        tap("Continue")
+        composeRule.waitForIdle()
+        assertEquals("typed over what was pasted, so never read", link, clipboard.primaryClip?.getItemAt(0)?.text.toString())
     }
 
     @Test

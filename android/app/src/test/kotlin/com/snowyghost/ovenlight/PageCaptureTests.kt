@@ -1,8 +1,14 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import android.app.AppOpsManager
+import android.content.Context
+import android.media.AudioManager
+import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Process
 import android.webkit.PermissionRequest
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
 import java.net.URI
@@ -12,10 +18,13 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /** Ovenlight's side of a page's microphone and camera: who asks, what's remembered, and the stop. */
 @RunWith(AndroidJUnit4::class)
@@ -364,5 +373,34 @@ class PageCaptureTests {
         covered = true
         prompt.answer(true)
         assertEquals(listOf(video), asking.granted)
+    }
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    /** Another app records (Android lists it, anonymized) while Ovenlight's own microphone and camera are off. */
+    private fun anotherAppRecords() {
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        audio.setActiveRecordingConfigurations(listOf(audio.createActiveRecordingConfiguration(MediaRecorder.AudioSource.MIC, 1, "com.example.recorder")), false)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun testAnotherAppsRecordingIsNotOvenlightsCapture() {
+        anotherAppRecords()
+        assertFalse(CaptureMonitor.capturing(context, camera = false))
+        assertFalse(CaptureMonitor.capturing(context, camera = true))
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun testOvenlightsOwnMicrophoneAndCameraAreCapture() {
+        anotherAppRecords()
+        val ops = context.getSystemService(AppOpsManager::class.java)
+        ops.startOpNoThrow(AppOpsManager.OPSTR_RECORD_AUDIO, Process.myUid(), context.packageName, null, null)
+        assertTrue(CaptureMonitor.capturing(context, camera = false))
+        ops.finishOp(AppOpsManager.OPSTR_RECORD_AUDIO, Process.myUid(), context.packageName, null)
+        ops.startOpNoThrow(AppOpsManager.OPSTR_CAMERA, Process.myUid(), context.packageName, null, null)
+        assertFalse("a camera counts only for a camera grant", CaptureMonitor.capturing(context, camera = false))
+        assertTrue(CaptureMonitor.capturing(context, camera = true))
     }
 }

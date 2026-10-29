@@ -142,7 +142,10 @@ class PilotLightScreenTests {
         }
     }
 
-    /** Play out of reach says so, with Try again; only a phone whose Play can't take payments hears it's unavailable. */
+    /**
+     * Play out of reach says so, with Try again; only a phone whose Play can't take payments hears
+     * it's unavailable, and one whose account Play sells no plan to hears that.
+     */
     @Test
     fun testPlansPlayCouldNotGiveSayWhy() {
         var retried = 0
@@ -157,6 +160,10 @@ class PilotLightScreenTests {
         state.value = state.value.copy(plansProblem = BillingProblem.Unavailable)
         assertShows(PilotLightCopy.UNAVAILABLE)
         assertLacks(BillingProblem.Offline.message, "Try again")
+        // Play answered with no plan for this account: its Play works, it just isn't sold there.
+        state.value = state.value.copy(plansProblem = (PilotLightPlans.answer(emptyList()) as PlayPlans.Failed).problem)
+        assertShows(PilotLightCopy.NOT_SOLD)
+        assertLacks(PilotLightCopy.UNAVAILABLE, BillingProblem.Offline.message, "Try again")
     }
 
     /**

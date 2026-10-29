@@ -128,6 +128,8 @@ class PageEdges(
     private val controlHosts: () -> Set<String>,
     /** The page is a starter copy, whose invite is still being claimed ([NavigationPolicy.decide]); a Keep Warm copy of a live app is not. */
     private val inStarter: () -> Boolean,
+    /** Where the person's stop is kept, so the page's replacement keeps it too ([RendererEnds]). */
+    private val stop: RendererEnds.Rule = RendererEnds.Rule(),
 ) {
     /** A dialog the page or Ovenlight shows over the page, one at a time. */
     sealed class Dialog {
@@ -426,10 +428,10 @@ class PageEdges(
      * The person stopped this page: each of its dialogs is answered with its fallback at once,
      * its camera and microphone are refused, and none of its downloads ([PageDownloads]) or its
      * own trips to other sites starts, until they reload the app or open it again
-     * ([allowDialogsAgain]). Nothing the page does itself (a reload of its own) lifts it.
+     * ([allowDialogsAgain]). Nothing the page does itself (a reload of its own, or the end of its
+     * renderer) lifts it.
      */
-    var quiet = false
-        private set
+    val quiet: Boolean get() = stop.dialogsStopped
 
     /**
      * Counts a page's dialog, a capture question, a download sheet or a trip in the run: true
@@ -460,13 +462,13 @@ class PageEdges(
     }
 
     fun quietDialogs() {
-        quiet = true
+        stop.dialogsStopped = true
         stopDownloads()
     }
 
-    /** The person reloaded the app, or it came back on screen (opened again, or unlocked): its page may show dialogs and download again. */
+    /** The app came back on screen (opened again, or unlocked): its page may show dialogs and download again. Try Again and Reload lift the stop through [RendererEnds.startOver]. */
     fun allowDialogsAgain() {
-        quiet = false
+        stop.dialogsStopped = false
     }
 
     /** The dialog closed: answered, dismissed or let go, it answers once. */

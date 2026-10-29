@@ -625,7 +625,8 @@ class PilotLightTests {
         store.restore()
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
-        assertEquals("a restore sends no test", emptyList<String>(), tests)
+        // The test goes once a purchase, however it was found (testTheTestOpensOnlyWithTheSelfKey).
+        assertEquals("a restore asks for the test", listOf("play:t1"), tests)
         // Play has none any more: the saved token goes, and nothing is handed on.
         owned = emptyList()
         store.restore()
@@ -679,8 +680,8 @@ class PilotLightTests {
         owned = listOf(purchase("t1"))
         store.restore()
         assertEquals(listOf("t1" to true), billing!!.acknowledged)
-        // Each update asks for the test, which goes once a purchase (testTheTestOpensOnlyWithTheSelfKey).
-        assertEquals(listOf("play:t1", "play:t1"), tests)
+        // Each update and restore asks for the test, which goes once a purchase (testTheTestOpensOnlyWithTheSelfKey).
+        assertEquals(listOf("play:t1", "play:t1", "play:t1"), tests)
         val again = store(FakeComputers("a.ts.net" to off))
         again.restore()
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
@@ -1100,13 +1101,13 @@ class PilotLightTests {
         }
     }
 
-    /** Play answering the product with no offer this account can have is no plan to show: the screen says it can't be bought here. */
+    /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */
     @Test
-    fun testAProductWithNoOfferIsUnavailableNotBlank() {
-        assertEquals(PlayPlans.Failed(BillingProblem.Unavailable), PilotLightPlans.answer(emptyList()))
+    fun testAProductWithNoOfferIsNotSoldNotBlank() {
+        assertEquals(PlayPlans.Failed(BillingProblem.NotSold), PilotLightPlans.answer(emptyList()))
         assertEquals(
             "an offer with no phases is no plan",
-            PlayPlans.Failed(BillingProblem.Unavailable), PilotLightPlans.answer(listOf(PilotLightPlans.Offer("yearly", null, "year", emptyList()))),
+            PlayPlans.Failed(BillingProblem.NotSold), PilotLightPlans.answer(listOf(PilotLightPlans.Offer("yearly", null, "year", emptyList()))),
         )
         val monthly = PilotLightPlans.Offer("monthly", null, "month", listOf(PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
         assertEquals(PlayPlans.Found(listOf(PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))), PilotLightPlans.answer(listOf(monthly)))

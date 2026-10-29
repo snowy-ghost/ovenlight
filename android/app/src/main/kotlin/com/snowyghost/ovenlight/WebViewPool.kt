@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.os.SystemClock
 import java.net.URI
 import java.text.BreakIterator
 import java.util.Locale
@@ -32,8 +33,11 @@ class WebViewPool(
     /** Apps whose dropped page showed its copy, with what the copy knew, so the next one opens it at once as it was. */
     private val showedCopy = mutableMapOf<UUID, AppPage.ShownCopy>()
 
-    /** How often each app's page lost its renderer on screen since a load last finished (see [RendererEnds]). */
+    /** Each app's renderer ends, and whether the person stopped its dialogs ([RendererEnds]). */
     internal val rendererEnds = RendererEnds()
+
+    /** Apps whose page was replaced on screen: the replacement's first appearance is no reopen ([AppPage.onScreen]). */
+    private val replacedOnScreen = mutableSetOf<UUID>()
 
     /** Goes up when a page is replaced, so its app's screen fetches the new one. */
     val revision = MutableStateFlow(0)
@@ -49,6 +53,8 @@ class WebViewPool(
         set(value) {
             if (field == value) return
             field?.let { pages[it]?.offScreen() }
+            // One replaced as its app closed opens as any reopen does.
+            field?.let(replacedOnScreen::remove)
             field = value
             value?.let { pages[it]?.onScreen() }
         }
@@ -76,7 +82,7 @@ class WebViewPool(
             page.copyWhenGone?.let { showedCopy[app.id] = it }
         }
         touch(app.id)
-        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id))
+        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id), replacement = replacedOnScreen.remove(app.id))
         pages[app.id] = page
         // A page whose renderer keeps ending stops at an error whose Try Again starts over.
         if (rendererEnds.exhausted(app.id)) page.failRenderer() else page.start()
@@ -93,7 +99,7 @@ class WebViewPool(
     internal fun hasPage(id: UUID): Boolean = id in pages
 
     /** Ends every page's microphone and camera streams, on screen or not, so none runs under the lock. */
-    fun stopCapture() = pages.values.forEach { it.capture.stop(byOvenlight = true) }
+    fun stopCapture(): Unit = pages.values.forEach { it.capture.stop(byOvenlight = true) }
 
     /**
      * Pages' timers pause while Ovenlight is away (AppLifecycle's leaving rules), never during an
@@ -145,6 +151,7 @@ class WebViewPool(
         if (pages[page.app.id] !== page) return
         discard(page.app.id)
         if (showedCopy != null) this.showedCopy[page.app.id] = showedCopy
+        if (onScreen == page.app.id) replacedOnScreen += page.app.id
         revision.value += 1
     }
 
@@ -359,26 +366,52 @@ object DownloadPolicy {
 }
 
 /**
- * Counts, per app, how often its page lost its renderer on screen without a load finishing in
- * between. A page replaced after the first [MAX] loads again; the next stops at an error, where
- * a renderer that ends on every load would otherwise load for as long as the app is open.
+ * The renderer-end rule, held per app so that no replacement page loses it:
+ * - An end counts only while the page is on screen.
+ * - An end more than 60 seconds after the previous counted end starts the count over.
+ * - The third end, each within 60 seconds of the one before, stops the page with failRenderer's
+ *   error and no further replacement.
+ * - A finished load doesn't start the count over. Only Try Again or Reload does.
+ * - Dialogs the person stopped stay stopped across a renderer end and its replacement. Only Try
+ *   Again or Reload turns them back on.
  */
-internal class RendererEnds {
-    private val counts = mutableMapOf<UUID, Int>()
-
-    /** Notes one more end; [exhausted] says whether the page may load again. */
-    fun ended(id: UUID) {
-        counts[id] = (counts[id] ?: 0) + 1
+class RendererEnds(
+    /** Milliseconds on a clock that counts while the phone sleeps. */
+    private val now: () -> Long = SystemClock::elapsedRealtime,
+) {
+    /** One app's side of the rule, which each page made for it shares. */
+    class Rule {
+        internal var ends = 0
+        internal var lastEnd = 0L
+        /** The person stopped the page's dialogs ([PageEdges.quiet]). */
+        var dialogsStopped = false
     }
 
-    fun exhausted(id: UUID): Boolean = (counts[id] ?: 0) > MAX
+    private val rules = mutableMapOf<UUID, Rule>()
 
-    /** A load finished, or Try Again: the count starts over. */
-    fun reset(id: UUID) {
-        counts.remove(id)
+    fun of(id: UUID): Rule = rules.getOrPut(id, ::Rule)
+
+    /** The page's renderer ended, while it was [onScreen] or not. */
+    fun ended(id: UUID, onScreen: Boolean) {
+        if (!onScreen || exhausted(id)) return
+        val rule = of(id)
+        val at = now()
+        rule.ends = if (rule.ends > 0 && at - rule.lastEnd > WINDOW_MILLIS) 1 else rule.ends + 1
+        rule.lastEnd = at
+    }
+
+    /** The page stops at its error, rather than load again. */
+    fun exhausted(id: UUID): Boolean = (rules[id]?.ends ?: 0) > MAX
+
+    /** Try Again or Reload. */
+    fun startOver(id: UUID) {
+        val rule = rules[id] ?: return
+        rule.ends = 0
+        rule.dialogsStopped = false
     }
 
     companion object {
         const val MAX = 2
+        const val WINDOW_MILLIS = 60_000L
     }
 }

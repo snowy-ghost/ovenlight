@@ -55,6 +55,8 @@ class AppPage(
     context: Context,
     /** The copy the page this one replaces showed: this one opens it at once as it was, when it has one. */
     private val copyBefore: ShownCopy? = null,
+    /** This page replaces one on screen ([WebViewPool.replace]), whose screen shows it next. */
+    private var replacement: Boolean = false,
 ) {
     /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
     data class ShownCopy(val looksForLive: Boolean, val returnTo: String?)
@@ -178,7 +180,7 @@ class AppPage(
     val capture = PageCapture(
         app, ownersHosts = { nodes.ownersHosts }, isLocked = { pool.isLocked.value }, isOnScreen = { shown }, mayRaise = { edges.mayRaise }, scope = scope,
         permissions = { needed, refusedForGood, done ->
-            CaptureMonitor.watch(this.context)
+            CaptureMonitor.watch(this.context) { OvenlightApp.model.lifecycle.started }
             RuntimePermissions.request(this.context, needed, refusedForGood, done)
         },
         holds = { RuntimePermissions.holds(this.context, it) },
@@ -296,6 +298,7 @@ class AppPage(
             },
             controlHosts = { nodes.controlHosts },
             inStarter = { copyMade.value != null && pool.guests.isClaiming(app) },
+            stop = pool.rendererEnds.of(app.id),
         )
         view.webViewClient = Client()
         view.webChromeClient = edges.chrome
@@ -317,7 +320,8 @@ class AppPage(
     }
 
     internal fun onScreen() {
-        edges.allowDialogsAgain()
+        // A page replaced on screen comes on under the same screen: no reopen, so a stop stays.
+        if (replacement) replacement = false else edges.allowDialogsAgain()
         missCounted = false
         shown = true
         view.onResume()
@@ -359,8 +363,7 @@ class AppPage(
      * again, and so does a copy (see [lookAgain]).
      */
     fun reload() {
-        edges.allowDialogsAgain()
-        pool.rendererEnds.reset(app.id)
+        pool.rendererEnds.startOver(app.id)
         failedLoads = 0
         appDownLoads = 0
         error.value = null
@@ -382,7 +385,7 @@ class AppPage(
         if (retriesOnReopen(loaded.value, mutableGate.value == AppLoadGate.Unreachable, error.value, stopped)) reload()
     }
 
-    /** The renderer ended on every load (see [RendererEnds]): the error, with Try Again to start over. */
+    /** The renderer keeps ending (see [RendererEnds]): the error, with Try Again to start over. */
     fun failRenderer() {
         OvenlightLog.w("${app.host}: the page's renderer keeps ending")
         loadFailure = "page failed (renderer gone)"
@@ -1114,7 +1117,6 @@ class AppPage(
                 loaded.value = true
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
                 error.value = null
-                pool.rendererEnds.reset(app.id)
                 failedLoads = 0
                 appDownLoads = 0
                 if (!inCopy) {
@@ -1175,7 +1177,7 @@ class AppPage(
             // A copy's page starts over in its copy.
             val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
             // Off screen it starts over at the next open, so only an app in use counts.
-            if (shown || isDownloading) pool.rendererEnds.ended(app.id)
+            pool.rendererEnds.ended(app.id, onScreen = shown || isDownloading)
             if (isDownloading && !shown) {
                 rendererGone = true
                 copyWhenGone = copy

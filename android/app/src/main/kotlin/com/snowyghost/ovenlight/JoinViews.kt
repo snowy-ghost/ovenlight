@@ -249,8 +249,8 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
     val text = rememberTextFieldState()
     var error by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
-    // The field took a whole link at once, as a paste does: only then may the clipboard still hold it. Typing
-    // never reads the clipboard, where Android tells the person that Ovenlight did.
+    // The field's last edit took a whole link at once, as a paste does: only then may the clipboard still hold
+    // it. Typing, over a paste too, never reads the clipboard, where Android tells the person that Ovenlight did.
     var pastedIn by remember { mutableStateOf(false) }
     // An invite that parsed is the guest's key: it doesn't stay on the clipboard for other apps or paired devices to read.
     val use = { value: String, mayBeCopied: Boolean ->
@@ -289,7 +289,7 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
                 label = { Text(stringResource(R.string.invite_link)) },
                 placeholder = { Text("https://ovenlight.app/join#…", style = monospace) },
                 textStyle = monospace,
-                inputTransformation = InputTransformation { if (length - originalText.length >= PASTED_AT_ONCE) pastedIn = true },
+                inputTransformation = InputTransformation { pastedIn = length - originalText.length >= PASTED_AT_ONCE },
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                 isError = error != null,
                 supportingText = error?.let { message -> { FieldWarning(message) } },
