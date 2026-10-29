@@ -585,7 +585,12 @@ somewhere that isn't the owner's, so it is sealed like a message.
   their pages at the app's real address, under the owner's name. A starter copy opens no
   other site or app on either phone (a link, `window.open` or a form to another site is
   refused, since the phone's browser would load it over the phone's own internet), but the
-  pages can say anything. The claimed app then starts in a fresh data store.
+  pages can say anything. Their scripts can still send what the pages show, or what the
+  person types, to a server the forger picks: on both phones through the WebRTC gap in a
+  frame's first document (see [On the phone](#on-the-phone)), on iOS 26 also through
+  WebTransport, and on Android also through DNS prefetch. That is no more than the same
+  person gets by sending their own invite in its place. The claimed app then starts in a
+  fresh data store.
   The phone derives the starter's name and key from the link's auth key, and opens a
   starter only when that key signed it and it names the link's host and invite, so a
   starter sealed again under another invite's key opens nowhere. A starter is built as the
