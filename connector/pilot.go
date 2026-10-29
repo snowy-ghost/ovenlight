@@ -57,9 +57,8 @@ const (
 	restartGrace = 15 * time.Minute
 	// endedWait is how long after the answer to a request that ended the relay's watch the
 	// connector asks once more (see Ended), by when a send that request overtook has
-	// landed. That rests on an assumption no source here confirms: that Cloudflare ends a
-	// Durable Object alarm's run within 15 minutes of wall-clock time, since the relay's
-	// push fetches carry no timeout of their own.
+	// landed: Cloudflare's Workers limits give a Durable Object alarm handler at most 15
+	// minutes of wall time, and the relay's push fetches carry no timeout of their own.
 	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
 	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
@@ -126,8 +125,9 @@ type pilotState struct {
 	// the watch (see mayWatch).
 	Unanswered *sentCheckIn `json:"unanswered,omitempty"`
 	// Ended is the empty check-in or stop that last ended the relay's watch, at its answer,
-	// until the relay answers one more empty check-in endedWait after that: the relay's alarm may have
-	// been sending the watch's alert as it landed, and delivered it after the answer.
+	// until the relay answers one more empty check-in endedWait after that: the relay's
+	// alarm may have been sending the watch's alert as it landed, and delivered it after
+	// the answer.
 	Ended *sentCheckIn `json:"ended,omitempty"`
 	// Sent is when the connector sent its last check-in, kept as it stops, so the next
 	// process waits out the relay's minute since (see openPilot).
@@ -207,8 +207,8 @@ type pilot struct {
 	// phones change.
 	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for while it was
-	// the stored one, until it takes one: no request but the heartbeat's, and askRenewal's hourly ask within
-	// refusedWhile, goes under it (see hold) until a phone hands it on.
+	// the stored one, until it takes one: no request but the heartbeat's, and askRenewal's
+	// hourly ask within refusedWhile, goes under it (see hold) until a phone hands it on.
 	unpaid string
 	// heard is when the relay last answered about the stored purchase, or was last asked
 	// by askRenewal, and ask that a phone handed a proof on since, which the relay hasn't
@@ -477,8 +477,8 @@ func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid =
 
 // paid notes how the relay answered a request under proof: a 402 not_subscribed for the
 // stored purchase is kept, one for an older purchase leaving the stored one's standing as
-// it is, and anything it took clears one, letting the heartbeat, the mailbox and at once the
-// all-clear owed go again. Any answer about the stored purchase is the one a phone
+// it is, and anything it took clears one, letting the heartbeat, the mailbox and at once
+// the all-clear owed go again. Any answer about the stored purchase is the one a phone
 // handing it on asked for (ask), but for the relay's failure or its rate limit, after
 // which askRenewal asks again.
 func (p *pilot) paid(proof string, err error) {
