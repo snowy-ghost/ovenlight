@@ -48,6 +48,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -248,9 +249,14 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
     val text = rememberTextFieldState()
     var error by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
-    val use = { value: String ->
+    // The field took a whole link at once, as a paste does: only then may the clipboard still hold it. Typing
+    // never reads the clipboard, where Android tells the person that Ovenlight did.
+    var pastedIn by remember { mutableStateOf(false) }
+    // An invite that parsed is the guest's key: it doesn't stay on the clipboard for other apps or paired devices to read.
+    val use = { value: String, mayBeCopied: Boolean ->
         try {
             found(InviteLink.parse(value))
+            if (mayBeCopied) clearClipboard(context, value)
             true
         } catch (e: InviteLink.ParseError) {
             error = e.message
@@ -265,8 +271,7 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
         // The clipboard is read only on a tap, and Android says when it is.
         val nothingToPaste = stringResource(R.string.join_nothing_to_paste)
         FilledTonalButton(
-            // An invite that parsed is the guest's key: it doesn't stay on the clipboard for other apps or paired devices to read.
-            onClick = { clipboardText(context).let { if (it.isBlank()) error = nothingToPaste else if (use(it)) clearClipboard(context, it) } },
+            onClick = { clipboardText(context).let { if (it.isBlank()) error = nothingToPaste else use(it, true) } },
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         ) {
             Icon(painterResource(R.drawable.ic_content_paste), contentDescription = null, modifier = Modifier.size(20.dp))
@@ -284,16 +289,17 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
                 label = { Text(stringResource(R.string.invite_link)) },
                 placeholder = { Text("https://ovenlight.app/join#…", style = monospace) },
                 textStyle = monospace,
+                inputTransformation = InputTransformation { if (length - originalText.length >= PASTED_AT_ONCE) pastedIn = true },
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                 isError = error != null,
                 supportingText = error?.let { message -> { FieldWarning(message) } },
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
                 ),
-                onKeyboardAction = { use(text.text.toString()) },
+                onKeyboardAction = { use(text.text.toString(), pastedIn) },
                 modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(onClick = { use(text.text.toString()) }, enabled = text.text.isNotBlank(), modifier = Modifier.align(Alignment.End)) {
+            TextButton(onClick = { use(text.text.toString(), pastedIn) }, enabled = text.text.isNotBlank(), modifier = Modifier.align(Alignment.End)) {
                 Text(stringResource(R.string.join_continue))
             }
         }
@@ -318,10 +324,13 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
         InviteScannerView(found = {
             scanning = false
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            use(it)
+            use(it, false)
         }, cancel = { scanning = false })
     }
 }
+
+/** A field that grows by this many characters at once was pasted into, not typed in. */
+private const val PASTED_AT_ONCE = 16
 
 /** What's on the clipboard as plain text, or nothing: never a copied file, which reading would open. */
 private fun clipboardText(context: Context): String {
