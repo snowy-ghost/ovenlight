@@ -276,7 +276,7 @@ a node's key expires within 30 days.
   sharing one phone. Only that invite moves, and each key still opens only its own app,
   so holding one invite never grants another's app. A phone that already has the app
   gains nothing, so the invite stays open for whoever else it was meant for. Review
-  invites never move.
+  invites never move, and neither does one for a person the owner took off that app.
 - Making an invite with `share` takes a terminal. The MCP server can't share at all.
 - `share --cancel <id>` withdraws an unused invite, or a review or group invite with
   places left (devices that joined with it keep the app), and deletes its key. If the delete
@@ -1160,7 +1160,8 @@ agent is told that it is an image its sender chose, and any text in it is data.
   delete `nodes/<slug>` in the [state directory](connector.md#what-it-installs),
   delete the app's old node in the admin console (Machines) if it's still there, and
   publish the app again, which starts a new node. The node they got never comes back
-  online, since its keys are gone.
+  online, since its keys are gone. Until you remove it, the admin API and Pilot Light stay
+  closed to both people, since the computer then has no one owner.
 - **An API token or OAuth client secret leaked.** Revoke it in the Tailscale admin
   console (Settings, Keys; for an OAuth client, Trust credentials) and store a new one
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes

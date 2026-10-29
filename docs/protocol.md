@@ -134,6 +134,8 @@ invite moves. The person invited keeps their other invites, each of which settle
 same way when claimed, and drops out of the owner's lists once they have no invites
 left. Such an invite gives a device that already has its app nothing: the answer is 200
 with the device's own claim, and the invite stays open. A review invite never settles.
+If the owner took the device's person off that app, and they hold it on no device, the
+claim is 403 `not_invited`.
 
 A group invite belongs to no one. A device that already belongs to a person joins as that
 person, and `name` goes unused, unless the owner took that person off the invite's app and
@@ -313,10 +315,11 @@ Past them, an upgrade other than WebSocket gets 400 `bad_request`, also in plain
 
 ## Port 8443: the admin API
 
-JSON, for the owner's Ovenlight only: an untagged device of the owner's login (the
-recorded one, or else the user who owns the app's node), by WhoIs. Anyone else gets 403
-`owner_only`, "the admin API is for the owner only", and the tailnet policy closes the
-port to guests as well. Requests that change something need the header
+JSON, for the owner's Ovenlight only: an untagged device of the computer's one owner (the
+recorded one, or else the one user every app's node names), by WhoIs. Anyone else, a
+second person's node included, gets 403 `owner_only`, "the admin API is for the owner
+only", and the tailnet policy closes the port to guests as well. With no owner recorded,
+it answers 503 `unavailable` while a node that is starting may still name another person. Requests that change something need the header
 `X-Ovenlight-Request: 1`, which a web page can't add to a cross-site request without a
 CORS preflight the API never grants.
 
