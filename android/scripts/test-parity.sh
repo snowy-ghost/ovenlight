@@ -21,7 +21,7 @@ testAppReplacedByAppStaysOnScreen               # SwiftUI only: a replaced cover
 testSheetsReplaceEachOther                      # SwiftUI only: a replaced sheet's onDismiss
 testAWaitOnANodeEndsAtTheFirstOfTwoChanges      # Combine only: objectWillChange read as an async sequence traps on a second change
 testASessionHeldAcrossAStopStillTakesRequests   # URLSession only: a request on an invalidated session ends the app; Android never invalidates its OkHttp clients
-testOnlyTheAppsOwnPagesPopUpAPost               # Android opens no popups: setSupportMultipleWindows(false)
+testOnlyTheAppsOwnPagesOpenAPopupInPlace        # Android opens no popups: setSupportMultipleWindows(false)
 testAPageCantAnswerForItsViewport               # WebView has no script world apart from the page's: PageLook checks what comes back instead
 testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)
 testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopback and the phone's own address past the proxy; Android's proxy refuses them (proxy_test.go)
@@ -74,6 +74,10 @@ testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone 
 testTheNodeStartedOnlyToLogOutDoesntPoll        # iPhone only: logOutAndForget starts a node to log out when none runs; Android's logs out the node that runs and starts none
 testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder  # StoreKit only, as above: Android has no trial reminder to leave
 testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custom Tabs have no Safari data to clear, since a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
+testOutOfTimeTheExtensionHandsWhatItAlreadyOpened  # iPhone only: the notification service extension's time limit. Android draws its own notifications from FCM data messages
+testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage  # iPhone only: the shared Safari view data. Android's other Custom Tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession), and docs/security.md names the rest
+testTheSignInPageHandsItsSignInToTheMachinesPage  # iPhone only, as above
+testAPagesSafariViewForgetsTheSignInAsItCloses  # iPhone only, as above
 EOF
 }
 
