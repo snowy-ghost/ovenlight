@@ -36,8 +36,7 @@ Ovenlight is built so that:
 Out of scope: anything running as you on the computer, a coding agent with a shell
 included, can do what you can. On Windows, that includes administrator rights
 ([On the computer](#on-the-computer)). A tailnet admin can change the policy (the connector
-warns and stops new invites while a change lets guest devices reach more than their apps:
-[Later changes](#later-changes)), and an app that listens on a LAN address can be reached
+warns: [Later changes](#later-changes)), and an app that listens on a LAN address can be reached
 around the connector. The computer's other
 accounts can reach an app on `127.0.0.1` directly too, so they must belong to people you
 trust. And every device signed in to Tailscale as you, such as a server you keep on or a
@@ -497,8 +496,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   and shows itself.
   Never an app's name or the text. The relay knows which computer sent it, by its random
   ID, and the purchase that pays for it. After a purchase, the owner's phone itself
-  sends the relay one test notification request, with the purchase and its push address,
-  from the phone's own IP address. It also keeps, for 30 days, a
+  sends the relay a test notification request, again until one reaches the phone, with
+  the purchase and its push address, from the phone's own IP address. It also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its notifications to 15 phones,
   with 5 more places kept for the owner's sleep alerts. A guest's device can use up the 15
   by registering new addresses, but not the 5, and an address keeps
@@ -525,7 +524,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   interrupts nobody. The all-clear that follows the alert is sealed the same way. Both
   carry the relay's time, which the connector takes at most a day ahead of the
   computer's clock, so a relay that lies about the time can keep an alert news for about
-  a day longer than an honest one, about two days with the longest quiet hours.
+  a day beyond when an honest one would have to send it (about two days after it was
+  sealed, with the longest quiet hours).
 - **What else the relay learns from the sleep alert:** the end of the owner's quiet
   hours, as a time, on each check-in whose alert would land in them, and roughly when
   they start: a computer awake then starts sending that time about 11 minutes before they
