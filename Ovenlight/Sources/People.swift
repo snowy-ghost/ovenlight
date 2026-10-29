@@ -169,15 +169,17 @@ struct SharingPeopleList: View {
 
     private var removalMessage: String {
         let who = removing.count == 1 ? name(removing[0]) : "They"
-        let invited = removing.contains { ref in
-            sharing.machines.contains { $0.id == ref.machineID && $0.guests.hasOpenInvites(ref.person) }
+        func invited(review: Bool) -> Bool {
+            removing.contains { ref in
+                sharing.machines.contains { $0.id == ref.machineID && $0.guests.hasOpenInvites(ref.person, review: review) }
+            }
         }
         let copies = sharing.machines.contains { machine in
             SharingCopy.keepsCopies(machine.guests.guests.filter { guest in
                 guest.isActive && removing.contains { $0.machineID == machine.id && $0.person == guest.person }
             }, apps: machine.apps)
         }
-        return SharingCopy.removal(who, copies: copies) + (invited ? " Their unused invites are canceled too." : "")
+        return SharingCopy.removal(who, copies: copies) + (invited(review: false) ? SharingCopy.invitesCanceled(review: invited(review: true)) : "")
     }
 
     private func remove(_ refs: [Ref], stopping: Bool = false) async {
@@ -388,7 +390,8 @@ struct SharingPersonView: View {
             SharingCopy.removal(deviceOf: name, copies: keepsCopies(person?.guests.filter { $0.deviceId == id }))
         case .everything, nil:
             SharingCopy.removal(name, copies: keepsCopies(person?.guests))
-                + (machine?.guests.hasOpenInvites(personID) == true ? " Their unused invites are canceled too." : "")
+                + (machine?.guests.hasOpenInvites(personID) == true
+                   ? SharingCopy.invitesCanceled(review: machine?.guests.hasOpenInvites(personID, review: true) == true) : "")
         }
     }
 

@@ -122,6 +122,11 @@ enum SharingCopy {
     }
 
     static let cancelReviewTitle = "Cancel the Review Invite?"
+    /// What a removal adds when the person has unused invites; a review invite is said so, as
+    /// canceling it alone is.
+    static func invitesCanceled(review: Bool) -> String {
+        " Their unused invites are canceled too." + (review ? " " + cancelReview : "")
+    }
     static let cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
     static let thisIsSomeoneElse = "This Is Someone Else…"
     static let someoneElse = "Someone Else"

@@ -1995,6 +1995,12 @@ final class AppMenuPlanTests: XCTestCase {
                        "Sam already has an invite. Use a name that tells them apart, like Sam L.")
     }
 
+    /// Removing a reviewer cancels the review invite too, and says what that means.
+    func testRemovingAReviewerSaysTheReviewNeedsTheInvite() {
+        XCTAssertEqual(SharingCopy.invitesCanceled(review: false), " Their unused invites are canceled too.")
+        XCTAssertTrue(SharingCopy.invitesCanceled(review: true).hasSuffix(" " + SharingCopy.cancelReview))
+    }
+
     func testInviteChoicesLeaveOutAppReview() {
         var review = invite("App Review")
         review.review = true
