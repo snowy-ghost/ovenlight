@@ -2057,6 +2057,20 @@ final class AppMenuPlanTests: XCTestCase {
                        "Sam already has an invite. Use a name that tells them apart, like Sam L.")
     }
 
+    /// The name typed to move a device is the name of the person it's moving from, who isn't
+    /// among the choices: they have the device, not an invite.
+    func testAMoveToTheDevicesOwnPersonsNameSaysTheyHaveIt() throws {
+        let list = AdminGuestList(guests: [guest("Kim"), guest("Lee")])
+        let kim = try XCTUnwrap(GuestPerson.everyone(in: list).first { $0.name == "Kim" })
+        let choices = GuestPerson.invitable(in: list).filter { $0.id != kim.id }
+        let namesake = try XCTUnwrap(GuestPerson.namesake(of: "kim", in: list))
+        XCTAssertEqual(MoveDeviceSheet.warning(for: namesake, moving: kim, choices: choices),
+                       "Kim already has this device. To move it to another Kim, use a name that tells them apart, like Kim L.")
+        let lee = try XCTUnwrap(GuestPerson.namesake(of: "Lee", in: list))
+        XCTAssertEqual(MoveDeviceSheet.warning(for: lee, moving: kim, choices: choices),
+                       "Lee is already in the list above. Choose them there, or use a name that tells them apart, like Lee L.")
+    }
+
     /// Removing a reviewer cancels the review invite too, and says what that means.
     func testRemovingAReviewerSaysTheReviewNeedsTheInvite() {
         XCTAssertEqual(SharingCopy.invitesCanceled(review: false), " Their unused invites are canceled too.")

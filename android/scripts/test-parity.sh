@@ -87,6 +87,7 @@ testThePagesSafariViewStaysUnderTheLockWithItsSignIn  # iPhone only, as above
 testEveryWebPageInSafariGoesThroughSafariController  # iPhone only, as above
 testAnAppOpenedOverTheSignInOpensInsteadOfTheMachinesPage  # iPhone only: Android hands off as the sign-in tab returns, which already skips the Machines page once something else has opened (MainActivity.returnedFromTab)
 testMessagesNotedAtOnceAreAllKept  # iPhone only: the extension's threads. Android's PushSeen holds one lock through each call (synchronized(PushSeen))
+testAMoveToTheDevicesOwnPersonsNameSaysTheyHaveIt  # iPhone only by name: Android checks the same words in its move sheet's test, testADeviceMovesToSomeoneElse
 EOF
 }
 
