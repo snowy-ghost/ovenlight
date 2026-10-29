@@ -419,15 +419,24 @@ enum PilotLightTest {
         return result["status"] as? String == "sent"
     }
 
+    /// Whether the test is still owed for this purchase: not counted yet, and iOS lets it show.
+    /// While notifications are denied it stays owed, since the one test would only be dropped.
+    static func owed(_ original: String, sent: [String], denied: Bool) -> Bool {
+        !denied && !sent.contains(original)
+    }
+
     /// Sends the test once per original transaction, counted only once it reached the phone.
     @MainActor
     static func sendIfDue(defaults: UserDefaults = .standard) async {
         guard !sending else { return }
         sending = true
         defer { sending = false }
+        // Read now rather than trusted from the last look: a return to the front reads it
+        // apart from this, and the person may have just allowed them in Settings.
+        await PushRegistration.shared.readAuthorization()
         guard let proof = PilotLightStore.shared.proof, let token = PushRegistration.shared.token,
               let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
-              !(defaults.stringArray(forKey: sentKey) ?? []).contains(original),
+              owed(original, sent: defaults.stringArray(forKey: sentKey) ?? [], denied: PushRegistration.shared.denied),
               let sealed = try? seal(message(), to: key.publicKey),
               let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url) else { return }
         var request = URLRequest(url: url)
