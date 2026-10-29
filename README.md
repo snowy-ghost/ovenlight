@@ -280,7 +280,8 @@ release by hand with its signature checked.
 ### 3. Publish an app
 
 Public certificate logs list each app's address with your tailnet's name in it, so pick
-app names you don't mind people seeing.
+app names you don't mind people seeing. Settle your tailnet's DNS name before you share
+anything: renaming it later ends every invite, and your guests need new ones.
 
 With a coding agent, [connect it](#with-a-coding-agent) and ask it to put your app on your
 phone. It publishes and checks the app, and asks you for the steps only you can do, such as
