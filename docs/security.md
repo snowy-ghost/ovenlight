@@ -511,7 +511,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   from the end of the quiet hours it waited for, if any) or arriving more than 5 minutes
   before those hours end, an app's message older than a day, or any message it has
   already shown, quietly, with no sound or banner, so a replay or an alert sent early
-  interrupts nobody. The all-clear that follows the alert is sealed the same way.
+  interrupts nobody. The all-clear that follows the alert is sealed the same way. Both
+  carry the relay's time, which the connector takes at most a day ahead of the
+  computer's clock, so a relay that lies about the time can keep an alert news for about
+  a day at most.
 - **What else the relay learns from the sleep alert:** the end of the owner's quiet
   hours, as a time, on each check-in whose alert would land in them, and roughly when
   they start: a computer awake then starts sending that time about 11 minutes before they

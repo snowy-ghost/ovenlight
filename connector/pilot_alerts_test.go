@@ -333,7 +333,7 @@ func TestRestartKeepsTheRelaysHold(t *testing.T) {
 // the connector sends the owner's phones one all-clear for it, with the alert's key as
 // its collapse key: none for the relay's repeat or after a restart. A phone it failed for
 // that may pass gets it again, 5 minutes on and doubling, for a day. The alert turned off
-// drops what's owed.
+// still sends what's owed, and what its stop owes once the relay answers alertedAt to it.
 func TestAllClear(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	ctx := context.Background()
@@ -413,12 +413,14 @@ func TestAllClear(t *testing.T) {
 		t.Fatalf("tries in two days of failures: %d, not 9", n)
 	}
 
-	// The alert turned off drops what's owed, and its stop has the relay forget when the
-	// alert went, so none follows once it's back on.
+	// The alert turned off still sends the all-clear owed, as the alert it follows went.
+	// Its stop has the relay forget when the alert went, so none follows once it's back
+	// on, unless the stop's answer says when, as the relay's will.
 	alerted(at + 10800)
 	step(heartbeatEvery)
 	n := len(sends())
 	setAlerts(d.pilot, false)
+	relay.setResult(phone.token, push.Result{Status: push.StatusSent})
 	alerted(at + 14400)
 	step(time.Minute)
 	if beats := relay.calls("/v1/heartbeat"); len(beats[len(beats)-1].Body["down"].([]any)) != 0 {
@@ -428,21 +430,30 @@ func TestAllClear(t *testing.T) {
 		clock.add(time.Minute)
 		d.allClear(ctx)
 	}
-	if len(sends()) != n {
-		t.Fatalf("all-clears with the alert off: %d", len(sends())-n)
+	if len(sends()) != n+1 {
+		t.Fatalf("all-clears with the alert off: %d, not 1", len(sends())-n)
 	}
 	setAlerts(d.pilot, true)
 	for range 3 {
 		step(time.Minute)
 	}
-	if len(sends()) != n {
-		t.Fatalf("all-clears once the alert is back on: %d", len(sends())-n)
+	if len(sends()) != n+1 {
+		t.Fatalf("all-clears once the alert is back on: %d", len(sends())-n-1)
+	}
+	relay.mu.Lock()
+	relay.alertedOnStop = true
+	relay.mu.Unlock()
+	alerted(at + 18000)
+	setAlerts(d.pilot, false)
+	step(time.Minute)
+	if len(sends()) != n+2 {
+		t.Fatalf("all-clears for a stop that answers alertedAt: %d, not 1", len(sends())-n-1)
 	}
 }
 
-// The phones order a computer's alert and all-clear by their times, so the all-clear
-// takes the relay's alertedAt where the computer's clock is behind it, as after a power
-// cut on a computer with no clock of its own, and a later alert outranks that all-clear.
+// The phones order a computer's alert and all-clear by their times, so stamps go on from
+// the last one kept where the computer's clock was set back, as after a power cut on a
+// computer with no clock of its own, and a later alert outranks that all-clear.
 func TestAllClearNewerThanItsAlertAfterAClockSetBack(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	phone := newDevice(t, "a1")
@@ -483,6 +494,77 @@ func TestAllClearNewerThanItsAlertAfterAClockSetBack(t *testing.T) {
 	clock.add(heartbeatEvery) // the clock still behind
 	if next := down(); next.At <= up.At {
 		t.Fatalf("the next alert's at %d isn't newer than the all-clear's, %d", next.At, up.At)
+	}
+}
+
+// With the computer's clock behind the relay's, the alert a check-in leaves with the relay,
+// which it sends if the next check-in doesn't come, is no older than the all-clear that
+// check-in's answer owes, so the phones show it over the all-clear, and both are on the
+// relay's time.
+func TestHeldAlertNoOlderThanItsAllClearOnAClockBehind(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	relayNow := func() time.Time { return clock.now().Add(30 * time.Second) }
+	relay.mu.Lock()
+	relay.date = relayNow
+	relay.mu.Unlock()
+	d.heartbeat()
+	clock.add(15 * time.Minute) // asleep, and the relay sent the alert a moment ago
+	relay.mu.Lock()
+	relay.alertedAt = relayNow().Unix() - 1
+	relay.mu.Unlock()
+	d.heartbeat()
+	d.allClear(context.Background())
+	beats, sends := relay.calls("/v1/heartbeat"), relay.calls("/v1/send")
+	if len(beats) != 2 || len(sends) != 1 {
+		t.Fatalf("%d check-ins and %d all-clears", len(beats), len(sends))
+	}
+	var held push.DownMessage
+	var up push.UpMessage
+	openMessage(t, phone, beats[1].Body["down"].([]any)[0].(map[string]any)["sealed"].(string), &held)
+	openMessage(t, phone, sends[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &up)
+	if held.At < up.At {
+		t.Fatalf("the held alert's at %d is older than the all-clear's, %d", held.At, up.At)
+	}
+	if held.At != relayNow().Unix() {
+		t.Fatalf("the held alert's at %d isn't the relay's time, %d", held.At, relayNow().Unix())
+	}
+}
+
+// An alertedAt ten years ahead, from a relay's clock gone wrong, stamps nothing: the alerts
+// after it stay on the relay's time, and the honest alertedAt that follows still owes its
+// all-clear.
+func TestAlertedAtTenYearsAheadThenHonest(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	relay.mu.Lock()
+	relay.date, relay.alertedAt = clock.now, clock.now().AddDate(10, 0, 0).Unix()
+	relay.mu.Unlock()
+	for _, alertedAt := range []int64{0, clock.now().Unix() + 240, clock.now().Unix() + 540} {
+		if alertedAt != 0 {
+			relay.mu.Lock()
+			relay.alertedAt = alertedAt
+			relay.mu.Unlock()
+		}
+		d.heartbeat()
+		d.allClear(ctx)
+		clock.add(heartbeatEvery)
+	}
+	beats := relay.calls("/v1/heartbeat")
+	for i, beat := range beats {
+		var msg push.DownMessage
+		openMessage(t, phone, beat.Body["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
+		if ahead := time.Unix(msg.At, 0).Sub(clock.now()); ahead > 24*time.Hour {
+			t.Errorf("check-in %d's alert is stamped %v ahead", i, ahead)
+		}
+	}
+	if sends := relay.calls("/v1/send"); len(beats) != 3 || len(sends) != 3 {
+		t.Fatalf("%d all-clears for %d check-ins, each with its own alertedAt", len(sends), len(beats))
 	}
 }
 

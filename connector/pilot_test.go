@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -69,8 +70,13 @@ type fakeRelay struct {
 	until    map[string]time.Time
 	replaced map[string]string
 	// alertedAt, when set, is the relay's alertedAt on every check-in it takes with down
-	// messages. One with none forgets it, as the relay does.
-	alertedAt int64
+	// messages. One with none forgets it, as the relay does, and with alertedOnStop
+	// answers it first, as the relay will.
+	alertedAt     int64
+	alertedOnStop bool
+	// date, when set, is the relay's clock, which every answer carries as its Date. With
+	// none, answers carry no Date, so the connector goes by its own clock.
+	date func() time.Time
 }
 
 type relayCall struct {
@@ -143,6 +149,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				reply["refused"] = refused
 			}
 			if len(down) == 0 {
+				if f.alertedOnStop && f.alertedAt != 0 {
+					reply["alertedAt"] = f.alertedAt
+				}
 				f.alertedAt = 0
 			} else if f.alertedAt != 0 {
 				reply["alertedAt"] = f.alertedAt
@@ -229,6 +238,13 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		for name, values := range rec.Header() {
 			w.Header()[name] = values
+		}
+		f.mu.Lock()
+		date := f.date
+		f.mu.Unlock()
+		w.Header()["Date"] = nil // the server's own, on the real clock
+		if date != nil {
+			w.Header().Set("Date", date().UTC().Format(http.TimeFormat))
 		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
@@ -1711,7 +1727,11 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 		}
 		var msg push.DownMessage
 		openMessage(t, phone, last["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
-		if msg.Until != c.want.Unix() || msg.At != c.at.Unix() {
+		wantAt := c.at.Unix()
+		if c.cut {
+			wantAt++ // after the cut check-in's
+		}
+		if msg.Until != c.want.Unix() || msg.At != wantAt {
 			t.Fatalf("%s: the last alert = %+v", c.name, msg)
 		}
 	}
@@ -2668,23 +2688,39 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	}
 }
 
-// A damaged pilot-light.json is moved aside and Pilot Light starts fresh, so every app
-// still comes up: the owner's phone sends the purchase again.
-func TestDamagedPilotLightStartsFresh(t *testing.T) {
-	for name, data := range map[string]string{"unreadable": "{not json", "a damaged key": `{"connector": "c1", "sign": "AAAA"}`} {
+// A damaged pilot-light.json is moved aside and Pilot Light keeps what reads of it, the
+// connector's ID and key above all, so every app still comes up and the relay and the
+// invite links out still know the connector: the owner's phone sends the purchase again.
+func TestDamagedPilotLightKeepsWhatReads(t *testing.T) {
+	seed := base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize))
+	for _, c := range []struct {
+		name, data, connector, sign string
+		alertedAt                   int64
+	}{
+		{"unreadable", "{not json", "", "", 0},
+		{"a damaged key", `{"connector": "c1", "sign": "AAAA", "alertedAt": 5}`, "c1", "", 5},
+		{"a damaged field", `{"connector": "c1", "sign": "` + seed + `", "lastAt": "soon", "alertedAt": 5}`, "c1", seed, 5},
+	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "pilot-light.json")
-		os.WriteFile(path, []byte(data), 0o600)
+		os.WriteFile(path, []byte(c.data), 0o600)
 		p, err := openPilot(dir)
 		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Fatalf("%s: %v", c.name, err)
 		}
 		p.counts.flush()
-		if aside, err := os.ReadFile(path + ".damaged"); err != nil || string(aside) != data {
-			t.Errorf("%s: set aside %q, %v", name, aside, err)
+		if aside, err := os.ReadFile(path + ".damaged"); err != nil || string(aside) != c.data {
+			t.Errorf("%s: set aside %q, %v", c.name, aside, err)
 		}
-		if _, err := p.signer(); err != nil || p.st.Connector == "" || p.st.Connector == "c1" {
-			t.Errorf("%s: started with %+v, %v", name, p.st, err)
+		again, err := openPilot(dir)
+		if err != nil {
+			t.Fatalf("%s: reopening: %v", c.name, err)
+		}
+		again.counts.flush()
+		_, err = p.signer()
+		if st := again.st; err != nil || st.Connector == "" || c.connector != "" && st.Connector != c.connector || c.sign != "" && st.Sign != c.sign ||
+			c.sign == "" && st.Sign == seed || st.AlertedAt != c.alertedAt || st.LastAt != 0 || !reflect.DeepEqual(st, p.st) {
+			t.Errorf("%s: kept %+v, then %+v, %v", c.name, p.st, st, err)
 		}
 	}
 }
