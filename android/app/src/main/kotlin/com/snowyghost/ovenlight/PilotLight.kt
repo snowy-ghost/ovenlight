@@ -1001,7 +1001,7 @@ object PilotLightCopy {
     const val TEST_BODY = "Notifications from your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
     val pitch = listOf(
-        "Even while your computer sleeps, your apps open as you left them, and so do invites you send to someone.",
+        "While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.",
         "Hear when your computer can’t be reached.",
         "Your apps can notify you and the people you share them with.",
         "Sealed on your computer, so nobody in between can read them.",
