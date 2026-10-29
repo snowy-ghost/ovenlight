@@ -909,6 +909,37 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.owner.forgetting, "and may start again after")
     }
 
+    /// Use My Own Computers tapped while launch finishes a Sign Out: the node it couldn't
+    /// start then, during the forget, starts once the forget is done, as after a Sign Out.
+    func testTurningOnYourComputersDuringALaunchSignOutStartsTheOwnersNode() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        nodes.onOwnerForgotten = {
+            // The tap, and the start it tries while the node is still forgetting.
+            nodes.enableOwner()
+            try? await Task.sleep(for: .seconds(1))
+        }
+
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        await nodes.finishSignOut()
+        let running = nodes.owner.isRunning
+        nodes.onOwnerForgotten = {}
+        await nodes.disableOwner()
+        XCTAssertTrue(running)
+    }
+
     func testAMissingFileIsEmptyAndSaves() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -1111,17 +1111,19 @@ final class NodeManager: ObservableObject {
         ownerEnabled = false
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
-        await owner.forget()
-        // Once the node has stopped, so no discovery from before can bring them back.
         await forgetOwner()
-        // A later sign-in starts it, and one turned on meanwhile waited for this.
-        await owner.startAfresh(starting: ownerEnabled)
     }
 
+    /// Logs the owner's node out and forgets it, then the apps found on the owner's computers,
+    /// and lets it start again: now if Use My Own Computers is on by then, since one tapped
+    /// meanwhile couldn't start it during the forget. A later sign-in starts it otherwise.
     private func forgetOwner() async {
+        await owner.forget()
+        // Once the node has stopped, so no discovery from before can bring them back.
         MembershipNode.rememberOwnerSuffix(nil)
         await onOwnerForgotten()
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+        await owner.startAfresh(starting: ownerEnabled)
     }
 
     /// Set from the start of a Sign Out to its end. Apps found before an earlier version's
@@ -1133,10 +1135,9 @@ final class NodeManager: ObservableObject {
     /// unset, and the next launch finishes it.
     func finishSignOut() async {
         guard !ownerEnabled, UserDefaults.standard.bool(forKey: Self.signOutPendingKey) else { return }
-        // As `disableOwner` does: a saved login logs out first, so the device doesn't stay listed.
-        await owner.forget()
+        // Through the same steps as `disableOwner`: a saved login logs out first, so the device
+        // doesn't stay listed.
         await forgetOwner()
-        await owner.startAfresh(starting: false)
     }
 
     // MARK: Lifecycle
