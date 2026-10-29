@@ -1444,14 +1444,14 @@ func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
 }
 
 // ownerPendingLocked reports whether an app's node may yet name its user, as after a
-// start: one not running yet (unless it failed to start with no login), or with no
-// network map this run while it waits for no person to sign it in. One that waits never
-// names it, and if it had a login, signedOut holds the check-ins, so the relay's watch
-// sends the alert. d.mu is held.
+// start: one not running yet (unless it failed to start, when its state names it), or
+// with no network map this run while it waits for no person to sign it in. One that waits
+// never names it, and if it had a login, signedOut holds the check-ins, so the relay's
+// watch sends the alert. d.mu is held.
 func (d *daemon) ownerPendingLocked(cfg Config) bool {
 	for _, app := range cfg.Apps {
 		n := d.nodes[app.Slug]
-		if n == nil && d.failed[app.Slug] {
+		if _, failed := d.failed[app.Slug]; n == nil && failed {
 			continue
 		}
 		if n == nil {

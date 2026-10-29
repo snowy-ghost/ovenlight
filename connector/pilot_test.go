@@ -2791,6 +2791,92 @@ func TestANodeThatFailedToStartDoesntHoldTheAdminAPI(t *testing.T) {
 	}
 }
 
+// A node that failed to start names whoever its state on disk names, so it neither holds
+// the owner unknown nor drops out of the two-person check: the owner's keeps the check-ins
+// and the admin API going, and a second person's makes the computer no one's.
+func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
+	for _, c := range []struct {
+		login string
+		owner bool
+	}{{ownerID.Login, true}, {"sam@example.com", false}} {
+		t.Run(c.login, func(t *testing.T) {
+			d, relay, clock := pilotDaemon(t)
+			coach := d.nodes["coach"]
+			d.mu.Lock()
+			d.cfg.Owner = ""
+			cfg := d.cfg
+			d.mu.Unlock()
+			coach.setOwner("")
+			coach.mu.Lock()
+			coach.tags, coach.owner, coach.reached = nil, ownerID.Login, true
+			coach.mu.Unlock()
+			if rec := register(coach, ownerID, newDevice(t, "a1").body(true)); rec.Code != http.StatusOK {
+				t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+			}
+			d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+
+			dir := nodeDir(d.stateDir, "notes")
+			profiles := fmt.Sprintf(`{"p1": {"NodeID": "nNotes", "UserProfile": {"LoginName": %q}}}`, c.login)
+			state, _ := json.Marshal(map[string][]byte{"_profiles": []byte(profiles)})
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "tailscaled.state"), state, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o500); err != nil { // tsnet can't write its state, so the node can't start
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(dir, 0o700) })
+			cfg.Apps = append(cfg.Apps, App{Name: "Notes", Slug: "notes", Port: 4400})
+			if err := cfg.Save(d.configPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.reload(); err != nil {
+				t.Fatal(err)
+			}
+			if d.node("notes") != nil {
+				t.Fatal("notes's node started")
+			}
+
+			devices, known := d.ownerDevices()
+			wantDevices, wantAdmin, wantBeats := 0, http.StatusForbidden, 0
+			if c.owner {
+				wantDevices, wantAdmin, wantBeats = 1, http.StatusOK, 3
+			}
+			if !known || len(devices) != wantDevices {
+				t.Errorf("the sleep alert goes to %d devices (known %v), want %d", len(devices), known, wantDevices)
+			}
+			for range 3 {
+				d.heartbeat()
+				clock.add(10 * time.Minute)
+			}
+			if n := len(relay.calls("/v1/heartbeat")); n != wantBeats {
+				t.Errorf("%d check-ins over 30 minutes, want %d", n, wantBeats)
+			}
+			if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != wantAdmin {
+				t.Errorf("admin API: %d %s, want %d", rec.Code, rec.Body, wantAdmin)
+			}
+			if !c.owner {
+				return
+			}
+			// With every app's node down, the computer serves nobody: the check-ins stop,
+			// so the relay's watch sends the alert.
+			d.mu.Lock()
+			delete(d.nodes, "coach")
+			d.failed["coach"] = ownerID.Login
+			d.mu.Unlock()
+			for range 3 {
+				d.heartbeat()
+				clock.add(10 * time.Minute)
+			}
+			if n := len(relay.calls("/v1/heartbeat")); n != wantBeats {
+				t.Errorf("%d check-ins with no node running", n-wantBeats)
+			}
+		})
+	}
+}
+
 // Pilot Light is the computer's one owner's: with two people's nodes on one connector,
 // it's neither's. The admin API, feedback, notify, the sleep alert and the mailbox all
 // hold to it, and while a node still starting may name another person, they wait. The

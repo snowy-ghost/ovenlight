@@ -50,9 +50,9 @@ type daemon struct {
 	cfg      Config
 	loaded   bool // cfg was read from the config file, so apps missing from it are unpublished
 	noConfig bool // the last reload found no config file (logged once)
-	// failed is the apps whose node failed to start with no login on disk: it names no
-	// one until a later reload starts it.
-	failed map[string]bool
+	// failed is the apps whose node failed to start, each with the login its state on
+	// disk names (see nodeLogin), until a later reload starts it again.
+	failed map[string]string
 
 	apiMu     sync.Mutex
 	apiClient controlAPI
@@ -227,15 +227,14 @@ func (d *daemon) servingApps(now time.Time) []string {
 }
 
 // signedOut reports whether every published app's node waits for a person to sign it in
-// again, so the computer serves nobody. With no apps, it doesn't.
+// again or failed to start, so the computer serves nobody. With no apps, it doesn't.
 func (d *daemon) signedOut(now time.Time) bool {
-	nodes := d.snapshot()
-	for _, n := range nodes {
+	for _, n := range d.snapshot() {
 		if !n.signedOut(now) {
 			return false
 		}
 	}
-	return len(nodes) > 0
+	return len(d.config().Apps) > 0
 }
 
 // errLocked is lockFile's answer when another process holds the lock.
@@ -372,14 +371,12 @@ func (d *daemon) reload() error {
 		if err := n.start(); err != nil {
 			log.Printf("[%s] can't start its node: %v", app.Slug, err)
 			n.dropUnusedKey()
-			if !nodeLoggedIn(n.dir) {
-				d.mu.Lock()
-				if d.failed == nil {
-					d.failed = map[string]bool{}
-				}
-				d.failed[app.Slug] = true
-				d.mu.Unlock()
+			d.mu.Lock()
+			if d.failed == nil {
+				d.failed = map[string]string{}
 			}
+			d.failed[app.Slug] = nodeLogin(n.dir)
+			d.mu.Unlock()
 			continue
 		}
 		d.mu.Lock()
@@ -427,15 +424,19 @@ func (d *daemon) appOwner(cfg Config) string {
 }
 
 // nodesOwnerLocked is appOwner, and whether two people's untagged nodes share the
-// connector, with no owner recorded, so no one owns all its apps. d.mu is held.
+// connector, with no owner recorded, so no one owns all its apps. A node that failed to
+// start counts as the login its state names. d.mu is held.
 func (d *daemon) nodesOwnerLocked(cfg Config) (owner string, two bool) {
 	if cfg.Owner != "" {
 		return cfg.Owner, false
 	}
-	for _, n := range d.nodes {
-		n.mu.Lock()
-		user := n.owner
-		n.mu.Unlock()
+	for _, app := range cfg.Apps {
+		user := d.failed[app.Slug]
+		if n := d.nodes[app.Slug]; n != nil {
+			n.mu.Lock()
+			user = n.owner
+			n.mu.Unlock()
+		}
 		if user == "" {
 			continue
 		}
