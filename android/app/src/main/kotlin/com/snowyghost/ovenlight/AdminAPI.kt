@@ -788,7 +788,7 @@ class AdminClient(val host: String, private val session: Send) {
     private suspend fun pilotLight(request: Request?): PilotLightAnswer {
         val response = session(request ?: return PilotLightAnswer.Failed) ?: return PilotLightAnswer.Failed
         return when {
-            response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body)) }.getOrDefault(PilotLightAnswer.Refused(UNREADABLE))
+            response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body).copy(answered = Instant.now())) }.getOrDefault(PilotLightAnswer.Refused(UNREADABLE))
             response.status == 404 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.NotFound -> PilotLightAnswer.TooOld
             else -> PilotLightAnswer.Refused(refusal(response).message)
         }

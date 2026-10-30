@@ -103,7 +103,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** Sharing's listing, each host to its computer's admin host: null while every host is its own computer. */
     var listing: Map<String, String>? = null
 
-    override fun admin(host: String) = listing?.get(host) ?: host
+    override fun admin(host: String) = listing.let { if (it == null) host else it[host] }
 
     override fun owned() = owned
 
@@ -1489,7 +1489,9 @@ class PilotLightTests {
             PilotLightAnswer.Refused("The Ovenlight connector on this computer returned an error (404). Run ovenlight doctor there."), client.pilotLight(),
         )
         answer = FetchResponse(200, """{"active":true,"proof":"apple:jws","apps":[]}""".toByteArray())
-        assertEquals(PilotLightAnswer.Status(PilotLightStatus(active = true, proof = "apple:jws")), client.pilotLight("play:t1"))
+        val put = (client.pilotLight("play:t1") as PilotLightAnswer.Status).status
+        assertEquals(PilotLightStatus(active = true, proof = "apple:jws"), put.copy(answered = null))
+        assertNotNull("stamped as it arrives", put.answered)
         assertEquals(listOf("GET", "GET", "PUT"), requests.map { it.method })
         assertEquals("/v1/pilot-light", requests.last().url.encodedPath)
         assertEquals("""{"proof":"play:t1"}""", okio.Buffer().also { requests.last().body!!.writeTo(it) }.readUtf8())
