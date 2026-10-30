@@ -257,6 +257,7 @@ final class NavigationPolicyTests: XCTestCase {
         let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
         let coordinator = WebCoordinator(app: app, node: nil)
         let webView = LoadRecorder(frame: .zero, configuration: WKWebViewConfiguration())
+        coordinator.webView = webView
         var posted = URLRequest(url: app.startURL.appendingPathComponent("submit"))
         posted.httpMethod = "POST"
         var decision: WKNavigationActionPolicy?
