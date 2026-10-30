@@ -639,9 +639,9 @@ On Android:
 
 - **Asking:** Android 13 and later start with notifications off. Once a computer's reply
   first says an app can send this phone notifications, Ovenlight shows a line naming the
-  app, then Android's own `POST_NOTIFICATIONS` question, once. After a purchase, or a restore that
-  finds one, the owner's phone asks Android's question again before Pilot Light's test
-  notification.
+  app, then Android's own `POST_NOTIFICATIONS` question, once. After a purchase, or a restore
+  the person starts that finds one, the owner's phone asks Android's question again before
+  Pilot Light's test notification, once for each purchase, if notifications are still off.
 - **The keys:** one for each app, made on first use, kept in Ovenlight's own storage
   sealed with an Android Keystore key, and left out of backups. Each app's connector gets
   only that app's public key.
