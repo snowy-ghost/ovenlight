@@ -1347,6 +1347,29 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightView.shown(.elsewhere, loaded: true), .elsewhere)
     }
 
+    /// Opened before the owner's node is up, on a fresh install or once the owner's node was
+    /// forgotten, the screen has read nothing, so it waits rather than offer the subscription.
+    @MainActor
+    func testOfferWaitsForTheOwnersComputersRead() async {
+        XCTAssertNil(NodeManager.shared.owner.makeSession(timeout: 1), "the owner's node is up")
+        let store = PilotLightStore.shared
+        let before = store.lastLook
+        let read = await store.loadComputers(apps: [])
+        XCTAssertEqual(store.lastLook, before, "a look that read nothing counts as one")
+        XCTAssertFalse(read, "read the owner's computers with no node up")
+        // The owner uses their own computers, and their node, not started, needs nothing.
+        let loaded = PilotLightView.loaded(read: read, ownerEnabled: true, state: .idle, ownersHosts: [], onlineHosts: [])
+        XCTAssertFalse(loaded)
+        XCTAssertNil(PilotLightView.shown(.none, loaded: loaded), "offered before the owner's computers were read")
+        // Nothing to wait for.
+        XCTAssertTrue(PilotLightView.loaded(read: false, ownerEnabled: false, state: .idle, ownersHosts: [], onlineHosts: []))
+        XCTAssertTrue(PilotLightView.loaded(read: false, ownerEnabled: true, state: .awaitingApproval, ownersHosts: [], onlineHosts: []))
+        XCTAssertTrue(PilotLightView.loaded(read: false, ownerEnabled: true, state: .ready, ownersHosts: ["mac.example.ts.net"], onlineHosts: []),
+                      "every computer asleep")
+        XCTAssertFalse(PilotLightView.loaded(read: false, ownerEnabled: true, state: .ready, ownersHosts: ["mac.example.ts.net"],
+                                             onlineHosts: ["mac.example.ts.net"]), "one online, not read yet")
+    }
+
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {

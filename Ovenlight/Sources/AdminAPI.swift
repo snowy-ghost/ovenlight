@@ -707,6 +707,9 @@ final class OwnerSharing: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var problem: String?
     private var lastRefresh: Date?
+    /// A refresh since the last sign-out listed the owner's computers, or found every one
+    /// asleep.
+    var listed: Bool { lastRefresh != nil }
     /// The refresh under way, and whether someone asked for another while it ran.
     private var loading: Task<Void, Never>?
     private var again = false
