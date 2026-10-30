@@ -660,7 +660,7 @@ its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
 
 When the inbox is full (1000 items or 500 MB), a new item replaces its sender's oldest,
 or the oldest overall if the sender has none there. `ovenlight feedback` lists it with
-the screenshot paths, and `status` shows the count and the latest notes.
+the screenshot paths, and `status` shows the count and when the latest three came, from the owner or a guest.
 
 ## On the computer
 
@@ -998,9 +998,10 @@ one macOS protects, and for an app without a folder they ask only `/.env` and
 `127.0.0.1` as a page in this computer's browser would. They read `/` a second time, and
 the web manifest, from `127.0.0.1` without identity headers too, as the connector reads
 them for the app's icon and color. The agent chooses none of them. What guests wrote in
-feedback, and the output of the apps the connector runs, reach the agent fenced as
-untrusted data: that output holds what requests sent the app, which a guest, or any
-website open in this computer's browser, can choose. A screenshot can't be fenced, so the
+feedback, and every feedback item's page address, which the page chose, reach the agent
+fenced as untrusted data, over MCP and in the CLI alike. The MCP `logs` tool and `ovenlight
+logs` fence the output of the apps the connector runs too, since it holds what requests sent the app,
+which a guest, or any website open in this computer's browser, can choose. A screenshot can't be fenced, so the
 agent is told that it is an image its sender chose, and any text in it is data.
 
 ## On the phone
