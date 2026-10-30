@@ -63,6 +63,9 @@ class FakeClients : TailnetClients {
     var anyStatus: String? = null
     val pages = mutableMapOf<String, FetchResponse>()
     var respond: ((Request) -> FetchResponse?)? = null
+
+    /** Answers each request in its own time, ahead of [respond] and [pages], when set. */
+    var answering: (suspend (Request) -> FetchResponse?)? = null
     val nodes = mutableListOf<FakeNode>()
     val forgotten = mutableListOf<String>()
 
@@ -95,7 +98,8 @@ class FakeClients : TailnetClients {
         fetched += routeKey to request.url.toString()
         requests += request
         beforeAnswer()
-        respond?.invoke(request) ?: pages[request.url.toString()]
+        val answering = answering
+        if (answering != null) answering(request) else respond?.invoke(request) ?: pages[request.url.toString()]
     }
 
     /** How many copy sessions were made: a copy fetch makes one once its wait is over. */

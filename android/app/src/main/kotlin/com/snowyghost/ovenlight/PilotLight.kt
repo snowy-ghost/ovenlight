@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -206,14 +207,11 @@ sealed interface PilotLightAnswer {
 
 /** The owner's computers, as Pilot Light reaches them: behind a seam the JVM tests fake (AppModel's goes through OwnerSharing). */
 interface PilotLightComputers {
-    /**
-     * Each of the owner's computers, by the host its admin API answers on, once they're listed
-     * with the owner connected. Null until then, since an empty list would say they have none.
-     */
+    /** The online hosts that may run one of the owner's connectors, with the owner connected: null while they aren't. */
     suspend fun hosts(apps: List<WebApp>): List<String>?
 
-    /** There's nothing of the owner's to read: they don't use their own computers, or their node needs a sign-in or an approval, or failed. */
-    fun noneToRead(): Boolean = false
+    /** The host [host]'s computer answers on, once a listing shows which hosts share a computer. */
+    fun admin(host: String): String = host
 
     /** `GET /v1/pilot-light`, or `PUT` with [proof]. */
     suspend fun pilotLight(host: String, proof: String? = null): PilotLightAnswer
@@ -223,6 +221,25 @@ interface PilotLightComputers {
 
     /** Every host of the owner's computers the tailnet lists now, asleep ones too, or null while that isn't known. */
     fun owned(): Set<String>? = null
+}
+
+/**
+ * The app's seam: each online host tagged as a connector's app node, or of an app found on the
+ * owner's computers, read straight over the owner's node, with no listing ahead of it.
+ */
+class OwnerComputers(private val nodes: NodeManager, private val sharing: OwnerSharing) : PilotLightComputers {
+    override suspend fun hosts(apps: List<WebApp>): List<String>? {
+        if (!nodes.ownerIsConnected) return null
+        val status = nodes.owner.status.value
+        return OwnerSharing.candidateHosts(apps, nodes.owner.discovered.value, nodes.ownersOnlineHosts, Discovery.taggedHosts(status)).map(::admin).distinct()
+    }
+
+    override fun admin(host: String) = sharing.machines.value.firstOrNull { host in it.hosts }?.adminHost ?: host
+    override suspend fun pilotLight(host: String, proof: String?) = sharing.client(host)?.pilotLight(proof) ?: PilotLightAnswer.Failed
+    override suspend fun alerts(host: String, change: SleepAlertChange) = sharing.client(host)?.pilotLightAlerts(change) ?: PilotLightAnswer.Failed
+
+    // An empty list says only that the tailnet status isn't in yet.
+    override fun owned() = nodes.ownersHosts.takeIf { nodes.ownerIsConnected && it.isNotEmpty() }
 }
 
 /** A plan Google Play offers for Pilot Light, as its ProductDetails say: nothing about it is written here. */
@@ -438,7 +455,10 @@ class PilotLightStore(
 
     /** Each computer's admin host, the proof it took this launch, and when (see [forward]). */
     private val sent = mutableMapOf<String, Pair<String, Long>>()
-    private var lastLook: Long? = null
+
+    /** When a look last read a computer (see [computersAnswered]). */
+    internal var lastLook: Long? = null
+        private set
 
     /** When Play was last asked for this account's subscription, so a look asks only every four hours (see [look]). */
     private var lastRestore: Long? = null
@@ -512,43 +532,29 @@ class PilotLightStore(
         log("Pilot Light: Google Play billing started")
     }
 
-    private val mutableReady = MutableStateFlow(false)
+    private val mutableLooking = MutableStateFlow(false)
 
-    /**
-     * What covers the owner is known for this opening of the purchase screen (see [settle]).
-     * Until then the screen offers nothing, so a covered owner is never offered a second subscription.
-     */
-    val ready: StateFlow<Boolean> = mutableReady
+    /** A read this opening of the purchase screen started is out: the screen says it looks for the computer above the plans. */
+    val looking: StateFlow<Boolean> = mutableLooking
 
-    /** An opening of the purchase screen isn't [ready] yet: the owner's node coming up reads their computers then. */
-    private var waiting = false
+    /** When the purchase screen last opened, and when the look under way started, with its reads still out. */
+    private var openedAt: Long? = null
+    private var lookStarted = 0L
+    private var reading = 0
+
+    private fun lookingChanged() {
+        mutableLooking.value = reading > 0 && openedAt?.let { lookStarted >= it } == true
+    }
 
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
-        mutableReady.value = false
-        waiting = true
+        openedAt = now()
+        lookingChanged()
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
         restore()
-        settle(read = false)
-        settle(look(apps))
-    }
-
-    /** The owner's node changed, coming up or failing, say: an opening that waits reads the computers now. */
-    suspend fun ownerChanged(apps: List<WebApp>) {
-        if (waiting) settle(look(apps))
-    }
-
-    /**
-     * This opening knows what covers the owner: Play says this phone holds the purchase, which
-     * covers them whatever the computers say, or its look [read] their computers, or there's
-     * nothing of theirs to read.
-     */
-    private fun settle(read: Boolean) {
-        if (!waiting || !(mutablePurchase.value != null || read || computers.noneToRead())) return
-        waiting = false
-        mutableReady.value = true
+        look(apps)
     }
 
     /**
@@ -698,29 +704,53 @@ class PilotLightStore(
      * that bought on Play here, or one a computer's refused Play purchase shows the owner had, asks
      * Play at most every four hours, in case the purchase changed (a resubscribe in the Play
      * Store, which Play refunds unless it's acknowledged within 3 days, or a payment that came
-     * through, say). The computers are asked all at once. True when it read them: they were
-     * listed with the owner connected, so a computer that's not among them isn't the owner's
-     * or is asleep.
+     * through, say). The computers are asked all at once, and each answer shows as it comes. A
+     * look while one is under way waits for it, so each computer has one read out at a time.
      */
-    suspend fun look(apps: List<WebApp>): Boolean {
-        lastLook = now()
+    suspend fun look(apps: List<WebApp>) {
+        val pass = pass?.takeIf { it.isActive } ?: scope.launch { pass(apps) }.also { pass = it }
+        pass.join()
+    }
+
+    /** The look under way, which Sign Out stops. */
+    private var pass: Job? = null
+
+    private suspend fun pass(apps: List<WebApp>) {
+        val hosts = computers.hosts(apps) ?: return
         val asked = alertAnswers.toMap()
-        val hosts = computers.hosts(apps)
-        val answers = coroutineScope { hosts.orEmpty().map { host -> async { host to computers.pilotLight(host) } }.awaitAll() }
-        val found = mutableMapOf<String, PilotLightComputer>()
-        for ((host, answer) in answers) {
-            when (answer) {
-                is PilotLightAnswer.Status -> found[host] = PilotLightComputer.Status(newer(host, answer.status, asked))
-                PilotLightAnswer.TooOld -> found[host] = PilotLightComputer.TooOld
-                is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> mutableComputers.value[host]?.let { found[host] = it }
-            }
+        lookStarted = now()
+        reading = hosts.size
+        lookingChanged()
+        val answers = coroutineScope {
+            hosts.map { host ->
+                async {
+                    val answer = try {
+                        computers.pilotLight(host)
+                    } finally {
+                        reading -= 1
+                        lookingChanged()
+                    }
+                    val computer = when (answer) {
+                        is PilotLightAnswer.Status -> PilotLightComputer.Status(newer(host, answer.status, asked))
+                        PilotLightAnswer.TooOld -> PilotLightComputer.TooOld
+                        is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> null
+                    }
+                    if (computer != null) {
+                        lastLook = now()
+                        setComputers(mutableComputers.value + (host to computer))
+                    }
+                    host to answer
+                }
+            }.awaitAll()
         }
         // One that didn't answer, asleep since before this launch say, stays on if it was when it
         // last answered, unless it's no longer the owner's: so a covered owner isn't offered a
-        // second subscription when Pilot Light matters most.
+        // second subscription when Pilot Light matters most. One a listing since showed is
+        // another host of a computer that answered goes.
         val owned = computers.owned()
-        for ((host, computer) in mutableComputers.value) {
-            if (host !in found && isOn(computer) && !lapsed(computer, clock()) && owned?.contains(host) != false) found[host] = computer
+        val found = mutableComputers.value.filter { (host, computer) ->
+            host in hosts || computers.admin(host).let { it == host || it !in mutableComputers.value } &&
+                isOn(computer) && !lapsed(computer, clock()) && owned?.contains(host) != false
         }
         setComputers(found)
         // A computer whose change answered meanwhile is as that answer left it.
@@ -732,16 +762,15 @@ class PilotLightStore(
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
         }
         if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
-        return hosts != null
     }
 
     /**
-     * The owner's computers answered: Pilot Light looks again, at most once a minute, so a
-     * purchase or a renewal reaches each computer, one set up later included.
+     * The owner's computers answered: Pilot Light looks again, at most once a minute after one
+     * was read, so a purchase or a renewal reaches each computer, one set up later included.
      */
     suspend fun computersAnswered(apps: List<WebApp>) {
         lastLook?.let { if (now() - it < LOOK_EVERY) return }
-        settle(look(apps))
+        look(apps)
     }
 
     private val mutableAlertsWanted = MutableStateFlow<Map<String, SleepAlert>>(emptyMap())
@@ -832,7 +861,10 @@ class PilotLightStore(
             val status = (computer as? PilotLightComputer.Status)?.status ?: continue
             if (status.active || sent[host]?.let { (handed, at) -> handed == proof && now() - at < HAND_AGAIN_EVERY } == true) continue
             val asked = alertAnswers.toMap()
-            when (val answer = computers.pilotLight(host, proof)) {
+            val answer = computers.pilotLight(host, proof)
+            // The owner forgot their computers meanwhile.
+            if (host !in mutableComputers.value) continue
+            when (answer) {
                 is PilotLightAnswer.Status -> {
                     sent[host] = proof to now()
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(newer(host, answer.status, asked))))
@@ -858,8 +890,9 @@ class PilotLightStore(
         if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
     }
 
-    /** The owner stopped using their own computers: none of theirs is remembered. */
+    /** The owner stopped using their own computers: none of theirs is remembered, and the look under way stops. */
     fun ownerForgotten() {
+        pass?.cancel()
         setComputers(emptyMap())
         mutableAway.value = emptySet()
         mutableAlertsWanted.value = emptyMap()
@@ -886,13 +919,6 @@ class PilotLightStore(
         /** The purchase Android's notification question was asked for. */
         const val ASKED_KEY = "pilotLight.notificationsAsked"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
-
-        /**
-         * Of the owner's computers, the ones [look] asks: one asleep, which [OwnerSharing] asked
-         * nothing and marks unreachable, or one that failed is asked nothing either, so the
-         * screen never waits out its timeout. [look] keeps its last answer while it's on.
-         */
-        fun asking(machines: List<OwnerSharing.Machine>): List<String> = machines.filter { it.problem == null }.map { it.adminHost }
 
         /** How long the relay keeps counting a purchase past its expiry, while the store catches up. */
         private val GRACE = Duration.ofDays(3)
@@ -924,6 +950,16 @@ class PilotLightStore(
             computers.values.any(::isOn) -> Coverage.Elsewhere
             else -> Coverage.None
         }
+
+        /**
+         * This phone's purchase renews while a computer read this launch holds another store's
+         * active subscription: a remembered computer carries no proof. Two `play:` proofs say
+         * nothing, since a plan switch issues a new token that the computer takes only later.
+         */
+        fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Boolean =
+            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && computers.values.any { computer ->
+                (computer as? PilotLightComputer.Status)?.status?.let { it.active && it.expires?.isAfter(now) == true && it.proof?.startsWith("apple:") == true } == true
+            }
 
         /** Play's own page for the subscription, where it's changed or cancelled. */
         fun manageURL(packageName: String) = "https://play.google.com/store/account/subscriptions?sku=$PRODUCT&package=$packageName"
@@ -1040,6 +1076,9 @@ object PilotLightCopy {
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
+
+    /** This phone's purchase and another store's both cover the owner (see [PilotLightStore.twoSubscriptions]). */
+    const val TWO_SUBSCRIPTIONS = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."

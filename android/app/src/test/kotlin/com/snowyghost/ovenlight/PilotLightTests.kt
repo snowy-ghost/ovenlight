@@ -3,15 +3,26 @@ package com.snowyghost.ovenlight
 import android.app.Activity
 import java.io.File
 import java.net.URI
+import java.time.Duration
 import java.time.Instant
+import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -84,15 +95,10 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
-    /** The owner is connected and their computers are listed: else [hosts] has none to give. */
-    var listed = true
+    /** The owner is connected: else [hosts] has none to give. */
+    var connected = true
 
-    /** The owner doesn't use their own computers, or their node needs a sign-in or failed. */
-    var noneToRead = false
-
-    override suspend fun hosts(apps: List<WebApp>) = if (listed) (statuses.keys + tooOld).sorted() else null
-
-    override fun noneToRead() = noneToRead
+    override suspend fun hosts(apps: List<WebApp>) = if (connected) (statuses.keys + tooOld).sorted() else null
 
     override fun owned() = owned
 
@@ -187,16 +193,9 @@ class PilotLightTests {
 
     private val off = PilotLightStatus()
 
-    /**
-     * The Pilot Light screen asks only the computers listed online: one asleep keeps its last
-     * answer, so the screen never waits out its timeout.
-     */
+    /** A computer asleep isn't among the hosts read: it keeps its last answer while it's on, and one no longer the owner's goes. */
     @Test
     fun testAnAsleepComputerIsntAsked() = runTest {
-        val asleep = OwnerSharing.Machine("b.ts.net", emptyList(), problem = AdminError.Unreachable.message)
-        val listed = listOf(OwnerSharing.Machine("a.ts.net", emptyList()), asleep, OwnerSharing.Machine("c.ts.net", emptyList()))
-        assertEquals(listOf("a.ts.net", "c.ts.net"), PilotLightStore.asking(listed))
-
         val on = PilotLightStatus(active = true)
         val computers = FakeComputers("b.ts.net" to on, "gone.ts.net" to on).apply { tooOld += "a.ts.net" }
         val store = store(computers)
@@ -204,7 +203,7 @@ class PilotLightTests {
         computers.statuses.clear()
         computers.statuses += listOf("a.ts.net" to off, "c.ts.net" to off)
         computers.tooOld.clear()
-        computers.owned = listed.map { it.adminHost }.toSet()
+        computers.owned = setOf("a.ts.net", "b.ts.net", "c.ts.net")
         store.look(emptyList())
         assertEquals(
             "the asleep computer counts as it last said, one no longer listed doesn't",
@@ -987,46 +986,56 @@ class PilotLightTests {
     }
 
     /**
-     * Opening Pilot Light offers nothing until Play and every computer have been read, so an
-     * owner a computer's purchase covers isn't offered a second subscription meanwhile.
+     * Opening Pilot Light shows the plans at once, looking for the computer while this opening's
+     * reads are out, and a covering answer replaces them. A look the launcher started before the
+     * opening is joined, not this opening's.
      */
     @Test
-    fun testTheOfferWaitsForTheComputers() = runTest {
+    fun testThePlansShowWhileTheComputersAreRead() = runTest {
         val computers = FakeComputers("a.ts.net" to off, "b.ts.net" to PilotLightStatus(active = true, proof = "apple:jws"))
         val gate = CompletableDeferred<Unit>().also { computers.gate = it }
         val store = store(computers)
         launch { store.opened(emptyList()) }
         runCurrent()
         assertNotNull("the plans are in", store.plans.value)
-        assertFalse(store.ready.value)
+        assertTrue(store.looking.value)
         assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
         gate.complete(Unit)
         runCurrent()
-        assertTrue(store.ready.value)
+        assertFalse(store.looking.value)
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+
+        clock += 60_000
+        computers.gate = CompletableDeferred()
+        launch { store.computersAnswered(emptyList()) }
+        runCurrent()
+        clock += 1
+        launch { store.opened(emptyList()) }
+        runCurrent()
+        assertFalse("the launcher's look", store.looking.value)
+        computers.gate!!.complete(Unit)
     }
 
     /**
-     * With the owner's node on its way up, nothing is read, so nothing is offered: a computer may
-     * cover the owner through another phone. The read goes once the node is up and the computers
-     * are listed, and an opening with none to read offers at once.
+     * With the owner's node on its way up, nothing is read and the plans show. Once it's up, a
+     * look reads the computers and a covering answer replaces them, and a later launch remembers it.
      */
     @Test
-    fun testOfferWaitsForTheOwnersComputersRead() = runTest {
-        val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws")).apply { listed = false }
+    fun testACoveringReadReplacesThePlans() = runTest {
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws")).apply { connected = false }
         val store = store(computers)
         store.opened(emptyList())
         assertNotNull("the plans are in", store.plans.value)
-        assertFalse("the owner's node isn't connected", store.ready.value)
-        computers.listed = true
-        store.ownerChanged(emptyList())
-        assertTrue(store.ready.value)
+        assertFalse("nothing to read yet", store.looking.value)
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertNull("a look that read nothing doesn't count", store.lastLook)
+        computers.connected = true
+        store.computersAnswered(emptyList())
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(clock, store.lastLook)
 
-        computers.listed = false
-        computers.noneToRead = true
-        store.opened(emptyList())
-        assertTrue("signed out, say: there's nothing to read", store.ready.value)
+        val later = store(FakeComputers().apply { connected = false })
+        assertEquals("remembered", Coverage.Elsewhere, PilotLightStore.coverage(later.purchase.value, later.computerStates.value))
     }
 
     /** This phone's own purchase covers the owner, so the screen decides without waiting on a computer that's slow to answer. */
@@ -1038,11 +1047,37 @@ class PilotLightTests {
         val store = store(computers)
         launch { store.opened(emptyList()) }
         runCurrent()
-        assertTrue(store.ready.value)
         assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
         gate.complete(Unit)
         runCurrent()
         assertEquals("handed on once the computer answers", listOf("a.ts.net" to "play:t1"), computers.puts)
+    }
+
+    /**
+     * The offer follows its rule whatever happens in between, over the real node, discovery and
+     * sharing: this phone's pending or own purchase, else the covered status once any covering
+     * answer is in, fresh or remembered, else the plans, with "Looking for your computer…" while
+     * a read this opening started is out. Each seed scripts every shape's opening, then 200 steps
+     * at random: computers sleep, wake, change their answers and miss probes, the node signs in,
+     * out and fails, the phone goes offline, and Play's answer changes. Each computer has one
+     * read out at a time, nothing shows after Sign Out, and `lastLook` moves only with a read.
+     */
+    @Test
+    fun testTheOfferKeepsItsRuleThroughAnyOrderOfEvents() {
+        val report = mutableListOf<String>()
+        for (shape in OfferShape.entries) {
+            val found = linkedMapOf<String, Pair<String, Int>>()
+            for (seed in listOf(3, 11, 64, 1999)) {
+                runTest {
+                    OfferRun(seed, shape, File(temp.root, "$shape-$seed")).run(this).forEach { (kind, seen) ->
+                        val (first, count) = found[kind] ?: (seen.first to 0)
+                        found[kind] = first to count + seen.second
+                    }
+                }
+            }
+            found.forEach { (kind, seen) -> report += "$shape: $kind, ${seen.second} times, first at ${seen.first}" }
+        }
+        assertTrue(report.joinToString("\n", "\n"), report.isEmpty())
     }
 
     /**
@@ -1200,6 +1235,36 @@ class PilotLightTests {
             "a purchase still pending",
             Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld)),
         )
+        // Shown on both phones, it names neither store.
+        CopyRules.assertNeutral(PilotLightCopy.TWO_SUBSCRIPTIONS)
+        for (store in listOf("Google", "Play", "Android", "Apple", "App Store")) assertFalse(PilotLightCopy.TWO_SUBSCRIPTIONS.contains(store))
+    }
+
+    /**
+     * The two-subscriptions line shows only while this phone's purchase renews and a computer
+     * read this launch holds another store's subscription that hasn't expired. Two Play tokens
+     * can be one subscription after a plan switch, so they never show it, nor does a computer
+     * only remembered, which carries no proof.
+     */
+    @Test
+    fun testTheTwoSubscriptionsLineShowsOnlyForAnotherSubscription() = runTest {
+        val later = wall.plus(Duration.ofDays(30))
+        fun on(proof: String, expires: Instant? = later, active: Boolean = true) =
+            mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(active = active, proof = proof, expires = expires)))
+        val renews = purchase("t2")
+        assertTrue(PilotLightStore.twoSubscriptions(renews, on("apple:jws"), wall))
+        assertFalse("set not to renew", PilotLightStore.twoSubscriptions(renews.copy(autoRenewing = false), on("apple:jws"), wall))
+        assertFalse("pending", PilotLightStore.twoSubscriptions(purchase("t2", PlayPurchase.State.Pending), on("apple:jws"), wall))
+        assertFalse("none here", PilotLightStore.twoSubscriptions(null, on("apple:jws"), wall))
+        assertFalse("past its expiry, in the relay's grace", PilotLightStore.twoSubscriptions(renews, on("apple:jws", wall.minus(Duration.ofDays(1))), wall))
+        assertFalse("no expiry", PilotLightStore.twoSubscriptions(renews, on("apple:jws", expires = null), wall))
+        assertFalse("the relay turned it down", PilotLightStore.twoSubscriptions(renews, on("apple:jws", active = false), wall))
+        assertFalse("a plan switch on one Google account", PilotLightStore.twoSubscriptions(renews, on("play:t1"), wall))
+
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = later))).look(emptyList())
+        val remembered = store(FakeComputers().apply { connected = false }).computerStates.value
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, remembered))
+        assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
     }
 
     /** Play's offers: yearly first, a trial this account can have from its free phase, and the price it renews at. */
@@ -1578,5 +1643,428 @@ class PilotLightTests {
         gate.complete(Unit)
         runCurrent()
         assertEquals("the late answer", emptyMap<String, PilotLightComputer>(), store.computerStates.value)
+    }
+}
+
+/** What the Pilot Light screen shows, as the offer's rule names it. */
+private sealed interface OfferShown {
+    data object Pending : OfferShown
+    data class Own(val twoSubscriptions: Boolean) : OfferShown
+    data object Status : OfferShown
+    data class Plans(val looking: Boolean) : OfferShown
+}
+
+/** How a computer's connector answers `/v1/pilot-light`, and its listing too, in the offer's invariant test. */
+private enum class OfferSays { Covered, NotCovered, TooOld, OwnerOnly, TwoOwners, Unavailable, Hang, Fail }
+
+/** One of the owner's computers in the offer's invariant test: its app nodes share one connector, which answers alike on each. */
+private class OfferComputer(val name: String, val hosts: List<String>, val tagged: Boolean, val connector: Boolean = true) {
+    var online = true
+    var says = OfferSays.NotCovered
+    var proof = "apple:jws"
+    var expires: Instant = Instant.EPOCH
+    var delay = 0L
+    var probeDelay = 0L
+    val missesProbe = mutableSetOf<String>()
+}
+
+/** The opening each seed scripts before its random steps. */
+private enum class OfferShape(val setup: OfferRun.() -> Unit, val script: suspend OfferRun.() -> Unit) {
+    /** Signed in again, the first probe answer makes the node ready, and the screen opens before discovery ends (ios#1). */
+    SignedInAgain({ covered("c2"); computer("c1").probeDelay = 3_000 }, {
+        step("connects", 3_000)
+        step("sign out", 500) { signOut() }
+        step("sign in") { signIn() }
+        step("first answer", 400)
+        step("open") { open() }
+        step("time", 2_000)
+        step("time", 4_000)
+    }),
+
+    /** Every online computer refuses this phone or hangs. */
+    EveryHostRefuses({ computer("c0").says = OfferSays.OwnerOnly; computer("c1").says = OfferSays.TwoOwners; computer("c2").says = OfferSays.Hang }, {
+        step("connects", 3_000)
+        step("open") { open() }
+        listOf(2_000L, 10_000, 20_000).forEach { step("time", it) }
+    }),
+
+    /** Offline: the node's retries run out and no connector answers. */
+    Offline({ network = false; covered("c0") }, {
+        step("starts", 1_000)
+        step("open") { open() }
+        repeat(6) { step("time", 5_000) }
+    }),
+
+    /** The phone waits for approval, the screen opens, then the node comes up (V2). */
+    ApprovalThenReady({ backend = "NeedsMachineAuth"; covered("c0") }, {
+        step("starts", 2_000)
+        step("open") { open() }
+        step("time", 1_000)
+        step("approved", 1_000) { backend = "Running" }
+        step("time", 3_000)
+        step("launcher") { launcher() }
+        step("time", 3_000)
+    }),
+
+    /** A look that reads nothing, with one remembered computer live and one lapsed (ios#4). */
+    ReadsNothing({
+        computers.filter { it.connector }.forEach { it.says = OfferSays.Fail }
+        remember("c0", wall.plus(Duration.ofDays(10)))
+        remember("c1", wall.minus(Duration.ofDays(5)))
+    }, {
+        step("connects", 3_000)
+        step("open") { open() }
+        step("time", 1_000)
+        step("launcher") { launcher() }
+        step("time", 2_000)
+    }),
+
+    /** Two computers, and the slower one covers. */
+    SlowerCovers({ covered("c2").delay = 6_000 }, {
+        step("connects", 3_000)
+        step("open") { open() }
+        step("time", 2_000)
+        step("time", 5_000)
+    }),
+
+    /** The covering connector misses the probe while another answers (B3). */
+    MissedProbe({ covered("c2").missesProbe += "c2" }, {
+        step("connects", 3_000)
+        step("open") { open() }
+        step("time", 2_000)
+    }),
+
+    /** One computer with two app nodes (B1). */
+    TwoAppNodes({ computers[0] = OfferComputer("c0", listOf("c0", "c0-notes"), tagged = true); covered("c0") }, {
+        step("connects", 3_000)
+        step("launcher") { launcher() }
+        step("time", 2_000)
+        step("open") { open() }
+        step("time", 2_000)
+    }),
+
+    /** A plan switch on one Google account: the computer still holds the old token, so no line. */
+    PlaySwitch({ covered("c0").proof = "play:t1"; owned = listOf(OfferRun.bought("t2", renews = true)) }, {
+        step("connects", 3_000)
+        step("open") { open() }
+        step("time", 2_000)
+    }),
+
+    /** A store switch whose old subscription is already cancelled: the line shows while it runs out. */
+    StoreSwitch({ covered("c0"); owned = listOf(OfferRun.bought("t1", renews = true)) }, {
+        step("connects", 3_000)
+        step("open") { open() }
+        step("time", 2_000)
+    }),
+}
+
+/**
+ * One seed of the offer's invariant test: the world (each computer, the node's backend, the
+ * network, Play's purchases) and what the rule says the screen shows, against the real node,
+ * discovery, sharing and store, wired as OvenlightApp wires them.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private class OfferRun(private val seed: Int, private val shape: OfferShape, private val dir: File) {
+    val wall: Instant = Instant.ofEpochSecond(1_800_000_000)
+    val computers = mutableListOf(
+        OfferComputer("c0", listOf("c0"), tagged = true),
+        OfferComputer("c1", listOf("c1"), tagged = false),
+        OfferComputer("c2", listOf("c2"), tagged = true),
+        OfferComputer("laptop", listOf("laptop"), tagged = false, connector = false),
+    )
+    var backend = "Running"
+    var network = true
+    var owned: List<PlayPurchase> = emptyList()
+    private val remembered = mutableMapOf<String, Instant>()
+    private val random = Random(seed * 101 + shape.ordinal)
+
+    fun computer(name: String) = computers.first { it.name == name }
+
+    fun covered(name: String) = computer(name).apply {
+        says = OfferSays.Covered
+        expires = wall.plus(Duration.ofDays(30))
+    }
+
+    fun remember(name: String, expires: Instant) {
+        remembered[name] = expires
+    }
+
+    /** A read of a computer: what the rule counts is one started signed in, with no Sign Out since. */
+    private class Read(val host: String, val get: Boolean, val started: Long, val signedIn: Boolean, val epoch: Int)
+
+    private data class Heard(val active: Boolean, val proof: String?, val expires: Instant?)
+
+    /** The truth: each computer's latest answer since the last Sign Out, the remembered ones no answer replaced, and the reads out. */
+    private val heard = mutableMapOf<String, Heard>()
+    private val live = mutableSetOf<String>()
+    private val out = mutableListOf<Read>()
+    private var epoch = 0
+    private var signedIn = true
+    private var forgotten = false
+    private var playSaid: List<PlayPurchase> = emptyList()
+    private var open = false
+    private var openedAt = 0L
+    private var read = false
+
+    /** Each kind of violation: where it first showed, and how often. */
+    private val violations = linkedMapOf<String, Pair<String, Int>>()
+    private var steps = 0
+
+    private lateinit var scope: TestScope
+    private lateinit var clients: FakeClients
+    private lateinit var nodes: NodeManager
+    private lateinit var sharing: OwnerSharing
+    private lateinit var store: PilotLightStore
+    private var billing: FakeBilling? = null
+    private val tiles = MutableStateFlow<List<WebApp>>(emptyList())
+    private val now: Long get() = scope.testScheduler.currentTime
+
+    suspend fun run(scope: TestScope): Map<String, Pair<String, Int>> {
+        this.scope = scope
+        shape.setup(this)
+        clients = FakeClients().apply { answering = ::answer }
+        publish()
+        val background = scope.backgroundScope
+        nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(dir, "Ovenlight").apply { mkdirs() }), File(dir, "tailscale"),
+            background, StandardTestDispatcher(scope.testScheduler), { now }, {},
+        )
+        sharing = OwnerSharing(nodes, background, { now }, {})
+        val preferences = MemoryStore()
+        if (remembered.isNotEmpty()) {
+            preferences.putString(PilotLightStore.ACTIVE_KEY, remembered.entries.joinToString(" ") { (name, expires) -> "$name.$SUFFIX=${expires.epochSecond}" })
+        }
+        live += remembered.filterValues { !wall.isAfter(it.plus(Duration.ofDays(3))) }.keys
+        store = PilotLightStore(
+            preferences, OwnerComputers(nodes, sharing),
+            makeBilling = { updated ->
+                FakeBilling(preferences, { owned.also { playSaid = it } }, updated, { if (network) null else BillingProblem.Offline }).also { billing = it }
+            },
+            scope = background, now = { now }, clock = { wall },
+        )
+        nodes.onOwnerForgotten = {
+            tiles.value = emptyList()
+            sharing.forget()
+            store.ownerForgotten()
+            epoch++
+            heard.clear()
+            live.clear()
+            forgotten = true
+        }
+        background.launch {
+            nodes.owner.discovered.collect { found ->
+                tiles.value += found.filter { app -> tiles.value.none { it.host == app.host } }.map { WebApp(it.manifest.name, it.startURL, discovered = true) }
+            }
+        }
+        background.launch {
+            combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status) { _, _, _ -> if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else null }
+                .distinctUntilChanged().collectLatest { if (it != null) refreshSharing(force = true) }
+        }
+        background.launch { tiles.map { apps -> apps.map { it.host }.toSet() }.distinctUntilChanged().drop(1).collectLatest { refreshSharing(force = true) } }
+        nodes.enableOwner()
+        shape.script(this)
+        repeat(200) { randomStep() }
+        return violations
+    }
+
+    /** OvenlightApp's refreshSharing, the launcher's read. */
+    private suspend fun refreshSharing(force: Boolean = false) {
+        if (!nodes.ownerIsConnected || tiles.value.isEmpty()) return
+        if (force) sharing.refresh(tiles.value) else sharing.refreshIfStale(tiles.value)
+        store.computersAnswered(tiles.value)
+    }
+
+    fun open() {
+        if (open) return
+        open = true
+        openedAt = now
+        scope.backgroundScope.launch { store.opened(tiles.value) }
+    }
+
+    fun launcher() {
+        scope.backgroundScope.launch { refreshSharing() }
+    }
+
+    fun signOut() {
+        signedIn = false
+        scope.backgroundScope.launch { nodes.disableOwner() }
+    }
+
+    fun signIn() {
+        signedIn = true
+        forgotten = false
+        backend = "Running"
+        publish()
+        nodes.enableOwner()
+    }
+
+    private fun play(purchases: List<PlayPurchase>) {
+        owned = purchases
+        billing?.let {
+            playSaid = purchases
+            it.updated(PurchaseUpdate.Purchases(purchases))
+        }
+    }
+
+    /** The tailnet as the owner's node lists it. */
+    private fun publish() {
+        val peers = computers.flatMap { computer ->
+            computer.hosts.map { host ->
+                val tags = if (computer.tagged) ""","Tags":["tag:ovenlight-app-$host"]""" else ""
+                """"$host":{"HostName":"$host","DNSName":"$host.$SUFFIX.","OS":"linux","Online":${computer.online},"UserID":${if (computer.tagged) 99 else 1}$tags}"""
+            }
+        }.joinToString(",")
+        clients.status[Membership.ownerID] = status(backend, authURL = if (backend == "NeedsLogin") "https://login.tailscale.com/a/1" else "", self = SELF, peers = peers)
+    }
+
+    /** Each computer as the network and its connector answer: probes, listings and Pilot Light, each in its own time. */
+    private suspend fun answer(request: Request): FetchResponse? {
+        val host = request.url.host.removeSuffix(".$SUFFIX")
+        val computer = computers.firstOrNull { host in it.hosts } ?: return null
+        val path = request.url.encodedPath
+        val read = Read(host, request.method == "GET", now, signedIn, epoch).takeIf { request.url.port == AdminAPI.port && path == "/v1/pilot-light" }
+        read?.let { out += it }
+        try {
+            if (request.url.port != AdminAPI.port) {
+                delay(computer.probeDelay)
+                if (network && computer.online && computer.connector && host !in computer.missesProbe) return FetchResponse(200, """{"name":"${computer.name}","version":1}""".toByteArray())
+                delay(4_000)
+                return null
+            }
+            delay(if (network) computer.delay else 2_000)
+            if (!network || !computer.online || !computer.connector) return null
+            fun error(status: Int, code: String, message: String) = FetchResponse(status, """{"error":"$message","code":"$code"}""".toByteArray())
+            val response = when (computer.says) {
+                OfferSays.OwnerOnly -> error(403, "owner_only", "the admin API is for the owner of all this computer's apps")
+                OfferSays.TwoOwners -> error(403, "two_owners", "This computer's apps are signed in to two Tailscale accounts, so no one owns it.")
+                OfferSays.Unavailable -> error(503, "unavailable", "the connector is starting")
+                OfferSays.Fail -> null
+                OfferSays.Hang -> {
+                    delay(25_000)
+                    null
+                }
+                OfferSays.TooOld -> if (read != null) error(404, "not_found", "not found") else null
+                OfferSays.Covered -> if (read != null) FetchResponse(200, """{"active":true,"proof":"${computer.proof}","expires":"${computer.expires}"}""".toByteArray()) else null
+                OfferSays.NotCovered -> if (read != null) FetchResponse(200, """{"active":false}""".toByteArray()) else null
+            } ?: when {
+                read != null || computer.says in setOf(OfferSays.Fail, OfferSays.Hang) -> null
+                path == "/v1/apps" -> FetchResponse(200, computer.hosts.joinToString(",", "[", "]") { """{"slug":"$it","name":"$it","url":"https://$it.$SUFFIX/"}""" }.toByteArray())
+                path == "/v1/guests" -> FetchResponse(200, """{"guests":[]}""".toByteArray())
+                else -> FetchResponse(200, "[]".toByteArray())
+            }
+            if (read != null && read.signedIn && read.epoch == epoch && response != null && response.status in setOf(200, 404)) {
+                heard[computer.name] = if (response.status == 200) Heard(computer.says == OfferSays.Covered, computer.proof, computer.expires) else Heard(false, null, null)
+                live -= computer.name
+                if (read.get) this.read = true
+            }
+            return response
+        } finally {
+            read?.let { out -= it }
+        }
+    }
+
+    /** What the screen shows, as PilotLightScreen decides it. */
+    private fun shown(): OfferShown = when {
+        store.pending.value -> OfferShown.Pending
+        else -> when (PilotLightStore.coverage(store.purchase.value, store.computerStates.value)) {
+            Coverage.Own -> OfferShown.Own(PilotLightStore.twoSubscriptions(store.purchase.value, store.computerStates.value, wall))
+            Coverage.Elsewhere -> OfferShown.Status
+            Coverage.None -> OfferShown.Plans(store.looking.value)
+        }
+    }
+
+    /** What the rule says it shows, from the world alone. */
+    private fun expected(): OfferShown {
+        val ours = playSaid.filter { PilotLightStore.PRODUCT in it.products }
+        val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
+        return when {
+            bought == null && ours.any { it.state == PlayPurchase.State.Pending } -> OfferShown.Pending
+            bought != null -> OfferShown.Own(
+                bought.autoRenewing && heard.values.any { it.active && it.expires?.isAfter(wall) == true && it.proof?.startsWith("apple:") == true },
+            )
+            heard.values.any { it.active } || live.isNotEmpty() -> OfferShown.Status
+            else -> OfferShown.Plans(out.any { it.get && it.signedIn && it.epoch == epoch && it.started >= openedAt })
+        }
+    }
+
+    suspend fun step(name: String, wait: Long = 0, action: () -> Unit = {}) {
+        steps++
+        read = false
+        val looked = store.lastLook
+        action()
+        publish()
+        scope.advanceTimeBy(wait)
+        scope.runCurrent()
+        fun violation(kind: String, detail: String) {
+            val (first, count) = violations[kind] ?: ("seed $seed step $steps ($name): $detail" to 0)
+            violations[kind] = first to count + 1
+        }
+        if (open) {
+            val seen = shown()
+            val want = expected()
+            if (seen != want) violation("shows $seen where the rule says $want", "computers ${store.computerStates.value}, Play $playSaid")
+        }
+        out.filter { it.get }.groupBy { it.host }.filterValues { it.size > 1 }.keys.takeIf { it.isNotEmpty() }?.let {
+            violation("two reads of one computer out at once", "$it")
+        }
+        if (!signedIn && forgotten && store.computerStates.value.isNotEmpty()) violation("computers show after Sign Out", "${store.computerStates.value}")
+        if (store.lastLook != looked && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
+    }
+
+    private suspend fun randomStep() {
+        val short = random.nextLong(800)
+        val connectors = computers.filter { it.connector }
+        when (random.nextInt(100)) {
+            in 0..34 -> step("time", 1_000 + random.nextLong(14_000))
+            in 35..44 -> step("open", short) { open() }
+            in 45..49 -> step("close", short) { open = false }
+            in 50..57 -> step("launcher", short) { launcher() }
+            in 58..63 -> {
+                val next = listOf("Running", "Running", "Running", "NeedsLogin", "NeedsMachineAuth", "Stopped", "Starting").random(random)
+                step("backend $next", short) { backend = next }
+            }
+            in 64..71 -> {
+                val computer = computers.random(random)
+                step("${computer.name} ${if (computer.online) "sleeps" else "wakes"}", short) { computer.online = !computer.online }
+            }
+            in 72..79 -> {
+                val computer = connectors.random(random)
+                val says = OfferSays.entries.random(random)
+                val proof = listOf("apple:jws", "play:t1").random(random)
+                val expires = wall.plus(Duration.ofDays(listOf(30L, -1L).random(random)))
+                val delay = listOf(0L, 300, 2_000, 6_000).random(random)
+                step("${computer.name} says $says $proof $expires after $delay", short) {
+                    computer.says = says
+                    computer.proof = proof
+                    computer.expires = expires
+                    computer.delay = delay
+                }
+            }
+            in 80..82 -> {
+                val computer = connectors.random(random)
+                val host = computer.hosts.random(random)
+                step("$host ${if (host in computer.missesProbe) "answers" else "misses"} probes", short) { if (!computer.missesProbe.remove(host)) computer.missesProbe += host }
+            }
+            in 83..85 -> step(if (network) "offline" else "online", short) { network = !network }
+            in 86..89 -> when {
+                signedIn -> step("sign out", short) { signOut() }
+                forgotten -> step("sign in", short) { signIn() }
+                else -> step("time", 1_000)
+            }
+            else -> {
+                val token = "t${random.nextInt(1, 4)}"
+                val purchases = listOf(emptyList(), listOf(bought(token, renews = true)), listOf(bought(token, renews = false)), listOf(bought(token, renews = true, PlayPurchase.State.Pending)))
+                    .random(random)
+                step("Play says $purchases", short) { play(purchases) }
+            }
+        }
+    }
+
+    companion object {
+        const val SUFFIX = "tailabc123.ts.net"
+        const val SELF = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.$SUFFIX.","OS":"android","Online":true,"UserID":1},"""
+
+        fun bought(token: String, renews: Boolean, state: PlayPurchase.State = PlayPurchase.State.Purchased) =
+            PlayPurchase(token, listOf(PilotLightStore.PRODUCT), state, acknowledged = false, autoRenewing = renews)
     }
 }

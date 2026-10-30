@@ -111,7 +111,7 @@ object Discovery {
      * misses once, and then no more.
      */
     fun watchedHosts(hosts: List<String>, status: TailnetStatus?, found: Set<String>, apps: List<WebApp>, seenBefore: Set<String>): Set<String> {
-        val tagged = (status?.peers ?: emptyList()).filter { peer -> peer.tags.any(OvenlightTag::isApp) }.map { normalizedHost(it.dnsName) }.toSet()
+        val tagged = taggedHosts(status)
         val tiles = apps.filter { it.discovered && !it.isShared }.map { normalizedHost(it.host) }.toSet()
         return hosts.filter { it in tagged || it in found || it in tiles || it !in seenBefore }.toSet()
     }
@@ -124,6 +124,10 @@ object Discovery {
      */
     fun lookAgain(hostsChanged: Boolean, lastLookMillis: Long?, missed: Boolean, nowMillis: Long): Boolean =
         hostsChanged || missed && lastLookMillis?.let { nowMillis - it > 60_000 } == true
+
+    /** The tailnet's app nodes, by their connector's tag: only a tailnet admin can apply one. */
+    fun taggedHosts(status: TailnetStatus?): Set<String> =
+        (status?.peers ?: emptyList()).filter { peer -> peer.tags.any(OvenlightTag::isApp) }.map { normalizedHost(it.dnsName) }.toSet()
 
     /** The owner's online computers that could run a connector. Phones and tablets can't, so they aren't probed. */
     fun candidateHosts(status: TailnetStatus?): List<String> =

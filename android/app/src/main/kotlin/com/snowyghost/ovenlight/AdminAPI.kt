@@ -875,12 +875,6 @@ class OwnerSharing(
     val problem: StateFlow<String?> = mutableProblem
     private var lastRefresh: Long? = null
 
-    /**
-     * A pass listed the owner's computers with the tailnet's list of them in hand, those asleep
-     * too: until then an empty [machines] doesn't say they have none.
-     */
-    private var listed = false
-
     /** The refresh under way, and whether someone asked for another while it ran. */
     private var loading: Job? = null
     private var again = false
@@ -937,24 +931,14 @@ class OwnerSharing(
     }
 
     /**
-     * The owner's computers, refreshed unless a pass listed them in the last few seconds: null
-     * until a pass has [listed] them, and while the owner isn't connected.
-     */
-    suspend fun listing(apps: List<WebApp>): List<Machine>? {
-        if (listed) refreshIfStale(apps) else refresh(apps)
-        return mutableMachines.value.takeIf { listed && isAvailable }
-    }
-
-    /**
      * One pass over the owner's online computers, all at once. A connector lists all its apps on
      * each app node, so after [firstRound] only hosts no answer listed are asked, those a
      * computer that didn't answer had listed last time.
      */
     private suspend fun load(apps: List<WebApp>) {
         val session = nodes.owner.makeSession(timeoutMillis = 15_000) ?: return
-        val tailnetListed = nodes.owner.status.value?.selfNode != null
         val owners = nodes.ownersHosts
-        val candidates = candidateHosts(apps, nodes.owner.discovered.value, nodes.ownersOnlineHosts)
+        val candidates = candidateHosts(apps, nodes.owner.discovered.value, nodes.ownersOnlineHosts, Discovery.taggedHosts(nodes.owner.status.value))
         val found = mutableListOf<Machine>()
         val covered = mutableSetOf<String>()
         val asked = mutableSetOf<String>()
@@ -1014,7 +998,6 @@ class OwnerSharing(
             machine.copy(apps = apps, problem = error.message)
         }
         mutableMachines.value = found + kept
-        if (tailnetListed) listed = true
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if (found.isNotEmpty() || failures.isEmpty()) lastRefresh = now()
         mutableProblem.value = if (found.isEmpty()) failures.firstOrNull() else null
@@ -1041,7 +1024,6 @@ class OwnerSharing(
         loading = null
         again = false
         lastRefresh = null
-        listed = false
         mutableLoading.value = false
         mutableMachines.value = emptyList()
         mutableProblem.value = null
@@ -1053,10 +1035,13 @@ class OwnerSharing(
     }
 
     companion object {
-        /** Candidate hosts: the owner's apps found through connectors, only among [ownersHosts] (the ones online now). */
-        fun candidateHosts(apps: List<WebApp>, discovered: List<DiscoveredApp>, ownersHosts: Set<String>): List<String> {
+        /**
+         * Candidate hosts: the owner's apps found through connectors, and the [tagged] app nodes,
+         * which a probe may have missed, only among [ownersHosts] (the ones online now).
+         */
+        fun candidateHosts(apps: List<WebApp>, discovered: List<DiscoveredApp>, ownersHosts: Set<String>, tagged: Set<String> = emptySet()): List<String> {
             val hosts = apps.filter { !it.isShared && it.discovered }.map { Discovery.normalizedHost(it.host) } +
-                discovered.map { Discovery.normalizedHost(it.host) }
+                discovered.map { Discovery.normalizedHost(it.host) } + tagged
             return hosts.toSet().filter { it in ownersHosts }.sorted()
         }
 
