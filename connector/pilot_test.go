@@ -1905,9 +1905,13 @@ func TestUninstallingCutsASlowCheckIn(t *testing.T) {
 // relay may hold a watch and hourly after that, and hourly for a refusal with no watch
 // held. A run of refusals lasts until the relay takes a request under the purchase: a
 // failure or a restart doesn't start another day. Past its day a 402's purchase is held,
-// and the stop that ends the watch goes, hourly until the relay answers it.
+// and the stop that ends the watch goes, hourly until the relay answers it. Only the
+// windows around each change run minute by minute, since every save flushes to disk:
+// between them a check-in falls due each minute or each hour, and each window opens on
+// the hour.
 func TestRefusedCheckInTimeline(t *testing.T) {
 	const end = 1580
+	run := func(m int) bool { return m <= 75 || 960 <= m && m <= 1020 || m >= 1440 }
 	every := func(from, to, step int) []int {
 		var m []int
 		for i := from; i <= to; i += step {
@@ -1949,6 +1953,10 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		clock.add(d.pilot.every)
 		var got []int
 		for m := range end + 1 {
+			if !run(m) {
+				clock.add(time.Minute)
+				continue
+			}
 			relay.setRefuse(c.err)
 			if m == c.failAt && m > 0 {
 				relay.setRefuse(failing)
@@ -1968,8 +1976,9 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 			}
 			clock.add(time.Minute)
 		}
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%s: check-ins at minutes %v, want %v", c.name, got[max(0, len(got)-8):], c.want[max(0, len(c.want)-8):])
+		want := slices.DeleteFunc(c.want, func(m int) bool { return !run(m) })
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: check-ins at minutes %v, want %v", c.name, got[max(0, len(got)-8):], want[max(0, len(want)-8):])
 		}
 	}
 }
