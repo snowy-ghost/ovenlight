@@ -275,6 +275,35 @@ class PageLoopTests {
     }
 
     /**
+     * The dialogs the person stopped stay stopped as the page comes back from a Custom Tab it
+     * opened: only opening the app from the launcher turns them back on, through
+     * [AppPage.reopened] (on a device, testOnlyAReopenFromTheLauncherTurnsStoppedDialogsBackOn).
+     */
+    @Test
+    fun testStoppedDialogsComeBackOnlyFromTheLauncher() {
+        repeat(3) {
+            go("https://example.com/?$it")
+            assertEquals(1, opened())
+            pass(5_000)
+            edges.inFront()
+            pass(15)
+        }
+        go("https://example.com/?3")
+        val asked = edges.dialog.value as PageEdges.Dialog.OpenSite
+        // Stopped as its tab opens, as "Open" does with the way out ticked.
+        edges.quietDialogs()
+        edges.open(asked)
+        assertEquals("its tab opens", 1, opened())
+        pass(5_000)
+        edges.inFront()
+        assertTrue("back from its tab, the dialogs stay stopped", edges.quiet)
+        go("https://example.com/?4")
+        assertEquals("and its trips with them", 0, opened())
+        edges.allowDialogsAgain()
+        assertFalse("an open from the launcher turns them back on", edges.quiet)
+    }
+
+    /**
      * The page's own trips to another site count in the run too, one at a time: a sign-in's
      * redirect opens its tab as ever, but a page that sends the person off again as each tab
      * closes is asked about from the fourth, with the way out, which stops its trips as well.

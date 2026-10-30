@@ -84,7 +84,15 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
-    override suspend fun hosts(apps: List<WebApp>) = (statuses.keys + tooOld).sorted()
+    /** The owner is connected and their computers are listed: else [hosts] has none to give. */
+    var listed = true
+
+    /** The owner doesn't use their own computers, or their node needs a sign-in or failed. */
+    var noneToRead = false
+
+    override suspend fun hosts(apps: List<WebApp>) = if (listed) (statuses.keys + tooOld).sorted() else null
+
+    override fun noneToRead() = noneToRead
 
     override fun owned() = owned
 
@@ -996,6 +1004,29 @@ class PilotLightTests {
         runCurrent()
         assertTrue(store.ready.value)
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+    }
+
+    /**
+     * With the owner's node on its way up, nothing is read, so nothing is offered: a computer may
+     * cover the owner through another phone. The read goes once the node is up and the computers
+     * are listed, and an opening with none to read offers at once.
+     */
+    @Test
+    fun testOfferWaitsForTheOwnersComputersRead() = runTest {
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws")).apply { listed = false }
+        val store = store(computers)
+        store.opened(emptyList())
+        assertNotNull("the plans are in", store.plans.value)
+        assertFalse("the owner's node isn't connected", store.ready.value)
+        computers.listed = true
+        store.ownerChanged(emptyList())
+        assertTrue(store.ready.value)
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+
+        computers.listed = false
+        computers.noneToRead = true
+        store.opened(emptyList())
+        assertTrue("signed out, say: there's nothing to read", store.ready.value)
     }
 
     /** This phone's own purchase covers the owner, so the screen decides without waiting on a computer that's slow to answer. */

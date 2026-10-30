@@ -957,6 +957,27 @@ class SharingViewTests {
         inDialog(detail).assertDoesNotExist()
     }
 
+    /** A Create that failed says why under the name until the name changes: then the footer is the name's again, with any namesake warning that says why Create waits. */
+    @Test
+    fun testAFailedCreatesErrorGoesWithTheNameItWasFor() {
+        val composer = InviteComposer(machine, club)
+        composeRule.setContent {
+            OvenlightTheme { InviteComposerDialog(composer, state().copy(isAvailable = false, ownerState = NodeState.Connecting), rememberCoroutineScope(), onDismiss = {}) }
+        }
+        val field = composeRule.onNodeWithText("Their name, like Sam")
+        field.performTextInput("Jo")
+        inDialog("Create").performClick()
+        inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
+        field.performTextInput("e")
+        composeRule.onNode(hasText("Joe sees this name", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+        inDialog("Create").performClick()
+        inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
+        field.performTextReplacement("Sam")
+        composeRule.onNode(hasText("Sam is already in the list below.", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+    }
+
     @Test
     fun testAScreenshotThatWontLoadSaysSo() {
         answer = { FetchResponse(404, """{"error":"no screenshot","code":"not_found"}""".toByteArray()) }

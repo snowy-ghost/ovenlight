@@ -94,6 +94,12 @@ testMessagesNotedAtOnceAreAllKept  # iPhone only: the extension's threads. Andro
 testAnAlertAndItsAllClearArrivingTogetherLeaveTheAlert  # iPhone only: the extension's threads, as above. Firebase hands the service one message at a time on a single thread that waits for each, and both orders of a tied pair are in testALateAllClearDoesntReplaceANewerAlert
 testAFrameOfAnotherSiteCantReplaceThePageWithADataDocument  # iPhone only: drives WebKit's navigation delegate with a real frame. Android's shouldOverrideUrlLoading sees the same navigation as a main-frame request, which testNoDataDocumentLoadsInTheMainFrame refuses
 testAMoveToTheDevicesOwnPersonsNameSaysTheyHaveIt  # iPhone only by name: Android checks the same words in its move sheet's test, testADeviceMovesToSomeoneElse
+testTheSignInPageFollowsTheNodesLatestLink  # iPhone only: the sheet's Safari view swaps its page for a restarted node's new link. Android's sign-in is a Custom Tab no node restart reaches, since nodes start again only as Ovenlight comes back to the front (AppLifecycle), and that return closes the sheet (MainActivity.returnedFromTab), so Connect opens the node's link as it is then
+testADisabledProminentButtonKeepsTheSystemsLabel  # iPhone only: its prominent style colors the label. Android's filled Buttons keep Material's own colors, disabled ones included, since none sets its content color
+testAnEndOutOfItsWindowGivesTheAppsScreenANewView  # iPhone only: WebKit's end of a view out of its window. Android's end on screen always goes through WebViewPool.replace, whose revision gives the app's screen the new page (testACopyWhoseRendererGoesComesBackAsItWas), and a page that's off screen while downloading goes at the next open or when its downloads end
+testAStoppedCopyStaysStoppedAsItsComputerComesBack  # iPhone only: one gate for every load into a page. Android's stop is the page itself: the pool makes the page after the third end stopped (WebViewPool.page, AppPage.failRenderer), and it never opens its gate, the only way to its copy or a load, until Try Again (testAPageWhoseRendererKeepsEndingStaysStoppedUntilTryAgain)
+testAStoppedPageStaysStoppedThroughItsCopyAndItsComputer  # iPhone only, as above
+testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordinator.start. Android's page loads sit in AppPage, PageEdges and the app's Back (AppHostView), and its stop is the stopped page above, not a gate on each load
 EOF
 }
 

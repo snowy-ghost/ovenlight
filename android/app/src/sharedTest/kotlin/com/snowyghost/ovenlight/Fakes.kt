@@ -45,6 +45,7 @@ class FakeNode(val id: String, private val clients: FakeClients, val authKey: St
         clients.loginRequests += 1
     }
     override fun logout() {
+        clients.onLogout()
         clients.logoutError?.let { throw Exception(it) }
         loggedOut = true
     }
@@ -73,6 +74,9 @@ class FakeClients : TailnetClients {
 
     /** What each node's logout throws, as one offline does once its 5 s are up. */
     var logoutError: String? = null
+
+    /** Runs inside each node's logout, as the core's blocking call would. */
+    var onLogout: () -> Unit = {}
 
     /** Runs before each request is answered, so a test can hold one in flight. */
     var beforeAnswer: suspend () -> Unit = {}

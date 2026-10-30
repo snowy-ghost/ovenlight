@@ -851,7 +851,17 @@ class InviteComposer(
     val groupName = TextFieldState()
     var grouping by mutableStateOf(false)
     var working by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
+
+    /** Why Create failed, for the name and group label it was for: once either changes it goes, so a namesake warning shows again. */
+    var error: String?
+        get() = failure?.takeIf { it.typed == typed() }?.message
+        private set(value) {
+            failure = value?.let { Failure(it, typed()) }
+        }
+    private class Failure(val message: String, val typed: List<String>)
+    private var failure by mutableStateOf<Failure?>(null)
+    private fun typed() = listOf(name.text.toString(), groupName.text.toString())
+
     var result by mutableStateOf<AdminShareResult?>(null)
 
     /** The invite was sent or its link copied, so closing loses nothing. */
