@@ -69,6 +69,8 @@ testTheCopysPageComesAfterThePagesProcessEndsAsItOpens   # iPhone only: Android 
 testStoppedDialogsStayStoppedThroughANewView    # iPhone only: Android holds the dialogs' stop in each app's RendererEnds.Rule, which every page the pool makes for it shares
 testAnEndOutOfItsWindowDuringADownloadLoadsOnlyBackInIt  # iPhone only: WebKit's end of a view out of its window. Android's page whose renderer goes while it downloads unseen waits as rendererGone, and the pool replaces it once its downloads end (AppPage.onRenderProcessGone)
 testAnEndUnderTheCoverOrTheLockLoadsOnlyOnceThePageShows  # iPhone only: the lock screen and the privacy cover are iPhone windows over the page. On Android the lock takes the page out of composition (testALockedPageNeitherChecksNorLooks)
+testACopyWhosePageEndsUnderTheLockGoesLiveOnceUnlocked  # iPhone only, as above
+testAnUnseenEndStopsTryAgainsLook              # iPhone only: on Android a page whose renderer goes gets a new view, and its copy's look starts over with it (AppPage.onRenderProcessGone)
 testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp  # iPhone only: Ovenlight can't clear a browser's data on Android, so a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testPushKeysAreStoredUnderAHashOfTheHost       # iPhone only: the Keychain outlives Ovenlight; Android's push keys are a file in noBackupFilesDir, deleted with the app
 testAWaitingQuietWindowWithAProblemStaysOnScreen  # iPhone only: Android's picker keeps OK off while a window has a problem, so none leaves it (testTheSheetSaysWhyAQuietWindowWontSave)

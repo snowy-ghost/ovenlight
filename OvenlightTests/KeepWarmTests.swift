@@ -1696,6 +1696,12 @@ final class CoordinatorLoadTests: XCTestCase {
             XCTAssertTrue(again, "the page didn't load once \(what) went")
             XCTAssertNil(coordinator.loadError, "an end under \(what) counted")
         }
+        // Neither end counted: two on screen leave the page running, where a third would stop it.
+        for _ in 1...2 {
+            coordinator.pretend(gate: .ready)
+            coordinator.webViewWebContentProcessDidTerminate(webView)
+        }
+        XCTAssertNil(coordinator.loadError, "an end the person couldn't see counted")
     }
 
     /// The dialogs the person stopped stay stopped as the pool gives the app a new view, once a
@@ -2938,6 +2944,40 @@ final class KeepWarmSessionTests: XCTestCase {
         copy.pageAppeared()
         for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
+    }
+
+    /// A copy whose page's process ends under the lock screen looks for its computer again
+    /// once unlocked, and goes live once it answers: the end stopped the look, and the page
+    /// showing again starts it (see `WebCoordinator.pageAppeared`).
+    func testACopyWhosePageEndsUnderTheLockGoesLiveOnceUnlocked() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        overlay.update(isLocked: true, isActive: true)
+        copy.webViewWebContentProcessDidTerminate(webView)
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        overlay.update(isLocked: false, isActive: true)
+        // As the pool tells its pages at the unlock, which this one isn't among.
+        copy.pageAppeared()
+        for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
+    }
+
+    /// An end the person can't see stops Try Again's look over a copy, and the copy's label
+    /// stops saying it's looking.
+    func testAnUnseenEndStopsTryAgainsLook() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let (copy, webView, _) = try await downAppsCopy()
+        // Try Again looks for 15 seconds, and finds no computer.
+        copy.reload()
+        XCTAssertTrue(copy.lookingForLive, "Try Again doesn't look")
+        overlay.update(isLocked: true, isActive: true)
+        copy.webViewWebContentProcessDidTerminate(webView)
+        XCTAssertFalse(copy.lookingForLive, "the copy still says it's looking")
     }
 
     /// A live page back on screen whose computer is gone gives way to its copy, unless the

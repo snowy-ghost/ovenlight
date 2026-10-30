@@ -1040,7 +1040,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard isOnScreen, !rendererEnds.stopped else { return }
         if endedUnseen {
             endedUnseen = false
-            return loadAfterEnd()
+            loadAfterEnd()
+            // The end stopped a copy's look, which starts again as on any return.
+            guard copyMade != nil else { return }
         }
         if copyMade != nil {
             if copyLooksForLive || !cameToFront || lookingForLive { watchForLive() }
@@ -1402,6 +1404,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             gateTask?.cancel()
             liveCheck?.cancel()
             looking?.cancel()
+            lookingForLive = false
             guard seen || rendererEnds.stopped else {
                 endedUnseen = true
                 return
