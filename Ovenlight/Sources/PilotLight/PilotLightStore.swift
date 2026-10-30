@@ -219,10 +219,12 @@ final class PilotLightStore: ObservableObject {
     }
 
     #if DEBUG
-    /// For tests: this iPhone's purchase, as the App Store would sign it, and whether it's lapsing.
-    func pretend(purchase: String?, lapsing: Bool) {
+    /// For tests: this iPhone's purchase, as the App Store would sign it, whether it's lapsing,
+    /// and whether it renews.
+    func pretend(purchase: String?, lapsing: Bool, renewing: Bool = true) {
         transaction = purchase
         isLapsing = lapsing
+        willAutoRenew = renewing
     }
     #endif
 
