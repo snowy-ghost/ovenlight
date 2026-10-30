@@ -377,9 +377,13 @@ class AdminAPITests {
     fun testADateBeyondYear9999IsNoDate() {
         assertNull(AdminAPI.parseDate("+999999999-12-31T23:59:59Z"))
         assertNull(AdminAPI.parseDate("-999999999-01-01T00:00:00Z"))
-        assertNull(AdminAPI.parseDate("+10000-01-01T00:00:00Z"))
+        assertNull(AdminAPI.parseDate("+10000-01-02T00:00:00Z"))
         assertEquals(253_402_300_799L, AdminAPI.parseDate("9999-12-31T23:59:59Z")!!.epochSecond)
         assertEquals(-62_167_219_200L, AdminAPI.parseDate("0000-01-01T00:00:00Z")!!.epochSecond)
+        // A date Go writes in its own zone reads back from the UTC this phone saves it in.
+        for (go in listOf("9999-12-31T23:00:00-05:00", "0000-01-01T01:00:00+05:00")) {
+            assertNotNull(go, AdminAPI.parseDate(AdminAPI.parseDate(go)!!.toString()))
+        }
     }
 
     // Android only from here: iOS doesn't unit test its admin client and refresh.
