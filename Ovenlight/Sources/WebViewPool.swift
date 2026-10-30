@@ -181,8 +181,9 @@ final class WebViewPool: ObservableObject {
         view.setCameraCaptureState(.none)
     }
 
-    /// Drops a coordinator whose route is stale, or whose page ended out of its window, unless
-    /// the pool already replaced it, and tells the app's screen to fetch a new view.
+    /// Drops a coordinator whose route is stale, or whose page ended out of its window and is
+    /// back in it, unless the pool already replaced it, and tells the app's screen to fetch a
+    /// new view.
     func replace(_ coordinator: WebCoordinator) {
         guard coordinators[coordinator.app.id] === coordinator else { return }
         discard(coordinator.app.id)
@@ -316,6 +317,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         get { WebViewPool.shared.rendererEnds[app.id] ?? RendererEnds() }
         set { WebViewPool.shared.rendererEnds[app.id] = newValue }
     }
+    /// The page's process ended out of its window, and the view waits there for a new one
+    /// (see `webViewWebContentProcessDidTerminate`).
+    private var endedAway = false
     /// First pages the connector answered for because the app itself was down.
     private var appDownLoads = 0
     /// One of them was just cancelled, which WebKit reports as a failed load.
@@ -441,8 +445,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         missCounted = false
     }
 
-    /// The page landed in a window: files that finished meanwhile show.
+    /// The page landed in a window: files that finished meanwhile show. One whose process ended
+    /// out of its window gives the app's screen a new view, which loads now that it shows, at
+    /// the page a notification asked for meanwhile.
     func appeared() {
+        if endedAway {
+            WebViewPool.shared.replace(self)
+            if let firstPage { WebViewPool.shared.open(app, at: firstPage) }
+            return
+        }
         presentWaitingDownloads()
         pageAppeared()
     }
@@ -1359,10 +1370,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The page is gone (iOS reclaims the process under memory pressure), so the placeholder
     /// and load errors come back. On screen the path is checked and the page loads again, or
     /// a copy's page shows again at once. Out of its window (closed to the launcher, or under
-    /// a Safari view it opened) the pool drops the view, and the app's screen, if it's open,
-    /// gets a new one, unless a download is under way: it runs outside the page, and dropping
-    /// the view would cancel it. A page whose process keeps ending stops at an error whose Try
-    /// Again starts over (`RendererEnds`).
+    /// a Safari view it opened) the view stays as it ended, and loads nothing: a new one would
+    /// load there unseen, its ends uncounted. Back in its window, it gives the app's screen a
+    /// new view (see `appeared`). Not while a download is under way: it runs outside the page,
+    /// and dropping the view would cancel it. A page whose process keeps ending stops at an
+    /// error whose Try Again starts over (`RendererEnds`).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // The page from before went with its process, all an entry's clearing waits for: the
         // copy's page loads in a new one. Leaving shows the copy's page again, and the next
@@ -1371,13 +1383,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         hasLoadedOnce = false
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
-        guard webView.window != nil || isDownloading else { return WebViewPool.shared.replace(self) }
+        let away = webView.window == nil && !isDownloading
         // In the background iOS ends a page's process as it likes, hours or days apart.
-        if rendererEnds.stopped || isOnScreen && rendererEnds.ended() {
+        if away || rendererEnds.stopped || isOnScreen && rendererEnds.ended() {
             // Nothing looks for the computer or checks on the page meanwhile (see `start`).
             gateTask?.cancel()
             liveCheck?.cancel()
             looking?.cancel()
+            guard !away else {
+                endedAway = true
+                return
+            }
             return fail(ConnectionCopy.pageFailed, "page process ended")
         }
         if copyMade != nil { Task { _ = await showCopy() } } else { restart() }
