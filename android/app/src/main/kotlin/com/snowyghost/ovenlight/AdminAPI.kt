@@ -610,10 +610,11 @@ object AdminAPI {
     /**
      * Go's time.Time JSON: RFC 3339 with up to nine fractional digits. A year outside 0000 to 9999,
      * which RFC 3339 has no digits for and Go never writes, is no date: java.time reads one, and
-     * its age in milliseconds overflows a Long.
+     * its age in milliseconds overflows a Long. The bound is on the instant, a day wider each side,
+     * since Go checks the year in the time's own zone and this phone saves what it read in UTC.
      */
     fun parseDate(text: String): Instant? = try {
-        OffsetDateTime.parse(text).takeIf { it.year in 0..9999 }?.toInstant()
+        OffsetDateTime.parse(text).toInstant().takeIf { it.epochSecond in -62_167_305_600L..253_402_387_199L }
     } catch (_: DateTimeParseException) {
         null
     }
