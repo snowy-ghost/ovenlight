@@ -1390,12 +1390,7 @@ func TestFirstLoginKeySkips(t *testing.T) {
 // lockNodes makes the node directory unwritable, so a new node fails to start.
 func lockNodes(t *testing.T, d *daemon) {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("root writes to unwritable directories, so the node would start; run as a user")
-	}
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows ignores directory modes")
-	}
+	needDirModes(t)
 	dir := filepath.Join(d.stateDir, "nodes")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1652,6 +1647,18 @@ func keyDeleted(d *daemon, id string) bool {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
 	return d.sh.st.invite(id).KeyID == ""
+}
+
+// needDirModes skips a test that fails a save by making a folder unwritable: Windows
+// ignores directory modes, and root writes there anyway.
+func needDirModes(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to unwritable directories; run as a user")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores directory modes")
+	}
 }
 
 func waitFor(t *testing.T, cond func() bool, what string) {
@@ -2312,9 +2319,13 @@ func TestMCPFencesGuestText(t *testing.T) {
 		strings.Contains(stdout, "ignore previous") || strings.Contains(stdout, "make the button blue") || !strings.Contains(stdout, "ovenlight feedback") {
 		t.Errorf("status:\n%s", stdout)
 	}
-	stdout, _ = run("status", "--json")
+	stdout, stderr = run("status", "--json")
 	if strings.Contains(stdout, `\u003c`) {
 		t.Errorf("status --json escapes its tags: %s", stdout)
+	}
+	m = regexp.MustCompile(`<untrusted-([0-9a-f]{8,})>`).FindStringSubmatch(stderr)
+	if m == nil || !strings.Contains(stdout, "<untrusted-"+m[1]+">") {
+		t.Errorf("status --json's notice names no fence it used: %q", stderr)
 	}
 	var status statusOut
 	if err := json.Unmarshal([]byte(stdout), &status); err != nil || len(status.Sharing.LatestFeedback) != 2 {
@@ -3110,6 +3121,7 @@ func TestMoveGuestDevice(t *testing.T) {
 
 // A move whose save fails still answers, saying so.
 func TestMoveGuestDeviceFailedSave(t *testing.T) {
+	needDirModes(t)
 	d, _ := wireDaemon(t)
 	n := d.nodes["coach"]
 	res, _ := d.createInvite(guestRef{To: "Eugene"}, "coach", "ovenlight", false)
@@ -3132,6 +3144,7 @@ func TestMoveGuestDeviceFailedSave(t *testing.T) {
 // A claim whose save failed is undone, so the phone's retry claims again and is saved,
 // for a single-use invite and a group invite alike.
 func TestClaimUndoneWhenItsSaveFails(t *testing.T) {
+	needDirModes(t)
 	d, _ := wireDaemon(t)
 	single, _ := d.createInvite(guestRef{To: "Eugene"}, "coach", "ovenlight", false)
 	group, err := d.createGroupInvite("Family chat", "coach", "ovenlight")
@@ -3259,6 +3272,7 @@ func TestValidGuestName(t *testing.T) {
 // An invite whose save failed is undone, so no one lists it as open or tags a device for
 // it, and its key is deleted.
 func TestInviteUndoneWhenItsSaveFails(t *testing.T) {
+	needDirModes(t)
 	d, _ := wireDaemon(t)
 	os.MkdirAll(d.stateDir, 0o700)
 	if err := os.Chmod(d.stateDir, 0o500); err != nil {

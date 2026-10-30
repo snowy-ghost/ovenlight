@@ -60,7 +60,8 @@ func TestWriteStarterFillsInTheApp(t *testing.T) {
 	if got := read("server.js"); !strings.Contains(got, "Number(process.env.PORT) || 23456;") {
 		t.Errorf("server.js lacks the port")
 	}
-	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --port 23456 --name 'Zoë'\''s <List> "Q"' --run 'npm start'`) {
+	// The name is quoted for this OS's shell, as quoteFor's own test checks.
+	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --port 23456 --name `+shellQuote(app.Name)+` --run 'npm start'`) {
 		t.Errorf("README lacks the publish command:\n%s", got)
 	}
 
