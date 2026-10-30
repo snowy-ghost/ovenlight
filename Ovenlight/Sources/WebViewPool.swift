@@ -320,9 +320,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         get { WebViewPool.shared.rendererEnds[app.id] ?? RendererEnds() }
         set { WebViewPool.shared.rendererEnds[app.id] = newValue }
     }
-    /// The page's process ended out of its window, and the view waits there for a new one
-    /// (see `webViewWebContentProcessDidTerminate`).
-    private var endedAway = false
+    /// The page's process ended while the person couldn't see it, and the page loads again
+    /// once it shows (see `webViewWebContentProcessDidTerminate`).
+    private var endedUnseen = false
     /// First pages the connector answered for because the app itself was down.
     private var appDownLoads = 0
     /// One of them was just cancelled, which WebKit reports as a failed load.
@@ -449,10 +449,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// The page landed in a window: files that finished meanwhile show. One whose process ended
-    /// out of its window gives the app's screen a new view, which loads now that it shows, at
-    /// the page a notification asked for meanwhile.
+    /// unseen gives the app's screen a new view, which loads now that it shows, at the page a
+    /// notification asked for meanwhile. With a download under way, which a new view would
+    /// cancel, it loads again in place (see `pageAppeared`).
     func appeared() {
-        if endedAway {
+        if endedUnseen, isOnScreen, !isDownloading {
             WebViewPool.shared.replace(self)
             if let firstPage { WebViewPool.shared.open(app, at: firstPage) }
             return
@@ -707,11 +708,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             } else {
                 start(.page(page))
             }
+        } else if let firstPage {
+            // A page a notification asked for since, over the one from before.
+            start(.page(firstPage))
         } else if current != nil {
             start(.again)
         } else {
             // WebKit ignores a reload before anything has committed.
-            start(.page(firstPage ?? app.startURL))
+            start(.page(app.startURL))
         }
     }
 
@@ -1034,6 +1038,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Again the app switcher cut short, while Try Again still says it's looking.
     func pageAppeared(cameToFront: Bool = false) {
         guard isOnScreen, !rendererEnds.stopped else { return }
+        if endedUnseen {
+            endedUnseen = false
+            return loadAfterEnd()
+        }
         if copyMade != nil {
             if copyLooksForLive || !cameToFront || lookingForLive { watchForLive() }
         } else if hasLoadedOnce {
@@ -1372,12 +1380,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// The page is gone (iOS reclaims the process under memory pressure), so the placeholder
     /// and load errors come back. On screen the path is checked and the page loads again, or
-    /// a copy's page shows again at once. Out of its window (closed to the launcher, or under
-    /// a Safari view it opened) the view stays as it ended, and loads nothing: a new one would
-    /// load there unseen, its ends uncounted. Back in its window, it gives the app's screen a
-    /// new view (see `appeared`). Not while a download is under way: it runs outside the page,
-    /// and dropping the view would cancel it. A page whose process keeps ending stops at an
-    /// error whose Try Again starts over (`RendererEnds`).
+    /// a copy's page shows again at once. One the person can't see (out of its window, closed
+    /// to the launcher or under a Safari view it opened, or under the lock screen or the
+    /// privacy cover) loads nothing, and its end isn't counted: loading there unseen, it could
+    /// end again without limit. It loads again once the page shows (see `pageAppeared`), and
+    /// back in its window it gives the app's screen a new view, unless a download is under way:
+    /// it runs outside the page, and a new view would cancel it (see `appeared`). A page whose
+    /// process keeps ending stops at an error whose Try Again starts over (`RendererEnds`).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // The page from before went with its process, all an entry's clearing waits for: the
         // copy's page loads in a new one. Leaving shows the copy's page again, and the next
@@ -1386,19 +1395,24 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         hasLoadedOnce = false
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
-        let away = webView.window == nil && !isDownloading
+        let seen = isOnScreen
         // In the background iOS ends a page's process as it likes, hours or days apart.
-        if away || rendererEnds.stopped || isOnScreen && rendererEnds.ended() {
+        if !seen || rendererEnds.stopped || rendererEnds.ended() {
             // Nothing looks for the computer or checks on the page meanwhile (see `start`).
             gateTask?.cancel()
             liveCheck?.cancel()
             looking?.cancel()
-            guard !away else {
-                endedAway = true
+            guard seen || rendererEnds.stopped else {
+                endedUnseen = true
                 return
             }
             return fail(ConnectionCopy.pageFailed, "page process ended")
         }
+        loadAfterEnd()
+    }
+
+    /// The page again after its process ended, or the copy's page.
+    private func loadAfterEnd() {
         if copyMade != nil { Task { _ = await showCopy() } } else { restart() }
     }
 
