@@ -433,11 +433,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         downloads = [:]
     }
 
-    /// The page landed in a window: opened again, its dialogs may show again (see
-    /// `PageDialogs`), and files that finished meanwhile show.
-    func appeared() {
+    /// The app opened from the launcher: its dialogs may show again (see `PageDialogs`), and
+    /// this opening counts a missing or old copy anew. Not the page back in its window from a
+    /// Safari view, or a new view the pool gave the app's screen.
+    func opened() {
         dialogs.stopped = false
         missCounted = false
+    }
+
+    /// The page landed in a window: files that finished meanwhile show.
+    func appeared() {
         presentWaitingDownloads()
         pageAppeared()
     }
@@ -2114,8 +2119,9 @@ struct PageNavigations {
 /// with no further reload. A finished load doesn't start the count over: only Try Again or
 /// Reload does. Dialogs the person stopped stay stopped across a renderer end: only Try Again
 /// or Reload turns them back on. Reopening means one thing here: opening the app again from
-/// the launcher turns stopped dialogs back on but leaves a stopped page stopped, an unlock
-/// changes neither, and the count and the stop outlive the pool replacing the app's view.
+/// the launcher turns stopped dialogs back on but leaves a stopped page stopped, an unlock or
+/// the page back from a Safari view changes neither, and the count and the stop outlive the
+/// pool replacing the app's view.
 struct RendererEnds {
     static let limit = 3
     static let gap: Duration = .seconds(60)

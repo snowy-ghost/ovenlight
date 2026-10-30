@@ -1555,6 +1555,7 @@ final class CoordinatorLoadTests: XCTestCase {
                     check("a new coordinator")
                 case 5:
                     // Opened again from the launcher, as AppHostView does.
+                    coordinator.opened()
                     coordinator.appeared()
                     dialogsStopped = false
                     if stopped { XCTAssertFalse(coordinator.retriesOnReopen, "a page its renderer stopped stays stopped as it opens (seed \(seed))") }
@@ -1601,6 +1602,20 @@ final class CoordinatorLoadTests: XCTestCase {
         coordinator.webViewWebContentProcessDidTerminate(webView)
         XCTAssertTrue(published, "the app's screen kept a view the pool let go")
         XCTAssertFalse(pool.webView(for: app).1 === coordinator)
+    }
+
+    /// The dialogs the person stopped stay stopped as the page comes back to its window, from
+    /// a Safari view it opened say: only opening the app from the launcher turns them back on.
+    func testStoppedDialogsComeBackOnlyFromTheLauncher() {
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:9/")!)
+        let pool = WebViewPool.shared
+        let (_, coordinator) = pool.webView(for: app)
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        coordinator.dialogs.stopped = true
+        coordinator.appeared()
+        XCTAssertTrue(coordinator.dialogs.stopped, "back in its window, the stopped dialogs came back")
+        coordinator.opened()
+        XCTAssertFalse(coordinator.dialogs.stopped, "opened from the launcher, the dialogs stay stopped")
     }
 
     /// A frame of another site sends the top page to a document of its own (`top.location`
@@ -2093,6 +2108,7 @@ final class KeepWarmSessionTests: XCTestCase {
                     // Closed to the launcher and opened again, as the app's screen does.
                     webView.removeFromSuperview()
                     holder.addSubview(webView)
+                    coordinator.opened()
                     if stopped { XCTAssertFalse(coordinator.retriesOnReopen, "seed \(seed)") }
                     if coordinator.retriesOnReopen {
                         coordinator.reload()
