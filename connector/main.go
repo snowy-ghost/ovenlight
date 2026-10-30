@@ -1170,7 +1170,7 @@ func cmdStatus(args []string) error {
 			fmt.Print(", latest:")
 		}
 		// Who and when, not what they wrote: agents read this too, and only ovenlight
-		// feedback fences what others chose. Anyone but the owner is "a guest", since one
+		// feedback and the JSON fence what others chose. Anyone but the owner is "a guest", since one
 		// joining with a group invite typed their own name.
 		who := "a guest"
 		if f.Role == string(RoleOwner) {
