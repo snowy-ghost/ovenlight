@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import XCTest
 @testable import Ovenlight
 
@@ -379,6 +380,57 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(restarted, false, "a restart during the logout started a node")
         XCTAssertFalse(node.isRunning)
         XCTAssertFalse(node.forgetting, "a caller can start it again")
+    }
+
+    /// A Create that failed says why under the name until the name changes: then the footer is
+    /// the name's again, with any namesake warning that says why Create waits.
+    @MainActor
+    func testAFailedCreatesErrorGoesWithTheNameItWasFor() async throws {
+        let owner = NodeManager.shared.owner.state
+        guard owner != .ready, !owner.isRetrying else { throw XCTSkip("Create would ask for Face ID") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AdminApp(slug: "notes", name: "Notes", url: "https://notes.t.ts.net/", online: true, shareable: true, guests: 0)
+        let host = UIHostingController(rootView: InviteComposer(machine: OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [app]), app: app)
+            .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
+            .environmentObject(Router()))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func labels(_ object: NSObject) -> [String] {
+            var found = object.isAccessibilityElement ? [object.accessibilityLabel ?? ""] : []
+            for element in object.accessibilityElements ?? [] { if let element = element as? NSObject { found += labels(element) } }
+            for view in (object as? UIView)?.subviews ?? [] { found += labels(view) }
+            return found
+        }
+        func shows(_ words: String) async throws -> Bool {
+            for _ in 0..<40 {
+                if labels(window).contains(where: { $0.contains(words) }) { return true }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+        func field(in view: UIView) -> UITextField? { view as? UITextField ?? view.subviews.lazy.compactMap(field).first }
+        var name: UITextField?
+        for _ in 0..<40 where name == nil {
+            name = field(in: window)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let typed = try XCTUnwrap(name)
+        typed.becomeFirstResponder()
+        typed.insertText("Sam")
+        // Return, which submits it.
+        typed.insertText("\n")
+        let failed = try await shows(ConnectionCopy.notConnected)
+        XCTAssertTrue(failed, "the failed Create says why")
+        typed.becomeFirstResponder()
+        typed.insertText("my")
+        let renamed = try await shows("Sammy sees this name")
+        XCTAssertTrue(renamed, "the footer is the new name's")
+        XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "the error went with the name it was for")
+        typed.resignFirstResponder()
     }
 
     /// The invite counts as sent when the share sheet says a way to send it was used, not when it

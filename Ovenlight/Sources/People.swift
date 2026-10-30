@@ -509,6 +509,7 @@ struct MoveDeviceSheet: View {
                             Button {
                                 chosen = choice
                                 name = ""
+                                if !done { error = nil }
                             } label: {
                                 LabeledContent(choice.name) {
                                     if chosen?.id == choice.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true) }
@@ -528,7 +529,12 @@ struct MoveDeviceSheet: View {
                         .accessibilityLabel("Name")
                         .textContentType(.name)
                         .submitLabel(.done)
-                        .onChange(of: name) { if !name.isEmpty { chosen = nil } }
+                        .onChange(of: name) {
+                            if !name.isEmpty { chosen = nil }
+                            // An error says why Move failed for the person it was for. Once
+                            // moved, it says what didn't go as it should, and stays.
+                            if !done { error = nil }
+                        }
                         .onSubmit { Task { await move() } }
                 } header: {
                     FormHeader { Text(SharingCopy.someoneNew) }
