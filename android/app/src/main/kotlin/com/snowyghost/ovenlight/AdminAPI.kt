@@ -607,9 +607,13 @@ object AdminAPI {
     const val port = 8443
     const val header = "X-Ovenlight-Request"
 
-    /** Go's time.Time JSON: RFC 3339 with up to nine fractional digits. */
+    /**
+     * Go's time.Time JSON: RFC 3339 with up to nine fractional digits. A year outside 0000 to 9999,
+     * which RFC 3339 has no digits for and Go never writes, is no date: java.time reads one, and
+     * its age in milliseconds overflows a Long.
+     */
     fun parseDate(text: String): Instant? = try {
-        OffsetDateTime.parse(text).toInstant()
+        OffsetDateTime.parse(text).takeIf { it.year in 0..9999 }?.toInstant()
     } catch (_: DateTimeParseException) {
         null
     }

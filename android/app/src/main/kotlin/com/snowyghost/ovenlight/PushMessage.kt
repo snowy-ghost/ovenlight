@@ -43,7 +43,12 @@ data class PushMessage(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        fun decode(plain: ByteArray): PushMessage? = runCatching { json.decodeFromString<PushMessage>(plain.decodeToString()) }.getOrNull()
+        /** Unix seconds from 1970 to the end of year 9999, the most Go's RFC 3339 encoder writes: inside it, an age in milliseconds fits a Long. */
+        private val seconds = 0L..253_402_300_799L
+
+        /** Null for a message that doesn't decode, or whose [at] or [until] is beyond [seconds], as only a modified connector sends. */
+        fun decode(plain: ByteArray): PushMessage? =
+            runCatching { json.decodeFromString<PushMessage>(plain.decodeToString()) }.getOrNull()?.takeIf { it.at in seconds && (it.until ?: 0) in seconds }
     }
 }
 
