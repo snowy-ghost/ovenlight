@@ -1095,6 +1095,38 @@ final class SafariPathsTests: XCTestCase {
     }
 }
 
+/// Every load into an app's page goes through `WebCoordinator.start`, which a page its renderer
+/// ends stopped can't get past (`RendererEnds`). This reads the app's source, so a web view load
+/// anywhere else fails here.
+final class PageLoadPathsTests: XCTestCase {
+    private static let loads = try! NSRegularExpression(
+        pattern: #"\b\w*[vV]iews?(\[[^\]]*\])?\??\.(load|loadHTMLString|loadFileURL|loadData|loadSimulatedRequest|reload|reloadFromOrigin|goBack|goForward|go)\("#)
+
+    /// The loads in `start`, each line as written.
+    private static let allowed: Set<String> = [
+        "case .page(let url): return webView.load(URLRequest(url: url))",
+        "case .request(let request): return webView.load(request)",
+        "case .again: return webView.reload()",
+        "case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())",
+    ]
+
+    func testEveryPageLoadGoesThroughTheGate() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        var found: Set<String> = []
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent("Ovenlight"), includingPropertiesForKeys: nil))
+        for case let file as URL in files where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines) {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//"), Self.loads.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil else { continue }
+                XCTAssertTrue(file.lastPathComponent == "WebViewPool.swift" && Self.allowed.contains(code),
+                              "\(file.lastPathComponent): \(code)\nloads into a page past WebCoordinator.start")
+                found.insert(code)
+            }
+        }
+        XCTAssertEqual(Self.allowed.subtracting(found), [], "allowed, but no longer in the source")
+    }
+}
+
 final class MediaCapturePolicyTests: XCTestCase {
     /// Locking pauses a page's sound and keeps it from starting any, until the unlock.
     @MainActor
