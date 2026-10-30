@@ -95,15 +95,10 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
-    /** The owner is connected and their computers are listed: else [hosts] has none to give. */
-    var listed = true
+    /** The owner is connected: else [hosts] has none to give. */
+    var connected = true
 
-    /** The owner doesn't use their own computers, or their node needs a sign-in or failed. */
-    var noneToRead = false
-
-    override suspend fun hosts(apps: List<WebApp>) = if (listed) (statuses.keys + tooOld).sorted() else null
-
-    override fun noneToRead() = noneToRead
+    override suspend fun hosts(apps: List<WebApp>) = if (connected) (statuses.keys + tooOld).sorted() else null
 
     override fun owned() = owned
 
@@ -198,16 +193,9 @@ class PilotLightTests {
 
     private val off = PilotLightStatus()
 
-    /**
-     * The Pilot Light screen asks only the computers listed online: one asleep keeps its last
-     * answer, so the screen never waits out its timeout.
-     */
+    /** A computer asleep isn't among the hosts read: it keeps its last answer while it's on, and one no longer the owner's goes. */
     @Test
     fun testAnAsleepComputerIsntAsked() = runTest {
-        val asleep = OwnerSharing.Machine("b.ts.net", emptyList(), problem = AdminError.Unreachable.message)
-        val listed = listOf(OwnerSharing.Machine("a.ts.net", emptyList()), asleep, OwnerSharing.Machine("c.ts.net", emptyList()))
-        assertEquals(listOf("a.ts.net", "c.ts.net"), PilotLightStore.asking(listed))
-
         val on = PilotLightStatus(active = true)
         val computers = FakeComputers("b.ts.net" to on, "gone.ts.net" to on).apply { tooOld += "a.ts.net" }
         val store = store(computers)
@@ -215,7 +203,7 @@ class PilotLightTests {
         computers.statuses.clear()
         computers.statuses += listOf("a.ts.net" to off, "c.ts.net" to off)
         computers.tooOld.clear()
-        computers.owned = listed.map { it.adminHost }.toSet()
+        computers.owned = setOf("a.ts.net", "b.ts.net", "c.ts.net")
         store.look(emptyList())
         assertEquals(
             "the asleep computer counts as it last said, one no longer listed doesn't",
@@ -998,46 +986,56 @@ class PilotLightTests {
     }
 
     /**
-     * Opening Pilot Light offers nothing until Play and every computer have been read, so an
-     * owner a computer's purchase covers isn't offered a second subscription meanwhile.
+     * Opening Pilot Light shows the plans at once, looking for the computer while this opening's
+     * reads are out, and a covering answer replaces them. A look the launcher started before the
+     * opening is joined, not this opening's.
      */
     @Test
-    fun testTheOfferWaitsForTheComputers() = runTest {
+    fun testThePlansShowWhileTheComputersAreRead() = runTest {
         val computers = FakeComputers("a.ts.net" to off, "b.ts.net" to PilotLightStatus(active = true, proof = "apple:jws"))
         val gate = CompletableDeferred<Unit>().also { computers.gate = it }
         val store = store(computers)
         launch { store.opened(emptyList()) }
         runCurrent()
         assertNotNull("the plans are in", store.plans.value)
-        assertFalse(store.ready.value)
+        assertTrue(store.looking.value)
         assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
         gate.complete(Unit)
         runCurrent()
-        assertTrue(store.ready.value)
+        assertFalse(store.looking.value)
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+
+        clock += 60_000
+        computers.gate = CompletableDeferred()
+        launch { store.computersAnswered(emptyList()) }
+        runCurrent()
+        clock += 1
+        launch { store.opened(emptyList()) }
+        runCurrent()
+        assertFalse("the launcher's look", store.looking.value)
+        computers.gate!!.complete(Unit)
     }
 
     /**
-     * With the owner's node on its way up, nothing is read, so nothing is offered: a computer may
-     * cover the owner through another phone. The read goes once the node is up and the computers
-     * are listed, and an opening with none to read offers at once.
+     * With the owner's node on its way up, nothing is read and the plans show. Once it's up, a
+     * look reads the computers and a covering answer replaces them, and a later launch remembers it.
      */
     @Test
-    fun testOfferWaitsForTheOwnersComputersRead() = runTest {
-        val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws")).apply { listed = false }
+    fun testACoveringReadReplacesThePlans() = runTest {
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws")).apply { connected = false }
         val store = store(computers)
         store.opened(emptyList())
         assertNotNull("the plans are in", store.plans.value)
-        assertFalse("the owner's node isn't connected", store.ready.value)
-        computers.listed = true
-        store.ownerChanged(emptyList())
-        assertTrue(store.ready.value)
+        assertFalse("nothing to read yet", store.looking.value)
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertNull("a look that read nothing doesn't count", store.lastLook)
+        computers.connected = true
+        store.computersAnswered(emptyList())
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(clock, store.lastLook)
 
-        computers.listed = false
-        computers.noneToRead = true
-        store.opened(emptyList())
-        assertTrue("signed out, say: there's nothing to read", store.ready.value)
+        val later = store(FakeComputers().apply { connected = false })
+        assertEquals("remembered", Coverage.Elsewhere, PilotLightStore.coverage(later.purchase.value, later.computerStates.value))
     }
 
     /** This phone's own purchase covers the owner, so the screen decides without waiting on a computer that's slow to answer. */
@@ -1049,7 +1047,6 @@ class PilotLightTests {
         val store = store(computers)
         launch { store.opened(emptyList()) }
         runCurrent()
-        assertTrue(store.ready.value)
         assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
         gate.complete(Unit)
         runCurrent()
@@ -1238,6 +1235,36 @@ class PilotLightTests {
             "a purchase still pending",
             Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld)),
         )
+        // Shown on both phones, it names neither store.
+        CopyRules.assertNeutral(PilotLightCopy.TWO_SUBSCRIPTIONS)
+        for (store in listOf("Google", "Play", "Android", "Apple", "App Store")) assertFalse(PilotLightCopy.TWO_SUBSCRIPTIONS.contains(store))
+    }
+
+    /**
+     * The two-subscriptions line shows only while this phone's purchase renews and a computer
+     * read this launch holds another store's subscription that hasn't expired. Two Play tokens
+     * can be one subscription after a plan switch, so they never show it, nor does a computer
+     * only remembered, which carries no proof.
+     */
+    @Test
+    fun testTheTwoSubscriptionsLineShowsOnlyForAnotherSubscription() = runTest {
+        val later = wall.plus(Duration.ofDays(30))
+        fun on(proof: String, expires: Instant? = later, active: Boolean = true) =
+            mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(active = active, proof = proof, expires = expires)))
+        val renews = purchase("t2")
+        assertTrue(PilotLightStore.twoSubscriptions(renews, on("apple:jws"), wall))
+        assertFalse("set not to renew", PilotLightStore.twoSubscriptions(renews.copy(autoRenewing = false), on("apple:jws"), wall))
+        assertFalse("pending", PilotLightStore.twoSubscriptions(purchase("t2", PlayPurchase.State.Pending), on("apple:jws"), wall))
+        assertFalse("none here", PilotLightStore.twoSubscriptions(null, on("apple:jws"), wall))
+        assertFalse("past its expiry, in the relay's grace", PilotLightStore.twoSubscriptions(renews, on("apple:jws", wall.minus(Duration.ofDays(1))), wall))
+        assertFalse("no expiry", PilotLightStore.twoSubscriptions(renews, on("apple:jws", expires = null), wall))
+        assertFalse("the relay turned it down", PilotLightStore.twoSubscriptions(renews, on("apple:jws", active = false), wall))
+        assertFalse("a plan switch on one Google account", PilotLightStore.twoSubscriptions(renews, on("play:t1"), wall))
+
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = later))).look(emptyList())
+        val remembered = store(FakeComputers().apply { connected = false }).computerStates.value
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, remembered))
+        assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
     }
 
     /** Play's offers: yearly first, a trial this account can have from its free phase, and the price it renews at. */
@@ -1621,8 +1648,6 @@ class PilotLightTests {
 
 /** What the Pilot Light screen shows, as the offer's rule names it. */
 private sealed interface OfferShown {
-    /** The spinner a covered owner once waited behind, which the rule never shows. */
-    data object Waiting : OfferShown
     data object Pending : OfferShown
     data class Own(val twoSubscriptions: Boolean) : OfferShown
     data object Status : OfferShown
@@ -1811,7 +1836,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         }
         live += remembered.filterValues { !wall.isAfter(it.plus(Duration.ofDays(3))) }.keys
         store = PilotLightStore(
-            preferences, seam(),
+            preferences, OwnerComputers(nodes, sharing),
             makeBilling = { updated ->
                 FakeBilling(preferences, { owned.also { playSaid = it } }, updated, { if (network) null else BillingProblem.Offline }).also { billing = it }
             },
@@ -1836,23 +1861,10 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                 .distinctUntilChanged().collectLatest { if (it != null) refreshSharing(force = true) }
         }
         background.launch { tiles.map { apps -> apps.map { it.host }.toSet() }.distinctUntilChanged().drop(1).collectLatest { refreshSharing(force = true) } }
-        background.launch {
-            combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status) { enabled, state, status -> Triple(enabled, state, status?.selfNode != null) }
-                .distinctUntilChanged().collect { store.ownerChanged(tiles.value) }
-        }
         nodes.enableOwner()
         shape.script(this)
         repeat(200) { randomStep() }
         return violations
-    }
-
-    /** The app's seam (OvenlightApp's model). */
-    private fun seam() = object : PilotLightComputers {
-        override suspend fun hosts(apps: List<WebApp>) = sharing.listing(apps)?.let(PilotLightStore::asking)
-        override fun noneToRead() = !nodes.ownerEnabled.value || nodes.owner.state.value.let { it is NodeState.NeedsLogin || it == NodeState.AwaitingApproval || it is NodeState.Failed }
-        override suspend fun pilotLight(host: String, proof: String?) = sharing.client(host)?.pilotLight(proof) ?: PilotLightAnswer.Failed
-        override suspend fun alerts(host: String, change: SleepAlertChange) = sharing.client(host)?.pilotLightAlerts(change) ?: PilotLightAnswer.Failed
-        override fun owned() = nodes.ownersHosts.takeIf { nodes.ownerIsConnected && it.isNotEmpty() }
     }
 
     /** OvenlightApp's refreshSharing, the launcher's read. */
@@ -1953,12 +1965,11 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
 
     /** What the screen shows, as PilotLightScreen decides it. */
     private fun shown(): OfferShown = when {
-        !store.ready.value -> OfferShown.Waiting
         store.pending.value -> OfferShown.Pending
         else -> when (PilotLightStore.coverage(store.purchase.value, store.computerStates.value)) {
-            Coverage.Own -> OfferShown.Own(twoSubscriptions = false)
+            Coverage.Own -> OfferShown.Own(PilotLightStore.twoSubscriptions(store.purchase.value, store.computerStates.value, wall))
             Coverage.Elsewhere -> OfferShown.Status
-            Coverage.None -> OfferShown.Plans(looking = false)
+            Coverage.None -> OfferShown.Plans(store.looking.value)
         }
     }
 
@@ -1976,12 +1987,10 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         }
     }
 
-    private fun lastLook(): Long? = PilotLightStore::class.java.getDeclaredField("lastLook").apply { isAccessible = true }.get(store) as Long?
-
     suspend fun step(name: String, wait: Long = 0, action: () -> Unit = {}) {
         steps++
         read = false
-        val looked = lastLook()
+        val looked = store.lastLook
         action()
         publish()
         scope.advanceTimeBy(wait)
@@ -1999,7 +2008,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
             violation("two reads of one computer out at once", "$it")
         }
         if (!signedIn && forgotten && store.computerStates.value.isNotEmpty()) violation("computers show after Sign Out", "${store.computerStates.value}")
-        if (lastLook() != looked && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${lastLook()}")
+        if (store.lastLook != looked && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
     }
 
     private suspend fun randomStep() {

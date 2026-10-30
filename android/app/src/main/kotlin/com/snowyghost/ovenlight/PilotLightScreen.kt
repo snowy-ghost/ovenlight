@@ -70,8 +70,6 @@ import java.time.ZoneId
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
-    /** Play and every computer were read this opening, so what covers the owner is known: nothing is offered before. */
-    val ready: Boolean = true,
     /** Play's plans, null while they're asked for. */
     val plans: List<PilotLightPlan>? = null,
     /** Why Play couldn't give its plans: it can't take payments on this phone, or can't be reached. */
@@ -86,6 +84,10 @@ data class PilotLightScreenState(
     val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
     val pending: Boolean = false,
+    /** A read this opening started is out: a covering answer, once in, replaces the plans. */
+    val looking: Boolean = false,
+    /** This phone's purchase renews alongside another store's that covers the owner (see [PilotLightStore.twoSubscriptions]). */
+    val twoSubscriptions: Boolean = false,
     /** Android blocks Ovenlight's notifications, which Pilot Light's are. */
     val notificationsOff: Boolean = false,
     /** Ovenlight's notification settings in the phone's Settings. */
@@ -134,13 +136,14 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val alertProblems by store.alertProblems.collectAsState()
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val problem by store.problem.collectAsState()
-    val ready by store.ready.collectAsState()
+    val looking by store.looking.collectAsState()
     LaunchedEffect(Unit) { model.pilotLightOpened() }
     val coverage = PilotLightStore.coverage(purchase, computers)
     val state = PilotLightScreenState(
-        ready = ready, plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
+        plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
-        willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers, away = away, changeAlert = model::changeSleepAlert,
+        willAutoRenew = purchase?.autoRenewing != false, pending = pending, looking = looking,
+        twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
@@ -178,11 +181,12 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 for (line in PilotLightCopy.pitch) Text(line, style = MaterialTheme.typography.bodyLarge)
             }
+            if (state.looking && !state.pending && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
             when {
-                !state.ready -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                 state.pending -> Footer(PilotLightCopy.PENDING)
                 state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Footer(PilotLightCopy.ON)
+                    if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
                     if (state.notificationsOff) {

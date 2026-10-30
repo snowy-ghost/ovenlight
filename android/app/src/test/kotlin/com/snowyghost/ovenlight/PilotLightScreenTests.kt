@@ -132,13 +132,23 @@ class PilotLightScreenTests {
         }
     }
 
-    /** Until this opening has read Play and every computer, nothing is offered and nothing says it's on. */
+    /** While this opening's reads of the computers are out, the plans show under the line that says so. */
     @Test
-    fun testNothingIsOfferedBeforeTheComputersAreRead() {
-        show(PilotLightScreenState(ready = false, plans = listOf(yearly, monthly)))
+    fun testThePlansShowUnderTheLookingLine() {
+        show(PilotLightScreenState(looking = true, plans = listOf(yearly, monthly)))
         inEveryLook {
-            assertShows(PilotLightCopy.HEADLINE, PilotLightCopy.RESTORE)
-            assertLacks("Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE)
+            assertShows(ConnectionCopy.lookingFor(owner = null), "Yearly", PilotLightCopy.RESTORE)
+            assertLacks(PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE)
+        }
+    }
+
+    /** Bought here while another store's subscription covers the owner: the line points at that one, and nothing is offered. */
+    @Test
+    fun testTheTwoSubscriptionsLineShowsWithThisPhonesPurchase() {
+        show(PilotLightScreenState(active = true, boughtHere = true, twoSubscriptions = true, looking = true, plans = listOf(yearly, monthly)))
+        inEveryLook {
+            assertShows(PilotLightCopy.ON, PilotLightCopy.TWO_SUBSCRIPTIONS, PilotLightCopy.MANAGE)
+            assertLacks(ConnectionCopy.lookingFor(owner = null), "Yearly", PilotLightCopy.MANAGED_ELSEWHERE)
         }
     }
 
