@@ -1248,6 +1248,8 @@ final class PageServer: @unchecked Sendable {
     struct Page {
         var delay: TimeInterval = 0
         var body: String
+        /// Sent as a download: its head at once, and its body after the delay.
+        var attachment = false
     }
 
     private let listener: NWListener
@@ -1271,10 +1273,12 @@ final class PageServer: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: HTTPHead.maxSize) { [queue, pages] data, _, _, _ in
             let path = data.flatMap(HTTPHead.parse).map { String($0.target.split(separator: "?")[0]) } ?? ""
             let page = pages[path]
+            let body = Data((page?.body ?? "not found").utf8)
+            let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
+            let head = Data("HTTP/1.1 \(page == nil ? "404 Not Found" : "200 OK")\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+            if page?.attachment == true { connection.send(content: head, completion: .idempotent) }
             queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
-                let body = Data((page?.body ?? "not found").utf8)
-                let head = "HTTP/1.1 \(page == nil ? "404 Not Found" : "200 OK")\r\nContent-Type: text/html\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+                connection.send(content: page?.attachment == true ? body : head + body, completion: .contentProcessed { _ in connection.cancel() })
             }
         }
     }
@@ -1545,6 +1549,8 @@ final class CoordinatorLoadTests: XCTestCase {
                     coordinator.pretend(gate: .ready)
                     coordinator.webViewWebContentProcessDidTerminate(webView)
                     overlay.update(isLocked: false, isActive: true)
+                    // As the pool tells its pages, which this one isn't among.
+                    coordinator.pageAppeared(cameToFront: true)
                     check("an end off screen")
                 case 3:
                     if !stopped {
@@ -1628,6 +1634,70 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(again, "the new view didn't load")
     }
 
+    /// A page whose process ends out of its window while one of its downloads runs loads
+    /// nothing there either. Back in its window it loads again in the same view, since a new
+    /// one would cancel the download, which goes on.
+    func testAnEndOutOfItsWindowDuringADownloadLoadsOnlyBackInIt() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        inWindow(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        for _ in 0..<50 where !coordinator.isDownloading { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.isDownloading, "the download didn't start")
+        let starts = NavigationStarts(for: coordinator)
+        webView.navigationDelegate = starts
+        // A Safari view takes the page out of its window, and its process ends there.
+        webView.removeFromSuperview()
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        // Time for a probe and a load.
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(starts.count, 0, "a page loaded out of its window")
+        inWindow(webView)
+        coordinator.appeared()
+        XCTAssertTrue(pool.webView(for: app).1 === coordinator, "a new view took the download's place")
+        XCTAssertTrue(coordinator.isDownloading, "the download ended")
+        let again = await loaded(coordinator)
+        XCTAssertTrue(again, "back in its window, the page didn't load")
+    }
+
+    /// A page whose process ends under the privacy cover or the lock screen loads nothing
+    /// there, and loads again once the page shows: the pool tells its pages as the cover lifts
+    /// and at the unlock (see `OverlayPresenter.update`).
+    func testAnEndUnderTheCoverOrTheLockLoadsOnlyOnceThePageShows() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        inWindow(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        for (what, locked, active) in [("the cover", false, false), ("the lock", true, true)] {
+            let starts = NavigationStarts(for: coordinator)
+            webView.navigationDelegate = starts
+            overlay.update(isLocked: locked, isActive: active)
+            coordinator.pretend(gate: .ready)
+            coordinator.webViewWebContentProcessDidTerminate(webView)
+            // Time for a probe and a load.
+            try await Task.sleep(for: .seconds(3))
+            XCTAssertEqual(starts.count, 0, "a page loaded under \(what)")
+            overlay.update(isLocked: false, isActive: true)
+            let again = await loaded(coordinator)
+            XCTAssertTrue(again, "the page didn't load once \(what) went")
+            XCTAssertNil(coordinator.loadError, "an end under \(what) counted")
+        }
+    }
+
     /// The dialogs the person stopped stay stopped as the pool gives the app a new view, once a
     /// page whose process ended under a Safari view is back in its window: the stop is the
     /// pool's, as the renderer ends are.
@@ -1639,6 +1709,7 @@ final class CoordinatorLoadTests: XCTestCase {
         coordinator.dialogs.stopped = true
         coordinator.pretend(gate: .ready)
         coordinator.webViewWebContentProcessDidTerminate(webView)
+        inWindow(webView)
         coordinator.appeared()
         let next = pool.webView(for: app).1
         XCTAssertFalse(next === coordinator, "no new view")
