@@ -434,6 +434,34 @@ class NodeManagerTests {
         assertFalse("with nothing left of the old login", File(directory, "tailscaled.state").exists())
     }
 
+    /** A restart that comes during a logout and forget, as a foreground check's on a dead loopback, starts no node over the state the logout deletes. */
+    @Test
+    fun testARestartDuringTheLogoutStartsNoNode() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        val guest = nodes.guestNode(membership.id)!!
+        clients.status[membership.id] = status("Running")
+        val state = File(nodes.stateDirectory(membership.id).apply { mkdirs() }, "tailscaled.state").apply { writeText("{}") }
+        guest.start()
+        val startedOverState = mutableListOf<Boolean>()
+        clients.onStart = { startedOverState += state.exists() }
+        var restart: Job? = null
+        clients.onLogout = { restart = launch { guest.restart() } }
+        guest.logOutAndForget()
+        restart!!.join()
+        assertTrue("the first node logged out", clients.nodes.first().loggedOut)
+        assertEquals("the restart's node starts only once the old login is gone", listOf(false), startedOverState)
+    }
+
     @Test
     fun testRemovingAGuestLogsOutAndForgetsItsRoute() = runTest {
         val clients = FakeClients()
