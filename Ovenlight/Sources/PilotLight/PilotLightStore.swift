@@ -62,9 +62,16 @@ final class PilotLightStore: ObservableObject {
     private var statusUpdates: Task<Void, Never>?
     /// Each computer's admin host, and the purchase it was handed this launch.
     private var sent: [String: String] = [:]
-    /// When the owner's computers were last read. Readable for tests.
+    /// When one of the owner's computers last answered a read. Readable for tests.
     private(set) var lastLook: Date?
     static let lookEvery: TimeInterval = 60
+    /// Each computer's read under way, by admin host: another look waits on it rather than ask again.
+    private var reading: [String: Task<Void, Never>] = [:]
+    /// Sign-outs so far: an answer to a read begun before one is dropped.
+    private var forgotten = 0
+    /// The Pilot Light screen's read is under way (`look`).
+    @Published private(set) var looking = false
+    private var looks = 0
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
     /// holds that the relay takes, bought through another store.
@@ -81,6 +88,51 @@ final class PilotLightStore: ObservableObject {
     var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, now: .now) }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
+
+    /// What the Pilot Light screen shows: this iPhone's own purchase (one in billing retry too),
+    /// with the line naming another subscription when a computer holds one; Pilot Light on, when
+    /// a computer covers; and otherwise the plans, saying meanwhile that its read is under way.
+    enum Offer: Equatable {
+        case own(anotherSubscription: Bool)
+        case status
+        case plans(looking: Bool)
+    }
+
+    var offer: Offer {
+        Self.offer(isLapsing ? .own : coverage, looking: looking,
+                   anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now))
+    }
+
+    static func offer(_ coverage: Coverage, looking: Bool, anotherSubscription: Bool) -> Offer {
+        switch coverage {
+        case .own: .own(anotherSubscription: anotherSubscription)
+        case .elsewhere: .status
+        case .none: .plans(looking: looking)
+        }
+    }
+
+    /// This iPhone's purchase renews while a computer read this launch holds a live one from
+    /// another subscription: a Google Play one, or an App Store one with another original
+    /// transaction. Two of the owner's would both renew. The relay checked the computer's, so
+    /// reading its transaction is a match, not a trust check.
+    static func anotherSubscription(own: String?, willAutoRenew: Bool, computers: [String: Computer], now: Date) -> Bool {
+        guard let own, willAutoRenew else { return false }
+        return computers.values.contains {
+            guard case .status(let status) = $0, status.active, let expires = status.expires, expires > now, let proof = status.proof else { return false }
+            return proof.hasPrefix("play:") || proof.hasPrefix("apple:") && originalTransaction(of: String(proof.dropFirst(6))) != originalTransaction(of: own)
+        }
+    }
+
+    /// A signed transaction's `originalTransactionId`, from its payload.
+    static func originalTransaction(of jws: String) -> String? {
+        let parts = jws.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return nil }
+        var base64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        guard let payload = Data(base64Encoded: base64),
+              let fields = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
+        return fields["originalTransactionId"] as? String
+    }
 
     /// `entitled` is any purchase this iPhone holds, one in a billing grace period, past its
     /// expiry, included: the relay still takes it, and Apple's sheet is where to fix the payment.
@@ -119,6 +171,8 @@ final class PilotLightStore: ObservableObject {
 
     /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
     func ownerForgotten() {
+        forgotten += 1
+        reading = [:]
         computers = [:]
         remembered = [:]
         UserDefaults.standard.removeObject(forKey: Self.rememberedKey)
@@ -218,6 +272,16 @@ final class PilotLightStore: ObservableObject {
         return nil
     }
 
+    #if DEBUG
+    /// For tests: this iPhone's purchase, as the App Store would sign it, whether it's lapsing,
+    /// and whether it renews.
+    func pretend(purchase: String?, lapsing: Bool, renewing: Bool = true) {
+        transaction = purchase
+        isLapsing = lapsing
+        willAutoRenew = renewing
+    }
+    #endif
+
     nonisolated static func isLapsing() async -> Bool {
         for id in productIDs {
             guard case .verified(let transaction)? = await Transaction.latest(for: id),
@@ -228,46 +292,53 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
-    /// whether its connector is too old for Pilot Light. Then hands each what it lacks. True
-    /// when it read them: the owner's node was up, and sharing had listed the owner's
-    /// computers, every one asleep included, so those online were asked. A look that read
-    /// nothing isn't one (`computersAnswered`).
-    @discardableResult
-    func loadComputers(apps: [WebApp]) async -> Bool {
-        let before = lastLook, look = Date.now
-        lastLook = look
-        let asked = alertAnswers
+    /// whether its connector is too old for Pilot Light. Each answer counts as it lands. Then
+    /// hands each what it lacks.
+    func loadComputers(apps: [WebApp]) async {
+        let forgotten = forgotten, asked = alertAnswers
         let sharing = OwnerSharing.shared
         await sharing.refreshIfStale(apps: apps)
-        guard let session = NodeManager.shared.owner.makeSession(timeout: 20), sharing.listed else {
-            // Unless a look that read them stamped it meanwhile.
-            if lastLook == look { lastLook = before }
-            return false
-        }
+        guard forgotten == self.forgotten, let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
         defer { session.finishTasksAndInvalidate() }
-        let (asking, kept) = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts, last: computers)
-        var found = kept
-        await withTaskGroup(of: (String, Computer?).self) { group in
-            for host in asking {
-                group.addTask {
-                    do {
-                        return (host, .status(try await AdminClient(host: host, session: session)
-                            .send("GET", "/v1/pilot-light", as: PilotLightStatus.self)))
-                    } catch AdminError.notFound {
-                        return (host, .tooOld)
-                    } catch {
-                        return (host, nil)
-                    }
-                }
-            }
-            for await (host, computer) in group {
-                found[host] = computer ?? computers[host]
-            }
-        }
-        for (host, computer) in found { found[host] = newer(computer, on: host, asked: asked) }
-        if found != computers { computers = found } else { remember() }
+        let hosts = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts, last: computers).hosts
+        for read in hosts.map({ read($0, session: session, asked: asked) }) { await read.value }
+        guard forgotten == self.forgotten else { return }
+        // One no longer among the owner's computers drops out, and one asleep keeps its last answer.
+        let machines = Set(sharing.machines.map(\.adminHost))
+        let kept = computers.filter { machines.contains($0.key) }
+        if kept != computers { computers = kept } else { remember() }
         await forward()
-        return true
+    }
+
+    /// The Pilot Light screen's look: `looking` while its read is under way.
+    func look(apps: [WebApp]) async {
+        looks += 1
+        let look = looks
+        looking = true
+        await loadComputers(apps: apps)
+        if look == looks { looking = false }
+    }
+
+    private func read(_ host: String, session: URLSession, asked: [String: Int]) -> Task<Void, Never> {
+        if let read = reading[host] { return read }
+        let forgotten = forgotten
+        let read = Task {
+            let computer: Computer?
+            do {
+                computer = .status(try await AdminClient(host: host, session: session).send("GET", "/v1/pilot-light", as: PilotLightStatus.self))
+            } catch AdminError.notFound {
+                computer = .tooOld
+            } catch {
+                computer = nil
+            }
+            guard forgotten == self.forgotten else { return }
+            reading[host] = nil
+            guard let computer else { return }
+            lastLook = .now
+            computers[host] = newer(computer, on: host, asked: asked)
+        }
+        reading[host] = read
+        return read
     }
 
     /// Of the owner's computers, those to ask, the ones listed online, and the last answers
@@ -311,7 +382,7 @@ final class PilotLightStore: ObservableObject {
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
-        let asked = alertAnswers
+        let asked = alertAnswers, forgotten = forgotten
         var answers: [String: Computer] = [:]
         for host in hosts {
             do {
@@ -323,7 +394,7 @@ final class PilotLightStore: ObservableObject {
                 // Tried again as the computers next answer.
             }
         }
-        took(answers, proof: proof, asked: asked)
+        if forgotten == self.forgotten { took(answers, proof: proof, asked: asked) }
     }
 
     /// The computers' answers to a hand-off, sent when the change counts were `asked`. One
@@ -655,37 +726,11 @@ struct PilotLightView: View {
     @State private var managing = false
     /// The Terms or Privacy Policy, opened in a sheet.
     @State private var policy: URL?
-    /// This opening has read the owner's computers (`PilotLightStore.loadComputers`).
-    @State private var read = false
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
     /// each interpolation into a placeholder, and the links would carry that instead.
     static let policies = "[Terms of Use](\(terms.absoluteString)) and [Privacy Policy](\(AppLinks.privacyPolicy.absoluteString))"
-
-    /// What the screen shows: coverage at once, this iPhone's own purchase or one a computer
-    /// answered or is remembered with, else nothing until this opening has read the owner's
-    /// computers, so an owner covered through another store is never offered a second
-    /// subscription meanwhile, not on an earlier answer that Pilot Light was off.
-    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool) -> PilotLightStore.Coverage? {
-        coverage != .none || loaded ? coverage : nil
-    }
-
-    /// The owner's computers are loaded for `shown`: this opening read them, or there's
-    /// nothing to wait for. The owner doesn't use their own computers, their node waits for a
-    /// sign-in or an approval or has failed, or every one of their computers is listed asleep.
-    static func loaded(read: Bool, ownerEnabled: Bool, state: NodeState, ownersHosts: Set<String>,
-                       onlineHosts: Set<String>) -> Bool {
-        switch state {
-        case .needsLogin, .awaitingApproval, .failed: return true
-        default: return read || !ownerEnabled || !ownersHosts.isEmpty && onlineHosts.isEmpty
-        }
-    }
-
-    private var loaded: Bool {
-        Self.loaded(read: read, ownerEnabled: node.ownerEnabled, state: node.state, ownersHosts: node.ownersHosts,
-                    onlineHosts: node.ownersOnlineHosts)
-    }
 
     /// A subscription in billing retry is still the iPhone's own for the screen: Manage
     /// Subscription stays, and no offer shows over it.
@@ -693,10 +738,7 @@ struct PilotLightView: View {
 
     var body: some View {
         Group {
-            switch Self.shown(coverage, loaded: loaded) {
-            case nil:
-                ProgressView()
-            case .elsewhere?:
+            if store.offer == .status {
                 ScrollView {
                     VStack(spacing: 16) {
                         PilotLightPitch()
@@ -719,7 +761,7 @@ struct PilotLightView: View {
                         PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
-            case .own?, .none?:
+            } else {
                 subscriptionStore
             }
         }
@@ -732,7 +774,7 @@ struct PilotLightView: View {
         // Again as the owner's node comes up, and as their computers come online or their
         // apps are found.
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
-            if await store.loadComputers(apps: registry.apps) { read = true }
+            await store.look(apps: registry.apps)
         }
     }
 
@@ -756,6 +798,17 @@ struct PilotLightView: View {
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
+                switch store.offer {
+                case .own(anotherSubscription: true):
+                    ProblemLabel(PilotLightCopy.anotherSubscription)
+                        .font(.subheadline)
+                case .plans(looking: true):
+                    Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondaryText)
+                default:
+                    EmptyView()
+                }
                 // The store has no control of its own for changing or cancelling a subscription.
                 if coverage == .own {
                     Button(PilotLightCopy.manage) { managing = true }
@@ -1005,6 +1058,7 @@ struct PilotLightCard: View {
 /// and the test notification.
 enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
+    static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"

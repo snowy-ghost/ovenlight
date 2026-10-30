@@ -85,6 +85,11 @@ enum Discovery {
         return Array(Set(hosts)).sorted()
     }
 
+    /// The owner's nodes tagged as a connector's app node.
+    static func taggedHosts(in status: TailnetStatus?) -> Set<String> {
+        Set(ownersPeers(in: status).filter { $0.tags.contains(where: OvenlightTag.isApp) }.map { normalizedHost($0.dnsName) })
+    }
+
     /// The hosts among `hosts` whose node the network lists as offline: its computer is
     /// asleep or off, most likely. A host it doesn't list isn't among them, since the node
     /// may not have it among its peers yet.

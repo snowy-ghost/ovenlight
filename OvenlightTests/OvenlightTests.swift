@@ -2278,6 +2278,7 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(Discovery.ownersHosts(in: status), ["alex-mac.tailabc123.ts.net", "coach.tailabc123.ts.net", "notes.tailabc123.ts.net"],
                        "not another user's machine, another tag, or anything shared in from another tailnet")
         XCTAssertEqual(Discovery.candidateHosts(in: status), ["alex-mac.tailabc123.ts.net", "coach.tailabc123.ts.net"], "online ones only")
+        XCTAssertEqual(Discovery.taggedHosts(in: status), ["coach.tailabc123.ts.net"], "a connector's app node")
         let noSelf = try XCTUnwrap(TailnetStatus.decode(Data(trustStatus.replacingOccurrences(of: #""UserID":42}"#, with: #""UserID":0}"#).utf8)))
         XCTAssertEqual(Discovery.candidateHosts(in: noSelf), [], "no signed-in user, no owner")
         let taggedSelf = try XCTUnwrap(TailnetStatus.decode(Data(trustStatus.replacingOccurrences(
@@ -2308,6 +2309,8 @@ final class DiscoveryTests: XCTestCase {
         let apps = [WebApp(name: "Coworker", startURL: URL(string: "https://coworker.tailabc123.ts.net/")!, discovered: true), shared]
         let found = [DiscoveredApp(host: "coach.tailabc123.ts.net", manifest: OvenlightManifest(name: "Coach", version: 1))]
         XCTAssertEqual(OwnerSharing.candidateHosts(apps, discovered: found, ownersHosts: owners), ["coach.tailabc123.ts.net"])
+        XCTAssertEqual(OwnerSharing.candidateHosts([], discovered: [], ownersHosts: owners, tagged: ["coach.tailabc123.ts.net", "echo.tail99.ts.net"]),
+                       ["coach.tailabc123.ts.net"], "a connector's tagged node, which discovery missed")
     }
 
     /// A computer that drops the probe (a firewall, or just asleep) mustn't hold up apps on
