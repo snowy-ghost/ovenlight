@@ -248,6 +248,16 @@ class MailboxTests {
         assertNull(store.copy(storeID, now))
     }
 
+    /** A copy made in a year no calendar holds is no copy, rather than an age that overflows. */
+    @Test
+    fun testACopyMadeBeyondYear9999IsNotTaken() = runTest {
+        val manifest = Json.parseToJsonElement(MailboxVectors.plain("copy").decodeToString()).jsonObject
+        val far = JsonObject(manifest + ("made" to JsonPrimitive("+999999999-12-31T23:59:59Z"))).toString()
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(far.toByteArray(), key), mapOf("ETag" to "\"1\""))
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+    }
+
     /** A 404 says only that the relay has nothing, and never wipes a copy. */
     @Test
     fun testNothingThereWipesNothing() = runTest {

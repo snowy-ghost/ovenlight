@@ -372,6 +372,16 @@ class AdminAPITests {
         assertNull(AdminAPI.parseDate("yesterday"))
     }
 
+    /** A year outside RFC 3339's four digits is no date: Instant holds it, but date arithmetic on it overflows. */
+    @Test
+    fun testADateBeyondYear9999IsNoDate() {
+        assertNull(AdminAPI.parseDate("+999999999-12-31T23:59:59Z"))
+        assertNull(AdminAPI.parseDate("-999999999-01-01T00:00:00Z"))
+        assertNull(AdminAPI.parseDate("+10000-01-01T00:00:00Z"))
+        assertEquals(253_402_300_799L, AdminAPI.parseDate("9999-12-31T23:59:59Z")!!.epochSecond)
+        assertEquals(-62_167_219_200L, AdminAPI.parseDate("0000-01-01T00:00:00Z")!!.epochSecond)
+    }
+
     // Android only from here: iOS doesn't unit test its admin client and refresh.
 
     @Test
