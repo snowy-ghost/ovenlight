@@ -1028,8 +1028,12 @@ func cmdStatus(args []string) error {
 		return err
 	}
 	if *asJSON {
+		// Its feedback is fenced as the MCP status's is, since agents read it too, with the
+		// tags as written.
+		fenceFeedback(out, newID())
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
 		return enc.Encode(out)
 	}
 	if !out.Daemon {
@@ -1165,11 +1169,17 @@ func cmdStatus(args []string) error {
 		if i == 0 {
 			fmt.Print(", latest:")
 		}
-		note := strings.ReplaceAll(f.Note, "\n", " ")
-		if len([]rune(note)) > 60 {
-			note = string([]rune(note)[:60]) + "..."
+		// Who and when, not what they wrote: agents read this too, and only ovenlight
+		// feedback and the JSON fence what others chose. Anyone but the owner is "a guest", since one
+		// joining with a group invite typed their own name.
+		who := "a guest"
+		if f.Role == string(RoleOwner) {
+			who = f.From
 		}
-		fmt.Printf("\n  %s %s (%s): %s", f.At.Local().Format("2 Jan 15:04"), f.From, f.App, note)
+		fmt.Printf("\n  %s %s (%s)", f.At.Local().Format("2 Jan 15:04"), who, f.App)
+	}
+	if len(s.LatestFeedback) > 0 {
+		fmt.Print("\n  ovenlight feedback lists the notes.")
 	}
 	fmt.Println()
 	return nil
@@ -1185,7 +1195,12 @@ func cmdDoctor(args []string) error {
 	if err != nil {
 		return err
 	}
-	reportChecks(runDoctor(cfg, p.state, p.config, plain), *asJSON)
+	// Its JSON quotes logins fenced, as the MCP doctor's does, since agents read it too.
+	quote, fence := plain, newID()
+	if *asJSON {
+		quote = func(s string) string { return fenced(s, fence) }
+	}
+	reportChecks(runDoctor(cfg, p.state, p.config, quote), *asJSON)
 	return nil
 }
 

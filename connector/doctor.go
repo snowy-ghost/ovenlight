@@ -75,6 +75,7 @@ func reportChecks(checks []Check, asJSON bool) {
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
 		enc.Encode(struct {
 			OK     bool    `json:"ok"`
 			Checks []Check `json:"checks"`
