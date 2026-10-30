@@ -1743,6 +1743,15 @@ private enum class OfferShape(val setup: OfferRun.() -> Unit, val script: suspen
         step("time", 2_000)
     }),
 
+    /** One computer with two app nodes, the screen opened before Sharing's first listing: each node's read is one computer's (V1). */
+    TwoAppNodesOpenFirst({ computers[0] = OfferComputer("c0", listOf("c0", "c0-notes"), tagged = true); covered("c0") }, {
+        step("starts", 1_000)
+        step("open") { open() }
+        step("time", 2_000)
+        step("launcher") { launcher() }
+        step("time", 2_000)
+    }),
+
     /** A plan switch on one Google account: the computer still holds the old token, so no line. */
     PlaySwitch({ covered("c0").proof = "play:t1"; owned = listOf(OfferRun.bought("t2", renews = true)) }, {
         step("connects", 3_000)
@@ -2007,6 +2016,11 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         out.filter { it.get }.groupBy { it.host }.filterValues { it.size > 1 }.keys.takeIf { it.isNotEmpty() }?.let {
             violation("two reads of one computer out at once", "$it")
         }
+        val keys = store.computerStates.value.keys.map { it.removeSuffix(".$SUFFIX") }
+        computers.filter { computer -> sharing.machines.value.any { machine -> computer.hosts.any { "$it.$SUFFIX" in machine.hosts } } }
+            .filter { computer -> keys.count { it in computer.hosts } > 1 }.takeIf { it.isNotEmpty() }?.let { copies ->
+                violation("one computer shows more than once after its listing", "${copies.map { it.name }} in ${store.computerStates.value.keys}")
+            }
         if (!signedIn && forgotten && store.computerStates.value.isNotEmpty()) violation("computers show after Sign Out", "${store.computerStates.value}")
         if (store.lastLook != looked && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
     }
