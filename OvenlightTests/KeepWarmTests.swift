@@ -1335,15 +1335,21 @@ final class CoordinatorLoadTests: XCTestCase {
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
         webView.navigationDelegate = coordinator
         coordinator.webView = webView
+        inWindow(webView)
+        coordinator.openGate()
+        return (coordinator, webView)
+    }
+
+    /// Puts `webView` in a window of its own, as an app's page is.
+    private func inWindow(_ webView: WKWebView) {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
         let controller = UIViewController()
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         controller.view.addSubview(webView)
         window.rootViewController = controller
         window.isHidden = false
         windows.append(window)
-        coordinator.openGate()
-        return (coordinator, webView)
     }
 
     /// A long press on a link in an app's page offers to copy it, and nothing else: WebKit's own
@@ -1547,11 +1553,10 @@ final class CoordinatorLoadTests: XCTestCase {
                     }
                     check("a load finished")
                 case 4:
-                    // The pool let the view go, as under memory pressure, and the app opens anew:
-                    // the count and the stop are the pool's, the dialogs the new page's.
+                    // The pool let the view go, as under memory pressure, and made the app a new
+                    // one: the count, the stop and the stopped dialogs are the pool's.
                     coordinator.stop()
                     (coordinator, webView) = open(server, as: app)
-                    dialogsStopped = false
                     check("a new coordinator")
                 case 5:
                     // Opened again from the launcher, as AppHostView does.
@@ -1588,20 +1593,58 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// A page whose process ends while it's out of its window, under a Safari view it opened,
-    /// gets the app's screen a new view: the pool drops it and says so, and the screen fetches
-    /// the next one.
-    func testAnEndOutOfItsWindowGivesTheAppsScreenANewView() {
+    /// loads nothing there, though SwiftUI fetches the app's view again meanwhile: the ended view
+    /// stays. Back in its window, it gets the app's screen a new view: the pool drops it and says
+    /// so, and the screen fetches the next one, which loads.
+    func testAnEndOutOfItsWindowGivesTheAppsScreenANewView() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        var published = 0
+        let watch = pool.objectWillChange.sink { published += 1 }
+        defer { watch.cancel() }
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        // SwiftUI rebuilds the app's screen under the Safari view.
+        let (away, awayCoordinator) = pool.webView(for: app)
+        let starts = NavigationStarts(for: awayCoordinator)
+        away.navigationDelegate = starts
+        // Time for a probe and a load.
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(starts.count, 0, "a page loaded out of its window")
+        // The Safari view closes.
+        let before = published
+        inWindow(away)
+        awayCoordinator.appeared()
+        XCTAssertGreaterThan(published, before, "the app's screen kept a view the pool let go")
+        let (back, backCoordinator) = pool.webView(for: app)
+        XCTAssertFalse(backCoordinator === awayCoordinator, "back in its window, the ended view stayed")
+        inWindow(back)
+        let again = await loaded(backCoordinator)
+        XCTAssertTrue(again, "the new view didn't load")
+    }
+
+    /// The dialogs the person stopped stay stopped as the pool gives the app a new view, once a
+    /// page whose process ended under a Safari view is back in its window: the stop is the
+    /// pool's, as the renderer ends are.
+    func testStoppedDialogsStayStoppedThroughANewView() {
         let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:9/")!)
         let pool = WebViewPool.shared
         let (webView, coordinator) = pool.webView(for: app)
         addTeardownBlock { @MainActor in pool.discard(app.id) }
+        coordinator.dialogs.stopped = true
         coordinator.pretend(gate: .ready)
-        var published = false
-        let watch = pool.objectWillChange.sink { published = true }
-        defer { watch.cancel() }
         coordinator.webViewWebContentProcessDidTerminate(webView)
-        XCTAssertTrue(published, "the app's screen kept a view the pool let go")
-        XCTAssertFalse(pool.webView(for: app).1 === coordinator)
+        coordinator.appeared()
+        let next = pool.webView(for: app).1
+        XCTAssertFalse(next === coordinator, "no new view")
+        XCTAssertTrue(next.dialogs.stopped, "the new view turned the stopped dialogs back on")
+        next.opened()
+        XCTAssertFalse(next.dialogs.stopped, "opened from the launcher, the dialogs stay stopped")
     }
 
     /// The dialogs the person stopped stay stopped as the page comes back to its window, from
@@ -2014,9 +2057,10 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// Random runs from fixed seeds of a guest app with a copy, as its screen holds it through
     /// the pool: renderer ends on screen and under a Safari view the page opened, out of its
-    /// window, the computer coming back and going again, live checks, the app opened again, Try
-    /// Again, and time going by. A page its renderer ends stopped keeps This page couldn't load
-    /// and starts no navigation until Try Again, and the screen always has the pool's view:
+    /// window for a stretch, the computer coming back and going again, live checks, the app
+    /// opened again, Try Again, and time going by. A page its renderer ends stopped keeps This
+    /// page couldn't load and starts no navigation until Try Again, one whose process ended out
+    /// of its window starts none until it's back, and the screen always has the pool's view:
     /// the pool said so when it let one go (`RendererEnds`).
     func testAStoppedPageStaysStoppedThroughItsCopyAndItsComputer() async throws {
         try await waitOutTheLaunchSweep()
@@ -2045,35 +2089,59 @@ final class KeepWarmSessionTests: XCTestCase {
             var ends: [ContinuousClock.Instant] = []
             var stopped = false
             var startsAtStop = 0
+            // A Safari view the page opened is up, and the starts once its process ended there.
+            var away = false
+            var startsAway: Int?
             func startOver() {
                 ends = []
                 stopped = false
             }
-            // As the app's screen fetches its view when the pool says it changed, and the new
-            // page appears.
+            // As the app's screen fetches its view when the pool says it changed, under a Safari
+            // view too, and the new page appears once it's in the window.
             func screen(_ what: String, since before: Int) {
                 let current = pool.webView(for: app)
                 guard current.1 !== coordinator else { return }
                 XCTAssertGreaterThan(published, before, "\(what): the screen kept a view the pool let go (seed \(seed))")
                 (webView, coordinator) = current
-                holder.addSubview(webView)
                 starts = NavigationStarts(for: coordinator)
                 webView.navigationDelegate = starts
                 startsAtStop = 0
+                guard !away else {
+                    startsAway = 0
+                    return
+                }
+                holder.addSubview(webView)
                 if coordinator.retriesOnReopen {
                     coordinator.reload()
                     startOver()
                 }
                 coordinator.appeared()
             }
+            // Done in the Safari view: the page is back in its window.
+            func safariClosed(since before: Int) {
+                guard away else { return }
+                away = false
+                startsAway = nil
+                holder.addSubview(webView)
+                coordinator.appeared()
+                screen("the Safari view closed", since: before)
+            }
             func check(_ what: String) async throws {
                 try await Task.sleep(for: .milliseconds(500))
                 XCTAssertEqual(coordinator.loadError == ConnectionCopy.pageFailed, stopped, "\(what) (seed \(seed))")
                 if stopped { XCTAssertEqual(starts.count, startsAtStop, "\(what): a stopped page loaded (seed \(seed))") }
+                if let startsAway { XCTAssertEqual(starts.count, startsAway, "\(what): a page loaded out of its window (seed \(seed))") }
             }
-            for _ in 0..<20 {
+            for _ in 0..<30 {
                 let before = published
                 switch random.next() % 9 {
+                case 0 where away, 1 where away:
+                    // Under the Safari view, unseen: the end doesn't count, and SwiftUI rebuilds
+                    // the app's screen.
+                    end(coordinator, in: webView)
+                    startsAway = starts.count
+                    screen("an end under a Safari view", since: before)
+                    try await check("an end under a Safari view")
                 case 0, 1:
                     end(coordinator, in: webView)
                     if !stopped {
@@ -2083,13 +2151,14 @@ final class KeepWarmSessionTests: XCTestCase {
                         startsAtStop = starts.count
                     }
                     try await check("an end on screen")
+                case 2 where away:
+                    safariClosed(since: before)
+                    try await check("the Safari view closed")
                 case 2:
-                    // A Safari view takes the page out of its window, and it closes again.
+                    // A Safari view takes the page out of its window, for a stretch.
                     webView.removeFromSuperview()
-                    end(coordinator, in: webView)
-                    screen("an end under a Safari view", since: before)
-                    if webView.superview == nil { holder.addSubview(webView) }
-                    try await check("an end under a Safari view")
+                    away = true
+                    try await check("a Safari view opened")
                 case 3:
                     computerBack(node)
                     try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval))
@@ -2101,11 +2170,12 @@ final class KeepWarmSessionTests: XCTestCase {
                 case 5:
                     // Back in front, a live page checks that its computer is still there. The
                     // check goes on through what comes next.
-                    if !stopped, coordinator.copyMade == nil, coordinator.gate == .ready { coordinator.hasLoadedOnce = true }
+                    if !stopped, startsAway == nil, coordinator.copyMade == nil, coordinator.gate == .ready { coordinator.hasLoadedOnce = true }
                     coordinator.pageAppeared(cameToFront: true)
                     try await check("a live check")
                 case 6:
                     // Closed to the launcher and opened again, as the app's screen does.
+                    safariClosed(since: before)
                     webView.removeFromSuperview()
                     holder.addSubview(webView)
                     coordinator.opened()
@@ -2117,7 +2187,8 @@ final class KeepWarmSessionTests: XCTestCase {
                     coordinator.appeared()
                     try await check("opened again")
                 case 7:
-                    // Try Again or Reload.
+                    // Try Again or Reload, once the page is back from its Safari view.
+                    safariClosed(since: before)
                     coordinator.reload()
                     startOver()
                     try await check("Try Again")
