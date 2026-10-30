@@ -100,6 +100,11 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
 
     override suspend fun hosts(apps: List<WebApp>) = if (connected) (statuses.keys + tooOld).sorted() else null
 
+    /** Sharing's listing, each host to its computer's admin host: null while every host is its own computer. */
+    var listing: Map<String, String>? = null
+
+    override fun admin(host: String) = listing?.get(host) ?: host
+
     override fun owned() = owned
 
     override suspend fun pilotLight(host: String, proof: String?): PilotLightAnswer {
@@ -236,6 +241,33 @@ class PilotLightTests {
             mapOf("a.ts.net" to PilotLightComputer.Status(off), "b.ts.net" to PilotLightComputer.Status(on), "c.ts.net" to PilotLightComputer.Status(off)),
             store.computerStates.value,
         )
+    }
+
+    /**
+     * The owner unpublishes the app on a computer's admin host: its node stays in the tailnet,
+     * asleep, and the listing names the computer by its other app. The computer shows once, by
+     * that app's host, and its last answer from the old host only counts for coverage.
+     */
+    @Test
+    fun testAnUnpublishedAdminHostLeavesOneComputer() = runTest {
+        val counts = listOf(PilotLightStatus.AppCounts("notes", missing = 2))
+        val on = PilotLightStatus(active = true, proof = "apple:jws", expires = wall.plus(Duration.ofDays(30)), apps = counts, sleepAlert = SleepAlert(on = true, byDefault = true), computer = "Studio")
+        val computers = FakeComputers("a.ts.net" to on).apply { listing = mapOf("a.ts.net" to "a.ts.net", "notes.ts.net" to "a.ts.net") }
+        val store = store(computers)
+        store.look(emptyList())
+        computers.statuses.clear()
+        computers.statuses["notes.ts.net"] = on
+        computers.listing = mapOf("notes.ts.net" to "notes.ts.net")
+        computers.owned = setOf("a.ts.net", "notes.ts.net")
+        store.listed()
+        clock += 61_000
+        store.look(emptyList())
+        val rows = store.computerStates.value.filterValues { computer ->
+            (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert != null || it.apps.isNotEmpty() } == true
+        }
+        assertEquals(setOf("notes.ts.net"), rows.keys)
+        assertEquals(emptySet<String>(), store.away.value)
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, store.computerStates.value, wall))
     }
 
     /** Bought on Play: `play:<token>` goes to each of the owner's computers, then Play hears it was taken, once it's saved for handing on. */
@@ -1686,7 +1718,8 @@ private sealed interface OfferShown {
 private enum class OfferSays { Covered, NotCovered, TooOld, OwnerOnly, TwoOwners, Unavailable, Hang, Fail }
 
 /** One of the owner's computers in the offer's invariant test: its app nodes share one connector, which answers alike on each. */
-private class OfferComputer(val name: String, val hosts: List<String>, val tagged: Boolean, val connector: Boolean = true) {
+private class OfferComputer(val name: String, hosts: List<String>, val tagged: Boolean, val connector: Boolean = true) {
+    val hosts = hosts.toMutableList()
     var online = true
     var says = OfferSays.NotCovered
     var proof = "apple:jws"
@@ -1694,6 +1727,16 @@ private class OfferComputer(val name: String, val hosts: List<String>, val tagge
     var delay = 0L
     var probeDelay = 0L
     val missesProbe = mutableSetOf<String>()
+
+    /** Hosts whose app the owner unpublished: their nodes stay in the tailnet, offline, and the listing drops them. */
+    val unpublished = mutableListOf<String>()
+
+    /** `ovenlight unpublish` on the host Sharing lists the computer by, the first of its candidates. */
+    fun unpublishAdminHost() {
+        val admin = hosts.minBy { "$it.${OfferRun.SUFFIX}" }
+        hosts -= admin
+        unpublished += admin
+    }
 }
 
 /** The opening each seed scripts before its random steps. */
@@ -1776,6 +1819,17 @@ private enum class OfferShape(val setup: OfferRun.() -> Unit, val script: suspen
         step("starts", 1_000)
         step("open") { open() }
         step("time", 2_000)
+        step("launcher") { launcher() }
+        step("time", 2_000)
+    }),
+
+    /** The owner unpublishes the app on the admin host of a computer with two app nodes: it stays in the tailnet, asleep (V2). */
+    UnpublishedAdminHost({ computers[0] = OfferComputer("c0", listOf("c0", "c0-notes"), tagged = true); covered("c0") }, {
+        step("connects", 3_000)
+        step("open") { open() }
+        step("time", 2_000)
+        step("c0's admin host unpublished", 2_000) { computer("c0").unpublishAdminHost() }
+        step("time", 60_000)
         step("launcher") { launcher() }
         step("time", 2_000)
     }),
@@ -1947,9 +2001,9 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
     /** The tailnet as the owner's node lists it. */
     private fun publish() {
         val peers = computers.flatMap { computer ->
-            computer.hosts.map { host ->
+            (computer.hosts.map { it to computer.online } + computer.unpublished.map { it to false }).map { (host, online) ->
                 val tags = if (computer.tagged) ""","Tags":["tag:ovenlight-app-$host"]""" else ""
-                """"$host":{"HostName":"$host","DNSName":"$host.$SUFFIX.","OS":"linux","Online":${computer.online},"UserID":${if (computer.tagged) 99 else 1}$tags}"""
+                """"$host":{"HostName":"$host","DNSName":"$host.$SUFFIX.","OS":"linux","Online":$online,"UserID":${if (computer.tagged) 99 else 1}$tags}"""
             }
         }.joinToString(",")
         clients.status[Membership.ownerID] = status(backend, authURL = if (backend == "NeedsLogin") "https://login.tailscale.com/a/1" else "", self = SELF, peers = peers)
@@ -1982,8 +2036,8 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                     null
                 }
                 OfferSays.TooOld -> if (read != null) error(404, "not_found", "not found") else null
-                OfferSays.Covered -> if (read != null) FetchResponse(200, """{"active":true,"proof":"${computer.proof}","expires":"${computer.expires}"}""".toByteArray()) else null
-                OfferSays.NotCovered -> if (read != null) FetchResponse(200, """{"active":false}""".toByteArray()) else null
+                OfferSays.Covered -> if (read != null) FetchResponse(200, """{"active":true,"proof":"${computer.proof}","expires":"${computer.expires}",$ALERT}""".toByteArray()) else null
+                OfferSays.NotCovered -> if (read != null) FetchResponse(200, """{"active":false,$ALERT}""".toByteArray()) else null
             } ?: when {
                 read != null || computer.says in setOf(OfferSays.Fail, OfferSays.Hang) -> null
                 path == "/v1/apps" -> FetchResponse(200, computer.hosts.joinToString(",", "[", "]") { """{"slug":"$it","name":"$it","url":"https://$it.$SUFFIX/"}""" }.toByteArray())
@@ -2045,14 +2099,17 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         out.filter { it.get }.groupBy { it.host }.filterValues { it.size > 1 }.keys.takeIf { it.isNotEmpty() }?.let {
             violation("two reads of one computer out at once", "$it")
         }
-        val keys = store.computerStates.value.keys.map { it.removeSuffix(".$SUFFIX") }
+        // A row is what the screen draws: a computer too old, or one with a refusal, a sleep alert or counts.
+        val keys = store.computerStates.value.filterValues { computer ->
+            computer == PilotLightComputer.TooOld || (computer as? PilotLightComputer.Status)?.status?.let { it.refused || it.sleepAlert != null || it.apps.isNotEmpty() } == true
+        }.keys.map { it.removeSuffix(".$SUFFIX") }
         computers.filter { computer -> sharing.machines.value.any { machine -> computer.hosts.any { "$it.$SUFFIX" in machine.hosts } } }
-            .filter { computer -> keys.count { it in computer.hosts } > 1 }.takeIf { it.isNotEmpty() }?.let { copies ->
+            .filter { computer -> keys.count { it in computer.hosts || it in computer.unpublished } > 1 }.takeIf { it.isNotEmpty() }?.let { copies ->
                 violation("one computer shows more than once after its listing", "${copies.map { it.name }} in ${store.computerStates.value.keys}")
             }
         if (!signedIn && forgotten && store.computerStates.value.isNotEmpty()) violation("computers show after Sign Out", "${store.computerStates.value}")
         // Sign Out clears it, so a sign-in straight after reads at once.
-        if (store.lastLook != looked && store.lastLook != null && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
+        if (store.lastLook != looked && !(store.lastLook == null && forgotten) && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
     }
 
     private suspend fun randomStep() {
@@ -2084,7 +2141,10 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                     computer.delay = delay
                 }
             }
-            in 80..82 -> {
+            82 -> connectors.filter { it.hosts.size > 1 }.randomOrNull(random)?.let { computer ->
+                step("${computer.name}'s admin host unpublished", short) { computer.unpublishAdminHost() }
+            } ?: step("time", 1_000)
+            in 80..81 -> {
                 val computer = connectors.random(random)
                 val host = computer.hosts.random(random)
                 step("$host ${if (host in computer.missesProbe) "answers" else "misses"} probes", short) { if (!computer.missesProbe.remove(host)) computer.missesProbe += host }
@@ -2106,6 +2166,9 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
 
     companion object {
         const val SUFFIX = "tailabc123.ts.net"
+
+        /** Each answer's sleep alert, which gives the computer its row on the screen. */
+        const val ALERT = """"alerts":true,"alertsDefault":true"""
         const val SELF = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.$SUFFIX.","OS":"android","Online":true,"UserID":1},"""
 
         fun bought(token: String, renews: Boolean, state: PlayPurchase.State = PlayPurchase.State.Purchased) =
