@@ -428,8 +428,14 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
     // Moved, with what didn't go as it should shown in error.
     var done by remember { mutableStateOf(false) }
     val typed = InviteLink.guestName(name.text.toString())
-    // Typing a name is choosing someone new.
-    LaunchedEffect(name) { snapshotFlow { name.text.isNotEmpty() }.collect { if (it) chosen = null } }
+    // Typing a name is choosing someone new. An error says why Move failed for the person it was for; once moved, it
+    // says what didn't go as it should, and stays.
+    LaunchedEffect(name) {
+        snapshotFlow { name.text.toString() }.collect {
+            if (it.isNotEmpty()) chosen = null
+            if (!done) error = null
+        }
+    }
     val choices = remember(machine) { GuestPerson.invitable(machine.guests).filter { it.id != person.id } }
     // Someone already shared with who has the typed name: the connector would refuse the move, after the screen lock.
     val namesake = if (chosen == null) GuestPerson.namesake(name.text.toString(), machine.guests) else null
@@ -485,6 +491,7 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                                     onClick = {
                                         chosen = choice
                                         name.clearText()
+                                        if (!done) error = null
                                     },
                                 )
                             }
