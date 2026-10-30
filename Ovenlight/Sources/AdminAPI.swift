@@ -707,9 +707,6 @@ final class OwnerSharing: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var problem: String?
     private var lastRefresh: Date?
-    /// A refresh since the last sign-out listed the owner's computers, or found every one
-    /// asleep.
-    var listed: Bool { lastRefresh != nil }
     /// The refresh under way, and whether someone asked for another while it ran.
     private var loading: Task<Void, Never>?
     private var again = false
@@ -733,11 +730,13 @@ final class OwnerSharing: ObservableObject {
         return nil
     }
 
-    /// Candidate hosts: the owner's apps found through connectors, only among `ownersHosts`
-    /// (`load` passes the ones online now).
-    nonisolated static func candidateHosts(_ apps: [WebApp], discovered: [DiscoveredApp], ownersHosts: Set<String>) -> [String] {
+    /// Candidate hosts: the owner's apps found through connectors, and their nodes `tagged` as
+    /// a connector's (so one discovery missed is still asked), only among `ownersHosts` (`load`
+    /// passes the ones online now).
+    nonisolated static func candidateHosts(_ apps: [WebApp], discovered: [DiscoveredApp], ownersHosts: Set<String>,
+                                           tagged: Set<String> = []) -> [String] {
         let hosts = apps.filter { !$0.isShared && $0.discovered }.map { Discovery.normalizedHost($0.host) }
-            + discovered.map { Discovery.normalizedHost($0.host) }
+            + discovered.map { Discovery.normalizedHost($0.host) } + tagged
         return Array(Set(hosts)).filter(ownersHosts.contains).sorted()
     }
 
@@ -811,7 +810,8 @@ final class OwnerSharing: ObservableObject {
         guard let session = nodes.owner.makeSession(timeout: 15) else { return }
         defer { session.finishTasksAndInvalidate() }
         let owners = nodes.ownersHosts
-        let candidates = Self.candidateHosts(apps, discovered: nodes.discovered, ownersHosts: nodes.ownersOnlineHosts)
+        let candidates = Self.candidateHosts(apps, discovered: nodes.discovered, ownersHosts: nodes.ownersOnlineHosts,
+                                             tagged: Discovery.taggedHosts(in: nodes.owner.status))
         var found: [Machine] = []
         var covered = Set<String>()
         var asked = Set<String>()

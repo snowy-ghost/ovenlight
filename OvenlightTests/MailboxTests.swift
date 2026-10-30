@@ -1199,6 +1199,10 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": try status(active: true)],
                                                 remembered: [:], now: .now), .elsewhere)
         XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": .tooOld], remembered: [:], now: .now), .none)
+        // Bought here while a computer holds another subscription: the line says which to cancel.
+        XCTAssertEqual(PilotLightStore.offer(.own, looking: false, anotherSubscription: true), .own(anotherSubscription: true))
+        XCTAssertEqual(PilotLightCopy.anotherSubscription, "Your computers already have Pilot Light through another subscription. "
+                       + "To pay once, cancel that one where you bought it. This one takes over when it ends.")
     }
 
     /// A computer that doesn't answer, as at a cold launch while it sleeps, covers the owner as
@@ -1335,46 +1339,96 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertTrue(PilotLightTest.owed("t2", sent: ["t1"], denied: false), "another purchase's own")
     }
 
-    /// Without a purchase of its own, the screen offers the subscription only once this opening
-    /// has read the owner's computers, so an owner covered through another store is never
-    /// offered a second one meanwhile, not on an earlier answer that said Pilot Light was off.
-    /// Coverage a computer gave, answered or remembered, shows at once.
+    /// Without a purchase of its own or a covering answer, the screen shows the plans at once,
+    /// saying it's looking while its read is under way. Coverage a computer gave, answered or
+    /// remembered, shows as Pilot Light on.
     @MainActor
-    func testTheOfferWaitsForTheComputers() {
-        XCTAssertNil(PilotLightView.shown(.none, loaded: false), "an earlier answer that it's off, or none")
-        XCTAssertEqual(PilotLightView.shown(.none, loaded: true), PilotLightStore.Coverage.none)
-        XCTAssertEqual(PilotLightView.shown(.elsewhere, loaded: false), .elsewhere)
-        XCTAssertEqual(PilotLightView.shown(.elsewhere, loaded: true), .elsewhere)
+    func testThePlansShowWhileTheComputersAreRead() {
+        XCTAssertEqual(PilotLightStore.offer(.none, looking: true, anotherSubscription: false), .plans(looking: true))
+        XCTAssertEqual(PilotLightStore.offer(.none, looking: false, anotherSubscription: false), .plans(looking: false))
+        XCTAssertEqual(PilotLightStore.offer(.elsewhere, looking: true, anotherSubscription: false), .status)
+        XCTAssertEqual(PilotLightStore.offer(.elsewhere, looking: false, anotherSubscription: false), .status)
     }
 
-    /// Opened before the owner's node is up, on a fresh install or once the owner's node was
-    /// forgotten, the screen has read nothing, so it waits rather than offer the subscription.
+    /// The screen's read runs while the plans show, saying so, and a covering answer replaces
+    /// them with Pilot Light on as it lands, from a connector's node discovery hasn't found.
+    /// A look that read nothing moves no look.
     @MainActor
-    func testOfferWaitsForTheOwnersComputersRead() async {
-        XCTAssertNil(NodeManager.shared.owner.makeSession(timeout: 1), "the owner's node is up")
-        let store = PilotLightStore.shared
+    func testACoveringReadReplacesThePlans() async throws {
+        let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
+        // Covered, the launcher would ask for notifications that interrupt.
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        addTeardownBlock { @MainActor in
+            ComputersProtocol.reset()
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: enabled)
+            store.ownerForgotten()
+            sharing.forget()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        let host = "mac.tailabc123.ts.net"
+        store.ownerForgotten()
+        sharing.forget()
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(sessionsThrough: [ComputersProtocol.self])
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","OS":"linux","Online":true,"UserID":1,"Tags":["tag:ovenlight-app-chores"]}}}"#.utf8)))
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
         let before = store.lastLook
-        let read = await store.loadComputers(apps: [])
-        XCTAssertEqual(store.lastLook, before, "a look that read nothing counts as one")
-        XCTAssertFalse(read, "read the owner's computers with no node up")
-        // The owner uses their own computers, and their node, not started, needs nothing.
-        let loaded = PilotLightView.loaded(read: read, ownerEnabled: true, state: .idle, ownersHosts: [], onlineHosts: [])
-        XCTAssertFalse(loaded)
-        XCTAssertNil(PilotLightView.shown(.none, loaded: loaded), "offered before the owner's computers were read")
-        // Nothing to wait for.
-        XCTAssertTrue(PilotLightView.loaded(read: false, ownerEnabled: false, state: .idle, ownersHosts: [], onlineHosts: []))
-        XCTAssertTrue(PilotLightView.loaded(read: false, ownerEnabled: true, state: .awaitingApproval, ownersHosts: [], onlineHosts: []))
-        XCTAssertTrue(PilotLightView.loaded(read: false, ownerEnabled: true, state: .ready, ownersHosts: ["mac.example.ts.net"], onlineHosts: []),
-                      "every computer asleep")
-        XCTAssertFalse(PilotLightView.loaded(read: false, ownerEnabled: true, state: .ready, ownersHosts: ["mac.example.ts.net"],
-                                             onlineHosts: ["mac.example.ts.net"]), "one online, not read yet")
+        ComputersProtocol.set(host, .fails)
+        await store.look(apps: [])
+        XCTAssertEqual(store.lastLook, before, "a look that read nothing")
+        XCTAssertEqual(store.offer, .plans(looking: false))
+
+        ComputersProtocol.set(host, .covered(proof: nil))
+        ComputersProtocol.set(host, slow: true)
+        let look = Task { await store.look(apps: []) }
+        while ComputersProtocol.progress().holding == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(store.offer, .plans(looking: true))
+        ComputersProtocol.set(host, slow: false)
+        ComputersProtocol.land(at: 0)
+        await look.value
+        XCTAssertEqual(store.offer, .status)
+        XCTAssertNotEqual(store.lastLook, before, "a read")
     }
 
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: false), .own)
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: true), .own)
+        XCTAssertEqual(PilotLightStore.offer(.own, looking: true, anotherSubscription: false), .own(anotherSubscription: false))
+        XCTAssertEqual(PilotLightStore.offer(.own, looking: false, anotherSubscription: false), .own(anotherSubscription: false))
+    }
+
+    /// The line naming another subscription shows only while this iPhone's purchase renews and
+    /// a computer read this launch has Pilot Light on until later, through a Google Play
+    /// purchase or another App Store one: not this one, handed on.
+    @MainActor
+    func testTheTwoSubscriptionsLineShowsOnlyForAnotherSubscription() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func computer(active: Bool = true, proof: String?, expires: Date? = now + 86_400) throws -> [String: PilotLightStore.Computer] {
+            var fields: [String: Any] = ["active": active, "apps": []]
+            fields["proof"] = proof
+            fields["expires"] = expires.map { ISO8601DateFormatter().string(from: $0) }
+            return ["a.ts.net": .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields)))]
+        }
+        func line(_ computers: [String: PilotLightStore.Computer], own: String? = signedTransaction("1000"), renews: Bool = true) -> Bool {
+            PilotLightStore.anotherSubscription(own: own, willAutoRenew: renews, computers: computers, now: now)
+        }
+        XCTAssertTrue(line(try computer(proof: "play:token")), "bought on Google Play too")
+        XCTAssertTrue(line(try computer(proof: "apple:" + signedTransaction("2000"))), "another App Store subscription")
+        XCTAssertFalse(line(try computer(proof: "apple:" + signedTransaction("1000"))), "this one, handed on")
+        XCTAssertFalse(line(try computer(proof: "play:token"), renews: false), "this one set not to renew")
+        XCTAssertFalse(line(try computer(proof: "play:token"), own: nil), "none here")
+        XCTAssertFalse(line(try computer(active: false, proof: "play:token")), "off on the computer")
+        XCTAssertFalse(line(try computer(proof: "play:token", expires: now - 60)), "past its expiry")
+        XCTAssertFalse(line(try computer(proof: "play:token", expires: nil)), "no expiry from the relay yet")
+        XCTAssertFalse(line(try computer(proof: nil)), "no purchase shown")
+        XCTAssertEqual(PilotLightStore.originalTransaction(of: signedTransaction("2000")), "2000")
     }
 
     /// However the owner's node, computers, purchase and screen move, in whatever order, the
@@ -1406,15 +1460,9 @@ final class PilotLightActivationTests: XCTestCase {
         // subscription or without, Pilot Light on, the plans, saying it's looking or not, or a wait.
         enum Screen: Equatable { case own(line: Bool), status, plans(looking: Bool), waiting }
         let hosts = ["mac.tailabc123.ts.net", "pi.tailabc123.ts.net", "studio.tailabc123.ts.net"]
-        // A purchase as the App Store signs it, as far as its original transaction.
-        func jws(_ original: String) -> String {
-            let payload = Data(#"{"originalTransactionId":"\#(original)"}"#.utf8).base64EncodedString()
-                .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-            return "eyJhbGciOiJFUzI1NiJ9.\(payload).c2ln"
-        }
-        let ownPurchase = jws("1000"), ownProof = "apple:" + ownPurchase
+        let ownPurchase = signedTransaction("1000"), ownProof = "apple:" + ownPurchase
         let says: [ComputersProtocol.Says] = [.covered(proof: nil), .covered(proof: "play:tokenA"), .covered(proof: ownProof),
-                                               .covered(proof: "apple:" + jws("2000")), .notCovered, .tooOld, .ownerOnly, .twoOwners,
+                                               .covered(proof: "apple:" + signedTransaction("2000")), .notCovered, .tooOld, .ownerOnly, .twoOwners,
                                                .unavailable, .timesOut, .fails]
         func status(online: Set<String>, tagged: Set<String>) -> TailnetStatus? {
             let peers = hosts.enumerated().map { i, host in
@@ -1426,7 +1474,6 @@ final class PilotLightActivationTests: XCTestCase {
         final class Opening {
             var looks = 0
             var done = true
-            var read = false
             var task: Task<Void, Never>?
         }
         final class Running { var passes = 0 }
@@ -1496,15 +1543,12 @@ final class PilotLightActivationTests: XCTestCase {
             func apps() -> [WebApp] {
                 found.sorted().map { WebApp(name: $0, startURL: URL(string: "https://\($0)/")!, discovered: true) }
             }
-            // MARK: The screen, as today's PilotLightView works.
+            // MARK: The screen, as PilotLightView shows it.
             func screen() -> Screen {
-                let loaded = PilotLightView.loaded(read: opening?.read ?? false, ownerEnabled: nodes.ownerEnabled, state: nodes.state,
-                                                   ownersHosts: nodes.ownersHosts, onlineHosts: nodes.ownersOnlineHosts)
-                switch PilotLightView.shown(store.isLapsing ? .own : store.coverage, loaded: loaded) {
-                case nil: return .waiting
-                case .own?: return .own(line: false)
-                case .elsewhere?: return .status
-                case .none?: return .plans(looking: false)
+                switch store.offer {
+                case .own(let another): .own(line: another)
+                case .status: .status
+                case .plans(let looking): .plans(looking: looking)
                 }
             }
             func look(_ opening: Opening) {
@@ -1513,7 +1557,7 @@ final class PilotLightActivationTests: XCTestCase {
                 opening.done = false
                 let look = opening.looks, apps = apps()
                 opening.task = spawn {
-                    if await store.loadComputers(apps: apps) { opening.read = true }
+                    await store.look(apps: apps)
                     if opening.looks == look { opening.done = true }
                 }
             }
@@ -2026,6 +2070,13 @@ private func seal(_ plain: Data, to recipient: Curve25519.KeyAgreement.PublicKey
 /// A `removed` or `off` record for `host`, as its connector seals it to `recipient`.
 private func sealedRecord(_ kind: String, host: String, seq: Int, made: String, to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
     try seal(JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq, "made": made, "entries": []]), to: recipient)
+}
+
+/// A purchase as the App Store signs it, as far as its original transaction.
+private func signedTransaction(_ original: String) -> String {
+    let payload = Data(#"{"originalTransactionId":"\#(original)"}"#.utf8).base64EncodedString()
+        .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    return "eyJhbGciOiJFUzI1NiJ9.\(payload).c2ln"
 }
 
 /// The owner's computers, each answering the admin API by its host as the test says it does
