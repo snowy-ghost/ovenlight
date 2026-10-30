@@ -32,6 +32,9 @@ final class WebViewPool: ObservableObject {
 
     /// Each app's renderer ends, kept as its view is dropped and made again (`RendererEnds`).
     var rendererEnds: [UUID: RendererEnds] = [:]
+    /// Each app's page dialogs, kept likewise, so the dialogs the person stopped stay stopped
+    /// (see `WebCoordinator.opened`).
+    var dialogs: [UUID: PageDialogs] = [:]
 
     /// Drops the app's waiting files and deletes them, when the app goes or its data does.
     func dropWaitingDownloads(of id: UUID) {
@@ -1622,8 +1625,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         presentPageDialog(alert, answer: answer)
     }
 
-    /// The page's dialogs in a row, and whether the person stopped them.
-    var dialogs = PageDialogs()
+    /// The page's dialogs in a row, and whether the person stopped them. The pool's, so a new
+    /// coordinator for the app keeps the stop.
+    var dialogs: PageDialogs {
+        get { WebViewPool.shared.dialogs[app.id] ?? PageDialogs() }
+        set { WebViewPool.shared.dialogs[app.id] = newValue }
+    }
 
     /// An answer that also marks when the dialog closed, for the run of dialogs.
     private func pageAnswer<Value: Sendable>(fallback: Value, _ handler: @escaping @MainActor (Value) -> Void) -> DialogAnswer<Value> {

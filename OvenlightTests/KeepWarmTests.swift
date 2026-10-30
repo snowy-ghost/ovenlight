@@ -1553,11 +1553,10 @@ final class CoordinatorLoadTests: XCTestCase {
                     }
                     check("a load finished")
                 case 4:
-                    // The pool let the view go, as under memory pressure, and the app opens anew:
-                    // the count and the stop are the pool's, the dialogs the new page's.
+                    // The pool let the view go, as under memory pressure, and made the app a new
+                    // one: the count, the stop and the stopped dialogs are the pool's.
                     coordinator.stop()
                     (coordinator, webView) = open(server, as: app)
-                    dialogsStopped = false
                     check("a new coordinator")
                 case 5:
                     // Opened again from the launcher, as AppHostView does.
@@ -1627,6 +1626,25 @@ final class CoordinatorLoadTests: XCTestCase {
         inWindow(back)
         let again = await loaded(backCoordinator)
         XCTAssertTrue(again, "the new view didn't load")
+    }
+
+    /// The dialogs the person stopped stay stopped as the pool gives the app a new view, once a
+    /// page whose process ended under a Safari view is back in its window: the stop is the
+    /// pool's, as the renderer ends are.
+    func testStoppedDialogsStayStoppedThroughANewView() {
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:9/")!)
+        let pool = WebViewPool.shared
+        let (webView, coordinator) = pool.webView(for: app)
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        coordinator.dialogs.stopped = true
+        coordinator.pretend(gate: .ready)
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        coordinator.appeared()
+        let next = pool.webView(for: app).1
+        XCTAssertFalse(next === coordinator, "no new view")
+        XCTAssertTrue(next.dialogs.stopped, "the new view turned the stopped dialogs back on")
+        next.opened()
+        XCTAssertFalse(next.dialogs.stopped, "opened from the launcher, the dialogs stay stopped")
     }
 
     /// The dialogs the person stopped stay stopped as the page comes back to its window, from
