@@ -788,6 +788,27 @@ class PushTests {
     }
 
     /**
+     * Android only: a message sealed with a time no calendar holds (an owner's modified connector)
+     * is refused where it's decoded, so nothing shows and the date arithmetic never runs.
+     */
+    @Test
+    fun testAMessageFromBeyondTheCalendarShowsNothing() = runTest {
+        val host = "chores.example.ts.net"
+        val key = keys.key(host, owner = true, create = true)!!
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) {}
+        for (at in listOf(Long.MAX_VALUE, 10_000_000_000_000_000, -1L)) {
+            val app = """{"v":1,"kind":"app","host":"$host","app":"Chores","title":"Bins tonight","id":"a","at":$at}"""
+            delivery.receive(mapOf("s" to sealing.sealPush(app, key)), Instant.ofEpochSecond(1_760_300_060))
+            assertNull("at $at", PushMessage.decode(app.toByteArray()))
+        }
+        val held = """{"v":1,"kind":"down","computer":"Riley","apps":["Chores"],"id":"d","at":1760300000,"until":253402300800}"""
+        assertNull("until, too", PushMessage.decode(held.toByteArray()))
+        delivery.receive(mapOf("s" to sealing.sealPush(held, key)), Instant.ofEpochSecond(1_760_300_060))
+        assertNotNull("the end of year 9999 is in range", PushMessage.decode(held.replace("253402300800", "253402300799").toByteArray()))
+        assertEquals(emptyList<FakeNotices.Posted>(), notices.posted)
+    }
+
+    /**
      * Only the relay's wakes (`w`) are wakes: an app's message, which Firebase also hands over
      * while Ovenlight is in front, brings no mailbox pass.
      */
