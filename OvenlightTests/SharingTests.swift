@@ -42,6 +42,7 @@ final class InviteLinkTests: XCTestCase {
     func testAnInviteUnderTsNetNeedsTailscalesOwnControl() throws {
         let other = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "https%3A%2F%2Fheadscale.example.net")
         XCTAssertEqual(error(other), .insecureControl)
+        XCTAssertEqual(error(other, local: true), .insecureControl, "only the local control is exempt")
         XCTAssertEqual(error(other.replacingOccurrences(of: "taildef456.ts.net", with: "ts.net")), .insecureControl, "the apex itself")
         XCTAssertEqual(error(other.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: "echo-board.TS.NET.")), .insecureControl, "as normalized")
         let port = connectorLink.replacingOccurrences(of: "controlplane.tailscale.com", with: "controlplane.tailscale.com%3A8443")

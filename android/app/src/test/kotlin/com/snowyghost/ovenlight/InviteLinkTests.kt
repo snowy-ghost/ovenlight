@@ -50,6 +50,7 @@ class InviteLinkTests {
     fun testAnInviteUnderTsNetNeedsTailscalesOwnControl() {
         val other = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "https%3A%2F%2Fheadscale.example.net")
         assertEquals(InviteLink.ParseError.InsecureControl, error(other))
+        assertEquals("only the local control is exempt", InviteLink.ParseError.InsecureControl, error(other, local = true))
         assertEquals("the apex itself", InviteLink.ParseError.InsecureControl, error(other.replace("taildef456.ts.net", "ts.net")))
         assertEquals("as normalized", InviteLink.ParseError.InsecureControl, error(other.replace("echo-board.taildef456.ts.net", "echo-board.TS.NET.")))
         val port = connectorLink.replace("controlplane.tailscale.com", "controlplane.tailscale.com%3A8443")
