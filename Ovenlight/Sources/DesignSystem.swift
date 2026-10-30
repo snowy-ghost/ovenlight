@@ -328,12 +328,14 @@ private struct SecondaryValueStyle: LabeledContentStyle {
     }
 }
 
-/// `.borderedProminent`, its label in `onEmber`.
+/// `.borderedProminent`, its label in `onEmber` while enabled. A disabled one keeps the
+/// system's label, which reads on the gray it turns.
 struct OvenlightProminentButtonStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
-        Button(configuration)
-            .buttonStyle(.borderedProminent)
-            .foregroundStyle(Color.onEmber)
+        let button = Button(configuration).buttonStyle(.borderedProminent)
+        if isEnabled { button.foregroundStyle(Color.onEmber) } else { button }
     }
 }
 

@@ -730,6 +730,8 @@ struct InviteComposer: View {
                 .textContentType(.name)
                 .submitLabel(.done)
                 .focused($focused)
+                // An error says why Create failed for the name it was for.
+                .onChange(of: name) { error = nil }
                 .onSubmit { Task { await create() } }
         } header: {
             FormHeader { Text("Someone New") }
@@ -752,6 +754,7 @@ struct InviteComposer: View {
                     // A field with a prompt passes neither its title nor a name to VoiceOver.
                     .accessibilityLabel(SharingCopy.groupName)
                     .submitLabel(.done)
+                    .onChange(of: groupName) { error = nil }
                     .onSubmit { Task { await create(group: true) } }
             } footer: {
                 FormFooter {

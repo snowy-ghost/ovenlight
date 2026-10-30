@@ -1585,6 +1585,23 @@ final class CoordinatorLoadTests: XCTestCase {
         }
     }
 
+    /// A page whose process ends while it's out of its window, under a Safari view it opened,
+    /// gets the app's screen a new view: the pool drops it and says so, and the screen fetches
+    /// the next one.
+    func testAnEndOutOfItsWindowGivesTheAppsScreenANewView() {
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:9/")!)
+        let pool = WebViewPool.shared
+        let (webView, coordinator) = pool.webView(for: app)
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        coordinator.pretend(gate: .ready)
+        var published = false
+        let watch = pool.objectWillChange.sink { published = true }
+        defer { watch.cancel() }
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        XCTAssertTrue(published, "the app's screen kept a view the pool let go")
+        XCTAssertFalse(pool.webView(for: app).1 === coordinator)
+    }
+
     /// A frame of another site sends the top page to a document of its own (`top.location`
     /// set to a `data:` address, which WebKit allows once the person has tapped, as a script
     /// Ovenlight runs in the frame counts as): the app's page stays.

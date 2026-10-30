@@ -1209,10 +1209,12 @@ final class PilotLightActivationTests: XCTestCase {
     func testCoverageRemembersAComputerThatDoesntAnswer() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let day: TimeInterval = 86_400
-        func status(active: Bool, expires: Date? = nil) throws -> PilotLightStore.Computer {
+        func status(active: Bool, expires: Date? = nil, answered: Date = now) throws -> PilotLightStore.Computer {
             var fields: [String: Any] = ["active": active, "apps": []]
             if let expires { fields["expires"] = ISO8601DateFormatter().string(from: expires) }
-            return .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields)))
+            var status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields))
+            status.answered = answered
+            return .status(status)
         }
         func coverage(_ remembered: [String: Date], computers: [String: PilotLightStore.Computer] = [:], at time: Date = now) -> PilotLightStore.Coverage {
             PilotLightStore.coverage(entitled: false, computers: computers, remembered: remembered, now: time)
@@ -1228,6 +1230,15 @@ final class PilotLightActivationTests: XCTestCase {
         let asleep = ["a.ts.net": try status(active: true, expires: expires)]
         XCTAssertEqual(coverage([:], computers: asleep, at: expires + 3 * day - 60), .elsewhere, "its last answer, in the grace")
         XCTAssertEqual(coverage([:], computers: asleep, at: expires + 3 * day + 60), .none, "its last answer, past it")
+
+        // One whose relay gave no expiry lapses from when it answered, however long it sleeps.
+        let unexpiring = ["c.ts.net": try status(active: true)]
+        XCTAssertEqual(coverage([:], computers: unexpiring, at: now + 3 * day - 60), .elsewhere, "an answer with no expiry, in the grace")
+        XCTAssertEqual(coverage([:], computers: unexpiring, at: now + 3 * day + 60), .none, "an answer with no expiry, past it")
+        XCTAssertEqual(PilotLightStore.remembering([:], computers: unexpiring, owners: [], now: now + 2 * day), ["c.ts.net": now],
+                       "remembered from when it answered, not from each look since")
+        let decoded = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(#"{"active":true,"apps":[]}"#.utf8))
+        XCTAssertLessThan(abs(decoded.answered.timeIntervalSinceNow), 60, "answered as it's decoded")
 
         var kept = PilotLightStore.remembering([:], computers: ["a.ts.net": try status(active: true, expires: expires), "b.ts.net": .tooOld,
                                                                 "c.ts.net": try status(active: true)], owners: [], now: now)
@@ -1324,23 +1335,23 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertTrue(PilotLightTest.owed("t2", sent: ["t1"], denied: false), "another purchase's own")
     }
 
-    /// Without a purchase of its own, the screen shows nothing until this opening has read the
-    /// owner's computers, or one answered earlier this launch, so an owner covered through
-    /// another store is never offered a second subscription meanwhile.
+    /// Without a purchase of its own, the screen offers the subscription only once this opening
+    /// has read the owner's computers, so an owner covered through another store is never
+    /// offered a second one meanwhile, not on an earlier answer that said Pilot Light was off.
+    /// Coverage a computer gave, answered or remembered, shows at once.
     @MainActor
     func testTheOfferWaitsForTheComputers() {
-        for coverage in [PilotLightStore.Coverage.elsewhere, .none] {
-            XCTAssertNil(PilotLightView.shown(coverage, loaded: false, answered: false))
-            XCTAssertEqual(PilotLightView.shown(coverage, loaded: false, answered: true), coverage, "a computer answered earlier this launch")
-            XCTAssertEqual(PilotLightView.shown(coverage, loaded: true, answered: false), coverage)
-        }
+        XCTAssertNil(PilotLightView.shown(.none, loaded: false), "an earlier answer that it's off, or none")
+        XCTAssertEqual(PilotLightView.shown(.none, loaded: true), PilotLightStore.Coverage.none)
+        XCTAssertEqual(PilotLightView.shown(.elsewhere, loaded: false), .elsewhere)
+        XCTAssertEqual(PilotLightView.shown(.elsewhere, loaded: true), .elsewhere)
     }
 
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: false, answered: false), .own)
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: true, answered: false), .own)
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: false), .own)
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: true), .own)
     }
 
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a

@@ -89,22 +89,22 @@ final class PilotLightStore: ObservableObject {
     static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Date], now: Date) -> Coverage {
         if entitled { return .own }
         let answered = computers.values.contains {
-            if case .status(let status) = $0 { status.active && status.expires.map { now <= $0 + grace } ?? true } else { false }
+            if case .status(let status) = $0 { status.active && now <= (status.expires ?? status.answered) + grace } else { false }
         }
         let unanswered = remembered.contains { host, until in computers[host] == nil && now <= until + grace }
         return answered || unanswered ? .elsewhere : .none
     }
 
-    /// The computers to keep: each answer replaces its computer's, on with its expiry or `now`
-    /// and dropped when off or too old for Pilot Light. One past its time and the relay's
-    /// grace, and one no longer among the owner's (`owners`, when the owner's network is
-    /// known), drop out.
+    /// The computers to keep: each answer replaces its computer's, on with its expiry or the
+    /// time it answered, and dropped when off or too old for Pilot Light. One past its time and
+    /// the relay's grace, and one no longer among the owner's (`owners`, when the owner's
+    /// network is known), drop out.
     static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>, now: Date) -> [String: Date] {
         var kept = remembered.filter { host, until in
             now <= until + grace && (owners.isEmpty || owners.contains(Discovery.normalizedHost(host)))
         }
         for (host, computer) in computers {
-            if case .status(let status) = computer, status.active { kept[host] = status.expires ?? now } else { kept[host] = nil }
+            if case .status(let status) = computer, status.active { kept[host] = status.expires ?? status.answered } else { kept[host] = nil }
         }
         return kept
     }
@@ -479,6 +479,8 @@ struct PilotLightStatus: Decodable, Equatable {
     var utcOffset: Int?
     /// The computer's name, as the sleep alert names it.
     var computer: String?
+    /// When it answered, which an answer with no expiry lapses from: decoded as it arrives.
+    var answered: Date
 
     struct AppCounts: Decodable, Equatable {
         var slug: String
@@ -530,6 +532,7 @@ struct PilotLightStatus: Decodable, Equatable {
         // Within a day either way, in minutes: another can't be a zone, and `zone` multiplies it.
         utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        answered = .now
     }
 
     private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer }
@@ -649,12 +652,12 @@ struct PilotLightView: View {
     /// each interpolation into a placeholder, and the links would carry that instead.
     static let policies = "[Terms of Use](\(terms.absoluteString)) and [Privacy Policy](\(AppLinks.privacyPolicy.absoluteString))"
 
-    /// What the screen shows: this iPhone's own purchase at once, else nothing until this
-    /// opening has read the owner's computers, or one of them `answered` earlier this launch,
-    /// so an owner covered through another store is never offered a second subscription
-    /// meanwhile, and the screen doesn't wait out a computer that just went to sleep.
-    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool, answered: Bool) -> PilotLightStore.Coverage? {
-        coverage == .own || loaded || answered ? coverage : nil
+    /// What the screen shows: coverage at once, this iPhone's own purchase or one a computer
+    /// answered or is remembered with, else nothing until this opening has read the owner's
+    /// computers, so an owner covered through another store is never offered a second
+    /// subscription meanwhile, not on an earlier answer that Pilot Light was off.
+    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool) -> PilotLightStore.Coverage? {
+        coverage != .none || loaded ? coverage : nil
     }
 
     /// A subscription in billing retry is still the iPhone's own for the screen: Manage
@@ -663,7 +666,7 @@ struct PilotLightView: View {
 
     var body: some View {
         Group {
-            switch Self.shown(coverage, loaded: loaded, answered: !store.computers.isEmpty) {
+            switch Self.shown(coverage, loaded: loaded) {
             case nil:
                 ProgressView()
             case .elsewhere?:

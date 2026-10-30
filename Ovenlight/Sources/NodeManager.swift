@@ -511,8 +511,12 @@ final class MembershipNode: ObservableObject {
     /// Logs the node out of its network, closes it and deletes its state. The web views it
     /// carried go with it. A node that isn't running, but has a saved login, starts from it
     /// first, after any start under way, so the device doesn't stay listed on the network.
-    /// Offline, the logout fails and the state goes anyway.
+    /// Offline, the logout fails and the state goes anyway. It holds `forgetting` throughout,
+    /// so a restart meanwhile starts no node over the state being deleted.
     func logOutAndForget() async {
+        let forgot = forgetting
+        forgetting = true
+        defer { forgetting = forgot }
         WebViewPool.shared.discard(attachedTo: self)
         front.stop()
         await inOrder { [self] in

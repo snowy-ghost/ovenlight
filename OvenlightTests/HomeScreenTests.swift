@@ -137,6 +137,26 @@ final class FooterContrastTests: XCTestCase {
     /// The darkest pixel in the top `fraction` of the window against the paper behind it, which
     /// is the words' own color wherever a stroke covers a pixel whole.
     private func contrast<Root: View>(of root: Root, style: UIUserInterfaceStyle, scanning fraction: Int, file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
+        let (pixels, w, h) = try render(root, style: style, file: file, line: line)
+        func at(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+            let i = (y * w + x) * 4
+            return (CGFloat(pixels[i]) / 255, CGFloat(pixels[i + 1]) / 255, CGFloat(pixels[i + 2]) / 255)
+        }
+        // The paper, in the bottom corner; the words are in the top part, under the one row.
+        let paper = luminance(at: at(w - 2, h - 2))
+        var extreme = paper
+        for y in 0..<(h / fraction) {
+            for x in 0..<w {
+                let value = luminance(at: at(x, y))
+                if abs(value - paper) > abs(extreme - paper) { extreme = value }
+            }
+        }
+        let (hi, lo) = (max(paper, extreme), min(paper, extreme))
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// `root` in a window, as RGBA pixels with the image's width and height.
+    private func render<Root: View>(_ root: Root, style: UIUserInterfaceStyle, file: StaticString = #filePath, line: UInt = #line) throws -> ([UInt8], Int, Int) {
         let host = UIHostingController(rootView: root)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene, file: file, line: line)
         let window = UIWindow(windowScene: scene)
@@ -156,22 +176,8 @@ final class FooterContrastTests: XCTestCase {
         let context = try XCTUnwrap(CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), file: file, line: line)
         context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-        func at(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
-            let i = (y * w + x) * 4
-            return (CGFloat(pixels[i]) / 255, CGFloat(pixels[i + 1]) / 255, CGFloat(pixels[i + 2]) / 255)
-        }
-        // The paper, in the bottom corner; the words are in the top part, under the one row.
-        let paper = luminance(at: at(w - 2, h - 2))
-        var extreme = paper
-        for y in 0..<(h / fraction) {
-            for x in 0..<w {
-                let value = luminance(at: at(x, y))
-                if abs(value - paper) > abs(extreme - paper) { extreme = value }
-            }
-        }
         window.isHidden = true
-        let (hi, lo) = (max(paper, extreme), min(paper, extreme))
-        return (hi + 0.05) / (lo + 0.05)
+        return (pixels, w, h)
     }
 
     /// A form's one empty row with `words` for its footer.
@@ -223,6 +229,20 @@ final class FooterContrastTests: XCTestCase {
         let warning = try footerContrast(Label(words, systemImage: "").labelStyle(.warning).font(.footnote), style: .light)
         XCTAssertGreaterThanOrEqual(footer, 4.5, "a footer")
         XCTAssertGreaterThanOrEqual(warning, 4.5, "a warning")
+    }
+
+    /// A disabled Join keeps the system's disabled label, which reads on the gray it turns:
+    /// `onEmber` is for the ember fill alone.
+    func testADisabledProminentButtonKeepsTheSystemsLabel() throws {
+        func button(_ style: some PrimitiveButtonStyle, enabled: Bool, _ mode: UIUserInterfaceStyle) throws -> [UInt8] {
+            try render(Button("Join Chores") {}.buttonStyle(style).disabled(!enabled), style: mode).0
+        }
+        XCTAssertFalse(try button(.ovenlightProminent, enabled: true, .dark) == button(.borderedProminent, enabled: true, .dark),
+                       "an enabled one's label is onEmber, brown in dark mode")
+        for mode in [UIUserInterfaceStyle.light, .dark] {
+            XCTAssertTrue(try button(.ovenlightProminent, enabled: false, mode) == button(.borderedProminent, enabled: false, mode),
+                          "a disabled one's is the system's, in \(mode == .dark ? "dark" : "light") mode")
+        }
     }
 
     func testSectionHeadersAndEmptyStateDescriptionsReadAtFourPointFiveToOneInLightMode() throws {
