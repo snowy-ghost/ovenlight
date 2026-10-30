@@ -138,7 +138,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
     LaunchedEffect(Unit) { model.pilotLightOpened() }
-    val coverage = PilotLightStore.coverage(purchase, computers)
+    val coverage = PilotLightStore.coverage(purchase, computers, Instant.now())
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
@@ -146,9 +146,9 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
-        appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
+        appsOn = { host -> machines.firstOrNull { host in it.hosts }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
-            machines.firstOrNull { it.adminHost == host }?.apps?.firstOrNull { it.slug == slug }?.name
+            machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name
                 ?: apps.firstOrNull { !it.isShared && it.slug == slug }?.name ?: slug
         },
         problem = problem,

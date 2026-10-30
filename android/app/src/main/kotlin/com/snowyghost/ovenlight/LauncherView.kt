@@ -184,8 +184,8 @@ fun LauncherView(model: AppModel) {
     val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
     val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
     val pilotLightCard = remember(ownerEnabled, pilotLightDue, pilotLightPurchase, pilotLightComputers, machines) {
-        if (!ownerEnabled || !pilotLightDue || PilotLightStore.coverage(pilotLightPurchase, pilotLightComputers) != Coverage.None) return@remember null
-        PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { it.adminHost == host }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
+        if (!ownerEnabled || !pilotLightDue || PilotLightStore.coverage(pilotLightPurchase, pilotLightComputers, Instant.now()) != Coverage.None) return@remember null
+        PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
     val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {
         apps.filter(nodes::isOffline).map { it.id }.toSet()

@@ -428,6 +428,8 @@ class AppModel(context: Context) {
             combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status) { _, _, _ -> if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else null }
                 .distinctUntilChanged().collectLatest { if (it != null) refreshSharing(force = true) }
         }
+        // A computer Pilot Light read on two app nodes before Sharing listed it shows once.
+        scope.launch { sharing.machines.collect { pilotLight.listed() } }
         scope.launch {
             registry.appsFlow.map { apps -> apps.filter { !it.isShared && it.discovered }.map { it.host }.toSet() }
                 .distinctUntilChanged().drop(1).collectLatest { refreshSharing(force = true) }
