@@ -10,6 +10,7 @@ import java.time.Instant
 import java.time.LocalTime
 import java.util.Base64
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -210,7 +212,7 @@ interface PilotLightComputers {
     /** The online hosts that may run one of the owner's connectors, with the owner connected: null while they aren't. */
     suspend fun hosts(apps: List<WebApp>): List<String>?
 
-    /** The host [host]'s computer answers on, once a listing shows which hosts share a computer. */
+    /** The admin host of [host]'s computer, once a listing shows which hosts share one. */
     fun admin(host: String): String = host
 
     /** `GET /v1/pilot-light`, or `PUT` with [proof]. */
@@ -230,8 +232,10 @@ interface PilotLightComputers {
 class OwnerComputers(private val nodes: NodeManager, private val sharing: OwnerSharing) : PilotLightComputers {
     override suspend fun hosts(apps: List<WebApp>): List<String>? {
         if (!nodes.ownerIsConnected) return null
-        val status = nodes.owner.status.value
-        return OwnerSharing.candidateHosts(apps, nodes.owner.discovered.value, nodes.ownersOnlineHosts, Discovery.taggedHosts(status)).map(::admin).distinct()
+        val online = nodes.ownersOnlineHosts
+        val candidates = OwnerSharing.candidateHosts(apps, nodes.owner.discovered.value, online, Discovery.taggedHosts(nodes.owner.status.value))
+        // A computer whose admin host is asleep answers on its other app nodes.
+        return candidates.map { host -> admin(host).takeIf { it in online } ?: host }.distinct()
     }
 
     override fun admin(host: String) = sharing.machines.value.firstOrNull { host in it.hosts }?.adminHost ?: host
@@ -460,6 +464,9 @@ class PilotLightStore(
     internal var lastLook: Long? = null
         private set
 
+    /** When each host last answered, so the one that answered last stands for its computer (see [setComputers]). */
+    private val answeredAt = mutableMapOf<String, Long>()
+
     /** When Play was last asked for this account's subscription, so a look asks only every four hours (see [look]). */
     private var lastRestore: Long? = null
 
@@ -525,7 +532,7 @@ class PilotLightStore(
     val ownProof: String? get() = token?.let { "play:$it" }
 
     /** Pilot Light covers the owner, so it's never offered again: nobody pays twice (see [coverage]). */
-    val isActive: Boolean get() = coverage(mutablePurchase.value, mutableComputers.value) != Coverage.None
+    val isActive: Boolean get() = coverage(mutablePurchase.value, mutableComputers.value, clock()) != Coverage.None
 
     private fun billing(): Billing = billing ?: makeBilling { update -> scope.launch { updated(update) } }.also {
         billing = it
@@ -718,6 +725,7 @@ class PilotLightStore(
     private suspend fun pass(apps: List<WebApp>) {
         val hosts = computers.hosts(apps) ?: return
         val asked = alertAnswers.toMap()
+        val me = coroutineContext.job
         lookStarted = now()
         reading = hosts.size
         lookingChanged()
@@ -727,7 +735,8 @@ class PilotLightStore(
                     val answer = try {
                         computers.pilotLight(host)
                     } finally {
-                        reading -= 1
+                        // A look Sign Out stopped counts no longer: the next one's reads are out.
+                        if (pass === me) reading -= 1
                         lookingChanged()
                     }
                     val computer = when (answer) {
@@ -736,7 +745,9 @@ class PilotLightStore(
                         is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> null
                     }
                     if (computer != null) {
-                        lastLook = now()
+                        val at = now()
+                        lastLook = at
+                        answeredAt[host] = at
                         setComputers(mutableComputers.value + (host to computer))
                     }
                     host to answer
@@ -745,18 +756,17 @@ class PilotLightStore(
         }
         // One that didn't answer, asleep since before this launch say, stays on if it was when it
         // last answered, unless it's no longer the owner's: so a covered owner isn't offered a
-        // second subscription when Pilot Light matters most. One a listing since showed is
-        // another host of a computer that answered goes.
+        // second subscription when Pilot Light matters most.
         val owned = computers.owned()
         val found = mutableComputers.value.filter { (host, computer) ->
-            host in hosts || computers.admin(host).let { it == host || it !in mutableComputers.value } &&
-                isOn(computer) && !lapsed(computer, clock()) && owned?.contains(host) != false
+            host in hosts || isOn(computer) && !lapsed(computer, clock()) && owned?.contains(host) != false
         }
         setComputers(found)
+        val kept = mutableComputers.value.keys
         // A computer whose change answered meanwhile is as that answer left it.
-        val changed = found.keys.filter { alertAnswers[it] != asked[it] }.toSet()
+        val changed = kept.filter { alertAnswers[it] != asked[it] }.toSet()
         val answered = answers.filter { it.second is PilotLightAnswer.Status || it.second == PilotLightAnswer.TooOld }.map { it.first }.toSet()
-        mutableAway.value = (found.keys - answered - changed) + (mutableAway.value intersect changed)
+        mutableAway.value = (kept - answered - changed) + (mutableAway.value intersect changed)
         forward()
         val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
@@ -877,14 +887,22 @@ class PilotLightStore(
         if (turnedOnOne) turnedOn()
     }
 
+    /** Sharing listed the owner's computers: a computer read on two app nodes before shows once. */
+    fun listed() = setComputers(mutableComputers.value)
+
     /**
-     * The computers as now known. Which have Pilot Light on is kept across launches, the bit only
-     * and never a proof, for a computer that doesn't answer in a later one.
+     * The computers as now known, one host each: of the hosts a listing shows share a computer,
+     * the one that answered last, else its admin host. Which have Pilot Light on is kept across
+     * launches, the bit only and never a proof, for a computer that doesn't answer in a later one.
      */
-    private fun setComputers(computers: Map<String, PilotLightComputer>) {
-        mutableComputers.value = computers
+    private fun setComputers(states: Map<String, PilotLightComputer>) {
+        val kept = states.keys.groupBy(computers::admin).values.map { hosts ->
+            hosts.maxWith(compareBy({ answeredAt[it] ?: Long.MIN_VALUE }, { computers.admin(it) == it }, { it }))
+        }.toSet()
+        mutableComputers.value = states.filterKeys { it in kept }
+        mutableAway.value = mutableAway.value intersect kept
         val now = clock()
-        val on = computers.filterValues(::isOn).toSortedMap().map { (host, computer) ->
+        val on = mutableComputers.value.filterValues(::isOn).toSortedMap().map { (host, computer) ->
             "$host=${((computer as PilotLightComputer.Status).status.expires ?: now).epochSecond}"
         }
         if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
@@ -893,6 +911,12 @@ class PilotLightStore(
     /** The owner stopped using their own computers: none of theirs is remembered, and the look under way stops. */
     fun ownerForgotten() {
         pass?.cancel()
+        pass = null
+        reading = 0
+        lookingChanged()
+        // A sign-in straight after reads at once.
+        lastLook = null
+        answeredAt.clear()
         setComputers(emptyMap())
         mutableAway.value = emptySet()
         mutableAlertsWanted.value = emptyMap()
@@ -945,9 +969,9 @@ class PilotLightStore(
         private const val RESTORE_EVERY = 4 * 3_600_000L
 
         /** What covers the owner: a purchase on this phone's Play account, or one a computer holds that the relay takes, bought through another store. */
-        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Coverage = when {
+        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
-            computers.values.any(::isOn) -> Coverage.Elsewhere
+            computers.values.any { isOn(it) && !lapsed(it, now) } -> Coverage.Elsewhere
             else -> Coverage.None
         }
 

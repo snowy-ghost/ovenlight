@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.net.URI
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -164,7 +165,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     val noScreenLock by model.lock.noPasscode.collectAsState()
     val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
     val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
-    val pilotLightOn = PilotLightStore.coverage(pilotLightPurchase, pilotLightComputers) != Coverage.None
+    val pilotLightOn = PilotLightStore.coverage(pilotLightPurchase, pilotLightComputers, Instant.now()) != Coverage.None
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
     val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"

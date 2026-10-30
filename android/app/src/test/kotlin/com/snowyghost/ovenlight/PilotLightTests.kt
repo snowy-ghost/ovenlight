@@ -193,9 +193,35 @@ class PilotLightTests {
 
     private val off = PilotLightStatus()
 
-    /** A computer asleep isn't among the hosts read: it keeps its last answer while it's on, and one no longer the owner's goes. */
+    /**
+     * A computer asleep isn't among the hosts read: it keeps its last answer while it's on, and
+     * one no longer the owner's goes. An app node is read through its computer's admin host while
+     * that's online, else itself.
+     */
     @Test
     fun testAnAsleepComputerIsntAsked() = runTest {
+        val suffix = "tailabc123.ts.net"
+        val clients = FakeClients().apply { respond = { FetchResponse(404) } }
+        clients.status[Membership.ownerID] = status(
+            "Running", suffix = suffix,
+            self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.$suffix.","OS":"android","Online":true,"UserID":1},""",
+            peers = listOf("a" to true, "b" to false, "c" to true, "c-notes" to true, "d" to true).joinToString(",") { (name, online) ->
+                """"$name":{"HostName":"$name","DNSName":"$name.$suffix.","OS":"linux","Online":$online,"Tags":["tag:ovenlight-app-$name"]}"""
+            },
+        )
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertTrue(nodes.ownerIsConnected)
+        val sharing = OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {})
+        sharing.useFixture(listOf("c" to "c-notes", "b" to "d").map { (admin, app) ->
+            OwnerSharing.Machine("$admin.$suffix", listOf(AdminApp(app, app, "https://$app.$suffix/")))
+        })
+        assertEquals(listOf("a", "c", "d").map { "$it.$suffix" }, OwnerComputers(nodes, sharing).hosts(emptyList()))
+
         val on = PilotLightStatus(active = true)
         val computers = FakeComputers("b.ts.net" to on, "gone.ts.net" to on).apply { tooOld += "a.ts.net" }
         val store = store(computers)
@@ -296,7 +322,7 @@ class PilotLightTests {
      */
     @Test
     fun testCoverageRemembersAComputerThatDoesntAnswer() = runTest {
-        fun coverage(store: PilotLightStore) = PilotLightStore.coverage(store.purchase.value, store.computerStates.value)
+        fun coverage(store: PilotLightStore) = PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall)
         val expires = wall.plusSeconds(30 * 86_400)
         store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = expires))).computersAnswered(emptyList())
         assertEquals("the host and its expiry, never the proof", "a.ts.net=${expires.epochSecond}", preferences.getString(PilotLightStore.ACTIVE_KEY))
@@ -441,7 +467,7 @@ class PilotLightTests {
         // On hold: Play returns nothing.
         owned = emptyList()
         store.restore()
-        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap()))
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall))
         assertTrue("Manage still shows", store.boughtOnPlayHere)
         assertTrue(store(FakeComputers()).boughtOnPlayHere)
 
@@ -457,7 +483,7 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Owned)
         runCurrent()
         assertEquals("not once Play shows it again", 1, managesOpened)
-        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, emptyMap()))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall))
     }
 
     /** A Play subscription in its grace period, which Billing still returns as purchased, covers the owner whatever the computers say. */
@@ -467,9 +493,9 @@ class PilotLightTests {
         val refused = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
         val store = store(refused)
         store.opened(emptyList())
-        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall))
         assertTrue(store.isActive)
-        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true)))))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true))), wall))
     }
 
     /** A purchase waiting for its payment shows as pending and hands nothing over, until Play confirms it. */
@@ -713,7 +739,7 @@ class PilotLightTests {
         store.opened(emptyList())
         assertEquals(mapOf("a.ts.net" to true, "b.ts.net" to false), store.computerStates.value.mapValues { (it.value as PilotLightComputer.Status).status.refused })
         assertEquals("a lapsed purchase isn't handed on", emptyList<Pair<String, String>>(), computers.puts)
-        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall))
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
         assertEquals(listOf("a.ts.net" to "play:t1", "b.ts.net" to "play:t1"), computers.puts)
@@ -771,7 +797,7 @@ class PilotLightTests {
         launch.cameToFront()
         launch.computersAnswered(emptyList())
         assertEquals(listOf("a.ts.net" to "play:t1"), held.puts)
-        assertEquals(Coverage.None, PilotLightStore.coverage(launch.purchase.value, launch.computerStates.value))
+        assertEquals(Coverage.None, PilotLightStore.coverage(launch.purchase.value, launch.computerStates.value, wall))
         // The payment fixed in the Play Store, a restore finds the same token.
         owned = listOf(purchase("t1", acknowledged = true))
         held.refusedProofs -= "play:t1"
@@ -999,11 +1025,11 @@ class PilotLightTests {
         runCurrent()
         assertNotNull("the plans are in", store.plans.value)
         assertTrue(store.looking.value)
-        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall))
         gate.complete(Unit)
         runCurrent()
         assertFalse(store.looking.value)
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall))
 
         clock += 60_000
         computers.gate = CompletableDeferred()
@@ -1027,15 +1053,15 @@ class PilotLightTests {
         store.opened(emptyList())
         assertNotNull("the plans are in", store.plans.value)
         assertFalse("nothing to read yet", store.looking.value)
-        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall))
         assertNull("a look that read nothing doesn't count", store.lastLook)
         computers.connected = true
         store.computersAnswered(emptyList())
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall))
         assertEquals(clock, store.lastLook)
 
         val later = store(FakeComputers().apply { connected = false })
-        assertEquals("remembered", Coverage.Elsewhere, PilotLightStore.coverage(later.purchase.value, later.computerStates.value))
+        assertEquals("remembered", Coverage.Elsewhere, PilotLightStore.coverage(later.purchase.value, later.computerStates.value, wall))
     }
 
     /** This phone's own purchase covers the owner, so the screen decides without waiting on a computer that's slow to answer. */
@@ -1047,7 +1073,7 @@ class PilotLightTests {
         val store = store(computers)
         launch { store.opened(emptyList()) }
         runCurrent()
-        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall))
         gate.complete(Unit)
         runCurrent()
         assertEquals("handed on once the computer answers", listOf("a.ts.net" to "play:t1"), computers.puts)
@@ -1229,12 +1255,14 @@ class PilotLightTests {
     @Test
     fun testWhatThePilotLightScreenOffers() {
         fun status(active: Boolean) = PilotLightComputer.Status(PilotLightStatus.decode("""{"active":$active,"apps":[]}""".toByteArray()))
-        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a" to status(active = true))))
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, mapOf("a" to status(active = false), "b" to status(active = true))))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a" to status(active = true)), wall))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, mapOf("a" to status(active = false), "b" to status(active = true)), wall))
         assertEquals(
             "a purchase still pending",
-            Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld)),
+            Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld), wall),
         )
+        val lapsed = PilotLightComputer.Status(PilotLightStatus(active = true, expires = wall.minus(Duration.ofDays(4))))
+        assertEquals("past its expiry and the relay's grace", Coverage.None, PilotLightStore.coverage(null, mapOf("a" to lapsed), wall))
         // Shown on both phones, it names neither store.
         CopyRules.assertNeutral(PilotLightCopy.TWO_SUBSCRIPTIONS)
         for (store in listOf("Google", "Play", "Android", "Apple", "App Store")) assertFalse(PilotLightCopy.TWO_SUBSCRIPTIONS.contains(store))
@@ -1263,7 +1291,7 @@ class PilotLightTests {
 
         store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = later))).look(emptyList())
         val remembered = store(FakeComputers().apply { connected = false }).computerStates.value
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, remembered))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, remembered, wall))
         assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
     }
 
@@ -1870,6 +1898,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                 .distinctUntilChanged().collectLatest { if (it != null) refreshSharing(force = true) }
         }
         background.launch { tiles.map { apps -> apps.map { it.host }.toSet() }.distinctUntilChanged().drop(1).collectLatest { refreshSharing(force = true) } }
+        background.launch { sharing.machines.collect { store.listed() } }
         nodes.enableOwner()
         shape.script(this)
         repeat(200) { randomStep() }
@@ -1975,7 +2004,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
     /** What the screen shows, as PilotLightScreen decides it. */
     private fun shown(): OfferShown = when {
         store.pending.value -> OfferShown.Pending
-        else -> when (PilotLightStore.coverage(store.purchase.value, store.computerStates.value)) {
+        else -> when (PilotLightStore.coverage(store.purchase.value, store.computerStates.value, wall)) {
             Coverage.Own -> OfferShown.Own(PilotLightStore.twoSubscriptions(store.purchase.value, store.computerStates.value, wall))
             Coverage.Elsewhere -> OfferShown.Status
             Coverage.None -> OfferShown.Plans(store.looking.value)
@@ -1991,7 +2020,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
             bought != null -> OfferShown.Own(
                 bought.autoRenewing && heard.values.any { it.active && it.expires?.isAfter(wall) == true && it.proof?.startsWith("apple:") == true },
             )
-            heard.values.any { it.active } || live.isNotEmpty() -> OfferShown.Status
+            heard.values.any { it.active && it.expires?.plus(Duration.ofDays(3))?.isBefore(wall) != true } || live.isNotEmpty() -> OfferShown.Status
             else -> OfferShown.Plans(out.any { it.get && it.signedIn && it.epoch == epoch && it.started >= openedAt })
         }
     }
@@ -2022,7 +2051,8 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                 violation("one computer shows more than once after its listing", "${copies.map { it.name }} in ${store.computerStates.value.keys}")
             }
         if (!signedIn && forgotten && store.computerStates.value.isNotEmpty()) violation("computers show after Sign Out", "${store.computerStates.value}")
-        if (store.lastLook != looked && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
+        // Sign Out clears it, so a sign-in straight after reads at once.
+        if (store.lastLook != looked && store.lastLook != null && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
     }
 
     private suspend fun randomStep() {
