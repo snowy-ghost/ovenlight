@@ -3069,6 +3069,7 @@ func TestANodeThatFailedToStartDoesntHoldTheAdminAPI(t *testing.T) {
 // the owner unknown nor drops out of the two-person check: the owner's keeps the check-ins
 // and the admin API going, and a second person's makes the computer no one's.
 func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
+	needDirModes(t)
 	for _, c := range []struct {
 		login string
 		owner bool
@@ -3165,6 +3166,7 @@ func netstackProcessors() int {
 // A node that fails to start after tsnet made its netstack closes it, so a reload that
 // tries the node again doesn't leave another netstack's goroutines running.
 func TestANodeThatFailsToStartLeavesNoNetstackRunning(t *testing.T) {
+	needDirModes(t)
 	d, _, _ := pilotDaemon(t)
 	dir := nodeDir(d.stateDir, "notes")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
