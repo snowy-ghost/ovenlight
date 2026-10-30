@@ -178,13 +178,16 @@ class InviteLinkTests {
 
     @Test
     fun testLocalHTTPControlOnlyForDevelopmentOnThisMachine() {
-        // A Headscale names its network under its own domain, never ts.net.
+        // A Headscale names its network under its own domain, and ts.net only on this computer in development.
         val local = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "http%3A%2F%2F127.0.0.1%3A18092")
             .replace("taildef456.ts.net", "home.example.net")
         assertEquals(InviteLink.ParseError.InsecureControl, error(local))
         assertEquals(18092, parse(local, local = true).control.port)
         val remote = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "http%3A%2F%2Fevil.example")
         assertEquals(InviteLink.ParseError.InsecureControl, error(remote, local = true))
+        val tailnet = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "http%3A%2F%2F127.0.0.1%3A18092")
+        assertEquals("a local control server names ts.net only in development", InviteLink.ParseError.InsecureControl, error(tailnet))
+        assertEquals("taildef456.ts.net", parse(tailnet, local = true).networkDomain)
     }
 
     @Test

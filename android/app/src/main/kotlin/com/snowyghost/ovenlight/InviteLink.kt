@@ -177,12 +177,9 @@ data class InviteLink(
             val control = uri(required("control"))
             val controlHost = control?.bareHost
             if (control == null || controlHost.isNullOrEmpty() || control.rawUserInfo != null) throw ParseError.InvalidField("control")
-            val local = allowLocalHTTP && controlHost.lowercase() in setOf("127.0.0.1", "localhost", "::1")
-            when (control.scheme?.lowercase()) {
-                "https" -> {}
-                "http" -> if (!local) throw ParseError.InsecureControl
-                else -> throw ParseError.InsecureControl
-            }
+            val local = control.scheme?.lowercase() == "http" && allowLocalHTTP &&
+                controlHost.lowercase() in setOf("127.0.0.1", "localhost", "::1")
+            if (control.scheme?.lowercase() != "https" && !local) throw ParseError.InsecureControl
 
             val key = required("key")
             if (key.length > 1024 || !key.all { it.code < 128 && !it.isAsciiWhitespace() }) throw ParseError.InvalidField("key")
@@ -200,11 +197,13 @@ data class InviteLink(
                 host = host, name = label(value("name")) ?: app, to = if (group) "" else label(value("to")) ?: "", sign = sign,
                 group = if (group) true else null,
             )
-            // Only Tailscale's own control server names networks under ts.net. Another's invite
-            // there would hold a real Tailscale app's host with a starter, and the real invite
-            // would be refused as the same app.
+            // Only Tailscale's own control server names networks under ts.net, or in development
+            // the local one. Another's invite there would hold a real Tailscale app's host with a
+            // starter, and the real invite would be refused as the same app.
             val domain = link.networkDomain
-            if ((domain == "ts.net" || domain.endsWith(".ts.net")) && !link.usesTailscaleControl) throw ParseError.InsecureControl
+            if ((domain == "ts.net" || domain.endsWith(".ts.net")) && !link.usesTailscaleControl && !local) {
+                throw ParseError.InsecureControl
+            }
             return link
         }
 

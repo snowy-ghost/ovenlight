@@ -142,6 +142,9 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(try parse(local, local: true).control.port, 18092)
         let remote = home.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2Fevil.example")
         XCTAssertEqual(error(remote, local: true), .insecureControl)
+        let tailnet = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2F127.0.0.1%3A18092")
+        XCTAssertEqual(error(tailnet), .insecureControl, "a local control server names ts.net only in development")
+        XCTAssertEqual(try parse(tailnet, local: true).networkDomain, "taildef456.ts.net")
     }
 
     func testLabelsAreCleanedAndBounded() throws {

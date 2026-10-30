@@ -140,11 +140,9 @@ struct InviteLink: Codable, Equatable, Hashable {
         let controlText = try required("control")
         guard let control = URL(string: controlText), let controlHost = control.host, !controlHost.isEmpty,
               control.user == nil, control.password == nil else { throw .invalidField("control") }
-        switch control.scheme?.lowercased() {
-        case "https": break
-        case "http" where allowLocalHTTP && ["127.0.0.1", "localhost", "::1"].contains(controlHost.lowercased()): break
-        default: throw .insecureControl
-        }
+        let local = control.scheme?.lowercased() == "http" && allowLocalHTTP
+            && ["127.0.0.1", "localhost", "::1"].contains(controlHost.lowercased())
+        guard control.scheme?.lowercased() == "https" || local else { throw .insecureControl }
 
         let key = try required("key")
         guard key.count <= 1024, key.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { throw .invalidField("key") }
@@ -164,11 +162,11 @@ struct InviteLink: Codable, Equatable, Hashable {
         let link = InviteLink(control: control, key: key, owner: label(value("owner")) ?? "Someone", app: app, invite: invite,
                               host: host, name: label(value("name")) ?? app, to: group ? "" : label(value("to")) ?? "", sign: sign,
                               group: group ? true : nil)
-        // Only Tailscale's own control server names networks under ts.net. Another's invite
-        // there would hold a real Tailscale app's host with a starter, and the real invite
-        // would be refused as the same app.
+        // Only Tailscale's own control server names networks under ts.net, or in development
+        // the local one. Another's invite there would hold a real Tailscale app's host with a
+        // starter, and the real invite would be refused as the same app.
         let domain = link.networkDomain
-        if domain == "ts.net" || domain.hasSuffix(".ts.net"), !link.usesTailscaleControl { throw .insecureControl }
+        if domain == "ts.net" || domain.hasSuffix(".ts.net"), !link.usesTailscaleControl, !local { throw .insecureControl }
         return link
     }
 
