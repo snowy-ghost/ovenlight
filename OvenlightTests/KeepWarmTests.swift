@@ -1325,6 +1325,12 @@ final class TypingTests: XCTestCase {
 final class CoordinatorLoadTests: XCTestCase {
     private var windows: [UIWindow] = []
 
+    /// Ovenlight unlocked and in front, as for a person looking at its pages, whatever the test
+    /// host launched as: over saved data, it launches locked.
+    override func setUp() async throws {
+        try XCTUnwrap(OverlayPresenter.installed, "no lock window").update(isLocked: false, isActive: true)
+    }
+
     override func tearDown() async throws {
         windows.forEach { $0.isHidden = true }
     }
@@ -1380,9 +1386,14 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     private func loaded(_ coordinator: WebCoordinator, within seconds: Double = 15) async -> Bool {
+        await within(seconds) { coordinator.hasLoadedOnce }
+    }
+
+    /// Whether `condition` comes true within `seconds`.
+    private func within(_ seconds: Double = 15, _ condition: () -> Bool) async -> Bool {
         let deadline = Date.now.addingTimeInterval(seconds)
-        while !coordinator.hasLoadedOnce, Date.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
-        return coordinator.hasLoadedOnce
+        while !condition(), Date.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        return condition()
     }
 
     /// A start page that sends itself on while one of its images still loads: the load
@@ -1649,8 +1660,8 @@ final class CoordinatorLoadTests: XCTestCase {
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
-        for _ in 0..<50 where !coordinator.isDownloading { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertTrue(coordinator.isDownloading, "the download didn't start")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "the download didn't start")
         let starts = NavigationStarts(for: coordinator)
         webView.navigationDelegate = starts
         // A Safari view takes the page out of its window, and its process ends there.
