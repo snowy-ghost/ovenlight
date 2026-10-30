@@ -2126,10 +2126,10 @@ struct RendererEnds {
     static let limit = 3
     static let gap: Duration = .seconds(60)
 
-    private(set) var stopped = false
     private var count = 0
     private var last: ContinuousClock.Instant?
     private let now: () -> ContinuousClock.Instant
+    var stopped: Bool { count >= Self.limit }
 
     init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.now = now
@@ -2141,13 +2141,11 @@ struct RendererEnds {
         let at = now()
         count = last.map { $0.duration(to: at) <= Self.gap } == true ? count + 1 : 1
         last = at
-        stopped = count >= Self.limit
         return stopped
     }
 
     /// Try Again or Reload.
     mutating func startOver() {
-        stopped = false
         count = 0
         last = nil
     }
