@@ -218,6 +218,14 @@ final class PilotLightStore: ObservableObject {
         return nil
     }
 
+    #if DEBUG
+    /// For tests: this iPhone's purchase, as the App Store would sign it, and whether it's lapsing.
+    func pretend(purchase: String?, lapsing: Bool) {
+        transaction = purchase
+        isLapsing = lapsing
+    }
+    #endif
+
     nonisolated static func isLapsing() async -> Bool {
         for id in productIDs {
             guard case .verified(let transaction)? = await Transaction.latest(for: id),

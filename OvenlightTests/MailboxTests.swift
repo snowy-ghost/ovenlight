@@ -1377,6 +1377,261 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightView.shown(.own, loaded: true), .own)
     }
 
+    /// However the owner's node, computers, purchase and screen move, in whatever order, the
+    /// screen shows what the facts allow at that moment: the same facts always show the same
+    /// thing, a covered owner never sees the plans, the plans wait for every online computer
+    /// that could still answer, the wait ends within 30 seconds, nothing heard before a
+    /// sign-out or a reconnection counts after it, and only a read counts as a look.
+    @MainActor
+    func testTheOfferKeepsItsRuleThroughAnyOrderOfEvents() async throws {
+        let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey)
+        let enabled = nodes.ownerEnabled
+        // Covered, the launcher would ask for notifications that interrupt.
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        addTeardownBlock { @MainActor in
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: enabled)
+            store.pretend(purchase: nil, lapsing: false)
+            store.ownerForgotten()
+            sharing.forget()
+            ComputersProtocol.reset()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        // As the fixed screen will have them.
+        enum Screen: Equatable { case own, status, plans(line: String?), waiting, tryAgain(String) }
+        enum Heard: Equatable { case read, refused(String), unanswered(String, tries: Int) }
+        let hosts = ["mac.tailabc123.ts.net", "pi.tailabc123.ts.net", "studio.tailabc123.ts.net"]
+        func status(online: Set<String>) -> TailnetStatus? {
+            let peers = hosts.enumerated().map { #""p\#($0)":{"DNSName":"\#($1).","OS":"macOS","Online":\#(online.contains($1)),"UserID":1}"# }
+            return TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{\#(peers.joined(separator: ","))}}"#.utf8))
+        }
+
+        for seed: UInt64 in [3, 11, 64, 1999] {
+            var generator = SeededGenerator(state: seed)
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: false)
+            store.pretend(purchase: nil, lapsing: false)
+            store.ownerForgotten()
+            sharing.forget()
+            ComputersProtocol.reset()
+            let says: [ComputersProtocol.Says] = [.covered, .notCovered, .tooOld, .ownerOnly, .twoOwners, .unavailable, .timesOut, .timesOut, .fails]
+            for host in hosts { ComputersProtocol.set(host, says.randomElement(using: &generator)!) }
+            // The truth: what the owner's computers would say, which are online, which have
+            // apps found, whether this connection's look finished, and what was read since the
+            // last sign-out, covered or not, and what's remembered of computers not read since.
+            var online = Set(hosts), found: Set<String> = [], looked = false
+            var read: [String: Bool] = [:], remembered: Set<String> = []
+            // What this connection heard from each, as the store keeps it.
+            var heardHere: [String: Heard] = [:]
+            var open = false, now = Date.now, since = now
+            var readThisStep = false
+            var trail: [String] = []
+            var failed: Set<Int> = []
+            func fail(_ check: Int, _ why: String) {
+                guard failed.insert(check).inserted else { return }
+                XCTFail("seed \(seed), check \(check), step \(trail.count): \(why), after \(trail.suffix(8).joined(separator: " > "))")
+            }
+            func apps() -> [WebApp] {
+                found.sorted().map { WebApp(name: $0, startURL: URL(string: "https://\($0)/")!, discovered: true) }
+            }
+            // MARK: The screen, as today's PilotLightView works.
+            var opened = false, readHere = false, lastID: [Set<String>?]?
+            func heard() -> [String: Heard] { heardHere }
+            func screen() -> Screen {
+                let loaded = PilotLightView.loaded(read: readHere, ownerEnabled: nodes.ownerEnabled, state: nodes.state,
+                                                   ownersHosts: nodes.ownersHosts, onlineHosts: nodes.ownersOnlineHosts)
+                switch PilotLightView.shown(store.isLapsing ? .own : store.coverage, loaded: loaded) {
+                case nil: return .waiting
+                case .own?: return .own
+                case .elsewhere?: return .status
+                case .none?: return .plans(line: nil)
+                }
+            }
+            func look() async {
+                let id = [nodes.ownerIsConnected ? nodes.ownersOnlineHosts : nil, found]
+                guard opened || id != lastID else { return }
+                lastID = id
+                if await store.loadComputers(apps: apps()) { readHere = true }
+            }
+            func opening() { readHere = false }
+            func tryAgain() async {}
+            func finishLook() {}
+            // MARK: -
+
+            func take() {
+                for (host, served) in ComputersProtocol.take() {
+                    switch served {
+                    case .read(let covered):
+                        read[host] = covered
+                        if !covered { remembered.remove(host) }
+                        heardHere[host] = .read
+                        readThisStep = true
+                    case .refused:
+                        if heardHere[host] != .read { heardHere[host] = .refused("") }
+                    case .failed:
+                        if case .unanswered(_, let tries)? = heardHere[host] { heardHere[host] = .unanswered("", tries: tries + 1) }
+                        else if heardHere[host] == nil { heardHere[host] = .unanswered("", tries: 1) }
+                    }
+                }
+            }
+            // The node's own connection: up, or down, starts a fresh one.
+            func reconnected() {
+                looked = false
+                heardHere = [:]
+                if open { since = now }
+                if !heard().isEmpty { fail(5, "heard before this connection: \(heard())") }
+            }
+            func move(_ event: NodeEvent) {
+                let was = node.state == .ready
+                node.pretend(event)
+                if (node.state == .ready) != was { reconnected() }
+            }
+
+
+            var seen: [String: Screen] = [:]
+            for _ in 0..<200 {
+                let lookBefore = store.lastLook
+                readThisStep = false
+                opened = false
+                let roll = Int.random(in: 0..<100, using: &generator)
+                switch roll {
+                case 0..<12:
+                    // Sign Out, then a sign-in that may stop anywhere short of the look's end.
+                    let was = node.state == .ready
+                    nodes.pretend(ownerEnabled: false)
+                    await node.stop()
+                    node.pretend(sessionsThrough: nil)
+                    store.ownerForgotten()
+                    sharing.forget()
+                    read = [:]
+                    remembered = []
+                    heardHere = [:]
+                    found = []
+                    if was { reconnected() }
+                    if store.lastLook != lookBefore { fail(5, "Sign Out moved lastLook") }
+                    let stages = Int.random(in: 0...4, using: &generator)
+                    trail.append("signOut+in\(stages)")
+                    guard stages > 0 else { break }
+                    nodes.pretend(ownerEnabled: true)
+                    node.pretend(sessionsThrough: [ComputersProtocol.self])
+                    node.pretend(status: status(online: online))
+                    move(.start)
+                    if stages > 1 { move(.backend(state: "Running", authURL: nil)) }
+                    if stages > 2 { move(.reachable) }
+                    if stages > 3 {
+                        found = Set(hosts.filter { _ in Bool.random(using: &generator) })
+                        looked = true
+                        finishLook()
+                    }
+                case 12..<22 where nodes.ownerEnabled:
+                    let events: [(String, NodeEvent)] = [
+                        ("start", .start), ("needsLogin", .backend(state: "NeedsLogin", authURL: URL(string: "https://login.tailscale.com/a/1"))),
+                        ("approval", .backend(state: "NeedsMachineAuth", authURL: nil)), ("running", .backend(state: "Running", authURL: nil)),
+                        ("firstAnswer", .reachable), ("unreachable", .unreachable), ("failed", .error("broke")), ("stop", .stop), ("offline", .unreachable),
+                    ]
+                    let (name, event) = events.randomElement(using: &generator)!
+                    trail.append(name)
+                    if name == "offline" {
+                        // Five tries that none answered: up, with no look.
+                        move(.backend(state: "Running", authURL: nil))
+                        for _ in 0...NodeMachine.maxRetries { move(.unreachable) }
+                    } else {
+                        move(event)
+                    }
+                case 22..<32 where node.state == .ready:
+                    found = Set(hosts.filter { _ in Bool.random(using: &generator) })
+                    looked = true
+                    finishLook()
+                    trail.append("found\(found.count)")
+                case 32..<40:
+                    let host = hosts.randomElement(using: &generator)!
+                    if online.contains(host) { online.remove(host) } else { online.insert(host) }
+                    if node.status != nil { node.pretend(status: status(online: online)) }
+                    trail.append("\(host.prefix(2))\(online.contains(host) ? "Wakes" : "Sleeps")")
+                case 40..<58:
+                    let host = hosts.randomElement(using: &generator)!
+                    let answer = says.randomElement(using: &generator)!
+                    ComputersProtocol.set(host, answer)
+                    trail.append("\(host.prefix(2))\(answer)")
+                case 58..<62:
+                    let purchase = [0, 0, 1, 2].randomElement(using: &generator)!
+                    store.pretend(purchase: purchase == 0 ? nil : "jws", lapsing: purchase == 2)
+                    trail.append(["noPurchase", "purchase", "lapsing"][purchase])
+                case 62..<67:
+                    // Only of a computer not read since the sign-out, whose answer would replace it.
+                    guard let host = hosts.filter({ read[$0] == nil }).randomElement(using: &generator) else { break }
+                    let live = Bool.random(using: &generator)
+                    var saved = UserDefaults.standard.dictionary(forKey: "pilotLightOn") as? [String: Double] ?? [:]
+                    saved[host] = (live ? Date.now + 86_400 : Date.now - PilotLightStore.grace - 60).timeIntervalSince1970
+                    UserDefaults.standard.set(saved, forKey: "pilotLightOn")
+                    store.remember()
+                    if live { remembered.insert(host) } else { remembered.remove(host) }
+                    trail.append("\(host.prefix(2))\(live ? "Remembered" : "Expired")")
+                case 67..<74 where nodes.ownerIsConnected && !found.isEmpty:
+                    // The launcher's `refreshSharing`.
+                    await sharing.refreshIfStale(apps: apps())
+                    await store.loadComputers(apps: apps())
+                    trail.append("launcher")
+                case 74..<82:
+                    open.toggle()
+                    if open {
+                        opened = true
+                        since = now
+                        heardHere = heardHere.filter { if case .unanswered = $0.value { false } else { true } }
+                        opening()
+                    }
+                    trail.append(open ? "open" : "close")
+                case 82..<88 where open:
+                    if case .tryAgain = screen() {
+                        since = now
+                        heardHere = heardHere.filter { if case .unanswered = $0.value { false } else { true } }
+                        await tryAgain()
+                        trail.append("tryAgain")
+                    }
+                default:
+                    let seconds = Double(Int.random(in: 1...15, using: &generator))
+                    now += seconds
+                    trail.append("+\(Int(seconds))s")
+                }
+                if open { await look() }
+                take()
+                if store.lastLook != lookBefore, !readThisStep { fail(6, "lastLook moved with nothing read") }
+                guard open else { continue }
+
+                let shown = screen(), heard = heard()
+                let covered = store.transaction != nil || store.isLapsing || read.values.contains(true) || !remembered.isEmpty
+                let candidates = Set(OwnerSharing.candidateHosts(apps(), discovered: [], ownersHosts: nodes.ownersOnlineHosts))
+                let waitsOnTheOwner: Bool = switch nodes.state {
+                case .needsLogin, .awaitingApproval, .failed: true
+                default: false
+                }
+                let nothingToRead = !nodes.ownerEnabled || waitsOnTheOwner || !nodes.ownersHosts.isEmpty && nodes.ownersOnlineHosts.isEmpty
+                    || looked && candidates.isEmpty
+                let capped = now >= since + 30
+                let facts = "\(store.isLapsing ? PilotLightStore.Coverage.own : store.coverage) \(nothingToRead) \(looked) \(capped) "
+                    + candidates.sorted().map { "\($0)=\(heard[$0].map { "\($0)" } ?? "pending")" }.joined(separator: ",")
+                if let before = seen[facts], before != shown { fail(1, "\(shown) where the same facts showed \(before): \(facts)") }
+                seen[facts] = shown
+                if covered, shown != .own, shown != .status { fail(2, "covered, shown \(shown)") }
+                if case .plans = shown, covered || !nothingToRead && !capped && !(looked && candidates.allSatisfy { host in
+                    switch heard[host] {
+                    case nil: false
+                    case .unanswered(_, let tries)?: tries >= 2
+                    default: true
+                    }
+                }) {
+                    fail(3, "plans with \(facts)")
+                }
+                if capped, shown == .waiting { fail(4, "still waiting \(Int(now.timeIntervalSince(since))) s after \(trail.last ?? "")") }
+            }
+        }
+    }
+
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a
     /// refused notification, then missing copies.
     func testTheCardSaysWhatWasMissed() throws {
@@ -1729,4 +1984,62 @@ private func seal(_ plain: Data, to recipient: Curve25519.KeyAgreement.PublicKey
 /// A `removed` or `off` record for `host`, as its connector seals it to `recipient`.
 private func sealedRecord(_ kind: String, host: String, seq: Int, made: String, to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
     try seal(JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq, "made": made, "entries": []]), to: recipient)
+}
+
+/// The owner's computers, each answering the admin API by its host as the test says it does
+/// now, with what each was served kept for the test.
+private final class ComputersProtocol: URLProtocol {
+    enum Says { case covered, notCovered, tooOld, ownerOnly, twoOwners, unavailable, timesOut, fails }
+    enum Served { case read(covered: Bool), refused, failed }
+
+    /// Read on URLSession's threads and set on the test's, so each access takes the lock.
+    private static let lock = NSLock()
+    private static var says: [String: Says] = [:]
+    private static var served: [(host: String, served: Served)] = []
+
+    static func set(_ host: String, _ answer: Says) { lock.withLock { says[host] = answer } }
+    static func reset() { lock.withLock { says = [:]; served = [] } }
+    /// What was served since the last call, in order.
+    static func take() -> [(host: String, served: Served)] {
+        lock.withLock {
+            defer { served = [] }
+            return served
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!, host = url.host ?? ""
+        let says = Self.lock.withLock { Self.says[host] } ?? .fails
+        func note(_ what: Served?) {
+            if let what { Self.lock.withLock { Self.served.append((host, what)) } }
+        }
+        func answer(_ status: Int, _ body: String, _ what: Served? = nil) {
+            note(what)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        switch says {
+        case .ownerOnly: answer(403, #"{"error":"not this computer's owner","code":"owner_only"}"#, .refused)
+        case .twoOwners: answer(403, #"{"error":"This computer's apps are signed in to two Tailscale accounts.","code":"two_owners"}"#, .refused)
+        case .unavailable: answer(503, #"{"error":"starting up","code":"unavailable"}"#, .failed)
+        case .timesOut, .fails:
+            note(.failed)
+            client?.urlProtocol(self, didFailWithError: URLError(says == .timesOut ? .timedOut : .notConnectedToInternet))
+        case .covered, .notCovered, .tooOld:
+            switch url.path {
+            case "/v1/apps": answer(200, #"[{"slug":"app","name":"App","url":"https://\#(host)/","online":true}]"#)
+            case "/v1/guests": answer(200, "{}")
+            case "/v1/feedback": answer(200, "[]")
+            case "/v1/pilot-light" where says == .tooOld: answer(404, #"{"error":"404 page not found","code":"not_found"}"#, .read(covered: false))
+            case "/v1/pilot-light": answer(200, #"{"active":\#(says == .covered),"refused":false,"apps":[]}"#, .read(covered: says == .covered))
+            default: answer(404, "")
+            }
+        }
+    }
 }

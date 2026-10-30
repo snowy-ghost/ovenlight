@@ -735,6 +735,20 @@ final class MembershipNode: ObservableObject {
         self.answers = answers
         state = .ready
     }
+
+    /// For tests: as `event` would move the node.
+    func pretend(_ event: NodeEvent) { send(event) }
+
+    /// For tests: the tailnet as `status` lists it.
+    func pretend(status: TailnetStatus?) { self.status = status }
+
+    /// For tests: sessions made from now on go to `protocols`, and with nil, there are none.
+    func pretend(sessionsThrough protocols: [AnyClass]?) {
+        pretended = protocols
+        proxy = protocols == nil ? nil : Self.closedProxy
+    }
+
+    private var pretended: [AnyClass]?
     #endif
 
     private func send(_ event: NodeEvent) {
@@ -789,6 +803,9 @@ final class MembershipNode: ObservableObject {
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = resource ?? timeout * 2
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        #if DEBUG
+        if let pretended { config.protocolClasses = pretended }
+        #endif
         return URLSession(configuration: config, delegate: RedirectPolicy.shared, delegateQueue: nil)
     }
 
@@ -1095,6 +1112,11 @@ final class NodeManager: ObservableObject {
     }
 
     private static let ownerEnabledKey = "ownTailnetEnabled"
+
+    #if DEBUG
+    /// For tests: owner mode on or off, saving nothing.
+    func pretend(ownerEnabled: Bool) { self.ownerEnabled = ownerEnabled }
+    #endif
 
     func enableOwner() {
         ownerEnabled = true
