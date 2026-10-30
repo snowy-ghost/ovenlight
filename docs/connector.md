@@ -753,7 +753,7 @@ to use an app list and state directory other than the installed connector's
   `--to` again for each other person ([Notifications](#notifications)).
 - `ovenlight logs <slug> [-n <lines>] [-f]`: the last 100 lines of output of an app the
   connector runs, or the last `-n`, fenced in `<untrusted-...>` tags for coding agents.
-  With `-f`, it keeps printing new lines until Ctrl-C.
+  With `-f`, it keeps printing new lines, fenced too, until Ctrl-C.
 - `ovenlight restart <slug>`: stops an app the connector runs and starts it again.
 - `ovenlight unpublish <slug>`: stops serving an app ([Unpublish](#unpublish)).
 - `ovenlight status [--json]`: whether the connector runs, each app's address and
