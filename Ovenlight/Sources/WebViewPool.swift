@@ -181,8 +181,8 @@ final class WebViewPool: ObservableObject {
         view.setCameraCaptureState(.none)
     }
 
-    /// Drops a coordinator whose route is stale, unless the pool already replaced it, and
-    /// tells the app's screen to fetch a new view.
+    /// Drops a coordinator whose route is stale, or whose page ended out of its window, unless
+    /// the pool already replaced it, and tells the app's screen to fetch a new view.
     func replace(_ coordinator: WebCoordinator) {
         guard coordinators[coordinator.app.id] === coordinator else { return }
         discard(coordinator.app.id)
@@ -1345,10 +1345,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// The page is gone (iOS reclaims the process under memory pressure), so the placeholder
     /// and load errors come back. On screen the path is checked and the page loads again, or
-    /// a copy's page shows again at once; off screen the pool drops the view, and the next
-    /// open starts over, unless a download is under way: it runs outside the page, and
-    /// dropping the view would cancel it. A page whose process keeps ending stops at an error
-    /// whose Try Again starts over (`RendererEnds`).
+    /// a copy's page shows again at once. Out of its window (closed to the launcher, or under
+    /// a Safari view it opened) the pool drops the view, and the app's screen, if it's open,
+    /// gets a new one, unless a download is under way: it runs outside the page, and dropping
+    /// the view would cancel it. A page whose process keeps ending stops at an error whose Try
+    /// Again starts over (`RendererEnds`).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // The page from before went with its process, all an entry's clearing waits for: the
         // copy's page loads in a new one. Leaving shows the copy's page again, and the next
@@ -1357,7 +1358,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         hasLoadedOnce = false
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
-        guard webView.window != nil || isDownloading else { return WebViewPool.shared.discard(app.id) }
+        guard webView.window != nil || isDownloading else { return WebViewPool.shared.replace(self) }
         // In the background iOS ends a page's process as it likes, hours or days apart.
         if rendererEnds.stopped || isOnScreen && rendererEnds.ended() { return fail(ConnectionCopy.pageFailed, "page process ended") }
         if copyMade != nil { Task { _ = await showCopy() } } else { restart() }
