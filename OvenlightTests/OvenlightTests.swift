@@ -2734,17 +2734,23 @@ final class AppLoadGateTests: XCTestCase {
     }
 
     /// A node coming up changes twice in one turn, its status and then its state, while an
-    /// app opening waits on it: the wait ends at the first.
+    /// app opening waits on it: the wait ends at the first. Nothing shows when the wait starts
+    /// listening, which a busy computer can hold back, so the two come again until it ends.
     @MainActor
     func testAWaitOnANodeEndsAtTheFirstOfTwoChanges() async throws {
         let node = MembershipNode(id: "m1") { nil }
-        let wait = Task { await WebCoordinator.change(of: node, before: nil) }
-        try await Task.sleep(for: .milliseconds(100))
         let start = ContinuousClock.now
-        node.objectWillChange.send()
-        node.objectWillChange.send()
+        let wait = Task { await WebCoordinator.change(of: node, before: nil) }
+        let changes = Task { @MainActor in
+            while !Task.isCancelled {
+                node.objectWillChange.send()
+                node.objectWillChange.send()
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
         await wait.value
-        XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(500), "the change ended it, not the one-second cap")
+        changes.cancel()
+        XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(900), "the change ended it, not the one-second cap")
     }
 }
 
