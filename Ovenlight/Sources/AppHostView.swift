@@ -16,6 +16,8 @@ struct AppHostView: View {
     // Any change to the nodes can change the app's route, which the pool checks.
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
+    /// The app's page showed once since the launcher opened it (see `WebCoordinator.opened`).
+    @State private var opened = false
 
     var body: some View {
         // An app removed while its cover closes (Leave, access ended) gets no new web view:
@@ -27,6 +29,11 @@ struct AppHostView: View {
             let (webView, coordinator) = pool.webView(for: app)
             AppPage(app: app, onClose: onClose, onLeave: onLeave, webView: webView, coordinator: coordinator)
                 .id(ObjectIdentifier(coordinator))
+                .onAppear {
+                    guard !opened else { return }
+                    opened = true
+                    coordinator.opened()
+                }
         } else {
             Color(.systemBackground)
                 .ignoresSafeArea()

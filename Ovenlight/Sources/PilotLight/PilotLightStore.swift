@@ -62,8 +62,8 @@ final class PilotLightStore: ObservableObject {
     private var statusUpdates: Task<Void, Never>?
     /// Each computer's admin host, and the purchase it was handed this launch.
     private var sent: [String: String] = [:]
-    /// When the owner's computers were last read.
-    private var lastLook: Date?
+    /// When the owner's computers were last read. Readable for tests.
+    private(set) var lastLook: Date?
     static let lookEvery: TimeInterval = 60
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
@@ -228,13 +228,22 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
-    /// whether its connector is too old for Pilot Light. Then hands each what it lacks.
-    func loadComputers(apps: [WebApp]) async {
-        lastLook = .now
+    /// whether its connector is too old for Pilot Light. Then hands each what it lacks. True
+    /// when it read them: the owner's node was up, and sharing had listed the owner's
+    /// computers, every one asleep included, so those online were asked. A look that read
+    /// nothing isn't one (`computersAnswered`).
+    @discardableResult
+    func loadComputers(apps: [WebApp]) async -> Bool {
+        let before = lastLook, look = Date.now
+        lastLook = look
         let asked = alertAnswers
         let sharing = OwnerSharing.shared
         await sharing.refreshIfStale(apps: apps)
-        guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
+        guard let session = NodeManager.shared.owner.makeSession(timeout: 20), sharing.listed else {
+            // Unless a look that read them stamped it meanwhile.
+            if lastLook == look { lastLook = before }
+            return false
+        }
         defer { session.finishTasksAndInvalidate() }
         let (asking, kept) = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts, last: computers)
         var found = kept
@@ -258,6 +267,7 @@ final class PilotLightStore: ObservableObject {
         for (host, computer) in found { found[host] = newer(computer, on: host, asked: asked) }
         if found != computers { computers = found } else { remember() }
         await forward()
+        return true
     }
 
     /// Of the owner's computers, those to ask, the ones listed online, and the last answers
@@ -636,6 +646,7 @@ struct SleepAlert: Equatable {
 /// what Pilot Light does.
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
+    @EnvironmentObject private var node: NodeManager
     @ObservedObject private var store = PilotLightStore.shared
     @ObservedObject private var push = PushRegistration.shared
     /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
@@ -644,8 +655,8 @@ struct PilotLightView: View {
     @State private var managing = false
     /// The Terms or Privacy Policy, opened in a sheet.
     @State private var policy: URL?
-    /// This opening has read the owner's computers.
-    @State private var loaded = false
+    /// This opening has read the owner's computers (`PilotLightStore.loadComputers`).
+    @State private var read = false
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
@@ -658,6 +669,22 @@ struct PilotLightView: View {
     /// subscription meanwhile, not on an earlier answer that Pilot Light was off.
     static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool) -> PilotLightStore.Coverage? {
         coverage != .none || loaded ? coverage : nil
+    }
+
+    /// The owner's computers are loaded for `shown`: this opening read them, or there's
+    /// nothing to wait for. The owner doesn't use their own computers, their node waits for a
+    /// sign-in or an approval or has failed, or every one of their computers is listed asleep.
+    static func loaded(read: Bool, ownerEnabled: Bool, state: NodeState, ownersHosts: Set<String>,
+                       onlineHosts: Set<String>) -> Bool {
+        switch state {
+        case .needsLogin, .awaitingApproval, .failed: return true
+        default: return read || !ownerEnabled || !ownersHosts.isEmpty && onlineHosts.isEmpty
+        }
+    }
+
+    private var loaded: Bool {
+        Self.loaded(read: read, ownerEnabled: node.ownerEnabled, state: node.state, ownersHosts: node.ownersHosts,
+                    onlineHosts: node.ownersOnlineHosts)
     }
 
     /// A subscription in billing retry is still the iPhone's own for the screen: Manage
@@ -702,9 +729,10 @@ struct PilotLightView: View {
         .manageSubscriptionsSheet(isPresented: $managing)
         // A renewal turned off in the sheet may reach the status updates only later.
         .onChange(of: managing) { _, open in if !open { Task { await store.refresh() } } }
-        .task {
-            await store.loadComputers(apps: registry.apps)
-            loaded = true
+        // Again as the owner's node comes up, and as their computers come online or their
+        // apps are found.
+        .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
+            if await store.loadComputers(apps: registry.apps) { read = true }
         }
     }
 
@@ -1087,7 +1115,7 @@ struct PilotLightPitch: View {
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 12) {
-                Label("Even while your computer sleeps, your apps open as you left them, and so do invites you send to someone.", systemImage: "moon.zzz")
+                Label("While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.", systemImage: "moon.zzz")
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
                 Label("Your apps can notify you and the people you share them with.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")

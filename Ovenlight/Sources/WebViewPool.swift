@@ -433,11 +433,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         downloads = [:]
     }
 
-    /// The page landed in a window: opened again, its dialogs may show again (see
-    /// `PageDialogs`), and files that finished meanwhile show.
-    func appeared() {
+    /// The app opened from the launcher: its dialogs may show again (see `PageDialogs`), and
+    /// this opening counts a missing or old copy anew. Not the page back in its window from a
+    /// Safari view, or a new view the pool gave the app's screen.
+    func opened() {
         dialogs.stopped = false
         missCounted = false
+    }
+
+    /// The page landed in a window: files that finished meanwhile show.
+    func appeared() {
         presentWaitingDownloads()
         pageAppeared()
     }
@@ -457,8 +462,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         restart()
     }
 
-    /// Loads the page again, from Try Again or after its process ended.
+    /// Loads the page again, from Try Again or after its process ended. Not one its renderer
+    /// ends stopped (see `start`).
     private func restart() {
+        guard !rendererEnds.stopped else { return }
         failedLoads = 0
         appDownLoads = 0
         loadError = nil
@@ -673,13 +680,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     private func load() {
-        guard routeIsCurrent(), nodeMayCarry else { return }
-        loadError = nil
-        guard let webView else { return }
-        // WebKit can't tell Ovenlight's loads from the page's own, so the page's count starts
-        // over instead (see `PageNavigations`), and Reload always loads.
-        navigations = PageNavigations()
-        beginOwnLoad()
+        guard routeIsCurrent(), nodeMayCarry, let webView else { return }
         let current = webView.backForwardList.currentItem?.url
         if let page = returnTo {
             // A load, never a reload, which would send again whatever the page on screen was
@@ -688,16 +689,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             var document = URLComponents(url: page, resolvingAgainstBaseURL: false)
             document?.fragment = nil
             if page.fragment != nil, let current, Self.sameDocument(page, current), let url = document?.url {
-                fragmentAfterLoad = page
-                webView.load(URLRequest(url: url))
+                if start(.page(url)) != nil { fragmentAfterLoad = page }
             } else {
-                webView.load(URLRequest(url: page))
+                start(.page(page))
             }
         } else if current != nil {
-            webView.reload()
+            start(.again)
         } else {
             // WebKit ignores a reload before anything has committed.
-            webView.load(URLRequest(url: firstPage ?? app.startURL))
+            start(.page(firstPage ?? app.startURL))
         }
     }
 
@@ -714,9 +714,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // Moving on is measured from the tap, not from where the copy first opened.
             if keepWarm?.holds(url) == true {
                 copyLanding = nil
-                navigations = PageNavigations()
-                beginOwnLoad()
-                webView.load(URLRequest(url: url))
+                start(.page(url))
             } else {
                 copyLanding = webView.backForwardList.currentItem?.url
             }
@@ -725,21 +723,43 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A live load needs no page kept: if it can't reach the computer, the copy that
         // steps in is told where it was going (see `handle`).
         firstPage = nil
-        guard routeIsCurrent(), nodeMayCarry else { return }
-        loadError = nil
-        navigations = PageNavigations()
-        beginOwnLoad()
+        guard routeIsCurrent(), nodeMayCarry, start(.page(url)) != nil else { return }
         opening = url
-        webView.load(URLRequest(url: url))
     }
 
-    /// Ovenlight starts a load of its own: the navigations under way are superseded, and so
-    /// are a fragment an earlier one was to move to and an empty page given up on.
-    private func beginOwnLoad() {
-        superseded = Array((superseded + underWay).suffix(20))
-        underWay = []
-        fragmentAfterLoad = nil
-        givenUp = nil
+    /// A load into the page: an address, a request a window the page opened made, the page
+    /// again, or an empty page at an address (see `clearPage`).
+    private enum Load {
+        case page(URL)
+        case request(URLRequest)
+        case again
+        case empty(at: URL)
+    }
+
+    /// Every load into the page goes through here, and none goes while its renderer ends
+    /// stopped it (`RendererEnds`): only Try Again or Reload starts it over. A load of
+    /// Ovenlight's own (`own`) takes the error's place, and supersedes the navigations under
+    /// way, a fragment an earlier load was to move to and an empty page given up on. WebKit
+    /// can't tell Ovenlight's loads from the page's, so the page's count starts over instead
+    /// (see `PageNavigations`), and Reload always loads. One the page asked for (a form sent
+    /// again, its fragment, a window it opened) is the page's own.
+    @discardableResult
+    private func start(_ load: Load, own: Bool = true) -> WKNavigation? {
+        guard let webView, !rendererEnds.stopped else { return nil }
+        if own {
+            loadError = nil
+            navigations = PageNavigations()
+            superseded = Array((superseded + underWay).suffix(20))
+            underWay = []
+            fragmentAfterLoad = nil
+            givenUp = nil
+        }
+        switch load {
+        case .page(let url): return webView.load(URLRequest(url: url))
+        case .request(let request): return webView.load(request)
+        case .again: return webView.reload()
+        case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())
+        }
     }
 
     /// Whether a navigation's callback is about the page now loading: not one that
@@ -774,7 +794,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// was in it. A copy that opens looks for its computer (see `retryQuietly`), unless told
     /// not to, which the caller starts.
     private func showCopy(lookingForLive: Bool = true, landing: URL? = nil) async -> Bool {
-        guard let keepWarm, !stopped else { return false }
+        guard let keepWarm, !stopped, !rendererEnds.stopped else { return false }
         if copyMade == nil {
             // One open for every call meanwhile, such as a Reload that cancels the gate
             // opening it: each goes on once the copy shows. A call cancelled meanwhile
@@ -783,7 +803,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             copyOpening = opening
             return await opening.value
         }
-        loadError = nil
         advance(.showCopy)
         if !hasLoadedOnce { load(inCopy: [landing ?? firstPage, webView?.backForwardList.currentItem?.url, returnTo], from: keepWarm) }
         return true
@@ -809,7 +828,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // to its computer. One that doesn't give way, as when a navigation of its own takes
         // the empty page's place, stays live, and the copy doesn't open this time.
         let current = webView?.backForwardList.currentItem?.url
-        guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped else {
+        guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped, !rendererEnds.stopped else {
             keepWarm.close()
             return false
         }
@@ -828,7 +847,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         failedLoads = 0
         appDownLoads = 0
         copyLooksForLive = lookingForLive
-        loadError = nil
         advance(.showCopy)
         // A link the copy opens for, else a notification's page.
         let landing = landing ?? firstPage
@@ -847,10 +865,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Loads the first of `pages` the copy holds, or the start page, and returns it.
     @discardableResult
     private func load(inCopy pages: [URL?], from keepWarm: KeepWarmSession) -> URL {
-        navigations = PageNavigations()
-        beginOwnLoad()
         let page = pages.compactMap { $0 }.first { keepWarm.holds($0) } ?? app.startURL
-        webView?.load(URLRequest(url: page))
+        start(.page(page))
         return page
     }
 
@@ -937,14 +953,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// fragment, stops (`window.stop()`) or posts a form in its place, so the wait ends after
     /// `clearingWait` all the same. A page held meanwhile, by an `alert()` or a long task,
     /// lets the empty page finish later (see `didFinish`). With no page there's nothing to
-    /// replace.
+    /// replace. A page stopped by its renderer ends loads nothing, the empty page neither.
     private func clearPage(at page: URL?) async -> Bool {
         guard let webView, let page else { return true }
         endClearing(false)
         if let copyRules { webView.configuration.userContentController.add(copyRules.leaving) }
-        navigations = PageNavigations()
-        beginOwnLoad()
-        let navigation = Self.loadEmptyPage(at: page, in: webView)
+        guard let navigation = start(.empty(at: page)) else { return false }
         clearing = navigation
         Task { [weak self] in
             guard (try? await Task.sleep(for: Self.clearingWait)) != nil, let self, clearing === navigation else { return }
@@ -960,13 +974,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The empty page needs no network, and loads well within it.
     static let clearingWait: Duration = .seconds(2)
 
-    /// Loads an empty page at `page` in place of the page there. It says no-store, as the
-    /// copy's pages do: WebKit would otherwise keep it in its back-forward cache, and Back to
-    /// it, once live, would bring back a blank page.
-    static func loadEmptyPage(at page: URL, in webView: WKWebView) -> WKNavigation {
-        let response = HTTPURLResponse(url: page, statusCode: 200, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "text/html", "Cache-Control": "no-store"])!
-        return webView.loadSimulatedRequest(URLRequest(url: page), response: response, responseData: Data())
+    /// The response of an empty page at `page`, in place of the page there. It says no-store,
+    /// as the copy's pages do: WebKit would otherwise keep it in its back-forward cache, and
+    /// Back to it, once live, would bring back a blank page.
+    static func emptyPage(at page: URL) -> HTTPURLResponse {
+        HTTPURLResponse(url: page, statusCode: 200, httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "text/html", "Cache-Control": "no-store"])!
     }
 
     /// The empty page loaded, with nothing else on its way, or it didn't (see `clearPage`).
@@ -1006,7 +1019,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// live app, and would hand over to it, so back in front it looks only to carry on a Try
     /// Again the app switcher cut short, while Try Again still says it's looking.
     func pageAppeared(cameToFront: Bool = false) {
-        guard isOnScreen else { return }
+        guard isOnScreen, !rendererEnds.stopped else { return }
         if copyMade != nil {
             if copyLooksForLive || !cameToFront || lookingForLive { watchForLive() }
         } else if hasLoadedOnce {
@@ -1151,7 +1164,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // the page loads again at its address instead, as in Android's WebView.
         if isMainFrame, action.navigationType == .formResubmitted {
             decisionHandler(.cancel)
-            webView.load(URLRequest(url: url))
+            start(.page(url), own: false)
             return
         }
         let decision = NavigationPolicy.decide(url: url, appURL: app.startURL, isMainFrame: isMainFrame, tapped: Self.isTap(action),
@@ -1304,7 +1317,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             returnTo = nil
             if let page = fragmentAfterLoad {
                 fragmentAfterLoad = nil
-                webView.load(URLRequest(url: page))
+                start(.page(page), own: false)
             }
             keepWarm?.refreshIfDue()
         } else if copyLanding == nil {
@@ -1360,7 +1373,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard gate == .ready || gate == .copy else { return }
         guard webView.window != nil || isDownloading else { return WebViewPool.shared.replace(self) }
         // In the background iOS ends a page's process as it likes, hours or days apart.
-        if rendererEnds.stopped || isOnScreen && rendererEnds.ended() { return fail(ConnectionCopy.pageFailed, "page process ended") }
+        if rendererEnds.stopped || isOnScreen && rendererEnds.ended() {
+            // Nothing looks for the computer or checks on the page meanwhile (see `start`).
+            gateTask?.cancel()
+            liveCheck?.cancel()
+            looking?.cancel()
+            return fail(ConnectionCopy.pageFailed, "page process ended")
+        }
         if copyMade != nil { Task { _ = await showCopy() } } else { restart() }
     }
 
@@ -1468,7 +1487,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // dropped, as a popup from a frame of another site is.
             let origin = (action.sourceFrame as WKFrameInfo?)?.securityOrigin.url
             if let request = NavigationPolicy.popupRequest(action.request, from: origin, appURL: app.startURL) {
-                webView.load(request)
+                start(.request(request), own: false)
             }
         case .allow, .refuse:
             break
@@ -2100,16 +2119,17 @@ struct PageNavigations {
 /// with no further reload. A finished load doesn't start the count over: only Try Again or
 /// Reload does. Dialogs the person stopped stay stopped across a renderer end: only Try Again
 /// or Reload turns them back on. Reopening means one thing here: opening the app again from
-/// the launcher turns stopped dialogs back on but leaves a stopped page stopped, an unlock
-/// changes neither, and the count and the stop outlive the pool replacing the app's view.
+/// the launcher turns stopped dialogs back on but leaves a stopped page stopped, an unlock or
+/// the page back from a Safari view changes neither, and the count and the stop outlive the
+/// pool replacing the app's view.
 struct RendererEnds {
     static let limit = 3
     static let gap: Duration = .seconds(60)
 
-    private(set) var stopped = false
     private var count = 0
     private var last: ContinuousClock.Instant?
     private let now: () -> ContinuousClock.Instant
+    var stopped: Bool { count >= Self.limit }
 
     init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.now = now
@@ -2121,13 +2141,11 @@ struct RendererEnds {
         let at = now()
         count = last.map { $0.duration(to: at) <= Self.gap } == true ? count + 1 : 1
         last = at
-        stopped = count >= Self.limit
         return stopped
     }
 
     /// Try Again or Reload.
     mutating func startOver() {
-        stopped = false
         count = 0
         last = nil
     }
