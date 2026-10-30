@@ -206,8 +206,14 @@ sealed interface PilotLightAnswer {
 
 /** The owner's computers, as Pilot Light reaches them: behind a seam the JVM tests fake (AppModel's goes through OwnerSharing). */
 interface PilotLightComputers {
-    /** Each of the owner's computers, by the host its admin API answers on. */
-    suspend fun hosts(apps: List<WebApp>): List<String>
+    /**
+     * Each of the owner's computers, by the host its admin API answers on, once they're listed
+     * with the owner connected. Null until then, since an empty list would say they have none.
+     */
+    suspend fun hosts(apps: List<WebApp>): List<String>?
+
+    /** There's nothing of the owner's to read: they don't use their own computers, or their node needs a sign-in or an approval, or failed. */
+    fun noneToRead(): Boolean = false
 
     /** `GET /v1/pilot-light`, or `PUT` with [proof]. */
     suspend fun pilotLight(host: String, proof: String? = null): PilotLightAnswer
@@ -509,22 +515,39 @@ class PilotLightStore(
     private val mutableReady = MutableStateFlow(false)
 
     /**
-     * What covers the owner is known for this opening of the purchase screen: at once when
-     * Play says this phone holds the purchase, else once every computer was read. Until then
-     * the screen offers nothing, so a covered owner is never offered a second subscription.
+     * What covers the owner is known for this opening of the purchase screen (see [settle]).
+     * Until then the screen offers nothing, so a covered owner is never offered a second subscription.
      */
     val ready: StateFlow<Boolean> = mutableReady
+
+    /** An opening of the purchase screen isn't [ready] yet: the owner's node coming up reads their computers then. */
+    private var waiting = false
 
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
         mutableReady.value = false
+        waiting = true
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
         restore()
-        // Its own purchase covers the owner, whatever the computers say.
-        if (mutablePurchase.value != null) mutableReady.value = true
-        look(apps)
+        settle(read = false)
+        settle(look(apps))
+    }
+
+    /** The owner's node changed, coming up or failing, say: an opening that waits reads the computers now. */
+    suspend fun ownerChanged(apps: List<WebApp>) {
+        if (waiting) settle(look(apps))
+    }
+
+    /**
+     * This opening knows what covers the owner: Play says this phone holds the purchase, which
+     * covers them whatever the computers say, or its look [read] their computers, or there's
+     * nothing of theirs to read.
+     */
+    private fun settle(read: Boolean) {
+        if (!waiting || !(mutablePurchase.value != null || read || computers.noneToRead())) return
+        waiting = false
         mutableReady.value = true
     }
 
@@ -675,12 +698,15 @@ class PilotLightStore(
      * that bought on Play here, or one a computer's refused Play purchase shows the owner had, asks
      * Play at most every four hours, in case the purchase changed (a resubscribe in the Play
      * Store, which Play refunds unless it's acknowledged within 3 days, or a payment that came
-     * through, say). The computers are asked all at once.
+     * through, say). The computers are asked all at once. True when it read them: they were
+     * listed with the owner connected, so a computer that's not among them isn't the owner's
+     * or is asleep.
      */
-    suspend fun look(apps: List<WebApp>) {
+    suspend fun look(apps: List<WebApp>): Boolean {
         lastLook = now()
         val asked = alertAnswers.toMap()
-        val answers = coroutineScope { computers.hosts(apps).map { host -> async { host to computers.pilotLight(host) } }.awaitAll() }
+        val hosts = computers.hosts(apps)
+        val answers = coroutineScope { hosts.orEmpty().map { host -> async { host to computers.pilotLight(host) } }.awaitAll() }
         val found = mutableMapOf<String, PilotLightComputer>()
         for ((host, answer) in answers) {
             when (answer) {
@@ -706,6 +732,7 @@ class PilotLightStore(
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
         }
         if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
+        return hosts != null
     }
 
     /**
@@ -714,7 +741,7 @@ class PilotLightStore(
      */
     suspend fun computersAnswered(apps: List<WebApp>) {
         lastLook?.let { if (now() - it < LOOK_EVERY) return }
-        look(apps)
+        settle(look(apps))
     }
 
     private val mutableAlertsWanted = MutableStateFlow<Map<String, SleepAlert>>(emptyMap())

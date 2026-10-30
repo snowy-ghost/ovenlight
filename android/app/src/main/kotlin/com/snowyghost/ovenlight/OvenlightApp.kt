@@ -184,7 +184,8 @@ class AppModel(context: Context) {
     val pilotLight = PilotLightStore(
         preferences,
         object : PilotLightComputers {
-            override suspend fun hosts(apps: List<WebApp>) = PilotLightStore.asking(sharing.machines.value)
+            override suspend fun hosts(apps: List<WebApp>) = sharing.listing(apps)?.let(PilotLightStore::asking)
+            override fun noneToRead() = !nodes.ownerEnabled.value || nodes.owner.state.value.let { it is NodeState.NeedsLogin || it == NodeState.AwaitingApproval || it is NodeState.Failed }
             override suspend fun pilotLight(host: String, proof: String?) = sharing.client(host)?.pilotLight(proof) ?: PilotLightAnswer.Failed
             override suspend fun alerts(host: String, change: SleepAlertChange) = sharing.client(host)?.pilotLightAlerts(change) ?: PilotLightAnswer.Failed
             // An empty list says only that the tailnet status isn't in yet.
@@ -307,10 +308,7 @@ class AppModel(context: Context) {
 
     /** Settings, Pilot Light opened: Play's plans and purchases, and each computer's Pilot Light. */
     fun pilotLightOpened() {
-        scope.launch {
-            if (nodes.ownerIsConnected) sharing.refreshIfStale(registry.apps)
-            pilotLight.opened(registry.apps)
-        }
+        scope.launch { pilotLight.opened(registry.apps) }
     }
 
     /** A change to a computer's sleep alert, from the Pilot Light screen. */
@@ -436,6 +434,11 @@ class AppModel(context: Context) {
         scope.launch {
             combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status) { _, _, _ -> if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else null }
                 .distinctUntilChanged().collectLatest { if (it != null) refreshSharing(force = true) }
+        }
+        // The owner's node came up, or can't, while the Pilot Light screen waits for their computers.
+        scope.launch {
+            combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status) { enabled, state, status -> Triple(enabled, state, status?.selfNode != null) }
+                .distinctUntilChanged().collect { pilotLight.ownerChanged(registry.apps) }
         }
         scope.launch {
             registry.appsFlow.map { apps -> apps.filter { !it.isShared && it.discovered }.map { it.host }.toSet() }
