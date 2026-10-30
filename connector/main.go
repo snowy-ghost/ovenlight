@@ -1169,9 +1169,14 @@ func cmdStatus(args []string) error {
 		if i == 0 {
 			fmt.Print(", latest:")
 		}
-		// Who and when, not what they wrote: agents read this too, and only feedback's
-		// JSON fences what others chose.
-		fmt.Printf("\n  %s %s (%s)", f.At.Local().Format("2 Jan 15:04"), f.From, f.App)
+		// Who and when, not what they wrote: agents read this too, and only ovenlight
+		// feedback fences what others chose. Anyone but the owner is "a guest", since one
+		// joining with a group invite typed their own name.
+		who := "a guest"
+		if f.Role == string(RoleOwner) {
+			who = f.From
+		}
+		fmt.Printf("\n  %s %s (%s)", f.At.Local().Format("2 Jan 15:04"), who, f.App)
 	}
 	if len(s.LatestFeedback) > 0 {
 		fmt.Print("\n  ovenlight feedback lists the notes.")
@@ -1190,7 +1195,12 @@ func cmdDoctor(args []string) error {
 	if err != nil {
 		return err
 	}
-	reportChecks(runDoctor(cfg, p.state, p.config, plain), *asJSON)
+	// Its JSON quotes logins fenced, as the MCP doctor's does, since agents read it too.
+	quote, fence := plain, newID()
+	if *asJSON {
+		quote = func(s string) string { return fenced(s, fence) }
+	}
+	reportChecks(runDoctor(cfg, p.state, p.config, quote), *asJSON)
 	return nil
 }
 
