@@ -76,7 +76,7 @@ replaced by the laptop's.
 ### Identity headers
 
 Every incoming `Tailscale-*`, `Ovenlight-*` and `X-Ovenlight-*` header is dropped,
-spelled with an underscore, a dot or other punctuation in place of a hyphen too, and then set by the connector from Tailscale's WhoIs for
+spellings with any punctuation for a hyphen included, and then set by the connector from Tailscale's WhoIs for
 the calling device. Only the owner and invited guests reach the app; everyone else gets
 403 from the connector.
 
@@ -110,7 +110,7 @@ new, which renames that person; otherwise it changes too.
 
 Incoming `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
 `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` are
-dropped (spelled with an underscore, a dot or other punctuation in place of a hyphen too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
+dropped (spellings with any punctuation for a hyphen too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
 `X-Forwarded-Proto`, except on Keep Warm's requests for a copy, which carry no
 `X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request keeps its tailnet
 `Host` (`<slug>.<tailnet>.ts.net`).
