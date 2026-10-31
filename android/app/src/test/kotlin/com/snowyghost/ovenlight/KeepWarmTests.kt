@@ -1253,6 +1253,9 @@ class KeepWarmTests {
     fun testAStarterLeavesThePersonToTheFirstWhoami() = runTest {
         val phone = samsPhone(withCopy = false)
         val id = phone.app.dataStoreID
+        // A real starter comes before any claim, so no whoami has named a person yet: past the join's own look, none has.
+        testScheduler.runCurrent()
+        shared.removePerson(id)
         for (answer in recipeBox) shared.writeBody(answer.body.toByteArray(), sha(answer.body), id)
         shared.commit(manifest(recipeBox), Instant.now().minusSeconds(60), id, names = false)
         assertNull("the starter named a person", shared.person(id))
