@@ -197,7 +197,7 @@ func printInvite(res *shareResult) {
 		fmt.Printf("Invite %s: %s can open %s. Single use, expires %s.\n", inv.ID, inv.To, res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
 	}
 	if len(res.Devices) > 0 {
-		fmt.Printf("%s already has %s in your tailnet for another of your apps; it can reach %s now, and adds it when the link is opened there.\n",
+		fmt.Printf("%s already has %s in your tailnet for another of your apps; it adds %s when the link is opened there.\n",
 			inv.To, strings.Join(res.Devices, ", "), res.AppName)
 	}
 	for _, e := range res.TagErrors {

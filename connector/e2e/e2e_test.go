@@ -665,7 +665,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	r.svOK("publish", "--port", fmt.Sprint(echoApp(t)), "--name", "Notes", "--slug", "notes", "--shareable") // a port of its own
 	notesURL := "https://notes." + baseDomain
 	out, err = r.sv(true, "", "share", "notes", "--to", "Sam", "--existing")
-	if err != nil || !strings.Contains(out, "can reach Notes now") {
+	if err != nil || !strings.Contains(out, "it adds Notes when the link is opened there") {
 		t.Fatalf("share notes: %v\n%s", err, out)
 	}
 	notesKey := keyFromLink(t, linkPattern.FindString(out))
