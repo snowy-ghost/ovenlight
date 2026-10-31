@@ -39,10 +39,15 @@ enum NodeState: Equatable {
     /// whose listener died, which passes through idle.
     var endsSignIn: Bool {
         switch self {
-        case .ready, .failed: return true
+        case .ready: return true
+        case .failed: return !isStuck
         default: return false
         }
     }
+
+    /// A start or stop is past its limit, which says nothing of the login, and may yet end.
+    /// Only reopening Ovenlight is sure to get past it, so nothing offers to try again.
+    var isStuck: Bool { self == .failed(ConnectionCopy.stuck) }
 
     var summary: String {
         switch self {
@@ -58,7 +63,8 @@ enum NodeState: Equatable {
     /// The node is down and nothing is bringing it up, so Settings offers to.
     var isOff: Bool {
         switch self {
-        case .idle, .failed: return true
+        case .idle: return true
+        case .failed: return !isStuck
         default: return false
         }
     }
@@ -368,13 +374,15 @@ final class MembershipNode: ObservableObject {
 
     /// Tries again after a failure.
     func restart() async {
+        guard !state.isStuck else { return }
         await stop()
         await start()
     }
 
-    /// Starts the node unless it is running, after any start or stop under way.
-    func start() async {
-        await inOrder { [self] in
+    /// Starts the node unless it is running, after any start or stop under way, waiting for
+    /// it for `limit`, or `stepLimit` if none.
+    func start(within limit: Duration? = nil) async {
+        await inOrder(within: limit ?? stepLimit) { [self] in
             guard !forgetting else { return }
             if await front.ensureRunning() { routeStores() }
             guard node == nil, let settings = settings() else { return }
@@ -388,7 +396,7 @@ final class MembershipNode: ObservableObject {
     func stop(untilClosed: Bool = false) async {
         generation += 1 // a start under way closes the node it opens and returns
         status = nil // so a wait on this node reads the next one's status, not this one's last
-        await inOrder(untilDone: untilClosed) { [self] in
+        await inOrder(within: untilClosed ? nil : stepLimit) { [self] in
             pollTask?.cancel()
             pollTask = nil
             // Cancelled, never invalidated: a fetch or probe holding it across an await can
@@ -407,33 +415,33 @@ final class MembershipNode: ObservableObject {
             log.notice("\(self.id, privacy: .public): closing the node")
             do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
             log.notice("\(self.id, privacy: .public): node closed")
-            send(.stop) // past any word that it was stuck
         }
     }
 
     /// Runs a start or stop after the one before. tsnet's close has no time limit, and only a
     /// new process can safely replace a node that won't close: while it lingers it can still
     /// hold the login's connection and write over the state, so nothing else opens that
-    /// directory. Later steps keep their place behind it, running if it ever ends, but past
-    /// `stepLimit` the caller goes on and the state says to reopen Ovenlight.
-    private func inOrder(untilDone: Bool = false, _ work: @escaping @MainActor () async -> Void) async {
+    /// directory. Later steps keep their place behind it, running if it ever ends. Past
+    /// `stepLimit` the state says to reopen Ovenlight until the step ends, and past `limit` the
+    /// caller goes on (nil waits however long it takes). Both clocks stop while the phone sleeps.
+    private func inOrder(within limit: Duration?, _ work: @escaping @MainActor () async -> Void) async {
         let previous = lifecycle
-        let limit = stepLimit
         let returned = FirstResult<Void>()
         let task = Task { @MainActor in
             await previous?.value
             let watch = Task {
-                try? await Task.sleep(for: limit)
+                try? await Task.sleep(for: stepLimit, clock: .suspending)
                 if !Task.isCancelled { send(.error(ConnectionCopy.stuck)) }
             }
             await work()
             watch.cancel()
+            if state.isStuck { send(node == nil ? .stop : .start) }
             returned.offer(())
         }
         lifecycle = task
-        guard !untilDone else { return await task.value }
+        guard let limit else { return await task.value }
         Task {
-            try? await Task.sleep(for: limit)
+            try? await Task.sleep(for: limit, clock: .suspending)
             returned.offer(())
         }
         await returned.value
@@ -553,7 +561,7 @@ final class MembershipNode: ObservableObject {
         defer { forgetting = forgot }
         WebViewPool.shared.discard(attachedTo: self)
         front.stop()
-        await inOrder(untilDone: true) { [self] in
+        await inOrder(within: nil) { [self] in
             guard node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() else { return }
             generation += 1
             await launch(settings, generation: generation, forLogout: true)

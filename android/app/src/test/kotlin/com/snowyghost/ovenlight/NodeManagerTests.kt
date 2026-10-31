@@ -81,8 +81,11 @@ class NodeManagerTests {
         advanceTimeBy(20_100)
         assertTrue("the stop holds up its caller only so long", stopping.isCompleted)
         assertEquals(NodeState.Failed(ConnectionCopy.stuck), nodes.owner.state.value)
-        assertTrue("Settings offers Reconnect", nodes.owner.state.value.isOff)
+        assertFalse("Settings offers no Reconnect", nodes.owner.state.value.isOff)
         assertFalse(nodes.owner.isRunning)
+        val restarting = backgroundScope.launch { nodes.owner.restart() }
+        runCurrent()
+        assertTrue("Try Again queues nothing", restarting.isCompleted)
         val starting = backgroundScope.launch { nodes.owner.start() }
         advanceTimeBy(20_100)
         assertTrue("the start holds up its caller only so long", starting.isCompleted)
@@ -95,6 +98,35 @@ class NodeManagerTests {
         assertEquals("the start waited for the close, then ran", 2, clients.nodes.size)
         assertTrue(nodes.owner.isRunning)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
+    }
+
+    /** A start past the usual limit keeps its caller as long as that caller said, as a join does, and leaves no word that it was stuck once it ends. */
+    @Test
+    fun testACallerWithItsOwnLimitWaitsOutASlowStep() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+
+        io.holding = true
+        val starting = backgroundScope.launch { nodes.owner.start(withinMillis = 45_000) }
+        advanceTimeBy(30_000)
+        assertFalse("the caller goes on waiting", starting.isCompleted)
+        assertTrue(nodes.owner.state.value.isStuck)
+
+        io.release()
+        advanceTimeBy(100)
+        assertTrue(starting.isCompleted)
+        assertTrue(nodes.owner.isRunning)
+        assertFalse(nodes.owner.state.value.isStuck)
+
+        io.holding = true
+        backgroundScope.launch { nodes.owner.stop() }
+        advanceTimeBy(20_100)
+        assertTrue(nodes.owner.state.value.isStuck)
+        io.release()
+        advanceTimeBy(100)
+        assertEquals("no word of it outlives the step", NodeState.Idle, nodes.owner.state.value)
     }
 
     /**

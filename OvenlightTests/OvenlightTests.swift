@@ -2165,6 +2165,7 @@ final class NodeMachineTests: XCTestCase {
         XCTAssertEqual(states, [.needsLogin(login), .connecting, .awaitingApproval, .connecting, .ready])
         XCTAssertEqual(states.map(\.endsSignIn), [false, false, false, false, true])
         XCTAssertTrue(NodeState.failed("boom").endsSignIn)
+        XCTAssertFalse(NodeState.failed(ConnectionCopy.stuck).endsSignIn, "a slow step says nothing of the sign-in")
         XCTAssertFalse(NodeState.idle.endsSignIn, "a restart on coming back passes through idle")
     }
 

@@ -333,7 +333,7 @@ class GuestManager(
         // A return to the front can replace a node, which ends this wait; keep waiting on the
         // new node while the invite is still wanted.
         for (attempt in 0 until 5) {
-            if (!node.isRunning) node.start()
+            if (!node.isRunning) node.start(withinMillis = 45_000) // a slow start isn't a failed join
             up = if (store[membershipID]?.joined == true) {
                 waitForRunning(node, timeoutMillis = 30_000)
             } else {

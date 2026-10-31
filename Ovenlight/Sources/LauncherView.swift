@@ -26,7 +26,7 @@ struct LauncherView: View {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
                 // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: node.ownerEnabled ? node.state : .idle, offline: !network.isSatisfied) {
+                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, offline: !network.isSatisfied) {
                     Task { await node.owner.restart() }
                 }
             } menuItems: {

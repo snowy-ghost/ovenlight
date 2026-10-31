@@ -200,7 +200,7 @@ fun LauncherView(model: AppModel) {
             apps = apps,
             ownerEnabled = ownerEnabled,
             // The owner's own connection only once they set Ovenlight up for their computers.
-            ownerState = if (ownerEnabled) ownerState else NodeState.Idle,
+            ownerState = if (ownerEnabled || ownerState.isStuck) ownerState else NodeState.Idle,
             deviceName = NodeManager.deviceName(ownerStatus, nodes.hostName),
             signedInBefore = nodes.owner.magicDNSSuffixSeen != null,
             phoneOffline = !online,

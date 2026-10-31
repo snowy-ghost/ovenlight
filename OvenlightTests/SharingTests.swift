@@ -399,28 +399,60 @@ final class MembershipTests: XCTestCase {
         let released = FirstResult<Void>()
         node.closeNode = { await released.value; try await $0.close() }
         node.stepLimit = .milliseconds(100)
-        // Raced with a clock, so a call that never returns fails the test rather than hanging it.
-        func returns(_ call: @escaping @MainActor () async -> Void) async -> Bool {
-            let outcome = FirstResult<Bool>()
-            Task { await call(); outcome.offer(true) }
-            Task { try? await Task.sleep(for: .seconds(3)); outcome.offer(false) }
-            return await outcome.value
-        }
 
         let stopped = await returns { await node.stop() }
         XCTAssertTrue(stopped, "the stop holds up its caller only so long")
-        XCTAssertEqual(node.state, .failed(ConnectionCopy.stuck))
+        let stuck = await returns { while !node.state.isStuck { try? await Task.sleep(for: .milliseconds(20)) } }
+        XCTAssertTrue(stuck, "it says so")
+        XCTAssertFalse(node.state.isOff, "Settings offers no Reconnect")
+        XCTAssertFalse(node.state.endsSignIn, "the sign-in page stays")
+        node.stepLimit = .seconds(30) // a restart that queued would hold its caller past the clock
+        let restarted = await returns { await node.restart() }
+        XCTAssertTrue(restarted && node.state.isStuck, "Try Again queues nothing")
+        node.stepLimit = .milliseconds(100)
         let started = await returns { await node.start() }
         XCTAssertTrue(started, "the start holds up its caller only so long")
         XCTAssertFalse(node.isRunning, "a second node opened over the directory")
-        XCTAssertTrue(node.state.isOff, "Settings offers Reconnect")
 
         released.offer(())
         node.stepLimit = .seconds(30)
-        await node.start()
-        XCTAssertTrue(node.isRunning, "the start waited for the close, then ran")
-        XCTAssertNotEqual(node.state, .failed(ConnectionCopy.stuck))
+        let ran = await returns { await node.start(within: .seconds(30)) }
+        XCTAssertTrue(ran && node.isRunning, "the start waited for the close, then ran")
+        XCTAssertFalse(node.state.isStuck)
         await node.stop()
+    }
+
+    /// A start past the usual limit keeps its caller as long as that caller said, as a join does,
+    /// and leaves no word that it was stuck once it ends.
+    @MainActor
+    func testACallerWithItsOwnLimitWaitsOutASlowStep() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        let released = FirstResult<Void>()
+        node.closeNode = { await released.value; try await $0.close() }
+        node.stepLimit = .milliseconds(100)
+        _ = await returns { await node.stop() }
+
+        let start = Task { await node.start(within: .seconds(30)) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(node.isRunning)
+        released.offer(())
+        let ran = await returns { await start.value }
+        XCTAssertTrue(ran && node.isRunning, "the caller waited on the start")
+        XCTAssertFalse(node.state.isStuck)
+        await node.stop()
+    }
+
+    /// Raced with a clock, so a call that never returns fails the test rather than hanging it.
+    @MainActor
+    private func returns(_ call: @escaping @MainActor () async -> Void) async -> Bool {
+        let outcome = FirstResult<Bool>()
+        Task { await call(); outcome.offer(true) }
+        Task { try? await Task.sleep(for: .seconds(10)); outcome.offer(false) }
+        return await outcome.value
     }
 
     /// A Sign Out over a close that never returns keeps the state until the close ends, so its mark
@@ -440,7 +472,9 @@ final class MembershipTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path), "deleted under a node still open")
         released.offer(())
-        await forgetting.value
+        let forgot = await returns { await forgetting.value }
+        XCTAssertTrue(forgot)
+        XCTAssertFalse(node.state.isStuck, "no word of it outlives the step")
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes once the close ends")
     }
 

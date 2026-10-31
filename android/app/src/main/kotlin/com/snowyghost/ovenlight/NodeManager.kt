@@ -53,10 +53,16 @@ sealed class NodeState {
      * approval, and the wait for approval, so the owner can carry on in Tailscale's pages. Idle
      * doesn't close it either: that is Ovenlight closing its nodes while away.
      */
-    val endsSignIn: Boolean get() = this == Ready || this is Failed
+    val endsSignIn: Boolean get() = this == Ready || (this is Failed && !isStuck)
+
+    /**
+     * A start or stop is past its limit, which says nothing of the login, and may yet end. Only
+     * reopening Ovenlight is sure to get past it, so nothing offers to try again.
+     */
+    val isStuck: Boolean get() = this == Failed(ConnectionCopy.stuck)
 
     /** The node is down and nothing is bringing it up, so Settings offers to. */
-    val isOff: Boolean get() = this == Idle || this is Failed
+    val isOff: Boolean get() = this == Idle || (this is Failed && !isStuck)
 
     val summary: String
         get() = when (this) {
@@ -349,6 +355,7 @@ class MembershipNode(
 
     /** Tries again after a failure. */
     suspend fun restart() {
+        if (state.value.isStuck) return
         stop()
         start()
     }
@@ -357,9 +364,10 @@ class MembershipNode(
      * Starts the node unless it is running, after any start or stop under way. Starts and stops
      * finish even when their caller is canceled (a screen leaving, say), as iOS runs each in a
      * task of its own: one cut short would leave a node open in the core that nothing holds.
+     * Its caller waits for it for [withinMillis].
      */
-    suspend fun start() = withContext(NonCancellable) {
-    inOrder {
+    suspend fun start(withinMillis: Long = STEP_LIMIT_MILLIS) = withContext(NonCancellable) {
+    inOrder(withinMillis) {
         if (node != null) return@inOrder
         val settings = settings() ?: return@inOrder
         generation += 1
@@ -375,17 +383,18 @@ class MembershipNode(
     suspend fun stop(forget: Boolean = false) = withContext(NonCancellable) {
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
-    inOrder { close(forget) }
+    inOrder(STEP_LIMIT_MILLIS) { close(forget) }
     }
 
     /**
      * Runs a start or stop after the one before. tsnet's close has no time limit, and only a new
      * process can safely replace a node that won't close: while it lingers it can still hold the
      * login's connection and write over the state, so nothing else opens that directory. Later
-     * steps keep their place behind it, running if it ever ends, but past [STEP_LIMIT_MILLIS] the
-     * caller goes on and the state says to reopen Ovenlight. [untilDone] waits however long it takes.
+     * steps keep their place behind it, running if it ever ends. Past [STEP_LIMIT_MILLIS] the state
+     * says to reopen Ovenlight until the step ends, and past [withinMillis] the caller goes on (null
+     * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main.
      */
-    private suspend fun inOrder(untilDone: Boolean = false, work: suspend () -> Unit) {
+    private suspend fun inOrder(withinMillis: Long?, work: suspend () -> Unit) {
         val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycle.withLock {
                 val watch = scope.launch {
@@ -396,10 +405,11 @@ class MembershipNode(
                     work()
                 } finally {
                     watch.cancel()
+                    if (state.value.isStuck) send(if (node == null) NodeEvent.Stop else NodeEvent.Start)
                 }
             }
         }
-        if (untilDone) step.join() else withTimeoutOrNull(STEP_LIMIT_MILLIS) { step.join() }
+        if (withinMillis == null) step.join() else withTimeoutOrNull(withinMillis) { step.join() }
     }
 
     /** [stop]'s work, in its turn. */
@@ -411,7 +421,6 @@ class MembershipNode(
         node?.let { node ->
             this.node = null
             withContext(io) { runCatching { node.close() }.onFailure { log("$id: close failed: ${it.message}") } }
-            send(NodeEvent.Stop) // past any word that it was stuck
         }
         if (forget) withContext(io) { stateDirectory(id).deleteRecursively() }
     }
@@ -502,7 +511,7 @@ class MembershipNode(
         // After any start under way, so the node it makes is logged out, not closed with its
         // state deleted, and all in one step, so a start that comes meanwhile makes a node of its
         // own once the state is gone. However long a close before it takes: the state stays till then.
-        inOrder(untilDone = true) {
+        inOrder(withinMillis = null) {
             if (node == null) {
                 settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
                     generation += 1

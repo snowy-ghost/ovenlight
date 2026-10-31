@@ -618,7 +618,7 @@ final class GuestManager: ObservableObject {
         // A foreground can replace a node whose listener iOS reclaimed, which ends this
         // wait; keep waiting on the new node while the invite is still wanted.
         for _ in 0..<5 {
-            if !node.isRunning { await node.start() }
+            if !node.isRunning { await node.start(within: .seconds(45)) } // a slow start isn't a failed join
             if store[membershipID]?.joined == true {
                 up = await waitForRunning(node, timeout: .seconds(30))
             } else {

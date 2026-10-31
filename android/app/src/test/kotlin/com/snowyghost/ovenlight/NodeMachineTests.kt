@@ -79,6 +79,7 @@ class NodeMachineTests {
         )
         assertEquals(listOf(false, false, false, false, true), states.map { it.endsSignIn })
         assertTrue(NodeState.Failed("boom").endsSignIn)
+        assertFalse("a slow step says nothing of the sign-in", NodeState.Failed(ConnectionCopy.stuck).endsSignIn)
         assertFalse("Ovenlight closing its nodes while away", NodeState.Idle.endsSignIn)
     }
 

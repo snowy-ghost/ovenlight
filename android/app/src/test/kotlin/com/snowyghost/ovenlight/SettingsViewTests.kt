@@ -198,6 +198,15 @@ class SettingsViewTests {
         composeRule.onNode(isDialog()).assertDoesNotExist()
     }
 
+    /** Stuck, the row's message is the instruction: Reconnect would only queue up behind what's stuck. */
+    @Test
+    fun testAStuckOwnerIsToldToReopenAndOfferedNoReconnect() {
+        show { SettingsState(owner = OwnerSettings(NodeState.Failed(ConnectionCopy.stuck), deviceName = "pixel-9"), reconnect = {}, stopUsingMyOwnComputers = {}) }
+        assertShows("Your computers", "Sign out")
+        assertEquals(2, composeRule.onAllNodesWithText(ConnectionCopy.stuck).fetchSemanticsNodes().size)
+        assertLacks("Reconnect")
+    }
+
     /** With the node off and no status to read, a signed-in owner can still sign out or reconnect. */
     @Test
     fun testAnOwnerWhoseNodeIsOffCanSignOutOrReconnect() {
