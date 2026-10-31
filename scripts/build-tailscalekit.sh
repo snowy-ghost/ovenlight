@@ -83,10 +83,10 @@ func init() {
 }
 EOF
 cp "$root/$PATCH_DIR"/*.go "$src/"
-sed -i '' 's/:= s\.s\.Loopback()/:= guardedLoopback(s.s)/; s/:= s\.s\.Close();/:= closeServer(s.s);/' "$src/tailscale.go"
-[ "$(grep -c -e 'guardedLoopback(s\.s)' -e 'closeServer(s\.s)' "$src/tailscale.go")" = 2 ] &&
-  ! grep -q -e 's\.s\.Loopback()' -e 's\.s\.Close()' "$src/tailscale.go" ||
-  { echo "couldn't point libtailscale's loopback and close at the guarded proxy" >&2; exit 1; }
+sed -i '' 's/:= s\.s\.Loopback()/:= guardedLoopback(s.s)/; s/:= s\.s\.Up(context\.Background())/:= upServer(s.s)/; s/:= s\.s\.Close();/:= closeServer(s.s);/' "$src/tailscale.go"
+[ "$(grep -c -e 'guardedLoopback(s\.s)' -e 'upServer(s\.s)' -e 'closeServer(s\.s)' "$src/tailscale.go")" = 3 ] &&
+  ! grep -q -e 's\.s\.Loopback()' -e 's\.s\.Up(' -e 's\.s\.Close()' "$src/tailscale.go" ||
+  { echo "couldn't point libtailscale's loopback, up and close at the guarded proxy" >&2; exit 1; }
 # shellcheck disable=SC2086
 (cd "$src" && tsbefore="$(GOTOOLCHAIN="$GO_TOOLCHAIN" go list -m tailscale.com)" &&
   GOTOOLCHAIN="$GO_TOOLCHAIN" go get $GO_UPGRADES &&

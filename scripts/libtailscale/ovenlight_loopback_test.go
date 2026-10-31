@@ -329,6 +329,37 @@ func TestOvenlightATailnetAddressIsDialedOnlyThroughTheNetstack(t *testing.T) {
 	}
 }
 
+// Each wait for a login holds a thread of the caller's, so closing the node has to end them all.
+func TestOvenlightCloseEndsTheWaitsForUp(t *testing.T) {
+	s := &tsnet.Server{Dir: t.TempDir(), ControlURL: "http://127.0.0.1:1", Ephemeral: true, Logf: logger.Discard}
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := upServer(s)
+			ended <- err
+		}()
+	}
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case err := <-ended:
+		t.Fatalf("Up ended with the node open: %v", err)
+	default:
+	}
+	if err := closeServer(s); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a wait for Up outlived the node")
+		}
+	}
+}
+
 func TestOvenlightServesOnlyTCP(t *testing.T) {
 	p, own, _ := newProxy(t)
 	for _, network := range []string{"udp", "udp4", "udp6", "tcp4", "tcp6", "ip"} {

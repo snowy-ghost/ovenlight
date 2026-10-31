@@ -5,7 +5,7 @@ package main
 // local network and another VPN's tailnet included. This one shares its port with the
 // LocalAPI, as tsnet's does, and dials only the node's peers and the internet, by the rules
 // of Ovenlight for Android's proxy, whose tests these mirror. build-tailscalekit.sh copies
-// this file into libtailscale and points TsnetLoopback and TsnetClose at it.
+// this file into libtailscale and points TsnetLoopback, TsnetUp and TsnetClose at it.
 
 import (
 	"context"
@@ -83,7 +83,36 @@ func guardedLoopback(s *tsnet.Server) (addr, proxyCred, localAPICred string, err
 	return ln.Addr().String(), g.cred, localAPICred, nil
 }
 
-// closeServer stands in for s.Close, closing the guarded listener with the node.
+// waits holds what ends each node's upServer calls.
+var waits struct {
+	sync.Mutex
+	m map[*tsnet.Server]*upWait
+}
+
+type upWait struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// upServer stands in for s.Up, which libtailscale runs on a context nothing ends, so a wait
+// for a login outlives the node, holding its caller's thread for good.
+func upServer(s *tsnet.Server) (*ipnstate.Status, error) {
+	waits.Lock()
+	w := waits.m[s]
+	if w == nil {
+		w = &upWait{}
+		w.ctx, w.cancel = context.WithCancel(context.Background())
+		if waits.m == nil {
+			waits.m = map[*tsnet.Server]*upWait{}
+		}
+		waits.m[s] = w
+	}
+	waits.Unlock()
+	return s.Up(w.ctx)
+}
+
+// closeServer stands in for s.Close, closing the guarded listener with the node and ending
+// any wait in upServer.
 func closeServer(s *tsnet.Server) error {
 	guarded.Lock()
 	g := guarded.m[s]
@@ -91,6 +120,13 @@ func closeServer(s *tsnet.Server) error {
 	guarded.Unlock()
 	if g != nil {
 		g.ln.Close()
+	}
+	waits.Lock()
+	w := waits.m[s]
+	delete(waits.m, s)
+	waits.Unlock()
+	if w != nil {
+		w.cancel()
 	}
 	return s.Close()
 }
