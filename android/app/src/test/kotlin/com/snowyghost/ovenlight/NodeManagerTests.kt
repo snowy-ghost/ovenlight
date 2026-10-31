@@ -161,6 +161,75 @@ class NodeManagerTests {
         assertFalse(state.exists())
     }
 
+    /** A logout whose own close never returns keeps the state until the close ends: it never deletes under a node still open. */
+    @Test
+    fun testALogoutWaitsForAWedgedCloseToDeleteTheState() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+        val state = nodes.stateDirectory(Membership.ownerID)
+        assertTrue(state.exists())
+
+        clients.onLogout = { io.holding = true }
+        val forgetting = backgroundScope.launch { nodes.owner.logOutAndForget() }
+        advanceTimeBy(60_000)
+        assertFalse(forgetting.isCompleted)
+        assertTrue("logged out, and the close goes on", clients.nodes.single().loggedOut && !clients.nodes.single().closed)
+        assertTrue("deleted under a node still open", state.exists())
+
+        io.release()
+        forgetting.join()
+        assertTrue(clients.nodes.single().closed)
+        assertFalse("no word of it outlives the step", nodes.owner.state.value.isStuck)
+        assertFalse("its state goes once the close ends", state.exists())
+    }
+
+    /** Closing a node ends the wait for it, in whatever words, which isn't the invite's failure: a join goes on to the next node. */
+    @Test
+    fun testAStopEndsAWaitForUpAsCanceled() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+
+        io.holding = true
+        clients.upError = "tsnet.Up: context canceled"
+        val waiting = backgroundScope.async { nodes.owner.waitUntilUp(20_000) }
+        runCurrent()
+        backgroundScope.launch { nodes.owner.stop() }
+        runCurrent()
+        io.release()
+        assertEquals(JoinError.Canceled, JoinError(upMessage = waiting.await()!!))
+    }
+
+    /**
+     * A wait begun between a stop's call and its step, on the node about to close, is still a
+     * replacement. The step runs at the call unless another holds its turn, here a logout.
+     */
+    @Test
+    fun testAWaitBegunAsAStopRunsIsCanceledToo() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+
+        io.holding = true
+        backgroundScope.launch { nodes.owner.logOutAndForget() }
+        runCurrent()
+        backgroundScope.launch { nodes.owner.stop() }
+        runCurrent()
+        assertTrue("the stop waits its turn, on the node still open", nodes.owner.isRunning)
+        clients.upError = "node closed"
+        val waiting = backgroundScope.async { nodes.owner.waitUntilUp(2_000) }
+        runCurrent()
+        io.release()
+        assertEquals(JoinError.Canceled, JoinError(upMessage = waiting.await()!!))
+    }
+
     @Test
     fun testTheOwnerSignsInThenFindsTheAppsOnTheirComputers() = runTest {
         val clients = FakeClients()

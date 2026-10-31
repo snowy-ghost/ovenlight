@@ -381,10 +381,10 @@ class LauncherViewTests {
         assertTrue(retried)
     }
 
-    /** Stuck, a retry does nothing, so none is offered, and the message is whole even on a narrow phone. */
+    /** Stuck, a retry does nothing, so the pill offers none, nor does the card over an app (below), and the message is whole even on a narrow phone. */
     @Test
     @Config(qualifiers = "w280dp-h915dp")
-    fun testTheStuckPillOffersNoRetryAndKeepsItsMessage() {
+    fun testTheStuckStateOffersNoRetryAndKeepsItsMessage() {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.stuck)))
         val pill = composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed().assert(hasClickAction().not())
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
