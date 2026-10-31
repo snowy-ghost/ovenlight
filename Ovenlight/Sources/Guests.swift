@@ -45,8 +45,6 @@ enum JoinError: Error, Equatable {
             self = .keyUsed
         } else if text.contains("invalid key") || text.contains("authkey") || text.contains("auth key") || text.contains("not valid") {
             self = .keyRefused
-        } else if text.contains("closed") {
-            self = .canceled
         } else {
             self = .network
         }

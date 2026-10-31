@@ -422,6 +422,25 @@ final class MembershipTests: XCTestCase {
         await node.stop()
     }
 
+    /// Closing a node ends the wait for it with an error about its handle, which isn't the
+    /// invite's failure: a join goes on to the next node.
+    @MainActor
+    func testAStopEndsAWaitForUpAsCanceled() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        var result: Result<Void, JoinError>?
+        // The stop ends well inside the first of the wait's half-second looks at the generation.
+        let waiting = Task { result = await node.waitUntilUp(timeout: .seconds(20)) }
+        try await Task.sleep(for: .milliseconds(100))
+        await node.stop()
+        let ended = await returns { await waiting.value }
+        XCTAssertTrue(ended, "closing the node ends the wait")
+        guard case .failure(.canceled) = result else { return XCTFail("\(String(describing: result))") }
+    }
+
     /// A start past the usual limit keeps its caller as long as that caller said, as a join does,
     /// and leaves no word that it was stuck once it ends.
     @MainActor
@@ -1122,7 +1141,6 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(JoinError(upMessage: "tsnet.Up: backend: authkey already used"), .keyUsed)
         XCTAssertEqual(JoinError(upMessage: "tsnet.Up: backend: authkey expired"), .expired)
         XCTAssertEqual(JoinError(upMessage: "tsnet.Up: backend: invalid key: unable to validate API key"), .keyRefused)
-        XCTAssertEqual(JoinError(upMessage: "tsnet.Up: use of closed network connection"), .canceled)
         XCTAssertEqual(JoinError(upMessage: "dial tcp: connection refused"), .network)
         XCTAssertTrue(JoinError.network.isRetryable)
         XCTAssertFalse(JoinError.keyUsed.isRetryable)

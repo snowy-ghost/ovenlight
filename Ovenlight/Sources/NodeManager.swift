@@ -492,14 +492,19 @@ final class MembershipNode: ObservableObject {
         guard let node else { return .failure(.network) }
         let current = generation
         let outcome = FirstResult<Result<Void, JoinError>>()
-        // tailscale_up can't be canceled; it returns once the node runs, the control
-        // server refuses the key, or the node is closed.
+        // A node closed or replaced meanwhile says nothing of the invite, whatever its wait
+        // ended with: closing ends it with an error about the node's handle, already gone.
+        let settle: @MainActor @Sendable (Result<Void, JoinError>) -> Void = { [weak self] result in
+            outcome.offer(self?.generation == current ? result : .failure(.canceled))
+        }
+        // tailscale_up returns once the node runs, the control server refuses the key, or the
+        // node is closed.
         Task.detached {
             do {
                 try await node.up()
-                outcome.offer(.success(()))
+                await settle(.success(()))
             } catch {
-                outcome.offer(.failure(JoinError(upError: error)))
+                await settle(.failure(JoinError(upError: error)))
             }
         }
         Task { [weak self] in
