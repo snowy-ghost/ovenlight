@@ -441,6 +441,40 @@ final class MembershipTests: XCTestCase {
         guard case .failure(.canceled) = result else { return XCTFail("\(String(describing: result))") }
     }
 
+    /// Stuck, a retry does nothing, so neither the pill nor the card over an app offers one, and
+    /// the pill's message takes the lines it needs on a narrow phone.
+    @MainActor
+    func testTheStuckStateOffersNoRetryAndKeepsItsMessage() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        func labels(_ object: NSObject) -> [String] {
+            var found = object.isAccessibilityElement ? [object.accessibilityLabel ?? ""] : []
+            for element in object.accessibilityElements ?? [] { if let element = element as? NSObject { found += labels(element) } }
+            for view in (object as? UIView)?.subviews ?? [] { found += labels(view) }
+            return found
+        }
+        func shown(_ view: some View, waitingFor words: String) async throws -> String {
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            for _ in 0..<40 where !labels(window).joined().contains(words) { try await Task.sleep(for: .milliseconds(50)) }
+            return labels(window).joined(separator: "|")
+        }
+        let stuck = ConnectionCopy.stuck
+
+        let pill = try await shown(TailnetStatusPill(state: .failed(stuck)) {}, waitingFor: stuck)
+        XCTAssertTrue(pill.contains(stuck), pill)
+        XCTAssertFalse(pill.contains("Try Again"), pill)
+        let narrow = UIHostingController(rootView: TailnetStatusPill(state: .failed(stuck)) {}).sizeThatFits(in: CGSize(width: 160, height: 1000))
+        XCTAssertGreaterThan(narrow.height, 50, "the message is on one line, cut short")
+
+        let card = try await shown(NodeActionOverlay(appName: "Notes", action: .failed(stuck), connect: {}, retry: {}, close: {}), waitingFor: stuck)
+        XCTAssertTrue(card.contains(stuck), card)
+        XCTAssertFalse(card.contains("Try Again"), card)
+        let other = try await shown(NodeActionOverlay(appName: "Notes", action: .failed(ConnectionCopy.couldNotStart), connect: {}, retry: {}, close: {}), waitingFor: "Try Again")
+        XCTAssertTrue(other.contains("Try Again"), other)
+    }
+
     /// A start past the usual limit keeps its caller as long as that caller said, as a join does,
     /// and leaves no word that it was stuck once it ends.
     @MainActor

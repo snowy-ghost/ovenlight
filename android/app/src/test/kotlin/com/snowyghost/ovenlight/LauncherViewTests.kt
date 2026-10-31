@@ -44,6 +44,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
@@ -378,6 +379,27 @@ class LauncherViewTests {
         composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertIsDisplayed().assert(hasText("Try again")).performClick()
         assertAnnounced(ConnectionCopy.couldNotStart)
         assertTrue(retried)
+    }
+
+    /** Stuck, a retry does nothing, so none is offered, and the message is whole even on a narrow phone. */
+    @Test
+    @Config(qualifiers = "w280dp-h915dp")
+    fun testTheStuckPillOffersNoRetryAndKeepsItsMessage() {
+        show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.stuck)))
+        val pill = composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed().assert(hasClickAction().not())
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+        val layouts = mutableListOf<TextLayoutResult>()
+        pill.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertFalse("the message is cut short", layouts.single().hasVisualOverflow)
+    }
+
+    @Test
+    fun testTheStuckCardOverAnAppOffersNoRetry() {
+        composeRule.setContent {
+            OvenlightTheme { NodeActionCard(recipes, NodeActionOverlay.Action.Failed(ConnectionCopy.stuck), "pixel-9", {}, {}, {}) }
+        }
+        composeRule.onNodeWithText(ConnectionCopy.stuck).assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
     }
 
     @Test

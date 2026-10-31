@@ -133,6 +133,19 @@ struct TailnetStatusPill: View {
                 .accessibilityElement(children: .combine)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
+        case .failed(let message) where state.isStuck:
+            // Nothing to try, and the message is the instruction: it takes the lines it needs.
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(message).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .frame(minHeight: 34)
+            .ovenlightGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .accessibilityElement(children: .combine)
         case .failed(let message):
             Button(action: retry) {
                 HStack(spacing: 6) {

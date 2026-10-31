@@ -351,7 +351,7 @@ internal fun CappedFontScale(content: @Composable () -> Unit) {
 private fun HomeTopBar(state: LauncherState) {
     CappedFontScale {
         // Icons 16 dp from the edges, as in a top app bar.
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // Nothing is saved while the welcome shows, so there's nothing to lock. Its spot stays, keeping the pill centered.
             Box(Modifier.size(48.dp)) {
                 if (!state.showsWelcome) {
@@ -391,6 +391,7 @@ private sealed interface Pill {
     data object Connecting : Pill
     data object Offline : Pill
     data class Failed(val message: String) : Pill
+    data class Stuck(val message: String) : Pill
 }
 
 /**
@@ -412,6 +413,7 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
     }
     val shown = when {
         state.isBusy -> if (!busyAWhile) null else if (phoneOffline) Pill.Offline else Pill.Connecting
+        state.isStuck -> Pill.Stuck(ConnectionCopy.stuck)
         state is NodeState.Failed -> Pill.Failed(state.message)
         else -> null
     }
@@ -433,6 +435,15 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
                     CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
                 }
                 Text(if (current == Pill.Offline) ConnectionCopy.offline else ConnectionCopy.connecting, style = text, color = colors.onSurfaceVariant, maxLines = 1)
+            }
+            // Nothing to try, and the message is the instruction: it takes the lines it needs.
+            is Pill.Stuck -> Row(
+                Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh)
+                    .semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
+                Text(current.message, style = text, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
             }
             is Pill.Failed -> {
                 val tryAgain = stringResource(R.string.try_again)
@@ -512,7 +523,7 @@ internal fun LauncherCard(
     icon: Int,
     title: String,
     body: AnnotatedString?,
-    button: String,
+    button: String?,
     modifier: Modifier = Modifier,
     container: Color = cardColor,
     below: @Composable ColumnScope.() -> Unit = {},
@@ -538,8 +549,10 @@ internal fun LauncherCard(
                 val read = if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = read)
             }
-            Button(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(button, style = MaterialTheme.typography.titleMedium)
+            button?.let {
+                Button(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    Text(it, style = MaterialTheme.typography.titleMedium)
+                }
             }
             below()
         }

@@ -436,7 +436,7 @@ struct NodeActionOverlay: View {
                 Text(message)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
-                primary("Try Again", action: retry)
+                if !NodeState.failed(message).isStuck { primary("Try Again", action: retry) }
             }
             Button(action: close) { Text("Back to Apps").minimumHitArea() }
         }

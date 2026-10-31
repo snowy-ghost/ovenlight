@@ -348,7 +348,7 @@ private fun LoadErrorView(icon: Int, title: String, message: String, retry: (() 
  * with the way back to the apps. A guest sees only a failure.
  */
 @Composable
-private fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, deviceName: String, connect: () -> Unit, retry: () -> Unit, close: () -> Unit) {
+internal fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, deviceName: String, connect: () -> Unit, retry: () -> Unit, close: () -> Unit) {
     // A pane, so TalkBack says it as it comes up, over the app's copy among others.
     val title = when (action) {
         NodeActionOverlay.Action.SignIn -> ConnectionCopy.signIn(toOpen = app.name)
@@ -369,7 +369,10 @@ private fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, device
                 R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(deviceName), stringResource(R.string.launcher_open_machines),
                 card, container, back, connect, spoken = approveSpoken(deviceName),
             )
-            is NodeActionOverlay.Action.Failed -> LauncherCard(R.drawable.ic_wifi_off, action.message, null, stringResource(R.string.try_again), card, container, back, retry)
+            is NodeActionOverlay.Action.Failed -> LauncherCard(
+                R.drawable.ic_wifi_off, action.message, null,
+                stringResource(R.string.try_again).takeUnless { NodeState.Failed(action.message).isStuck }, card, container, back, retry,
+            )
         }
     }
 }
