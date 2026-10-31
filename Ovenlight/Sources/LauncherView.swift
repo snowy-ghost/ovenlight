@@ -755,6 +755,9 @@ struct SettingsView: View {
                             if node.state == .awaitingApproval {
                                 Button(ConnectionCopy.approveDevice) { router.present(.approve) }
                             }
+                            if node.state.isOff {
+                                Button("Reconnect") { Task { await node.owner.restart() } }
+                            }
                             if signedIn {
                                 Button("Sign Out", role: .destructive) { confirming = true }
                             }
@@ -850,8 +853,8 @@ struct SettingsView: View {
         }
     }
 
-    /// Sign Out shows while an account is signed in, Stop Using My Own Computers before one.
-    private var signedIn: Bool { node.status?.account != nil }
+    /// Sign Out shows while an account is signed in, node up or not, Stop Using My Own Computers before one.
+    private var signedIn: Bool { !node.ownerHasNoAccount }
 
     private var computersSummary: String {
         if node.state == .ready, let account = node.status?.account {

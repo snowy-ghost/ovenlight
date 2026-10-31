@@ -137,6 +137,7 @@ data class SettingsState(
     val approve: () -> Unit = {},
     /** Sign out, and Stop using my own computers before a sign-in: one action (see [NodeManager.disableOwner]). */
     val stopUsingMyOwnComputers: () -> Unit = {},
+    val reconnect: () -> Unit = {},
     /** Opens Contact us in the mail app; the draft when the phone has none. */
     val contactUs: () -> MailDraft? = { null },
     val privacyPolicy: () -> Unit = {},
@@ -206,6 +207,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
             model.scope.launch { nodes.disableOwner() }
             onClose()
         },
+        reconnect = { model.scope.launch { nodes.restart() } },
         contactUs = { MailDraft.contactUs(context, nodes).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         rate = { StorePage.open(context) },
@@ -394,7 +396,11 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             if (owner.state == NodeState.AwaitingApproval) {
                 row { shape -> SettingsRow(shape, stringResource(R.string.approve_this_phone), color = primary, leading = { icon(R.drawable.ic_verified_user) }, onClick = state.approve) }
             }
-            if (owner.account != null) {
+            if (owner.state.isOff) {
+                row { shape -> SettingsRow(shape, stringResource(R.string.settings_reconnect), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = state.reconnect) }
+            }
+            // Node up or not, so an owner is never left without a way out.
+            if (!owner.hasNoAccount) {
                 row { shape ->
                     val error = MaterialTheme.colorScheme.error
                     SettingsRow(

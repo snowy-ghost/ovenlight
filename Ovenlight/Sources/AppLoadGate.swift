@@ -130,6 +130,8 @@ enum ConnectionCopy {
     static let connecting = "Connecting…"
     static let stopped = "Ovenlight lost its connection."
     static let couldNotStart = "Ovenlight couldn’t connect."
+    /// A start or stop that never ended: only a new process gets past it (see `MembershipNode.inOrder`).
+    static let stuck = "Ovenlight is stuck. Close it and open it again."
     /// Ovenlight's own connection never came up: the phone's network, not the computer.
     static let notConnected = "Ovenlight couldn’t connect. Check that you’re online, then try again."
 

@@ -24,6 +24,7 @@
 
     <string name="settings_your_computers">Your computers</string>
     <string name="settings_connected_as">Connected as %1$s</string>
+    <string name="settings_reconnect">Reconnect</string>
     <string name="settings_sign_out">Sign out</string>
     <string name="settings_sign_out_title">Sign out of your computers?</string>
     <string name="settings_stop_using_title">Stop using your own computers?</string>

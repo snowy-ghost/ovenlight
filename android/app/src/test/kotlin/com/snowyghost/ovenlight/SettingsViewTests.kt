@@ -198,6 +198,24 @@ class SettingsViewTests {
         composeRule.onNode(isDialog()).assertDoesNotExist()
     }
 
+    /** With the node off and no status to read, a signed-in owner can still sign out or reconnect. */
+    @Test
+    fun testAnOwnerWhoseNodeIsOffCanSignOutOrReconnect() {
+        var reconnects = 0
+        var signedOut = 0
+        show { SettingsState(owner = OwnerSettings(NodeState.Idle, deviceName = "pixel-9"), reconnect = { reconnects++ }, stopUsingMyOwnComputers = { signedOut++ }) }
+        inEveryLook {
+            assertShows("Your computers", "Reconnect", "Sign out")
+            assertEquals(2, composeRule.onAllNodesWithText(NodeState.Idle.summary).fetchSemanticsNodes().size)
+            assertLacks("Stop using my own computers")
+        }
+        row("Reconnect").performClick()
+        assertEquals(1, reconnects)
+        row("Sign out").performClick()
+        inDialog("Sign out").performClick()
+        assertEquals(1, signedOut)
+    }
+
     @Test
     fun testBeforeTheSignInPageTheStateShows() {
         var stopped = false

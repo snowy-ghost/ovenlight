@@ -3,7 +3,9 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.net.URI
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -37,12 +39,94 @@ class NodeManagerTests {
     val temp = TemporaryFolder()
     private val folder: File get() = temp.root
 
-    private fun TestScope.manager(clients: FakeClients, preferences: KeyValueStore = MemoryStore()): NodeManager {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        return NodeManager(
-            clients, preferences, MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
-            backgroundScope, dispatcher, { testScheduler.currentTime }, {},
-        )
+    private fun TestScope.manager(
+        clients: FakeClients,
+        preferences: KeyValueStore = MemoryStore(),
+        io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+    ): NodeManager = NodeManager(
+        clients, preferences, MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
+        backgroundScope, io, { testScheduler.currentTime }, {},
+    )
+
+    /** An io dispatcher that, [holding], runs nothing: the core's next call never returns, until [release]. */
+    private class WedgingDispatcher(private val running: CoroutineDispatcher) : CoroutineDispatcher() {
+        var holding = false
+        private val held = mutableListOf<Pair<CoroutineContext, Runnable>>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (holding) held += context to block else running.dispatch(context, block)
+        }
+
+        fun release() {
+            holding = false
+            held.forEach { (context, block) -> running.dispatch(context, block) }
+            held.clear()
+        }
+    }
+
+    /** A close that never returns holds up no caller and says so. No second node opens; the start asked meanwhile runs if the close ever ends. */
+    @Test
+    fun testAWedgedCloseBlocksNoCallerAndOpensNoSecondNode() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+        val first = clients.nodes.single()
+
+        // In the background scope, which a test doesn't wait for: these are NonCancellable, so on a
+        // wedge they'd outlive the test's own timeout and hang the run instead of failing it.
+        io.holding = true
+        val stopping = backgroundScope.launch { nodes.owner.stop() }
+        advanceTimeBy(20_100)
+        assertTrue("the stop holds up its caller only so long", stopping.isCompleted)
+        assertEquals(NodeState.Failed(ConnectionCopy.stuck), nodes.owner.state.value)
+        assertTrue("Settings offers Reconnect", nodes.owner.state.value.isOff)
+        assertFalse(nodes.owner.isRunning)
+        val starting = backgroundScope.launch { nodes.owner.start() }
+        advanceTimeBy(20_100)
+        assertTrue("the start holds up its caller only so long", starting.isCompleted)
+        assertFalse(first.closed)
+        assertEquals("no second node over the directory", 1, clients.nodes.size)
+
+        io.release()
+        advanceTimeBy(100)
+        assertTrue(first.closed)
+        assertEquals("the start waited for the close, then ran", 2, clients.nodes.size)
+        assertTrue(nodes.owner.isRunning)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+    }
+
+    /**
+     * A Sign Out over a close that never returns keeps the state and its mark, which make the next
+     * launch log out and delete. It never deletes under a node still open, and finishes if the close ends.
+     */
+    @Test
+    fun testASignOutWaitsForAWedgedCloseToDeleteTheState() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, preferences, io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
+        File(state, "tailscaled.state").writeText(savedLogin)
+        nodes.enableOwner()
+        advanceTimeBy(100)
+
+        io.holding = true
+        backgroundScope.launch { nodes.owner.stop() }
+        runCurrent()
+        val signOut = backgroundScope.launch { nodes.disableOwner() }
+        advanceTimeBy(60_000)
+        assertFalse("the Sign Out goes on till the close ends", signOut.isCompleted)
+        assertTrue(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+        assertTrue(state.exists())
+
+        io.release()
+        signOut.join()
+        assertTrue("logged out by the node made for it", clients.nodes.last().loggedOut)
+        assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+        assertFalse(state.exists())
     }
 
     @Test

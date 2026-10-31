@@ -386,6 +386,64 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(node.forgetting, "a caller can start it again")
     }
 
+    /// A close that never returns holds up no caller and says so. No second node opens over the
+    /// directory; the start asked meanwhile runs if the close ever ends.
+    @MainActor
+    func testAWedgedCloseBlocksNoCallerAndOpensNoSecondNode() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        XCTAssertTrue(node.isRunning)
+        let released = FirstResult<Void>()
+        node.closeNode = { await released.value; try await $0.close() }
+        node.stepLimit = .milliseconds(100)
+        // Raced with a clock, so a call that never returns fails the test rather than hanging it.
+        func returns(_ call: @escaping @MainActor () async -> Void) async -> Bool {
+            let outcome = FirstResult<Bool>()
+            Task { await call(); outcome.offer(true) }
+            Task { try? await Task.sleep(for: .seconds(3)); outcome.offer(false) }
+            return await outcome.value
+        }
+
+        let stopped = await returns { await node.stop() }
+        XCTAssertTrue(stopped, "the stop holds up its caller only so long")
+        XCTAssertEqual(node.state, .failed(ConnectionCopy.stuck))
+        let started = await returns { await node.start() }
+        XCTAssertTrue(started, "the start holds up its caller only so long")
+        XCTAssertFalse(node.isRunning, "a second node opened over the directory")
+        XCTAssertTrue(node.state.isOff, "Settings offers Reconnect")
+
+        released.offer(())
+        node.stepLimit = .seconds(30)
+        await node.start()
+        XCTAssertTrue(node.isRunning, "the start waited for the close, then ran")
+        XCTAssertNotEqual(node.state, .failed(ConnectionCopy.stuck))
+        await node.stop()
+    }
+
+    /// A Sign Out over a close that never returns keeps the state until the close ends, so its mark
+    /// makes the next launch log out and delete. It never deletes under a node still open.
+    @MainActor
+    func testALogoutWaitsForAWedgedCloseToDeleteTheState() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        let released = FirstResult<Void>()
+        node.closeNode = { await released.value; try await $0.close() }
+        node.stepLimit = .milliseconds(100)
+
+        let forgetting = Task { await node.logOutAndForget() }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path), "deleted under a node still open")
+        released.offer(())
+        await forgetting.value
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes once the close ends")
+    }
+
     /// A Create that failed says why under the name until the name changes: then the footer is
     /// the name's again, with any namesake warning that says why Create waits.
     @MainActor
@@ -1672,7 +1730,7 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.reportProblem, ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveTitle("Riley"),
             ConnectionCopy.leaveDetail("Riley"), ConnectionCopy.removeSharedDetail("Riley"),
             AppAddress.signInFirst, AppAddress.notYourComputer,
-            ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart,
+            ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart, ConnectionCopy.stuck,
             ConnectionCopy.connecting(to: "Echo"), ConnectionCopy.cantReach("Echo"),
             ConnectionCopy.cantReachDetail(sharedBy: nil), ConnectionCopy.cantReachDetail(sharedBy: "Riley"),
             ConnectionCopy.signIn(toOpen: "Echo"), ConnectionCopy.cantOpen("Echo"), ConnectionCopy.pageFailed,

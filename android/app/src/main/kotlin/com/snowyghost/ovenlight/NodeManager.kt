@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -54,6 +55,9 @@ sealed class NodeState {
      */
     val endsSignIn: Boolean get() = this == Ready || this is Failed
 
+    /** The node is down and nothing is bringing it up, so Settings offers to. */
+    val isOff: Boolean get() = this == Idle || this is Failed
+
     val summary: String
         get() = when (this) {
             Idle -> "Off"
@@ -81,6 +85,9 @@ sealed class NodeState {
             is Failed -> "failed"
         }
 }
+
+/** How long a start or stop holds up its caller, and goes on before the state says it's stuck. */
+private const val STEP_LIMIT_MILLIS = 20_000L
 
 /**
  * Inputs to the state machine: lifecycle calls, the node's backend state, and the result of the
@@ -352,9 +359,9 @@ class MembershipNode(
      * task of its own: one cut short would leave a node open in the core that nothing holds.
      */
     suspend fun start() = withContext(NonCancellable) {
-    lifecycle.withLock {
-        if (node != null) return@withLock
-        val settings = settings() ?: return@withLock
+    inOrder {
+        if (node != null) return@inOrder
+        val settings = settings() ?: return@inOrder
         generation += 1
         send(NodeEvent.Start)
         launch(settings, generation)
@@ -368,18 +375,43 @@ class MembershipNode(
     suspend fun stop(forget: Boolean = false) = withContext(NonCancellable) {
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
-    lifecycle.withLock { close(forget) }
+    inOrder { close(forget) }
     }
 
-    /** [stop]'s work, under the lifecycle lock. */
+    /**
+     * Runs a start or stop after the one before. tsnet's close has no time limit, and only a new
+     * process can safely replace a node that won't close: while it lingers it can still hold the
+     * login's connection and write over the state, so nothing else opens that directory. Later
+     * steps keep their place behind it, running if it ever ends, but past [STEP_LIMIT_MILLIS] the
+     * caller goes on and the state says to reopen Ovenlight. [untilDone] waits however long it takes.
+     */
+    private suspend fun inOrder(untilDone: Boolean = false, work: suspend () -> Unit) {
+        val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lifecycle.withLock {
+                val watch = scope.launch {
+                    delay(STEP_LIMIT_MILLIS)
+                    send(NodeEvent.Error(ConnectionCopy.stuck))
+                }
+                try {
+                    work()
+                } finally {
+                    watch.cancel()
+                }
+            }
+        }
+        if (untilDone) step.join() else withTimeoutOrNull(STEP_LIMIT_MILLIS) { step.join() }
+    }
+
+    /** [stop]'s work, in its turn. */
     private suspend fun close(forget: Boolean) {
         pollJob?.cancel()
         pollJob = null
         cachedFetch = null
         send(NodeEvent.Stop)
         node?.let { node ->
-            withContext(io) { runCatching { node.close() }.onFailure { log("$id: close failed: ${it.message}") } }
             this.node = null
+            withContext(io) { runCatching { node.close() }.onFailure { log("$id: close failed: ${it.message}") } }
+            send(NodeEvent.Stop) // past any word that it was stuck
         }
         if (forget) withContext(io) { stateDirectory(id).deleteRecursively() }
     }
@@ -468,9 +500,9 @@ class MembershipNode(
         // Its next start must not route them again, into whatever network it signs in to.
         loggingOut(this@MembershipNode)
         // After any start under way, so the node it makes is logged out, not closed with its
-        // state deleted, and all under the lock, so a start that comes meanwhile makes a node of
-        // its own once the state is gone.
-        lifecycle.withLock {
+        // state deleted, and all in one step, so a start that comes meanwhile makes a node of its
+        // own once the state is gone. However long a close before it takes: the state stays till then.
+        inOrder(untilDone = true) {
             if (node == null) {
                 settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
                     generation += 1

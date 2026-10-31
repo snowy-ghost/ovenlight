@@ -55,6 +55,14 @@ enum NodeState: Equatable {
         }
     }
 
+    /// The node is down and nothing is bringing it up, so Settings offers to.
+    var isOff: Bool {
+        switch self {
+        case .idle, .failed: return true
+        default: return false
+        }
+    }
+
     /// For the log, which is public: the sign-in link is left out, since whoever opens it
     /// first can sign the node in to their own account. A failure's message is the summary.
     var logDescription: String {
@@ -284,6 +292,10 @@ final class MembershipNode: ObservableObject {
     private(set) var pollTask: Task<Void, Never>?
     /// Sends the logout request of `logOutAndForget`; tests replace it.
     var sendLogout: (URLRequest) async -> Void = { _ = try? await URLSession.shared.data(for: $0) }
+    /// Closes a node; tests replace it.
+    var closeNode: (TailscaleNode) async throws -> Void = { try await $0.close() }
+    /// How long a start or stop holds up its caller, and goes on before the state says it's stuck.
+    var stepLimit: Duration = .seconds(20)
     /// The last start or stop. Each one waits for the one before, so two nodes never
     /// share a directory and a stop never races the start it follows.
     private var lifecycle: Task<Void, Never>?
@@ -372,10 +384,11 @@ final class MembershipNode: ObservableObject {
         }
     }
 
-    func stop() async {
+    /// `untilClosed` waits however long the close takes, for a caller about to delete its state.
+    func stop(untilClosed: Bool = false) async {
         generation += 1 // a start under way closes the node it opens and returns
         status = nil // so a wait on this node reads the next one's status, not this one's last
-        await inOrder { [self] in
+        await inOrder(untilDone: untilClosed) { [self] in
             pollTask?.cancel()
             pollTask = nil
             // Cancelled, never invalidated: a fetch or probe holding it across an await can
@@ -389,20 +402,39 @@ final class MembershipNode: ObservableObject {
             routeStores()
             send(.stop)
             guard let node else { return }
-            // close(), not down(): TailscaleKit's down() calls tailscale_up.
-            do { try await node.close() } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
             self.node = nil
+            // close(), not down(): TailscaleKit's down() calls tailscale_up.
+            do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
+            send(.stop) // past any word that it was stuck
         }
     }
 
-    private func inOrder(_ work: @escaping @MainActor () async -> Void) async {
+    /// Runs a start or stop after the one before. tsnet's close has no time limit, and only a
+    /// new process can safely replace a node that won't close: while it lingers it can still
+    /// hold the login's connection and write over the state, so nothing else opens that
+    /// directory. Later steps keep their place behind it, running if it ever ends, but past
+    /// `stepLimit` the caller goes on and the state says to reopen Ovenlight.
+    private func inOrder(untilDone: Bool = false, _ work: @escaping @MainActor () async -> Void) async {
         let previous = lifecycle
+        let limit = stepLimit
+        let returned = FirstResult<Void>()
         let task = Task { @MainActor in
             await previous?.value
+            let watch = Task {
+                try? await Task.sleep(for: limit)
+                if !Task.isCancelled { send(.error(ConnectionCopy.stuck)) }
+            }
             await work()
+            watch.cancel()
+            returned.offer(())
         }
         lifecycle = task
-        await task.value
+        guard !untilDone else { return await task.value }
+        Task {
+            try? await Task.sleep(for: limit)
+            returned.offer(())
+        }
+        await returned.value
     }
 
     /// Starts the node. `forLogout` is for one started only to log out: it takes no traffic, so
@@ -519,7 +551,7 @@ final class MembershipNode: ObservableObject {
         defer { forgetting = forgot }
         WebViewPool.shared.discard(attachedTo: self)
         front.stop()
-        await inOrder { [self] in
+        await inOrder(untilDone: true) { [self] in
             guard node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() else { return }
             generation += 1
             await launch(settings, generation: generation, forLogout: true)
@@ -527,7 +559,7 @@ final class MembershipNode: ObservableObject {
         if let request = localAPIRequest("logout", method: "POST", timeout: 5) {
             await sendLogout(request)
         }
-        await stop()
+        await stop(untilClosed: true)
         try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id))
         registeredWith = nil
         UserDefaults.standard.removeObject(forKey: onlineReportedKey)
