@@ -114,6 +114,7 @@ func upServer(s *tsnet.Server) (*ipnstate.Status, error) {
 // closeServer stands in for s.Close, closing the guarded listener with the node and ending
 // any wait in upServer.
 func closeServer(s *tsnet.Server) error {
+	defer watchClose()()
 	guarded.Lock()
 	g := guarded.m[s]
 	delete(guarded.m, s)

@@ -1,0 +1,105 @@
+package main
+
+// A close that hangs leaves nothing to go on but the unified log of the phone it hung on,
+// so past closeWatchAfter this writes out where every goroutine is waiting. The lines stay
+// on the phone at a level a sysdiagnose keeps. Nothing here goes over the network, and
+// they carry function names and source lines, nothing about the person.
+
+/*
+#include <os/log.h>
+#include <stdlib.h>
+
+static void ovenlight_log_close(const char *line) {
+	os_log_with_type(os_log_create("com.snowyghost.ovenlight", "close"), OS_LOG_TYPE_DEFAULT, "%{public}s", line);
+}
+*/
+import "C"
+
+import (
+	"fmt"
+	"path"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unsafe"
+)
+
+var (
+	closeWatchAfter = 20 * time.Second
+	closeSink       = func(line string) {
+		c := C.CString(line)
+		defer C.free(unsafe.Pointer(c))
+		C.ovenlight_log_close(c)
+	}
+)
+
+// watchClose starts the watch and returns what ends it. The stacks are written on the
+// timer's own goroutine, so nothing here can hold a close up.
+func watchClose() (done func()) {
+	began := time.Now()
+	var late atomic.Bool
+	watch := time.AfterFunc(closeWatchAfter, func() {
+		late.Store(true)
+		buf := make([]byte, 1<<20)
+		logStacks(string(buf[:runtime.Stack(buf, true)]))
+	})
+	return func() {
+		watch.Stop()
+		if late.Load() {
+			go closeSink(fmt.Sprintf("close returned after %s", time.Since(began).Round(time.Second)))
+		}
+	}
+}
+
+func logStacks(stacks string) {
+	closeSink("close is still waiting")
+	for _, line := range stackLines(stacks) {
+		closeSink(line)
+	}
+}
+
+// stackLines reduces runtime.Stack's text to one or more lines per kind of goroutine, as
+// "2x [select]: tsnet.(*Server).Close server.go:12 < ...", without arguments or directories,
+// each short enough that os_log keeps it whole.
+func stackLines(stacks string) []string {
+	const maxLine = 900
+	var order []string
+	counts := map[string]int{}
+	for _, g := range strings.Split(strings.TrimSpace(stacks), "\n\n") {
+		lines := strings.Split(g, "\n")
+		_, state, ok := strings.Cut(lines[0], "[")
+		if !ok {
+			continue
+		}
+		state, _, _ = strings.Cut(strings.TrimSuffix(state, "]:"), ",")
+		var frames []string
+		for _, line := range lines[1:] {
+			if file, ok := strings.CutPrefix(line, "\t"); ok && len(frames) > 0 {
+				file, _, _ = strings.Cut(file, " ")
+				frames[len(frames)-1] += " " + path.Base(file)
+			} else {
+				if at := strings.LastIndexByte(line, '('); at > 0 && strings.HasSuffix(line, ")") {
+					line = line[:at]
+				}
+				line, _, _ = strings.Cut(line, " in goroutine ")
+				frames = append(frames, line)
+			}
+		}
+		key := "[" + state + "]: " + strings.Join(frames, " < ")
+		if counts[key] == 0 {
+			order = append(order, key)
+		}
+		counts[key]++
+	}
+	var out []string
+	for _, key := range order {
+		line := fmt.Sprintf("%dx %s", counts[key], key)
+		for len(line) > maxLine {
+			out = append(out, line[:maxLine])
+			line = "... " + line[maxLine:]
+		}
+		out = append(out, line)
+	}
+	return out
+}

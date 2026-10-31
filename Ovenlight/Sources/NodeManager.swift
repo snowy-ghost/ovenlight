@@ -404,7 +404,9 @@ final class MembershipNode: ObservableObject {
             guard let node else { return }
             self.node = nil
             // close(), not down(): TailscaleKit's down() calls tailscale_up.
+            log.notice("\(self.id, privacy: .public): closing the node")
             do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
+            log.notice("\(self.id, privacy: .public): node closed")
             send(.stop) // past any word that it was stuck
         }
     }
