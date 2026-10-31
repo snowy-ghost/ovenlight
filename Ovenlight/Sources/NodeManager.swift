@@ -495,7 +495,7 @@ final class MembershipNode: ObservableObject {
         // A node closed or replaced meanwhile says nothing of the invite, whatever its wait
         // ended with: closing ends it with an error about the node's handle, already gone.
         let settle: @MainActor @Sendable (Result<Void, JoinError>) -> Void = { [weak self] result in
-            outcome.offer(self?.generation == current ? result : .failure(.canceled))
+            outcome.offer(self?.generation == current && self?.node === node ? result : .failure(.canceled))
         }
         // tailscale_up returns once the node runs, the control server refuses the key, or the
         // node is closed.

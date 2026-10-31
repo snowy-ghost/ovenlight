@@ -93,7 +93,7 @@ enum class JoinError {
                 "expired" in text -> Expired
                 "already used" in text || "used up" in text -> KeyUsed
                 "invalid key" in text || "authkey" in text || "auth key" in text || "not valid" in text -> KeyRefused
-                "closed" in text -> Canceled
+                text == "node closed" -> Canceled // MembershipNode.waitUntilUp's and the core's words, never tsnet's
                 else -> Network
             }
         }

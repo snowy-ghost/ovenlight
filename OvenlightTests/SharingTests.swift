@@ -441,6 +441,24 @@ final class MembershipTests: XCTestCase {
         guard case .failure(.canceled) = result else { return XCTFail("\(String(describing: result))") }
     }
 
+    /// A wait begun between a stop's call and its step reads the stop's generation, on the node
+    /// about to close: that's still a replacement.
+    @MainActor
+    func testAWaitBegunAsAStopRunsIsCanceledToo() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        var result: Result<Void, JoinError>?
+        let stopping = Task { await node.stop() }
+        let waiting = Task { result = await node.waitUntilUp(timeout: .seconds(2)) }
+        await stopping.value
+        let ended = await returns { await waiting.value }
+        XCTAssertTrue(ended)
+        guard case .failure(.canceled) = result else { return XCTFail("\(String(describing: result))") }
+    }
+
     /// Stuck, a retry does nothing, so neither the pill nor the card over an app offers one, and
     /// the pill's message takes the lines it needs on a narrow phone.
     @MainActor
