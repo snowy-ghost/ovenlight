@@ -56,16 +56,19 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import okio.Buffer
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -86,6 +89,15 @@ import org.robolectric.annotation.GraphicsMode
 class SharingViewTests {
     @get:Rule
     val composeRule = createComposeRule()
+
+    // The pages count days from the real clock on the phone's calendar: one with no clock change, so 86,400 s is always a day.
+    private val phonesZone = TimeZone.getDefault()
+
+    @Before
+    fun pinTheZone() = TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+
+    @After
+    fun restoreTheZone() = TimeZone.setDefault(phonesZone)
 
     private val now = Instant.now()
     private fun ago(days: Long): Instant = now.minusSeconds(86_400 * days)
