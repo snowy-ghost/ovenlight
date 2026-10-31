@@ -857,7 +857,8 @@ class NodeManager(
 
     fun enableOwner() {
         mutableOwnerEnabled.value = true
-        preferences.putBoolean(OWNER_ENABLED_KEY, true)
+        // During a Sign Out only its end saves this, so a force quit till then still finishes it.
+        if (!preferences.getBoolean(SIGN_OUT_PENDING_KEY)) preferences.putBoolean(OWNER_ENABLED_KEY, true)
         scope.launch { owner.start() }
     }
 
@@ -883,6 +884,7 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
+        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true)
         preferences.remove(SIGN_OUT_PENDING_KEY)
     }
 

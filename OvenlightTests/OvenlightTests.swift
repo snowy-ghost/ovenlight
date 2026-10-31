@@ -1702,12 +1702,17 @@ final class AppRegistryTests: XCTestCase {
         nodes.onOwnerForgotten = {
             // The tap, and the start it tries while the node is still forgetting.
             nodes.enableOwner()
+            XCTAssertFalse(defaults.bool(forKey: "ownTailnetEnabled"), "a force quit now would bring back the old login")
+            XCTAssertTrue(defaults.bool(forKey: NodeManager.signOutPendingKey))
             try? await Task.sleep(for: .seconds(1))
         }
 
+        defaults.removeObject(forKey: "ownTailnetEnabled")
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
         await nodes.finishSignOut()
         let running = nodes.owner.isRunning
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"), "the end of the Sign Out saves the tap")
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
         nodes.onOwnerForgotten = {}
         await nodes.disableOwner()
         XCTAssertTrue(running)

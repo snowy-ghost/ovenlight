@@ -1154,8 +1154,11 @@ final class NodeManager: ObservableObject {
 
     func enableOwner() {
         ownerEnabled = true
-        UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
-        UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+        // During a Sign Out only its end saves this, so a force quit till then still finishes it.
+        if !owner.forgetting {
+            UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
+            UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+        }
         Task { await owner.ensureRunning() }
     }
 
@@ -1184,6 +1187,7 @@ final class NodeManager: ObservableObject {
         // The next sign-in, on this tailnet or another, shows up under a new name.
         UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
         await onOwnerForgotten()
+        if ownerEnabled { UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey) }
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         await owner.startAfresh(starting: ownerEnabled)
     }

@@ -312,12 +312,15 @@ class NodeManagerTests {
         // The tap as the apps found go, with no saved login left.
         nodes.onOwnerForgotten = {
             nodes.enableOwner()
+            assertFalse("a force quit now would bring back the old login", preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+            assertTrue(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
             delay(1_000)
         }
         preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
         nodes.finishSignOut()
         advanceTimeBy(2_500)
         assertTrue("the node the tap asked for runs", nodes.owner.isRunning)
+        assertTrue("the end of the Sign Out saves the tap", preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
         assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
     }
 
