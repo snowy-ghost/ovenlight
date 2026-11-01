@@ -930,6 +930,7 @@ func TestServeRefusesOtherHostsAndCrossSiteRequests(t *testing.T) {
 		{"same-origin fetch of feedback", "POST", feedbackPath, fetch("same-origin", "cors", "empty"), http.StatusForbidden},
 		{"old browser, this origin, feedback", "POST", feedbackPath, map[string]string{"Origin": self}, http.StatusForbidden},
 		{"typed into the address bar", "GET", whoamiPath, fetch("none", "navigate", "document"), http.StatusOK},
+		{"a phone's POST share, as the web view sends it", "POST", whoamiPath, map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Origin": "null"}, http.StatusOK},
 		{"link from another site", "GET", whoamiPath, fetch("cross-site", "navigate", "document"), http.StatusOK},
 		{"HEAD navigation", "HEAD", whoamiPath, fetch("cross-site", "navigate", "document"), http.StatusOK},
 		{"link from another app of the tailnet", "GET", whoamiPath, fetch("same-site", "navigate", "document"), http.StatusOK},
