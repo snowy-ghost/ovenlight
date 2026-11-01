@@ -20,6 +20,9 @@ struct ShareTarget: Codable, Hashable {
     static let urlencoded = "application/x-www-form-urlencoded"
     static let maxURL = 8 * 1024
     static let maxBody = 64 * 1024
+    /// Tells the app's connector this request is a share, so it keeps no copy of the answer and
+    /// no record of the address (the connector's `shareHeader`).
+    static let header = "Ovenlight-Share"
 
     /// What sending an item comes to.
     enum Send: Equatable {
@@ -73,7 +76,11 @@ struct ShareTarget: Codable, Hashable {
     /// its body, never a stream, which WebKit wouldn't carry into a new process.
     func send(_ item: ShareItem, to app: WebApp) -> Send {
         let form = fields(for: item)
-        guard canSend(to: app), !form.isEmpty, let url = Router.page(action, of: app) else { return .unusable }
+        guard canSend(to: app), !form.isEmpty, let page = Router.page(action, of: app),
+              var parts = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return .unusable }
+        // A fragment never reaches the app, and a query added after one wouldn't either.
+        parts.fragment = nil
+        guard let url = parts.url else { return .unusable }
         let encoded = form.map { "\(Self.formEncoded($0.name))=\(Self.formEncoded($0.value))" }.joined(separator: "&")
         if method == "POST" {
             guard encoded.utf8.count <= Self.maxBody else { return .tooLong }
@@ -81,12 +88,16 @@ struct ShareTarget: Codable, Hashable {
             request.httpMethod = "POST"
             request.httpBody = Data(encoded.utf8)
             request.setValue(Self.urlencoded, forHTTPHeaderField: "Content-Type")
+            request.setValue("1", forHTTPHeaderField: Self.header)
             return .request(request)
         }
         // After any query the action has of its own.
         let separator = url.query == nil ? "?" : "&"
         guard let full = URL(string: url.absoluteString + separator + encoded) else { return .unusable }
-        return full.absoluteString.utf8.count <= Self.maxURL ? .request(URLRequest(url: full)) : .tooLong
+        guard full.absoluteString.utf8.count <= Self.maxURL else { return .tooLong }
+        var request = URLRequest(url: full)
+        request.setValue("1", forHTTPHeaderField: Self.header)
+        return .request(request)
     }
 
     private static let formSafe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*-._ ")

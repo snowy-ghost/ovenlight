@@ -54,6 +54,13 @@ struct SharePicker: View {
         .alert(failure ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil; router.sheet = nil } })) {
             Button("OK", role: .cancel) {}
         }
+        // A new share takes this one's place, in the same view: what was asked about this one
+        // goes with it, and closing a failure's alert mustn't close the new one.
+        .onChange(of: item) {
+            confirming = nil
+            tooLong = nil
+            failure = nil
+        }
         .task { await lookAtComputers() }
         .onDisappear { router.shareClosed() }
     }
@@ -106,7 +113,7 @@ struct SharePicker: View {
         let reach = await ShareReach.reach(app)
         sending = nil
         // Closed or replaced meanwhile, nothing goes. Locked, the picker's still there past the lock.
-        guard router.shareItem == item, !lock.holdsLinks else { return }
+        guard router.mayStillSend(item), !lock.holdsLinks else { return }
         ShareHandoff().delete()
         guard reach == .reached else {
             failure = ShareCopy.cantReach(app)
@@ -167,6 +174,13 @@ extension Router {
         guard let item = handoff.read() else { return }
         shareItem = item
         presentSharePicker()
+    }
+
+    /// The item still has a picker up. `shareItem` alone lasts until the picker is off the screen,
+    /// which Cancel started a moment ago.
+    func mayStillSend(_ item: ShareItem) -> Bool {
+        if case .share = sheet { return shareItem == item }
+        return false
     }
 
     /// The picker has closed: the item goes, sent or not, with the notification that led to it.

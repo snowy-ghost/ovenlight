@@ -153,6 +153,21 @@ final class ShareTests: XCTestCase {
         XCTAssertNil(request.httpBody)
     }
 
+    /// The connector keeps no copy of a request that says it's a share, whichever way it goes.
+    func testAShareSaysItsAShare() throws {
+        for method in ["GET", "POST"] {
+            let request = try request(target(method: method).send(ShareItem(text: "Soup"), to: app()))
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Ovenlight-Share"), "1", method)
+        }
+    }
+
+    func testAFragmentInTheActionIsLeftOut() throws {
+        let get = try request(target("/share?from=phone#top").send(ShareItem(text: "Soup"), to: app()))
+        XCTAssertEqual(get.url?.absoluteString, "https://recipebox.tail1.ts.net/share?from=phone&text=Soup")
+        let post = try request(target("/share#top", method: "POST").send(ShareItem(text: "Soup"), to: app()))
+        XCTAssertEqual(post.url?.absoluteString, "https://recipebox.tail1.ts.net/share")
+    }
+
     func testAGETKeepsTheActionsOwnQuery() throws {
         let request = try request(target("/share?from=phone").send(ShareItem(text: "Soup"), to: app()))
         XCTAssertEqual(request.url?.absoluteString, "https://recipebox.tail1.ts.net/share?from=phone&text=Soup")
@@ -314,5 +329,34 @@ final class ShareTests: XCTestCase {
         XCTAssertNil(router.sheet)
         router.hold(hold, false)
         XCTAssertEqual(router.sheet?.id, "share")
+    }
+
+    /// A link held for a sheet with work in it still goes when the sheet closes. The share's
+    /// file stays, for the next look.
+    func testAShareWaitingLeavesAHeldInviteAlone() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let router = Router()
+        let hold = UUID()
+        router.hold(hold, true)
+        router.handle(try XCTUnwrap(URL(string: "ovenlight://join?invite=1")), apps: [])
+        router.shareMayShow(handoff)
+        router.hold(hold, false)
+        XCTAssertEqual(router.sheet?.id.hasPrefix("join"), true)
+        XCTAssertEqual(handoff.read()?.text, "Soup")
+    }
+
+    /// Cancel takes the picker off the screen over a moment, with `shareItem` still set: an
+    /// answer from the computer arriving then sends nothing.
+    func testASharePickerClosingMeanwhileSendsNothing() throws {
+        let item = ShareItem(text: "Soup")
+        let router = Router()
+        router.shareItem = item
+        router.present(.share)
+        XCTAssertTrue(router.mayStillSend(item))
+        XCTAssertFalse(router.mayStillSend(ShareItem(text: "Bread")))
+        router.sheet = nil
+        XCTAssertEqual(router.shareItem, item)
+        XCTAssertFalse(router.mayStillSend(item))
     }
 }

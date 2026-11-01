@@ -211,13 +211,22 @@ final class Router: ObservableObject {
     /// not yet sent, a note in Send Feedback) hold them until they close; the last one waits.
     private var holds: Set<UUID> = []
     private var held: (() -> Void)?
+    /// A share's picker waiting too, which must not push out a link or notification held there.
+    private var shareHeld = false
 
     func hold(_ id: UUID, _ isHeld: Bool) {
         if isHeld {
             holds.insert(id)
-        } else if holds.remove(id) != nil, holds.isEmpty, let action = held {
-            held = nil
-            action()
+        } else if holds.remove(id) != nil, holds.isEmpty {
+            // A link or notification first. A share's file stays, and shows at the next look.
+            if let action = held {
+                held = nil
+                shareHeld = false
+                action()
+            } else if shareHeld {
+                shareHeld = false
+                presentSharePicker()
+            }
         }
     }
 
@@ -254,7 +263,7 @@ final class Router: ObservableObject {
     /// The share picker, once nothing holds the screen. Already up, it has the new item.
     func presentSharePicker() {
         guard holds.isEmpty else {
-            held = { [weak self] in self?.presentSharePicker() }
+            shareHeld = true
             return
         }
         if case .share = sheet { return }
@@ -464,7 +473,13 @@ struct RootView: View {
         }
         // Opening an app, from anywhere, clears its new dot.
         .onChange(of: router.openApp?.id) { _, id in
-            if let id { registry.markOpened(id) }
+            if let id {
+                registry.markOpened(id)
+            } else if !lock.holdsLinks && scenePhase == .active {
+                // A share from a sheet over a page, Ovenlight's own row in it, which iOS keeps
+                // there whatever a sheet excludes: Ovenlight never left, so nothing else looks.
+                router.shareMayShow()
+            }
         }
         .onChange(of: registry.apps) { _, apps in
             router.appsChanged(apps)
@@ -512,7 +527,9 @@ struct RootView: View {
             }
         }
         // Only past the lock: nothing about any app shows before it.
-        .onChange(of: !lock.holdsLinks && scenePhase == .active, initial: true) { _, past in
+        // A sheet asked for under an alert never shows, and the picker, marked as up, couldn't
+        // try again: it waits for the alert to close.
+        .onChange(of: !lock.holdsLinks && scenePhase == .active && guests.notice == nil && guestPrompt == nil, initial: true) { _, past in
             if past { router.shareMayShow() }
         }
         .alert(guestPrompt ?? "", isPresented: Binding(get: { guestPrompt != nil }, set: { if !$0 { guestPrompt = nil } })) {
