@@ -2181,6 +2181,43 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(webView.url?.query()?.contains("Soup") == true, "the copy got the share")
     }
 
+    /// A share that fails as the first load of a page, with nothing loaded before it, is gone for
+    /// good: the copy that follows doesn't keep its address, and neither does the live page that
+    /// comes after the copy.
+    func testAFailedShareNeverComesBackWithACopy() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        let (coordinator, webView, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        let refusing = FakeNodeProxy()
+        try await refusing.start()
+        addTeardownBlock { refusing.stop() }
+        node.front.setUpstream(.init(host: "127.0.0.1", port: refusing.port, username: refusing.username, password: refusing.password))
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        node.pretend(readyWith: StubProtocol.session())
+        let record = NavigationStarts(for: coordinator)
+        webView.navigationDelegate = record
+        let share = try XCTUnwrap(URL(string: "https://\(appHost)/share?text=Soup"))
+        coordinator.share(URLRequest(url: share))
+        coordinator.openGate()
+        for _ in 0..<150 where !(coordinator.copyMade != nil && coordinator.hasLoadedOnce) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        XCTAssertNil(coordinator.pendingShare)
+        // The computer answers.
+        let answering = FakeNodeProxy()
+        answering.accepts = true
+        try await answering.start()
+        addTeardownBlock { answering.stop() }
+        node.front.setUpstream(.init(host: "127.0.0.1", port: answering.port, username: answering.username, password: answering.password))
+        coordinator.reload()
+        for _ in 0..<100 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "the copy didn't go live")
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(record.requested.filter { $0 == share }.count, 1, "\(record.requested)")
+        XCTAssertNotEqual(record.requested.last, share, "\(record.requested)")
+        XCTAssertNotEqual(webView.url, share)
+    }
+
     /// Moves the copy's page to a document of its own, at a blob address, and marks it from
     /// outside, so only that document has the mark, not a load of it again.
     private func openOwnDocument(in webView: WKWebView) async throws {
@@ -3514,9 +3551,18 @@ final class KeepWarmSessionTests: XCTestCase {
 final class NavigationStarts: NSObject, WKNavigationDelegate {
     private weak var coordinator: WebCoordinator?
     private(set) var count = 0
+    /// The main frame's addresses asked for, in order.
+    private(set) var requested: [URL] = []
 
     init(for coordinator: WebCoordinator) {
         self.coordinator = coordinator
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if action.targetFrame?.isMainFrame ?? true, let url = action.request.url { requested.append(url) }
+        guard let coordinator else { return decisionHandler(.allow) }
+        coordinator.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
     }
 
     override func responds(to selector: Selector!) -> Bool {
