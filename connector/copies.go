@@ -30,8 +30,8 @@ const (
 	// copyHeader marks the connector's own requests for a copy, so an app can tell them
 	// from a visit. Like every Ovenlight-* header, a client can't send it.
 	copyHeader = "Ovenlight-Copy"
-	// shareHeader marks a phone's share, and WebKit carries it across a redirect, which the
-	// manifest's action can't see. Like every Ovenlight-* header it stops here, and a page
+	// shareHeader marks a phone's share, and web views carry a GET's across a redirect, which
+	// the manifest's action can't see. Like every Ovenlight-* header it stops here, and a page
 	// that sets it on its own fetch only keeps that request out of its own person's copy.
 	shareHeader = "Ovenlight-Share"
 )
@@ -130,7 +130,7 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 
 // isGETShare is a request to the app's GET share target with a query, which holds what the
 // person shared. It goes on no disk and is never asked for again, and a copy never holds it.
-// The page's own reload of it comes without the phone's header.
+// The phone coming back to that address comes without the header.
 func (n *appNode) isGETShare(u *url.URL) bool {
 	target := n.siteManifest().ShareTarget
 	if target == nil || target.Method != http.MethodGet || u.RawQuery == "" {
