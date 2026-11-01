@@ -142,12 +142,15 @@ final class Router: ObservableObject {
     /// Opens an app, closing any sheet first. Its page starts loading meanwhile: the app's
     /// screen picks up the same one from the pool.
     func open(_ app: WebApp) {
-        guard sheet != nil || sheetOnScreen else { openApp = app; return }
+        guard sheet != nil || sheetOnScreen else {
+            showNext = nil
+            openApp = app
+            return
+        }
         _ = WebViewPool.shared.webView(for: app)
         opening = app
         sheet = nil
-        // First in line: a cover and an alert released together both fail to show.
-        afterClear(first: true) {
+        showWhenClear {
             self.opening = nil
             self.openApp = app
         }
@@ -155,20 +158,33 @@ final class Router: ObservableObject {
 
     /// Shows a sheet, closing the open app first.
     func present(_ sheet: RootSheet) {
-        guard openApp != nil || appOnScreen else { self.sheet = sheet; return }
+        opening = nil
+        guard openApp != nil || appOnScreen else {
+            showNext = nil
+            self.sheet = sheet
+            return
+        }
         openApp = nil
-        afterClear { self.sheet = sheet }
+        showWhenClear { self.sheet = sheet }
+    }
+
+    /// The cover or sheet to show next, once all have closed. The last one asked for wins, and
+    /// it goes before anything in `whenClear`: a cover or sheet and an alert released together
+    /// both fail to show.
+    private var showNext: (() -> Void)?
+
+    private func showWhenClear(_ show: @escaping () -> Void) {
+        if isClear {
+            showNext = nil
+            show()
+        } else {
+            showNext = show
+        }
     }
 
     /// Runs `action` now if nothing is presented, otherwise once it has all closed.
-    func afterClear(first: Bool = false, _ action: @escaping () -> Void) {
-        if isClear {
-            action()
-        } else if first {
-            whenClear.insert(action, at: 0)
-        } else {
-            whenClear.append(action)
-        }
+    func afterClear(_ action: @escaping () -> Void) {
+        if isClear { action() } else { whenClear.append(action) }
     }
 
     func appAppeared(_ app: WebApp) {
@@ -199,8 +215,14 @@ final class Router: ObservableObject {
         drain()
     }
 
-    /// One action presents at a time: those left wait for the next time everything's closed.
+    /// The cover or sheet comes first, and what it covers keeps the rest waiting for the next time
+    /// everything's closed.
     private func drain() {
+        guard isClear else { return }
+        if let show = showNext {
+            showNext = nil
+            show()
+        }
         while isClear, !whenClear.isEmpty { whenClear.removeFirst()() }
     }
 

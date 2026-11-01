@@ -378,4 +378,56 @@ final class ShareTests: XCTestCase {
         router.appDismissed()
         XCTAssertTrue(noticeShown)
     }
+
+    /// A share that arrives with an app open asks for its picker twice, and the picker shows once.
+    func testASharePresentedTwiceOverAClosingAppShowsOnce() {
+        let router = Router()
+        let app = app()
+        router.open(app)
+        router.appAppeared(app)
+        router.present(.share)
+        router.present(.share)
+        router.appDismissed()
+        XCTAssertEqual(router.sheet?.id, RootSheet.share.id)
+        router.sheetAppeared()
+        router.sheet = nil
+        router.sheetDismissed()
+        XCTAssertNil(router.sheet, "a second picker came up with nothing to send")
+    }
+
+    func testTheLastOpenUnderAClosingSheetWins() {
+        let router = Router()
+        let first = app("Recipe Box"), second = app("Notes")
+        addTeardownBlock { @MainActor in
+            WebViewPool.shared.discard(first.id)
+            WebViewPool.shared.discard(second.id)
+        }
+        router.present(.settings)
+        router.sheetAppeared()
+        router.open(first)
+        router.open(second)
+        router.sheetDismissed()
+        XCTAssertEqual(router.openApp?.id, second.id)
+        router.appAppeared(second)
+        router.openApp = nil
+        router.appDismissed()
+        XCTAssertNil(router.openApp, "the first app opened as the second closed")
+    }
+
+    func testANoticeWaitsForASheetQueuedWithIt() {
+        let router = Router()
+        let app = app()
+        router.open(app)
+        router.appAppeared(app)
+        var noticeShown = false
+        router.afterClear { noticeShown = true }
+        router.present(.settings)
+        router.appDismissed()
+        XCTAssertEqual(router.sheet?.id, RootSheet.settings.id)
+        XCTAssertFalse(noticeShown, "the notice came up with the sheet")
+        router.sheetAppeared()
+        router.sheet = nil
+        router.sheetDismissed()
+        XCTAssertTrue(noticeShown)
+    }
 }
