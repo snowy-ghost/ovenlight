@@ -28,6 +28,8 @@ targets:
         embed: true
       # Opens Pilot Light's sealed notifications before they show.
       - target: OvenlightNotifications
+      # Takes what the share sheet gives Ovenlight, for the picker past the lock.
+      - target: OvenlightShare
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.snowyghost.ovenlight
@@ -49,6 +51,9 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.snowyghost.ovenlight
           - $(AppIdentifierPrefix)com.snowyghost.ovenlight.push
+        # The folder a share rests in between the extension and the picker.
+        com.apple.security.application-groups:
+          - group.com.snowyghost.ovenlight
     info:
       path: Ovenlight/Info.plist
       properties:
@@ -116,6 +121,36 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  OvenlightShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - OvenlightShare
+      - Ovenlight/Sources/Share/ShareHandoff.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.snowyghost.ovenlight.share
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+    entitlements:
+      path: OvenlightShare/OvenlightShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.snowyghost.ovenlight
+    info:
+      path: OvenlightShare/Info.plist
+      properties:
+        CFBundleDisplayName: Ovenlight
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # Web URLs and text, and nothing else: never TRUEPREDICATE.
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
   OvenlightTests:
     type: bundle.unit-test
     platform: iOS

@@ -338,6 +338,7 @@ final class AppRegistry: ObservableObject {
             updated.manifestName = manifest.name
             if let theme = manifest.themeColor { updated.themeColorHex = theme }
             if updated.slug == nil { updated.slug = manifest.slug }
+            updated.shareTarget = manifest.shareTarget
             if updated != apps[index] { apps[index] = updated; save() }
             if let iconURL = DiscoveredApp(host: Discovery.normalizedHost(app.host), manifest: manifest).iconURL {
                 await saveIcon(from: iconURL, for: id)
@@ -351,11 +352,15 @@ final class AppRegistry: ObservableObject {
             return (ManifestParser.links(inHTML: html, baseURL: startURL), ManifestParser.title(inHTML: html))
         }.value
         var meta = ManifestParser.Metadata(name: title)
+        // A manifest that didn't load says nothing about its share target.
+        var readTarget = links.manifest == nil
         if let manifestURL = links.manifest, let data = await Self.body(from: manifestURL, in: session) {
             let fromManifest = ManifestParser.metadata(fromManifest: data, manifestURL: manifestURL)
             meta.name = fromManifest.name ?? meta.name
             meta.themeColorHex = fromManifest.themeColorHex
             meta.iconURL = fromManifest.iconURL
+            meta.shareTarget = fromManifest.shareTarget
+            readTarget = true
         }
         guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
         var updated = apps[index]
@@ -364,6 +369,7 @@ final class AppRegistry: ObservableObject {
             updated.name = name
         }
         if let theme = meta.themeColorHex { updated.themeColorHex = theme }
+        if readTarget { updated.shareTarget = meta.shareTarget }
         if updated != apps[index] { apps[index] = updated; save() }
         if let iconURL = meta.iconURL ?? links.touchIcon {
             await saveIcon(from: iconURL, for: id)

@@ -1598,6 +1598,9 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(manifest.icon, json["icon"] as? String)
                 XCTAssertEqual(manifest.themeColor, json["themeColor"] as? String)
                 XCTAssertNotNil(DiscoveredApp(host: "coach.tail1.ts.net", manifest: manifest).iconURL, "the icon is on the app's own host")
+                let target = try XCTUnwrap(manifest.shareTarget)
+                XCTAssertEqual(target.params.url, "link")
+                XCTAssertTrue(target.canSend(to: WebApp(name: "Coach", startURL: URL(string: "https://coach.tail1.ts.net/")!)))
             case "copy":
                 let manifest = try XCTUnwrap(CopyManifest.decode(data), "a Keep Warm copy's manifest")
                 XCTAssertEqual(manifest.entries.map(\.path), ["/", "/app.js"])

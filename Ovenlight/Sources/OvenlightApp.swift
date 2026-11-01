@@ -33,6 +33,8 @@ struct OvenlightApp: App {
         PilotLightStore.shared.start()
         GuestManager.shared.registry = registry
         GuestManager.shared.router = router
+        // On every launch, a background one too: a share nobody picked up goes past its time.
+        ShareHandoff().sweep()
         #if DEBUG
         // Simulator testing: `-resetTips YES` shows first-run tips again.
         if UserDefaults.standard.bool(forKey: "resetTips") { try? Tips.resetDatastore() }
@@ -198,7 +200,7 @@ final class Router: ObservableObject {
     }
 
     /// A notification's path as a page of the app: on the app's own origin, or nil.
-    static func page(_ path: String?, of app: WebApp) -> URL? {
+    nonisolated static func page(_ path: String?, of app: WebApp) -> URL? {
         guard let path, path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"),
               let url = URL(string: path, relativeTo: app.startURL)?.absoluteURL,
               NavigationPolicy.isAppOrigin(url, app.startURL) else { return nil }
@@ -244,6 +246,19 @@ final class Router: ObservableObject {
             return
         }
         present(.pilotLight)
+    }
+
+    /// A share waiting for the person to choose where it goes (see `SharePicker`).
+    @Published var shareItem: ShareItem?
+
+    /// The share picker, once nothing holds the screen. Already up, it has the new item.
+    func presentSharePicker() {
+        guard holds.isEmpty else {
+            held = { [weak self] in self?.presentSharePicker() }
+            return
+        }
+        if case .share = sheet { return }
+        present(.share)
     }
 
     /// A tapped notification: its app, at its page. One for an app no longer listed opens
@@ -321,6 +336,8 @@ enum RootSheet: Identifiable {
     case pilotLight
     case invite(OwnerSharing.Machine, AdminApp)
     case people(machineID: String, slug: String)
+    /// Where a share goes (`Router.shareItem`).
+    case share
 
     var id: String {
         switch self {
@@ -333,6 +350,7 @@ enum RootSheet: Identifiable {
         case .pilotLight: "pilot light"
         case .invite(let machine, let app): "invite \(machine.id) \(app.slug)"
         case .people(let machineID, let slug): "people \(machineID) \(slug)"
+        case .share: "share"
         }
     }
 }
@@ -493,6 +511,10 @@ struct RootView: View {
                 Task { await PilotLightStore.shared.askForAlerts() }
             }
         }
+        // Only past the lock: nothing about any app shows before it.
+        .onChange(of: !lock.holdsLinks && scenePhase == .active, initial: true) { _, past in
+            if past { router.shareMayShow() }
+        }
         .alert(guestPrompt ?? "", isPresented: Binding(get: { guestPrompt != nil }, set: { if !$0 { guestPrompt = nil } })) {
             Button("Continue") { Task { await PushRegistration.shared.askGuest() } }
         }
@@ -542,6 +564,8 @@ struct RootView: View {
             InviteComposer(machine: machine, app: app)
         case .people(let machineID, let slug):
             AppPeopleSheet(machineID: machineID, slug: slug)
+        case .share:
+            if let item = router.shareItem { SharePicker(item: item) }
         }
     }
 }

@@ -1424,6 +1424,71 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(done, "still loading at \(webView.url?.absoluteString ?? "nil")")
     }
 
+    /// A share over a live page opens at its action, and its answer ends it.
+    func testAShareOpensOverALivePage() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done)
+        XCTAssertTrue(coordinator.canTakeShare)
+        let url = try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))
+        coordinator.share(URLRequest(url: url))
+        let arrived = await within { webView.url == url && !webView.isLoading }
+        XCTAssertTrue(arrived, "\(String(describing: webView.url))")
+        XCTAssertNil(coordinator.pendingShare)
+    }
+
+    /// A share to a page the gate hasn't opened waits for the gate, and is what it loads.
+    func testAShareIsTheFirstPageAGateLoads() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let url = try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))
+        coordinator.share(URLRequest(url: url))
+        XCTAssertNotNil(coordinator.pendingShare)
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done)
+        XCTAssertEqual(webView.url, url)
+    }
+
+    /// A share whose load fails isn't tried again, and the page already on screen stays.
+    func testAShareThatFailsOverALivePageIsNotTriedAgain() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done)
+        let page = webView.url
+        // The computer went away: the failing load is the share's own.
+        server.stop()
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        XCTAssertNotNil(coordinator.pendingShare)
+        for _ in 0..<100 where coordinator.pendingShare != nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertNil(coordinator.pendingShare)
+        XCTAssertTrue(coordinator.hasLoadedOnce)
+        XCTAssertNil(coordinator.loadError)
+        XCTAssertEqual(webView.url, page)
+    }
+
+    /// A first load that fails goes on as the app's own start page, with the share gone.
+    func testAShareThatFailsAsTheFirstPageLeavesTheAppsStart() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let url = try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))
+        coordinator.share(URLRequest(url: url))
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotFindHost))
+        XCTAssertNil(coordinator.pendingShare)
+        XCTAssertEqual(coordinator.loadError, ConnectionCopy.cantReachDetail(sharedBy: nil))
+    }
+
     /// A page whose process ends on every load is loaded again twice, then stops at an error
     /// whose Try Again starts over, rather than loading for as long as it is on screen.
     func testAPageWhoseProcessKeepsEndingStopsLoading() async throws {
@@ -1928,6 +1993,47 @@ final class KeepWarmSessionTests: XCTestCase {
         addTeardownBlock { @MainActor in coordinator.stop() }
         try await showDownAppsCopy(coordinator, in: webView)
         return (coordinator, webView, node)
+    }
+
+    /// A share never lands in a copy on screen: it goes no further, and the copy's page stays.
+    func testAShareNeverLoadsInACopyOnScreen() async throws {
+        let (coordinator, webView, _) = try await downAppsCopy()
+        let page = webView.url
+        XCTAssertFalse(coordinator.canTakeShare)
+        let url = try XCTUnwrap(URL(string: "https://\(try XCTUnwrap(page?.host()))/list?text=Soup"))
+        coordinator.share(URLRequest(url: url))
+        XCTAssertNil(coordinator.pendingShare)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(webView.url, page)
+    }
+
+    /// The pool's view on a copy gives way to a new one, so the share's own gate decides.
+    func testTheComputerAnsweringAShareReplacesAViewOnItsCopy() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, _) = try await guestApp()
+        let (first, coordinator) = WebViewPool.shared.webView(for: app)
+        addTeardownBlock { @MainActor in WebViewPool.shared.discard(app.id) }
+        coordinator.pretend(gate: .copy)
+        WebViewPool.shared.share(URLRequest(url: app.startURL), to: app)
+        let (second, new) = WebViewPool.shared.webView(for: app)
+        XCTAssertFalse(first === second, "a share waited in a view on its copy")
+        XCTAssertFalse(new === coordinator)
+        XCTAssertNotNil(new.pendingShare)
+    }
+
+    /// The gate giving way to the copy takes the share with it, before the copy can open, so
+    /// the copy never sees it.
+    func testAShareGoesBeforeACopyOpens() async throws {
+        let (coordinator, webView) = try await liveBeforeACopy()
+        let live = webView.url
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "https://\(try XCTUnwrap(live?.host()))/share?text=Soup"))))
+        XCTAssertNotNil(coordinator.pendingShare)
+        coordinator.hasLoadedOnce = false
+        for _ in 0..<3 { coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        XCTAssertNil(coordinator.pendingShare, "the share outlived its first failure")
+        for _ in 0..<100 where !(coordinator.copyMade != nil && coordinator.hasLoadedOnce) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.copyMade)
+        XCTAssertFalse(webView.url?.query()?.contains("Soup") == true, "the copy got the share")
     }
 
     /// Moves the copy's page to a document of its own, at a blob address, and marks it from

@@ -7,6 +7,8 @@ struct OvenlightManifest: Decodable, Equatable {
     /// Path of the app's icon on its own origin, for example `/icon-512.png`.
     var icon: String?
     var themeColor: String?
+    /// Where the app takes a share (null from a connector when it takes none).
+    var shareTarget: ShareTarget?
     var version: Int
 
     static let path = "/.well-known/ovenlight.json"

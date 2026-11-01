@@ -1,0 +1,318 @@
+import XCTest
+@testable import Ovenlight
+
+/// Sharing into an app: what a manifest declares, what an item becomes, which rows the picker
+/// shows, and the one file a share rests in.
+@MainActor
+final class ShareTests: XCTestCase {
+    private let manifestURL = URL(string: "https://notes.tail1.ts.net/app/manifest.webmanifest")!
+    private let all = ShareTarget.Params(title: "title", text: "text", url: "url")
+
+    private func app(_ name: String = "Recipe Box", shareTarget: ShareTarget? = nil, sharedBy: String? = nil) -> WebApp {
+        var app = WebApp(name: name, startURL: URL(string: "https://\(name.lowercased().filter(\.isLetter)).tail1.ts.net/")!)
+        app.shareTarget = shareTarget
+        if let sharedBy {
+            app.membershipID = "m-\(sharedBy)"
+            app.sharedBy = sharedBy
+        }
+        return app
+    }
+
+    private func target(_ action: String = "/share", method: String = "GET", enctype: String = ShareTarget.urlencoded,
+                        params: ShareTarget.Params? = nil) -> ShareTarget {
+        ShareTarget(action: action, method: method, enctype: enctype, params: params ?? all)
+    }
+
+    private func request(_ send: ShareTarget.Send, file: StaticString = #filePath, line: UInt = #line) throws -> URLRequest {
+        guard case .request(let request) = send else {
+            XCTFail("no request: \(send)", file: file, line: line)
+            throw URLError(.badURL)
+        }
+        return request
+    }
+
+    private func parsed(_ declared: String) -> ShareTarget? {
+        let json = try? JSONSerialization.jsonObject(with: Data(declared.utf8)) as? [String: Any]
+        return json.flatMap { ShareTarget(manifest: $0, manifestURL: manifestURL) }
+    }
+
+    // MARK: What a manifest declares
+
+    func testAConnectorsShareTargetIsRead() throws {
+        let manifest = try XCTUnwrap(OvenlightManifest.parse(Data("""
+            {"name": "Recipe Box", "slug": "recipes", "icon": null, "themeColor": null, "version": 1,
+             "shareTarget": {"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded",
+                             "params": {"title": "t", "text": "x", "url": "u"}}}
+            """.utf8)))
+        XCTAssertEqual(manifest.shareTarget, target(method: "POST", params: .init(title: "t", text: "x", url: "u")))
+        let without = try XCTUnwrap(OvenlightManifest.parse(Data(#"{"name": "Plain", "shareTarget": null, "version": 1}"#.utf8)))
+        XCTAssertNil(without.shareTarget)
+    }
+
+    /// An app without a connector: its action resolves against its manifest, as the connector's does.
+    func testAManifestsShareTargetIsReadWithoutAConnector() throws {
+        let meta = ManifestParser.metadata(fromManifest: Data(#"{"share_target": {"action": "share?from=phone#x", "params": {"url": "link"}}}"#.utf8),
+                                           manifestURL: manifestURL)
+        XCTAssertEqual(meta.shareTarget, target("/app/share?from=phone", params: .init(url: "link")))
+        XCTAssertNil(ManifestParser.metadata(fromManifest: Data("{}".utf8), manifestURL: manifestURL).shareTarget)
+    }
+
+    func testAShareTargetAPhoneCantUseIsNone() {
+        XCTAssertNil(parsed(#"{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"#), "off origin")
+        XCTAssertNil(parsed(#"{"action": "//elsewhere.example/share", "params": {"url": "url"}}"#), "another host as a path")
+        XCTAssertNil(parsed(#"{"params": {"url": "url"}}"#), "no action")
+        XCTAssertNil(parsed(#"{"action": "/share", "method": "PUT", "params": {"url": "url"}}"#), "another method")
+        XCTAssertNil(parsed(#"{"action": "/share", "params": {}}"#), "no params")
+        XCTAssertNil(parsed(#"{"action": "/share", "params": {"files": []}}"#), "only files")
+    }
+
+    /// Multipart stays as declared, for a later version, and this one sends nothing to it.
+    func testAMultipartTargetIsKeptAndSkipped() throws {
+        let kept = try XCTUnwrap(parsed(#"{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"text": "body"}}"#))
+        XCTAssertEqual(kept.enctype, "multipart/form-data")
+        XCTAssertFalse(kept.canSend(to: app()))
+        XCTAssertEqual(kept.send(ShareItem(text: "Soup"), to: app()), .unusable)
+    }
+
+    /// Only the app's own origin, whatever a saved target says: the action is checked as it's sent.
+    func testAnActionOffTheAppsOriginCantBeSent() {
+        for action in ["https://elsewhere.example/share", "//elsewhere.example/share", "share", "/\\elsewhere.example", ""] {
+            XCTAssertFalse(target(action).canSend(to: app()), action)
+            XCTAssertEqual(target(action).send(ShareItem(text: "Soup"), to: app()), .unusable, action)
+        }
+        XCTAssertTrue(target().canSend(to: app()))
+    }
+
+    // MARK: Old data
+
+    /// 1.0.x's apps.json opens, and a field that doesn't read costs only that field.
+    func testAppsFromBeforeShareTargetsStillOpen() throws {
+        let id = UUID(), store = UUID()
+        let old = #"{"id": "\#(id)", "name": "Notes", "startURL": "https://notes.tail1.ts.net/", "dataStoreID": "\#(store)", "discovered": true, "isNew": false}"#
+        let app = try JSONDecoder().decode(WebApp.self, from: Data(old.utf8))
+        XCTAssertEqual(app.name, "Notes")
+        XCTAssertNil(app.shareTarget)
+        let wrong = old.replacingOccurrences(of: #""isNew": false"#, with: #""isNew": false, "shareTarget": "soon""#)
+        XCTAssertNil(try JSONDecoder().decode(WebApp.self, from: Data(wrong.utf8)).shareTarget)
+    }
+
+    func testAShareTargetIsSavedWithItsApp() throws {
+        let saved = app(shareTarget: target(method: "POST"))
+        XCTAssertEqual(try JSONDecoder().decode(WebApp.self, from: JSONEncoder().encode(saved)).shareTarget, target(method: "POST"))
+    }
+
+    func testDiscoveryBringsAnAppsShareTarget() {
+        let found = DiscoveredApp(host: "notes.tail1.ts.net", manifest: OvenlightManifest(name: "Notes", shareTarget: target(), version: 1))
+        let added = DiscoveryMerge.merge([found], into: [], dismissedHosts: [])
+        XCTAssertEqual(added.first?.shareTarget, target())
+        var gone = found
+        gone.manifest.shareTarget = nil
+        XCTAssertNil(DiscoveryMerge.merge([gone], into: added, dismissedHosts: []).first?.shareTarget, "the app stopped taking shares")
+    }
+
+    // MARK: What an item becomes
+
+    func testALoneWebURLInTheTextMovesToTheURL() {
+        XCTAssertEqual(ShareItem(text: " https://example.com/a?b=c\n"), ShareItem(url: "https://example.com/a?b=c"))
+        XCTAssertEqual(ShareItem(text: "HTTP://example.com").url, "HTTP://example.com")
+    }
+
+    func testOtherTextStaysText() {
+        for text in ["see https://example.com/a", "https://example.com/a https://example.com/b", "ftp://example.com/a", "mailto:sam@example.com", "file:///etc/hosts", "https://"] {
+            XCTAssertEqual(ShareItem(text: text).text, text)
+            XCTAssertEqual(ShareItem(text: text).url, "", text)
+        }
+        XCTAssertEqual(ShareItem(text: "https://example.com/b", url: "https://example.com/a").text, "https://example.com/b", "a URL it has already")
+    }
+
+    func testOnlyDeclaredParamsAreSent() {
+        let item = ShareItem(title: "Soup", text: "Good soup", url: "https://example.com/soup")
+        let fields = target(params: .init(title: "name", url: "link")).fields(for: item)
+        XCTAssertEqual(fields.map(\.name), ["name", "link"])
+        XCTAssertEqual(fields.map(\.value), ["Soup", "https://example.com/soup"])
+    }
+
+    func testEmptyFieldsAreLeftOut() {
+        XCTAssertEqual(target().fields(for: ShareItem(url: "https://example.com/soup")).map(\.name), ["url"])
+    }
+
+    func testAURLWithNoParamGoesAtTheEndOfTheText() {
+        let declared = target(params: .init(text: "body"))
+        XCTAssertEqual(declared.fields(for: ShareItem(text: "Good soup", url: "https://example.com/soup")).first?.value, "Good soup https://example.com/soup")
+        XCTAssertEqual(declared.fields(for: ShareItem(url: "https://example.com/soup")).first?.value, "https://example.com/soup")
+    }
+
+    // MARK: The request
+
+    func testAGETOpensTheActionWithTheFormInItsQuery() throws {
+        let request = try request(target(params: .init(title: "t", text: "x", url: "u")).send(
+            ShareItem(title: "Soup & bread", text: "1 + 1 = é", url: "https://example.com/?a=b"), to: app()))
+        XCTAssertEqual(request.url?.absoluteString,
+                       "https://recipebox.tail1.ts.net/share?t=Soup+%26+bread&x=1+%2B+1+%3D+%C3%A9&u=https%3A%2F%2Fexample.com%2F%3Fa%3Db")
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertNil(request.httpBody)
+    }
+
+    func testAGETKeepsTheActionsOwnQuery() throws {
+        let request = try request(target("/share?from=phone").send(ShareItem(text: "Soup"), to: app()))
+        XCTAssertEqual(request.url?.absoluteString, "https://recipebox.tail1.ts.net/share?from=phone&text=Soup")
+    }
+
+    func testAPOSTCarriesTheFormAsItsBody() throws {
+        let request = try request(target(method: "POST", params: .init(text: "x")).send(ShareItem(text: "Soup & bread"), to: app()))
+        XCTAssertEqual(request.url?.absoluteString, "https://recipebox.tail1.ts.net/share")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
+        XCTAssertEqual(request.httpBody, Data("x=Soup+%26+bread".utf8))
+        XCTAssertNil(request.httpBodyStream)
+    }
+
+    func testAGETPast8KBIsTooLong() throws {
+        let start = "https://recipebox.tail1.ts.net/share?text=".utf8.count
+        let fits = String(repeating: "a", count: ShareTarget.maxURL - start)
+        XCTAssertEqual(try request(target().send(ShareItem(text: fits), to: app())).url?.absoluteString.utf8.count, 8192)
+        XCTAssertEqual(target().send(ShareItem(text: fits + "a"), to: app()), .tooLong)
+    }
+
+    func testAPOSTPast64KBIsTooLong() throws {
+        let post = target(method: "POST", params: .init(text: "t"))
+        let fits = String(repeating: "a", count: ShareTarget.maxBody - "t=".utf8.count)
+        XCTAssertEqual(try request(post.send(ShareItem(text: fits), to: app())).httpBody?.count, 65536)
+        XCTAssertEqual(post.send(ShareItem(text: fits + "a"), to: app()), .tooLong)
+    }
+
+    /// What the extension cuts can't go out as if it were whole.
+    func testAnItemCutToSizeIsTooLong() {
+        let huge = ShareItem(text: String(repeating: "a", count: 1_000_000))
+        XCTAssertEqual(huge.text.utf8.count, ShareItem.maxFieldBytes)
+        XCTAssertEqual(target(method: "POST").send(huge, to: app()), .tooLong)
+        XCTAssertEqual(target().send(huge, to: app()), .tooLong)
+    }
+
+    // MARK: The picker's rows
+
+    func testRowsGroupByWhoseComputer() {
+        let mine = app("Notes", shareTarget: target()), rileys = app("Recipe Box", shareTarget: target(), sharedBy: "Riley")
+        let rows = ShareRows(apps: [rileys, mine], item: ShareItem(text: "Soup"), unreachable: [])
+        XCTAssertEqual(rows.own.map(\.app.name), ["Notes"])
+        XCTAssertEqual(rows.shared.map(\.app.name), ["Recipe Box"])
+        XCTAssertEqual(ShareCopy.ownGroup, "Your computers")
+        XCTAssertEqual(ShareCopy.sharedGroup, "Shared with you")
+        XCTAssertEqual(ShareCopy.whose(mine), "Your computer")
+        XCTAssertEqual(ShareCopy.whose(rileys), "Riley’s computer")
+    }
+
+    func testAnAppWhoseComputerCantBeReachedStaysAndCantBeTapped() {
+        let asleep = app("Notes", shareTarget: target()), awake = app("Recipe Box", shareTarget: target())
+        let rows = ShareRows(apps: [asleep, awake], item: ShareItem(text: "Soup"), unreachable: [asleep.id])
+        XCTAssertEqual(rows.own.map(\.app.name), ["Notes", "Recipe Box"])
+        XCTAssertEqual(rows.own.map(\.isUnreachable), [true, false])
+    }
+
+    func testOnlyAppsThatTakeTheItemAreListed() {
+        var starter = app("Starter", shareTarget: target())
+        starter.starterExpires = .now.addingTimeInterval(60)
+        let apps = [app("No Target"), starter, app("Multipart", shareTarget: target(enctype: "multipart/form-data")),
+                    app("Off Origin", shareTarget: target("https://elsewhere.example/share")),
+                    app("Only Titles", shareTarget: target(params: .init(title: "t")))]
+        XCTAssertEqual(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []), ShareRows(apps: [], item: ShareItem(), unreachable: []))
+        XCTAssertTrue(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []).isEmpty)
+        XCTAssertEqual(ShareCopy.empty, "None of your apps takes shares yet.")
+    }
+
+    func testAShareToSomeonesAppSaysWhoCanReadIt() {
+        let rileys = app("Recipe Box", sharedBy: "Riley")
+        XCTAssertEqual(ShareCopy.confirmTitle(rileys), "Send to Riley’s Computer?")
+        XCTAssertEqual(ShareCopy.confirmMessage(rileys), "Riley runs Recipe Box and can read what you send.")
+        XCTAssertEqual(ShareCopy.dontSend, "Don’t Send")
+        XCTAssertEqual(ShareCopy.send, "Send")
+    }
+
+    func testAFailedSendSaysNothingWasSent() {
+        XCTAssertEqual(ShareCopy.cantReach(app(sharedBy: "Riley")), "Riley’s computer can’t be reached, so nothing was sent. Share it again when it’s back.")
+        XCTAssertEqual(ShareCopy.cantReach(app()), "Your computer can’t be reached, so nothing was sent. Share it again when it’s back.")
+        XCTAssertEqual(ShareCopy.tooLong("Recipe Box"), "This is too long for Recipe Box.")
+    }
+
+    // MARK: The hand-off
+
+    private func handoff() -> ShareHandoff {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return ShareHandoff(directory: directory)
+    }
+
+    func testANewShareReplacesTheOneAtRest() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        try handoff.write(ShareItem(text: "Bread"))
+        XCTAssertEqual(handoff.read()?.text, "Bread")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: XCTUnwrap(handoff.directory).path).count, 1, "one item at most at rest")
+        handoff.delete()
+        XCTAssertNil(handoff.read())
+    }
+
+    func testAHandoffStaysOutOfBackups() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let values = try XCTUnwrap(handoff.directory).resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
+
+    func testAShareGoesAfter24Hours() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let written = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: XCTUnwrap(handoff.file).path)[.modificationDate] as? Date)
+        handoff.sweep(now: written.addingTimeInterval(24 * 60 * 60 - 1))
+        XCTAssertNotNil(handoff.read(), "not yet")
+        handoff.sweep(now: written.addingTimeInterval(24 * 60 * 60))
+        XCTAssertNil(handoff.read())
+    }
+
+    /// A share past its time never shows, and one in time shows only as the root asks, past the lock.
+    func testAStaleShareNeverShowsItsPicker() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-25 * 60 * 60)], ofItemAtPath: XCTUnwrap(handoff.file).path)
+        let router = Router()
+        router.shareMayShow(handoff)
+        XCTAssertNil(router.shareItem)
+        XCTAssertNil(router.sheet)
+    }
+
+    func testAShareWaitingOpensThePicker() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let router = Router()
+        router.shareMayShow(handoff)
+        XCTAssertEqual(router.shareItem?.text, "Soup")
+        XCTAssertEqual(router.sheet?.id, "share")
+    }
+
+    /// A new share with the picker up takes the old one's place there, and closing deletes it.
+    func testANewShareTakesThePlaceOfTheOneInThePicker() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let router = Router()
+        router.shareMayShow(handoff)
+        try handoff.write(ShareItem(text: "Bread"))
+        router.shareMayShow(handoff)
+        XCTAssertEqual(router.shareItem?.text, "Bread")
+        XCTAssertEqual(router.sheet?.id, "share")
+        router.shareClosed(handoff)
+        XCTAssertNil(router.shareItem)
+        XCTAssertNil(handoff.read(), "closing the picker deletes the item, sent or not")
+    }
+
+    func testAShareWaitsForASheetWithWorkInIt() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let router = Router()
+        let hold = UUID()
+        router.hold(hold, true)
+        router.shareMayShow(handoff)
+        XCTAssertNil(router.sheet)
+        router.hold(hold, false)
+        XCTAssertEqual(router.sheet?.id, "share")
+    }
+}

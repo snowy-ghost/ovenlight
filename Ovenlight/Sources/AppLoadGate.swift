@@ -22,6 +22,9 @@ enum AppLoadGate: Equatable {
     /// goes live once the computer answers.
     case copy
 
+    /// On its way to the live page, or on it: nothing here stands in for the computer.
+    var headsForLive: Bool { self == .waiting || self == .probing || self == .ready }
+
     enum Event: Equatable {
         case nodeReady
         case nodeNotReady

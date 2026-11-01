@@ -106,6 +106,14 @@ final class WebViewPool: ObservableObject {
         webView(for: app).1.open(url)
     }
 
+    /// Sends a share into the app's page, for the picker that just saw its computer answer. A
+    /// page standing on its copy, or on an error a copy could take over, gives way to a new one:
+    /// the share never waits in a view that could show it a copy.
+    func share(_ request: URLRequest, to app: WebApp) {
+        if let coordinator = coordinators[app.id], !coordinator.canTakeShare { discard(app.id) }
+        webView(for: app).1.share(request)
+    }
+
     /// On unlock and as a share sheet closes: only the page on top can show its files (see
     /// `WebCoordinator.presentWaitingDownloads`); other apps' files wait for their page.
     func presentWaitingDownloads() {
@@ -303,6 +311,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func advance(_ event: AppLoadGate.Event) {
         let next = gate.next(event)
         if next != gate { gate = next }
+        if !next.headsForLive { failShare() }
     }
 
     #if DEBUG
@@ -662,7 +671,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Any HTTP answer from the host counts; only connection-level failures don't.
-    private static func canReachDirectly(_ startURL: URL) async -> Bool {
+    static func canReachDirectly(_ startURL: URL) async -> Bool {
         guard let url = URL(string: OvenlightManifest.path, relativeTo: startURL)?.absoluteURL else { return false }
         return (try? await directProbe.cappedData(from: url)) != nil
     }
@@ -696,6 +705,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func load() {
         guard routeIsCurrent(), nodeMayCarry, let webView else { return }
+        if let pendingShare {
+            guard start(.request(pendingShare)) != nil else { return failShare() }
+            opening = pendingShare.url
+            return
+        }
         let current = webView.backForwardList.currentItem?.url
         if let page = returnTo {
             // A load, never a reload, which would send again whatever the page on screen was
@@ -743,6 +757,43 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         firstPage = nil
         guard routeIsCurrent(), nodeMayCarry, start(.page(url)) != nil else { return }
         opening = url
+    }
+
+    // MARK: Share
+
+    /// A share on its way to the live app. It goes when the gate loads, or at once on a live
+    /// page, and leaves here when the app answers it or it fails, so nothing loads it twice.
+    private(set) var pendingShare: URLRequest?
+    /// Its failure's words still owed to a page that wasn't on screen to say them.
+    private var shareFailureOwed = false
+
+    var canTakeShare: Bool { gate.headsForLive && copyMade == nil && copyOpening == nil && clearing == nil }
+
+    /// Opens the share's request in the live app, or tells the person nothing was sent. Every way
+    /// a copy could open, or a failed load be tried again, drops it first (`failShare`).
+    func share(_ request: URLRequest) {
+        pendingShare = request
+        guard canTakeShare, !rendererEnds.stopped else { return failShare() }
+        guard gate == .ready else { return }
+        guard routeIsCurrent(), nodeMayCarry else { return failShare() }
+        load()
+    }
+
+    /// The share goes no further, and the page carries on as it would have: the live app, its
+    /// copy, or Can't Reach.
+    private func failShare() {
+        guard pendingShare != nil else { return }
+        pendingShare = nil
+        Self.log.notice("\(self.app.host, privacy: .public): a share wasn't sent")
+        sayShareFailed()
+    }
+
+    private func sayShareFailed() {
+        shareFailureOwed = topController is UIAlertController
+        guard !shareFailureOwed else { return }
+        let alert = UIAlertController(title: ShareCopy.cantReach(app), message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, orElse: { [weak self] in self?.shareFailureOwed = true })
     }
 
     /// A load into the page: an address, a request a window the page opened made, the page
@@ -812,6 +863,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// was in it. A copy that opens looks for its computer (see `retryQuietly`), unless told
     /// not to, which the caller starts.
     private func showCopy(lookingForLive: Bool = true, landing: URL? = nil) async -> Bool {
+        // Whether or not there's a copy: a share goes to the live app or nowhere.
+        failShare()
         guard let keepWarm, !stopped, !rendererEnds.stopped else { return false }
         if copyMade == nil {
             // One open for every call meanwhile, such as a Reload that cancels the gate
@@ -1037,6 +1090,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// live app, and would hand over to it, so back in front it looks only to carry on a Try
     /// Again the app switcher cut short, while Try Again still says it's looking.
     func pageAppeared(cameToFront: Bool = false) {
+        if shareFailureOwed, isOnScreen { sayShareFailed() }
         guard isOnScreen, !rendererEnds.stopped else { return }
         if endedUnseen {
             endedUnseen = false
@@ -1261,10 +1315,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         guard response.isForMainFrame else { return decisionHandler(.allow) }
         let http = response.response as? HTTPURLResponse
-        if !hasLoadedOnce, AppLoadGate.appIsDown(status: http?.statusCode, header: http?.value(forHTTPHeaderField: ConnectorError.header)) {
+        let down = AppLoadGate.appIsDown(status: http?.statusCode, header: http?.value(forHTTPHeaderField: ConnectorError.header))
+        // The app answered a share, in words of its own whatever they are. Its connector saying
+        // it's down is no answer: the share goes no further, and a page already loaded stays.
+        let shareFound = down && pendingShare != nil
+        if down { failShare() } else { pendingShare = nil }
+        if down, !hasLoadedOnce || shareFound {
             cancelledAppDown = true
             decisionHandler(.cancel)
-            return appIsDown()
+            if !hasLoadedOnce { appIsDown() }
+            return
         }
         if app.isShared, http?.statusCode == 403 {
             let app = app
@@ -1304,6 +1364,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self else { return }
             load()
         }
+    }
+
+    /// A redirect is the app's answer to a share (303, as `share_target` apps are asked to).
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        pendingShare = nil
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -1390,6 +1455,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// it runs outside the page, and a new view would cancel it (see `appeared`). A page whose
     /// process keeps ending stops at an error whose Try Again starts over (`RendererEnds`).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        failShare()
         // The page from before went with its process, all an entry's clearing waits for: the
         // copy's page loads in a new one. Leaving shows the copy's page again, and the next
         // look tries again.
@@ -1421,6 +1487,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func handle(_ error: Error) {
         let ns = error as NSError
+        // A share's load failed: never tried again, and never where a link's failure goes. A
+        // page already loaded stays, and a first one goes on as the app's own start page.
+        if pendingShare != nil {
+            failShare()
+            if hasLoadedOnce { return }
+        }
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
         // WebKit reports the app-down response it was told to cancel (see `appIsDown`).
         if cancelledAppDown {

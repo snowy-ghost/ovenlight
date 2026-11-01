@@ -30,6 +30,9 @@ struct WebApp: Codable, Identifiable, Hashable {
     /// the invite it opened for, which only this entry records.
     var starterExpires: Date?
     var starterInvite: String?
+    /// Where the app takes a share, from its manifest. Nil for one that takes none, and for
+    /// one no refresh has read since it came from a version without this field.
+    var shareTarget: ShareTarget?
 
     init(name: String, startURL: URL, themeColorHex: String? = nil, discovered: Bool = false) {
         self.id = UUID()
@@ -76,6 +79,7 @@ extension WebApp {
         slug = try? c.decodeIfPresent(String.self, forKey: .slug)
         sharedBy = try? c.decodeIfPresent(String.self, forKey: .sharedBy)
         isNew = (try? c.decodeIfPresent(Bool.self, forKey: .isNew)) ?? false
+        shareTarget = try? c.decodeIfPresent(ShareTarget.self, forKey: .shareTarget)
     }
 }
 
@@ -97,6 +101,7 @@ enum DiscoveryMerge {
                 apps[index].manifestName = item.manifest.name
                 if let theme = item.manifest.themeColor { apps[index].themeColorHex = theme }
                 if let slug = item.manifest.slug { apps[index].slug = slug }
+                apps[index].shareTarget = item.manifest.shareTarget
                 // Added by its address, it's still a connector's app: Send Feedback and Share.
                 apps[index].discovered = true
             } else {
@@ -104,6 +109,7 @@ enum DiscoveryMerge {
                                  themeColorHex: item.manifest.themeColor, discovered: true)
                 app.manifestName = item.manifest.name
                 app.slug = item.manifest.slug
+                app.shareTarget = item.manifest.shareTarget
                 app.isNew = true
                 apps.append(app)
             }
@@ -118,6 +124,7 @@ enum ManifestParser {
         var name: String?
         var themeColorHex: String?
         var iconURL: URL?
+        var shareTarget: ShareTarget?
     }
 
     /// Finds `<link rel="manifest">` and `<link rel="apple-touch-icon">` in an HTML page. Only
@@ -166,7 +173,8 @@ enum ManifestParser {
             let score = size > 512 ? 512 - (size - 512) / 1000 : size
             if best == nil || score > best!.size { best = (score, url) }
         }
-        return Metadata(name: name, themeColorHex: theme, iconURL: best?.url)
+        let shareTarget = (json["share_target"] as? [String: Any]).flatMap { ShareTarget(manifest: $0, manifestURL: manifestURL) }
+        return Metadata(name: name, themeColorHex: theme, iconURL: best?.url, shareTarget: shareTarget)
     }
 
     /// A link resolved against `base`, or nil past 2 KB, which no icon's or manifest's address

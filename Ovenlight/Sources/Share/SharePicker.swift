@@ -1,0 +1,178 @@
+import SwiftUI
+import UserNotifications
+
+/// Where a share goes: shown only past the lock, while a hand-off waits. Nothing is preselected
+/// or remembered, and only a tap sends. Closing it deletes the item, sent or not.
+struct SharePicker: View {
+    let item: ShareItem
+
+    @EnvironmentObject private var registry: AppRegistry
+    @EnvironmentObject private var router: Router
+    @EnvironmentObject private var lock: LockManager
+    /// Computers that didn't answer. A row looks fine until then, and a tap checks for itself.
+    @State private var unreachable: Set<UUID> = []
+    @State private var sending: UUID?
+    @State private var confirming: WebApp?
+    @State private var tooLong: WebApp?
+    @State private var failure: String?
+
+    private var rows: ShareRows { ShareRows(apps: registry.apps, item: item, unreachable: unreachable) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if !item.title.isEmpty { Text(item.title).font(.headline).lineLimit(2) }
+                    if !item.text.isEmpty { Text(item.text).lineLimit(4) }
+                    if !item.url.isEmpty { Text(item.url).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                }
+                .ovenlightRows()
+                if rows.isEmpty {
+                    Section { Text(ShareCopy.empty) }.ovenlightRows()
+                }
+                group(ShareCopy.ownGroup, rows.own)
+                group(ShareCopy.sharedGroup, rows.shared)
+            }
+            .ovenlightGroupedBackground()
+            .navigationTitle("Choose an App")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { router.sheet = nil } }
+            }
+        }
+        .alert(confirming.map(ShareCopy.confirmTitle) ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+               presenting: confirming) { app in
+            Button(ShareCopy.dontSend, role: .cancel) {}
+            Button(ShareCopy.send) { Task { await send(to: app) } }
+        } message: { app in
+            Text(ShareCopy.confirmMessage(app))
+        }
+        .alert(tooLong.map { ShareCopy.tooLong($0.name) } ?? "", isPresented: Binding(get: { tooLong != nil }, set: { if !$0 { tooLong = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+        // Nothing's left to send once a send has failed, so the picker goes with its alert.
+        .alert(failure ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil; router.sheet = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+        .task { await lookAtComputers() }
+        .onDisappear { router.shareClosed() }
+    }
+
+    @ViewBuilder
+    private func group(_ title: String, _ rows: [ShareRow]) -> some View {
+        if !rows.isEmpty {
+            Section(title) {
+                ForEach(rows) { row in
+                    Button { tapped(row.app) } label: { label(row) }
+                        .disabled(row.isUnreachable || sending != nil)
+                }
+            }
+            .ovenlightRows()
+        }
+    }
+
+    private func label(_ row: ShareRow) -> some View {
+        HStack(spacing: 12) {
+            AppIconView(app: row.app, image: registry.icon(for: row.app), size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.app.name).foregroundStyle(row.isUnreachable ? .secondary : .primary)
+                Text(ShareCopy.whose(row.app)).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if sending == row.id {
+                ProgressView()
+            } else if row.isUnreachable {
+                Text("Can’t be reached").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func tapped(_ app: WebApp) {
+        guard let target = app.shareTarget else { return }
+        if target.send(item, to: app) == .tooLong {
+            tooLong = app
+        } else if app.isShared {
+            confirming = app
+        } else {
+            Task { await send(to: app) }
+        }
+    }
+
+    /// Only with its computer answering this moment: the item goes before the app opens, and
+    /// the share is the page's to load, which a copy never takes (see `WebCoordinator.share`).
+    private func send(to app: WebApp) async {
+        guard let target = app.shareTarget, case .request(let request) = target.send(item, to: app) else { return }
+        sending = app.id
+        let reach = await ShareReach.reach(app)
+        sending = nil
+        // Closed or replaced meanwhile, nothing goes. Locked, the picker's still there past the lock.
+        guard router.shareItem == item, !lock.holdsLinks else { return }
+        ShareHandoff().delete()
+        guard reach == .reached else {
+            failure = ShareCopy.cantReach(app)
+            return
+        }
+        WebViewPool.shared.share(request, to: app)
+        router.open(app)
+    }
+
+    /// Looks at each app's computer as the picker opens, none waiting on another's sleep, and
+    /// once it answers reads the app's manifest again, which only an add, a join, a manual tap
+    /// or a missing icon does otherwise. So an app that declared a target since its last read
+    /// comes in here. A computer that doesn't answer keeps being looked at, so its row wakes
+    /// with it, for as long as the picker's open.
+    private func lookAtComputers() async {
+        await withTaskGroup(of: Void.self) { group in
+            for app in registry.apps where !app.isStarter {
+                group.addTask { await look(at: app) }
+            }
+        }
+    }
+
+    private func look(at app: WebApp) async {
+        let started = ContinuousClock.now
+        while !Task.isCancelled {
+            if await ShareReach.reach(app) == .reached {
+                unreachable.remove(app.id)
+                await registry.refreshMetadata(for: app.id)
+                return
+            }
+            // A node still starting says nothing about the computer, for a while.
+            guard !Task.isCancelled else { return }
+            if NodeManager.shared.node(for: app)?.state.isBusy != true || started.duration(to: .now) >= .seconds(AppLoadGate.reachTimeout) {
+                unreachable.insert(app.id)
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+}
+
+enum ShareReach {
+    /// One look at the app's computer, as the load gate's (see `WebCoordinator.runGate`): a
+    /// computer listed offline isn't probed, and neither is an app on no tailnet Ovenlight knows.
+    @MainActor static func reach(_ app: WebApp) async -> Reach {
+        if let node = NodeManager.shared.node(for: app) {
+            return node.isListedOffline(app.host) ? .unreachable : await node.canReach(app)
+        }
+        guard NodeManager.shared.route(for: app.startURL) == .direct else { return .unreachable }
+        return await WebCoordinator.canReachDirectly(app.startURL) ? .reached : .unreachable
+    }
+}
+
+extension Router {
+    /// Past the lock and in front: a share waiting shows its picker, or takes the place of the
+    /// one the picker shows. The sweep comes first, so a stale one never shows.
+    func shareMayShow(_ handoff: ShareHandoff = ShareHandoff()) {
+        handoff.sweep()
+        guard let item = handoff.read() else { return }
+        shareItem = item
+        presentSharePicker()
+    }
+
+    /// The picker has closed: the item goes, sent or not, with the notification that led to it.
+    func shareClosed(_ handoff: ShareHandoff = ShareHandoff()) {
+        handoff.delete()
+        shareItem = nil
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["share"])
+    }
+}
