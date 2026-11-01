@@ -1,9 +1,10 @@
 package main
 
-// A close that hangs leaves nothing to go on but the unified log of the phone it hung on,
-// so past closeWatchAfter this writes out where every goroutine is waiting. The lines stay
-// on the phone at a level a sysdiagnose keeps. Nothing here goes over the network, and
-// they carry function names and source lines, nothing about the person.
+// A close that hangs, or a silent node that only a close gets going again, leaves nothing to
+// go on but the unified log of the phone it happened on, so this writes out where every
+// goroutine is waiting as a close starts, and again past closeWatchAfter. The lines stay on
+// the phone at a level a sysdiagnose keeps. Nothing here goes over the network, and they
+// carry function names and source lines, nothing about the person.
 
 /*
 #include <os/log.h>
@@ -34,15 +35,15 @@ var (
 	}
 )
 
-// watchClose starts the watch and returns what ends it. The stacks are written on the
-// timer's own goroutine, so nothing here can hold a close up.
+// watchClose starts the watch and returns what ends it. The stacks are written on goroutines
+// of their own, so nothing here can hold a close up.
 func watchClose() (done func()) {
 	began := time.Now()
+	go logStacks("close is starting")
 	var late atomic.Bool
 	watch := time.AfterFunc(closeWatchAfter, func() {
 		late.Store(true)
-		buf := make([]byte, 1<<20)
-		logStacks(string(buf[:runtime.Stack(buf, true)]))
+		logStacks("close is still waiting")
 	})
 	return func() {
 		watch.Stop()
@@ -52,8 +53,10 @@ func watchClose() (done func()) {
 	}
 }
 
-func logStacks(stacks string) {
-	closeSink("close is still waiting")
+func logStacks(first string) {
+	buf := make([]byte, 1<<20)
+	stacks := string(buf[:runtime.Stack(buf, true)])
+	closeSink(first)
 	for _, line := range stackLines(stacks) {
 		closeSink(line)
 	}

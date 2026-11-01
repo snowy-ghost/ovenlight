@@ -398,7 +398,7 @@ created by tailscale.com/tsnet.(*Server).start in goroutine 6
 	t.Error("this test's own frame isn't in the real stacks")
 }
 
-// A close past its time writes the stacks out while it waits, and a stuck log holds it up not at all.
+// A close writes the stacks out as it starts and past its time while it waits, and a stuck log holds it up not at all.
 func TestOvenlightAHungCloseLogsItsStacks(t *testing.T) {
 	limit, sink := closeWatchAfter, closeSink
 	defer func() { closeWatchAfter, closeSink = limit, sink }()
@@ -420,8 +420,9 @@ func TestOvenlightAHungCloseLogsItsStacks(t *testing.T) {
 	}
 
 	done := watchClose()
-	if line := next(); line != "close is still waiting" {
-		t.Fatal(line)
+	seen := map[string]bool{}
+	for !seen["close is starting"] || !seen["close is still waiting"] {
+		seen[next()] = true
 	}
 	returned := make(chan struct{})
 	go func() {
