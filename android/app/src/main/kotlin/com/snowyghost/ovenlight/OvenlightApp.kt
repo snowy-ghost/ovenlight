@@ -358,7 +358,7 @@ class AppModel(context: Context) {
      */
     private fun askForNotifications() {
         if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null || notificationPromptPutAside) return
-        push.askWhenClear({ registry.apps }, Build.VERSION.SDK_INT, { router.afterClear(action = it) }) { app -> notificationPrompt.value = PushCopy.prompt(app.sharedBy, app.name) }
+        push.askWhenClear({ registry.apps }, Build.VERSION.SDK_INT, router::afterClear) { app -> notificationPrompt.value = PushCopy.prompt(app.sharedBy, app.name) }
     }
 
     /** The line was answered: Android's own question follows a Continue, once. */
@@ -627,6 +627,7 @@ class Router(
      */
     fun open(app: WebApp) {
         if (openApp.value != null || sheet.value == null && !sheetOnScreen) {
+            showNext = null
             sheet.value = null
             openApp.value = app
             return
@@ -634,8 +635,7 @@ class Router(
         prepare(app)
         opening = app
         sheet.value = null
-        // First in line, so a notice waiting too comes up once the app closes, not over it.
-        afterClear(first = true) {
+        showWhenClear {
             opening = null
             openApp.value = app
         }
@@ -646,12 +646,26 @@ class Router(
 
     /** Shows a sheet, closing the open app first. */
     fun present(sheet: RootSheet) {
+        opening = null
         if (openApp.value == null && !appOnScreen) {
+            showNext = null
             this.sheet.value = sheet
             return
         }
         openApp.value = null
-        afterClear { this.sheet.value = sheet }
+        showWhenClear { this.sheet.value = sheet }
+    }
+
+    /** The app or sheet to show next, once all have closed. The last one asked for wins, and it goes before anything in [whenClear]. */
+    private var showNext: (() -> Unit)? = null
+
+    private fun showWhenClear(show: () -> Unit) {
+        if (isClear) {
+            showNext = null
+            show()
+        } else {
+            showNext = show
+        }
     }
 
     /**
@@ -664,12 +678,8 @@ class Router(
     }
 
     /** Runs [action] now if nothing is presented, otherwise once it has all closed. */
-    fun afterClear(first: Boolean = false, action: () -> Unit) {
-        when {
-            isClear -> action()
-            first -> whenClear.add(0, action)
-            else -> whenClear += action
-        }
+    fun afterClear(action: () -> Unit) {
+        if (isClear) action() else whenClear += action
     }
 
     fun appAppeared() {
@@ -691,8 +701,13 @@ class Router(
         drain()
     }
 
-    /** One action presents at a time: those left wait for the next time everything's closed. */
+    /** The app or sheet comes first, and what it covers keeps the rest waiting for the next time everything's closed. */
     private fun drain() {
+        if (!isClear) return
+        showNext?.let { show ->
+            showNext = null
+            show()
+        }
         while (isClear && whenClear.isNotEmpty()) whenClear.removeAt(0)()
     }
 

@@ -395,6 +395,59 @@ class ShareTests {
         assertTrue(noticeShown)
     }
 
+    /** A share that arrives with an app open asks for its picker twice, and the picker shows once. */
+    @Test
+    fun testASharePresentedTwiceOverAClosingAppShowsOnce() {
+        val router = Router()
+        val app = app()
+        router.open(app)
+        router.appAppeared()
+        router.present(RootSheet.Share)
+        router.present(RootSheet.Share)
+        router.appDismissed()
+        assertEquals(RootSheet.Share.id, router.sheet.value?.id)
+        router.sheetAppeared()
+        router.sheet.value = null
+        router.sheetDismissed()
+        assertNull("a second picker came up with nothing to send", router.sheet.value)
+    }
+
+    @Test
+    fun testTheLastOpenUnderAClosingSheetWins() {
+        val router = Router()
+        val first = app("Recipe Box")
+        val second = app("Notes")
+        router.present(RootSheet.Settings())
+        router.sheetAppeared()
+        router.open(first)
+        router.open(second)
+        router.sheetDismissed()
+        assertEquals(second.id, router.openApp.value?.id)
+        router.appAppeared()
+        router.openApp.value = null
+        router.appDismissed()
+        assertNull("the first app opened as the second closed", router.openApp.value)
+    }
+
+    @Test
+    fun testANoticeWaitsForASheetQueuedWithIt() {
+        val router = Router()
+        val app = app()
+        router.open(app)
+        router.appAppeared()
+        var noticeShown = false
+        router.afterClear { noticeShown = true }
+        val settings = RootSheet.Settings()
+        router.present(settings)
+        router.appDismissed()
+        assertEquals(settings.id, router.sheet.value?.id)
+        assertFalse("the notice came up with the sheet", noticeShown)
+        router.sheetAppeared()
+        router.sheet.value = null
+        router.sheetDismissed()
+        assertTrue(noticeShown)
+    }
+
     /** A link held for a sheet with work in it still goes when the sheet closes. The share's file stays, for the next look. */
     @Test
     fun testAShareWaitingLeavesAHeldInviteAlone() {
