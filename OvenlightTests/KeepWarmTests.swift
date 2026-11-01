@@ -1859,7 +1859,7 @@ final class CoordinatorLoadTests: XCTestCase {
         defer { coordinator.stop() }
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
-        let target = ShareTarget(action: "/share", method: "POST", params: .init(text: "text"))
+        let target = ShareTarget(action: "/share", params: .init(text: "text"))
         guard case .request(let request) = target.send(ShareItem(text: "Soup"), to: coordinator.app) else { return XCTFail("no request") }
         coordinator.share(request)
         let arrived = await within { webView.url?.path == "/thanks" && !webView.isLoading }
