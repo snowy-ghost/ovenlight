@@ -1252,6 +1252,8 @@ final class PageServer: @unchecked Sendable {
         var attachment = false
         /// Answered with a 303 to this path instead.
         var redirect: String?
+        /// Answered with a 204, which WebKit never commits.
+        var noContent = false
     }
 
     private let listener: NWListener
@@ -1288,7 +1290,7 @@ final class PageServer: @unchecked Sendable {
             let page = pages[path]
             let body = Data((page?.body ?? "not found").utf8)
             let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
-            let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" } ?? "200 OK"
+            let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" } ?? (page?.noContent == true ? "204 No Content" : "200 OK")
             let head = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
             if page?.attachment == true { connection.send(content: head, completion: .idempotent) }
             queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
@@ -1866,6 +1868,65 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(arrived, "\(String(describing: webView.url))")
         XCTAssertEqual(server.header("ovenlight-share", on: "/share"), "1")
         XCTAssertEqual(server.header("ovenlight-share", on: "/thanks"), "1", "the redirect's target didn't carry the mark")
+    }
+
+    /// The app answering a share with 204 has the words and shows nothing: the share is done, the
+    /// page stays, and neither a failure after it nor a share after it is told as nothing sent.
+    func testAShareTheAppAnswersWithNoContentIsntCalledFailed() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "", noContent: true),
+                                           "/thanks": .init(body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController {
+            await withCheckedContinuation { done in presented.dismiss(animated: false) { done.resume() } }
+            top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        webView.removeFromSuperview()
+        webView.frame = top.view.bounds
+        top.view.addSubview(webView)
+        addTeardownBlock { @MainActor in
+            webView.removeFromSuperview()
+            top.presentedViewController?.dismiss(animated: false)
+        }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        XCTAssertTrue(coordinator.isOnTop)
+        let page = webView.url
+        func told() async -> Bool {
+            try? await Task.sleep(for: .milliseconds(500))
+            return top.presentedViewController is UIAlertController
+        }
+        let port = server.port
+        func request(_ path: String) throws -> URLRequest {
+            URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(port)\(path)?text=Soup")))
+        }
+        coordinator.share(try request("/share"))
+        let answered = await within { server.requests(to: "/share") == 1 && coordinator.pendingShare == nil }
+        XCTAssertTrue(answered, "the share stayed pending after the app answered")
+        let toldAfterTheShare = await told()
+        XCTAssertFalse(toldAfterTheShare, "told nothing was sent")
+        XCTAssertEqual(webView.url, page, "the page moved")
+        // A later share still works.
+        coordinator.share(try request("/thanks"))
+        let arrived = await within { webView.url?.path == "/thanks" && !webView.isLoading }
+        XCTAssertTrue(arrived, "\(String(describing: webView.url))")
+        let toldAfterTheNext = await told()
+        XCTAssertFalse(toldAfterTheNext)
+        // The page's next failure is its own, not the share's: a share's load counts as the
+        // person's own, and a 204 never commits to end that.
+        coordinator.share(try request("/share"))
+        let again = await within { server.requests(to: "/share") == 2 && coordinator.pendingShare == nil }
+        XCTAssertTrue(again, "the second share stayed pending")
+        server.stop()
+        _ = try await webView.evaluateJavaScript("location.href = '/gone'; 1")
+        let toldAfterAFailure = await told()
+        XCTAssertFalse(toldAfterAFailure, "a later failure was told: \((top.presentedViewController as? UIAlertController)?.title ?? "")")
+        // And a failed share is told here, so the checks above mean something.
+        coordinator.share(try request("/thanks"))
+        let toldWhenItFails = await within { top.presentedViewController is UIAlertController }
+        XCTAssertTrue(toldWhenItFails, "a failed share isn't told here, so the checks above prove nothing")
     }
 
     /// Reload, or Try Again, while a share is on its way loads the page, not the share again:
