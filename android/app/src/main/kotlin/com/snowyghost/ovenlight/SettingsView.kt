@@ -396,7 +396,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             if (owner.state == NodeState.AwaitingApproval) {
                 row { shape -> SettingsRow(shape, stringResource(R.string.approve_this_phone), color = primary, leading = { icon(R.drawable.ic_verified_user) }, onClick = state.approve) }
             }
-            if (owner.state.isOff) {
+            if (owner.state.offersReconnect(signedIn = !owner.hasNoAccount)) {
                 row { shape -> SettingsRow(shape, stringResource(R.string.settings_reconnect), color = primary, leading = { icon(R.drawable.ic_lan) }, onClick = state.reconnect) }
             }
             // Node up or not, so an owner is never left without a way out.

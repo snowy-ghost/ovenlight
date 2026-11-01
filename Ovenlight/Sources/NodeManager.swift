@@ -49,6 +49,16 @@ enum NodeState: Equatable {
     /// Only reopening Ovenlight is sure to get past it, so nothing offers to try again.
     var isStuck: Bool { self == .failed(ConnectionCopy.stuck) }
 
+    /// Whether Settings offers Reconnect: at Off, and for a signed-in owner's node that's up or
+    /// coming up, which can look ready and carry nothing. Not on the way in, where a restart
+    /// would only set the sign-in back, and not stuck (see `isStuck`).
+    func offersReconnect(signedIn: Bool) -> Bool {
+        switch self {
+        case .connecting, .retrying, .ready: return signedIn
+        default: return isOff
+        }
+    }
+
     var summary: String {
         switch self {
         case .idle: return "Off"
@@ -300,6 +310,7 @@ final class MembershipNode: ObservableObject {
     var sendLogout: (URLRequest) async -> Void = { _ = try? await URLSession.shared.data(for: $0) }
     /// Closes a node; tests replace it.
     var closeNode: (TailscaleNode) async throws -> Void = { try await $0.close() }
+    private var restarting = false
     /// How long a start or stop holds up its caller, and goes on before the state says it's stuck.
     var stepLimit: Duration = .seconds(20)
     /// The last start or stop. Each one waits for the one before, so two nodes never
@@ -372,9 +383,12 @@ final class MembershipNode: ObservableObject {
         return request
     }
 
-    /// Tries again after a failure.
+    /// Tries again, after a failure or from Reconnect. One at a time, so a second tap adds
+    /// nothing to a restart under way.
     func restart() async {
-        guard !state.isStuck else { return }
+        guard !state.isStuck, !restarting else { return }
+        restarting = true
+        defer { restarting = false }
         await stop()
         await start()
     }

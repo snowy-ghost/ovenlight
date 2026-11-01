@@ -205,6 +205,26 @@ class NodeManagerTests {
         assertEquals(JoinError.Canceled, JoinError(upMessage = waiting.await()!!))
     }
 
+    /** A second tap of Reconnect, with a restart still closing the node, adds nothing to it and waits for nothing. */
+    @Test
+    fun testAReconnectTappedTwiceRestartsOnce() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+
+        io.holding = true
+        val first = backgroundScope.launch { nodes.restart() }
+        runCurrent()
+        nodes.restart()
+        io.release()
+        first.join()
+        assertEquals("the node replaced once", 2, clients.nodes.size)
+        assertTrue(clients.nodes.first().closed)
+        assertFalse(clients.nodes.last().closed)
+    }
+
     /**
      * A wait begun between a stop's call and its step, on the node about to close, is still a
      * replacement. The step runs at the call unless another holds its turn, here a logout.

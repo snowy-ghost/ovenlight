@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.net.URI
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.math.pow
@@ -63,6 +64,16 @@ sealed class NodeState {
 
     /** The node is down and nothing is bringing it up, so Settings offers to. */
     val isOff: Boolean get() = this == Idle || (this is Failed && !isStuck)
+
+    /**
+     * Whether Settings offers Reconnect: at Off, and for a signed-in owner's node that's up or
+     * coming up, which can look ready and carry nothing. Not on the way in, where a restart would
+     * only set the sign-in back, and not stuck (see [isStuck]).
+     */
+    fun offersReconnect(signedIn: Boolean): Boolean = when (this) {
+        Connecting, Ready, is Retrying -> signedIn
+        else -> isOff
+    }
 
     val summary: String
         get() = when (this) {
@@ -341,6 +352,7 @@ class MembershipNode(
 
     /** Bumped on every start and stop so work from an older node can't touch the new one. */
     private var generation = 0
+    private val restarting = AtomicBoolean(false)
 
     val isRunning: Boolean get() = node != null
 
@@ -353,11 +365,15 @@ class MembershipNode(
 
     // Lifecycle
 
-    /** Tries again after a failure. */
+    /** Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing to a restart under way. */
     suspend fun restart() {
-        if (state.value.isStuck) return
-        stop()
-        start()
+        if (state.value.isStuck || !restarting.compareAndSet(false, true)) return
+        try {
+            stop()
+            start()
+        } finally {
+            restarting.set(false)
+        }
     }
 
     /**

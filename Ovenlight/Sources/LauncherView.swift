@@ -755,7 +755,7 @@ struct SettingsView: View {
                             if node.state == .awaitingApproval {
                                 Button(ConnectionCopy.approveDevice) { router.present(.approve) }
                             }
-                            if node.state.isOff {
+                            if node.state.offersReconnect(signedIn: signedIn) {
                                 Button("Reconnect") { Task { await node.owner.restart() } }
                             }
                             if signedIn {

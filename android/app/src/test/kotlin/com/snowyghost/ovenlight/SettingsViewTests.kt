@@ -225,6 +225,32 @@ class SettingsViewTests {
         assertEquals(1, signedOut)
     }
 
+    /** A signed-in owner's node can look ready and carry nothing, so Reconnect shows once it's up as well as at Off. */
+    @Test
+    fun testReconnectShowsOffOrSignedInAndNeverOnTheWayIn() {
+        var owner by mutableStateOf<OwnerSettings?>(null)
+        show { SettingsState(owner = owner) }
+        fun at(state: NodeState, hasNoAccount: Boolean = false) {
+            owner = OwnerSettings(state, hasNoAccount = hasNoAccount, deviceName = "pixel-9")
+            composeRule.waitForIdle()
+        }
+        for (state in listOf(NodeState.Idle, NodeState.Failed("No network"), NodeState.Connecting, NodeState.Ready, NodeState.Retrying(1))) {
+            at(state)
+            assertShows("Reconnect")
+        }
+        for (state in listOf(NodeState.Starting, NodeState.NeedsLogin(URI("https://login.example")), NodeState.AwaitingApproval, NodeState.Failed(ConnectionCopy.stuck))) {
+            at(state)
+            assertLacks("Reconnect")
+        }
+        for (state in listOf(NodeState.Connecting, NodeState.Ready, NodeState.Retrying(1))) {
+            at(state, hasNoAccount = true)
+            assertLacks("Reconnect")
+        }
+        owner = null
+        composeRule.waitForIdle()
+        assertLacks("Reconnect")
+    }
+
     @Test
     fun testBeforeTheSignInPageTheStateShows() {
         var stopped = false

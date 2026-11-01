@@ -459,6 +459,46 @@ final class MembershipTests: XCTestCase {
         guard case .failure(.canceled) = result else { return XCTFail("\(String(describing: result))") }
     }
 
+    /// A signed-in owner's node can look ready and carry nothing, so Reconnect shows once it's up
+    /// as well as at Off. A guest-only phone has no such section (`ownerEnabled`).
+    func testReconnectShowsOffOrSignedInAndNeverOnTheWayIn() throws {
+        let login = try XCTUnwrap(URL(string: "https://login.example"))
+        let up: [NodeState] = [.connecting, .ready, .retrying(attempt: 1)]
+        for state in up + [.idle, .failed("No network")] {
+            XCTAssertTrue(state.offersReconnect(signedIn: true), "\(state)")
+        }
+        for state: NodeState in [.starting, .needsLogin(login), .awaitingApproval, .failed(ConnectionCopy.stuck)] {
+            XCTAssertFalse(state.offersReconnect(signedIn: true), "\(state)")
+        }
+        for state in up {
+            XCTAssertFalse(state.offersReconnect(signedIn: false), "\(state)")
+        }
+    }
+
+    /// A second tap of Reconnect, with a restart still closing the node, adds nothing to it and
+    /// waits for nothing.
+    func testAReconnectTappedTwiceRestartsOnce() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        let released = FirstResult<Void>()
+        var closes = 0
+        node.closeNode = { closes += 1; await released.value; try await $0.close() }
+
+        let first = Task { await node.restart() }
+        let closing = await returns { while closes == 0 { try? await Task.sleep(for: .milliseconds(20)) } }
+        XCTAssertTrue(closing)
+        let second = await returns { await node.restart() }
+        XCTAssertTrue(second, "the second tap waits for nothing")
+        released.offer(())
+        await first.value
+        XCTAssertEqual(closes, 1, "the node replaced once")
+        XCTAssertTrue(node.isRunning)
+        await node.stop()
+    }
+
     /// Stuck, a retry does nothing, so neither the pill nor the card over an app offers one, and
     /// the pill's message takes the lines it needs on a narrow phone.
     @MainActor
