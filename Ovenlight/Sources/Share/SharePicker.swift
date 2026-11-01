@@ -176,10 +176,11 @@ extension Router {
         presentSharePicker()
     }
 
-    /// The item still has a picker up. `shareItem` alone lasts until the picker is off the screen,
-    /// which Cancel started a moment ago.
-    func mayStillSend(_ item: ShareItem) -> Bool {
-        if case .share = sheet { return shareItem == item }
+    /// The item still has a picker up, and is still the one at rest. `shareItem` alone lasts until
+    /// the picker is off the screen, which Cancel started a moment ago, and until a newer share
+    /// that landed meanwhile is read at the next look, which sending would delete unseen.
+    func mayStillSend(_ item: ShareItem, handoff: ShareHandoff = ShareHandoff()) -> Bool {
+        if case .share = sheet { return shareItem == item && handoff.read() == item }
         return false
     }
 

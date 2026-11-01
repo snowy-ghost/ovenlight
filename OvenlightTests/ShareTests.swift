@@ -350,14 +350,29 @@ final class ShareTests: XCTestCase {
     /// answer from the computer arriving then sends nothing.
     func testASharePickerClosingMeanwhileSendsNothing() throws {
         let item = ShareItem(text: "Soup")
+        let handoff = handoff()
+        try handoff.write(item)
         let router = Router()
         router.shareItem = item
         router.present(.share)
-        XCTAssertTrue(router.mayStillSend(item))
-        XCTAssertFalse(router.mayStillSend(ShareItem(text: "Bread")))
+        XCTAssertTrue(router.mayStillSend(item, handoff: handoff))
+        XCTAssertFalse(router.mayStillSend(ShareItem(text: "Bread"), handoff: handoff))
         router.sheet = nil
         XCTAssertEqual(router.shareItem, item)
-        XCTAssertFalse(router.mayStillSend(item))
+        XCTAssertFalse(router.mayStillSend(item, handoff: handoff))
+    }
+
+    /// A newer share lands while the first's computer is being asked, with Ovenlight in the
+    /// background: sending the first would delete the second's file unseen.
+    func testASecondShareLandingMeanwhileIsNotDeletedBySending() throws {
+        let item = ShareItem(text: "Soup")
+        let handoff = handoff()
+        try handoff.write(item)
+        let router = Router()
+        router.shareItem = item
+        router.present(.share)
+        try handoff.write(ShareItem(text: "Bread"))
+        XCTAssertFalse(router.mayStillSend(item, handoff: handoff))
     }
 
     /// An alert and a cover released together both fail to show, so a notice queued under the
