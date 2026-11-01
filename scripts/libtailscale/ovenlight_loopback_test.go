@@ -361,7 +361,7 @@ func TestOvenlightCloseEndsTheWaitsForUp(t *testing.T) {
 	}
 }
 
-// The stacks of a hung close end up in a sysdiagnose, so nothing personal may reach them,
+// The stacks of a close end up in a sysdiagnose, so nothing personal may reach them,
 // and a real runtime.Stack has to still read as function names.
 func TestOvenlightStackLinesKeepOnlyFunctionsAndFiles(t *testing.T) {
 	lines := stackLines(`goroutine 7 [select, 3 minutes]:
@@ -370,13 +370,13 @@ tailscale.com/tsnet.(*Server).Close(0xc000123456, {0x1, 0x2}, ...)
 created by tailscale.com/tsnet.(*Server).start in goroutine 5
 	/Users/someone/src/tsnet/tsnet.go:40 +0x2f
 
-goroutine 8 [select, 9 minutes]:
+goroutine 8 [select] {user: "alice@example.com"}:
 tailscale.com/tsnet.(*Server).Close(0xc000999999, {0x3, 0x4}, ...)
 	/Users/someone/src/tsnet/tsnet.go:12 +0x1d
 created by tailscale.com/tsnet.(*Server).start in goroutine 6
 	/Users/someone/src/tsnet/tsnet.go:40 +0x2f`)
 	joined := strings.Join(lines, "\n")
-	for _, secret := range []string{"someone", "0xc000", "+0x"} {
+	for _, secret := range []string{"someone", "alice", "0xc000", "+0x"} {
 		if strings.Contains(joined, secret) {
 			t.Errorf("%q in %q", secret, joined)
 		}

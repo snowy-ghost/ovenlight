@@ -473,6 +473,9 @@ final class MembershipTests: XCTestCase {
         for state in up {
             XCTAssertFalse(state.offersReconnect(signedIn: false), "\(state)")
         }
+        for state: NodeState in [.idle, .failed("No network")] {
+            XCTAssertTrue(state.offersReconnect(signedIn: false), "\(state)")
+        }
     }
 
     /// A second tap of Reconnect, with a restart still closing the node, adds nothing to it and

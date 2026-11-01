@@ -951,7 +951,7 @@ class NodeManager(
         for (node in mutableGuests.value.values) launch { node.stop() }
     }
 
-    /** Tries the owner's node again after a failure. */
+    /** Tries the owner's node again (see [MembershipNode.restart]). */
     suspend fun restart() = owner.restart()
 
     suspend fun rediscover() = coroutineScope {

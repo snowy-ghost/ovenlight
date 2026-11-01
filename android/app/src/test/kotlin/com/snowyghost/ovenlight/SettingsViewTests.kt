@@ -246,6 +246,10 @@ class SettingsViewTests {
             at(state, hasNoAccount = true)
             assertLacks("Reconnect")
         }
+        for (state in listOf(NodeState.Idle, NodeState.Failed("No network"))) {
+            at(state, hasNoAccount = true)
+            assertShows("Reconnect")
+        }
         owner = null
         composeRule.waitForIdle()
         assertLacks("Reconnect")

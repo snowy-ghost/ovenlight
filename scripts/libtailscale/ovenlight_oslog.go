@@ -17,6 +17,7 @@ static void ovenlight_log_close(const char *line) {
 import "C"
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"runtime"
@@ -35,15 +36,16 @@ var (
 	}
 )
 
-// watchClose starts the watch and returns what ends it. The stacks are written on goroutines
-// of their own, so nothing here can hold a close up.
+// watchClose starts the watch and returns what ends it. The first stacks are read here, before
+// the close moves them, which waits on nothing but the runtime. They are written on goroutines
+// of their own, so a log that sticks can't hold a close up.
 func watchClose() (done func()) {
 	began := time.Now()
-	go logStacks("close is starting")
+	go logStacks("close is starting", readStacks())
 	var late atomic.Bool
 	watch := time.AfterFunc(closeWatchAfter, func() {
 		late.Store(true)
-		logStacks("close is still waiting")
+		logStacks("close is still waiting", readStacks())
 	})
 	return func() {
 		watch.Stop()
@@ -53,9 +55,17 @@ func watchClose() (done func()) {
 	}
 }
 
-func logStacks(first string) {
+// readStacks returns whole lines only: one the buffer cuts would keep its arguments.
+func readStacks() string {
 	buf := make([]byte, 1<<20)
-	stacks := string(buf[:runtime.Stack(buf, true)])
+	n := runtime.Stack(buf, true)
+	if n == len(buf) {
+		n = bytes.LastIndexByte(buf, '\n') + 1
+	}
+	return string(buf[:n])
+}
+
+func logStacks(first, stacks string) {
 	closeSink(first)
 	for _, line := range stackLines(stacks) {
 		closeSink(line)
@@ -75,7 +85,9 @@ func stackLines(stacks string) []string {
 		if !ok {
 			continue
 		}
-		state, _, _ = strings.Cut(strings.TrimSuffix(state, "]:"), ",")
+		// Up to the bracket, past which the runtime prints any goroutine labels.
+		state, _, _ = strings.Cut(state, "]")
+		state, _, _ = strings.Cut(state, ",")
 		var frames []string
 		for _, line := range lines[1:] {
 			if file, ok := strings.CutPrefix(line, "\t"); ok && len(frames) > 0 {
