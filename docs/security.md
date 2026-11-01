@@ -1022,9 +1022,10 @@ agent is told that it is an image its sender chose, and any text in it is data.
   since that person runs it and can read what's sent. A share goes only to the app's own
   address (its target is checked again as it's sent), only with its computer answering, and
   only as a load of the live page: every way to a Keep Warm copy drops it first, a failed one
-  isn't tried again or kept. The connector records neither a GET share's address nor where
-  the app redirects a share for a copy, though an address the page itself puts the words in
-  is kept like any page ([building-apps.md](building-apps.md#receive-a-share)). The local
+  isn't tried again or kept. The connector records neither a GET share's address nor the
+  page the share's own load is redirected to for a copy, but a later load of that page, or
+  of an address the page puts the words in, is kept like any page unless the app sends it
+  `no-store` ([building-apps.md](building-apps.md#receive-a-share)). The local
   notification, when notifications are already allowed, says nothing of what was shared.
 - Add App takes only an address on the owner's own tailnet, and none before the owner has
   signed in, so a new app comes from the owner's own computers or from an invite. An app
