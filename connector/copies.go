@@ -117,10 +117,21 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	}
 	path := req.URL.RequestURI()
 	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&
-		(path == "/" || !copies.NoStore(resp.Header)) {
+		(path == "/" || !copies.NoStore(resp.Header)) && !n.isGETShare(req.URL) {
 		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil
+}
+
+// isGETShare is a request to the app's GET share target with a query, which holds what the
+// person shared. It goes on no disk and is never asked for again, and a copy never holds it.
+func (n *appNode) isGETShare(u *url.URL) bool {
+	target := n.siteManifest().ShareTarget
+	if target == nil || target.Method != http.MethodGet || u.RawQuery == "" {
+		return false
+	}
+	action, _, _ := strings.Cut(target.Action, "?")
+	return u.EscapedPath() == action
 }
 
 // handleCopy answers GET /__ovenlight/copy with the caller's copy, and

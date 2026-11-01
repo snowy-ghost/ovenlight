@@ -90,6 +90,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.noStore.Load() {
 			w.Header().Set("Cache-Control", "no-store")
 		}
+		if r.Header.Get("Ovenlight-User") == "" { // the connector reading what the app declares
+			w.Write([]byte(`<link rel="manifest" href="/site.webmanifest">`))
+		}
 		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + `</h1><script src="/app.js"></script>`))
 		if n := a.writes.Load(); n > 0 {
 			fmt.Fprintf(w, "<p>%d writes</p>", n)
@@ -97,6 +100,8 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.nonce.Load() {
 			fmt.Fprintf(w, "<!-- %d -->", a.answers.Add(1))
 		}
+	case "/site.webmanifest":
+		w.Write([]byte(`{"share_target": {"action": "/notes/share?from=phone", "params": {"text": "text"}}}`))
 	case "/app.js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte(`fetch("/data.json").then(start)`))
@@ -254,6 +259,24 @@ func TestWhatCountsAsOpeningTheApp(t *testing.T) {
 // A start page the app marks no-store leaves no copy a phone would show. Once that has
 // lasted 10 minutes, as for any start page the app refuses, the owner is told there's no
 // copy, and the app is asked for nothing more.
+// What a person shares into an app stays off the disk: a GET share's address, the one way it
+// could come back, is neither kept nor asked for again. The page without a query still is.
+func TestAGETShareIsNotKept(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	for _, p := range []string{"/", "/notes/share?text=Soup", "/notes/share", "/notes/other?text=Soup"} {
+		getAs(n, ownerID, p)
+	}
+	man := manifestOf(t, getAs(n, ownerID, copyPath))
+	var paths []string
+	for _, e := range man.Entries {
+		paths = append(paths, e.Path)
+	}
+	if got := strings.Join(paths, " "); !strings.Contains(got, "/notes/share") || !strings.Contains(got, "/notes/other?text=Soup") || strings.Contains(got, "/notes/share?") {
+		t.Errorf("paths = %v", paths)
+	}
+}
+
 func TestANoStoreStartPageIsNoCopy(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, a := serveCopyApp(t, d)
