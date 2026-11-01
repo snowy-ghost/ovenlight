@@ -175,6 +175,41 @@ func TestCheckAppGood(t *testing.T) {
 	}
 }
 
+// Most apps take no shares, so only a share_target Ovenlight can't use gets a line.
+func TestCheckShareTarget(t *testing.T) {
+	cases := []struct{ name, manifest, want string }{
+		{"none", `{}`, ""},
+		{"usable", `{"share_target": {"action": "/share", "params": {"url": "url"}}}`, ""},
+		{"off origin", `{"share_target": {"action": "https://elsewhere.example/share", "params": {"url": "url"}}}`, "isn't a path on the app's own origin"},
+		{"another method", `{"share_target": {"action": "/share", "method": "DELETE", "params": {"url": "url"}}}`, "only GET and POST"},
+		{"no params", `{"share_target": {"action": "/share"}}`, "no title, text or url"},
+	}
+	for _, tc := range cases {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				fmt.Fprint(w, `<link rel="manifest" href="/m.json">`)
+			case "/m.json":
+				fmt.Fprint(w, tc.manifest)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		var found *Check
+		for _, c := range checkApp(app, testHost) {
+			if c.ID == "share-target" {
+				found = &c
+			}
+		}
+		switch {
+		case tc.want == "" && found != nil:
+			t.Errorf("%s: %+v", tc.name, *found)
+		case tc.want != "" && (found == nil || found.Status != statusWarn || !strings.Contains(found.Message, tc.want)):
+			t.Errorf("%s: %+v", tc.name, found)
+		}
+	}
+}
+
 func TestCheckAppRedirects(t *testing.T) {
 	cases := []struct {
 		location, status, want string

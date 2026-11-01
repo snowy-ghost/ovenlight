@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,11 +19,27 @@ import (
 // SiteManifest is what the connector serves at /.well-known/ovenlight.json so Ovenlight
 // can list the app with its name, icon and color.
 type SiteManifest struct {
-	Name       string  `json:"name"`
-	Slug       string  `json:"slug"`
-	Icon       *string `json:"icon"`       // path on the app's own origin, or null
-	ThemeColor *string `json:"themeColor"` // CSS color, or null
-	Version    int     `json:"version"`
+	Name        string       `json:"name"`
+	Slug        string       `json:"slug"`
+	Icon        *string      `json:"icon"`        // path on the app's own origin, or null
+	ThemeColor  *string      `json:"themeColor"`  // CSS color, or null
+	ShareTarget *ShareTarget `json:"shareTarget"` // where a phone's share goes, or null
+	Version     int          `json:"version"`
+}
+
+// ShareTarget is the web manifest's share_target, in the form a phone can use.
+type ShareTarget struct {
+	Action  string      `json:"action"` // path on the app's own origin
+	Method  string      `json:"method"` // GET or POST
+	Enctype string      `json:"enctype"`
+	Params  ShareParams `json:"params"`
+}
+
+// ShareParams names the fields the app reads a share from.
+type ShareParams struct {
+	Title string `json:"title,omitempty"`
+	Text  string `json:"text,omitempty"`
+	URL   string `json:"url,omitempty"`
 }
 
 const siteManifestPath = "/.well-known/ovenlight.json"
@@ -89,6 +106,9 @@ func tagAttrs(z *html.Tokenizer) map[string]string {
 type webManifest struct {
 	ThemeColor string         `json:"theme_color"`
 	Icons      []manifestIcon `json:"icons"`
+	// Read apart from the rest, so a share_target of the wrong shape costs the app its
+	// shares and not its icon.
+	ShareTarget json.RawMessage `json:"share_target"`
 }
 
 type manifestIcon struct {
@@ -154,6 +174,40 @@ func sameOriginPath(base *url.URL, ref string) (string, bool) {
 	return p, true
 }
 
+// shareTarget turns the manifest's share_target into what a phone can use. Without one
+// it returns nil and no reason; with one it can't use, nil and why, for ovenlight check.
+func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
+	if len(m.ShareTarget) == 0 || string(m.ShareTarget) == "null" {
+		return nil, ""
+	}
+	var declared struct {
+		Action  string      `json:"action"`
+		Method  string      `json:"method"`
+		Enctype string      `json:"enctype"`
+		Params  ShareParams `json:"params"`
+	}
+	if err := json.Unmarshal(m.ShareTarget, &declared); err != nil {
+		return nil, "it isn't an object with action, method and params"
+	}
+	method := strings.ToUpper(cmp.Or(declared.Method, "GET"))
+	if method != "GET" && method != "POST" {
+		return nil, "its method is " + declared.Method + ", and only GET and POST work"
+	}
+	if declared.Params == (ShareParams{}) {
+		return nil, "its params name no title, text or url"
+	}
+	action, ok := sameOriginPath(manifestURL, declared.Action)
+	if !ok || strings.TrimSpace(declared.Action) == "" {
+		return nil, "its action, " + declared.Action + ", isn't a path on the app's own origin"
+	}
+	return &ShareTarget{
+		Action:  action,
+		Method:  method,
+		Enctype: strings.ToLower(cmp.Or(declared.Enctype, "application/x-www-form-urlencoded")),
+		Params:  declared.Params,
+	}, ""
+}
+
 // buildSiteManifest combines the page and its web manifest (nil when there is none).
 func buildSiteManifest(app App, pageURL *url.URL, page pageInfo, manifestURL *url.URL, manifest *webManifest) SiteManifest {
 	out := SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1}
@@ -167,6 +221,7 @@ func buildSiteManifest(app App, pageURL *url.URL, page pageInfo, manifestURL *ur
 				out.Icon = &p
 			}
 		}
+		out.ShareTarget, _ = manifest.shareTarget(manifestURL)
 	}
 	if out.Icon == nil && page.TouchIcon != "" {
 		if p, ok := sameOriginPath(pageURL, page.TouchIcon); ok {

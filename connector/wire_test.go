@@ -246,14 +246,14 @@ func feedbackSentAnswer(t *testing.T, d *daemon) *httptest.ResponseRecorder {
 }
 
 // siteManifestAnswer is the node's /.well-known/ovenlight.json, read from an app whose
-// page has a web manifest with an icon and a theme color.
+// page has a web manifest with an icon, a theme color and a share target.
 func siteManifestAnswer(t *testing.T, n *appNode) *httptest.ResponseRecorder {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
 			w.Write([]byte(`<html><head><link rel="manifest" href="/app.webmanifest"></head></html>`))
 		case "/app.webmanifest":
-			w.Write([]byte(`{"theme_color": "#1f6feb", "icons": [{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}]}`))
+			w.Write([]byte(`{"theme_color": "#1f6feb", "icons": [{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}], "share_target": {"action": "share", "params": {"title": "title", "text": "text", "url": "link"}}}`))
 		default:
 			http.NotFound(w, r)
 		}

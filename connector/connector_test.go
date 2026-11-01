@@ -346,6 +346,54 @@ func TestSiteManifestWithoutWebManifest(t *testing.T) {
 	}
 }
 
+// A share_target becomes a path on the app's own origin with what a phone needs, or nothing
+// and a reason. One of the wrong shape leaves the rest of the manifest alone.
+func TestShareTarget(t *testing.T) {
+	manifestURL, _ := url.Parse("http://127.0.0.1:4317/app/manifest.webmanifest")
+	urlencoded := "application/x-www-form-urlencoded"
+	all := ShareParams{Title: "title", Text: "text", URL: "url"}
+	cases := []struct {
+		name, declared string
+		want           *ShareTarget
+		why            string
+	}{
+		{"none", ``, nil, ""},
+		{"null", `null`, nil, ""},
+		{"defaults", `{"action": "/share", "params": {"title": "title", "text": "text", "url": "url"}}`,
+			&ShareTarget{"/share", "GET", urlencoded, all}, ""},
+		{"against the manifest's URL", `{"action": "share?from=phone#x", "method": "post", "enctype": "APPLICATION/X-WWW-FORM-URLENCODED", "params": {"url": "link"}}`,
+			&ShareTarget{"/app/share?from=phone", "POST", urlencoded, ShareParams{URL: "link"}}, ""},
+		{"multipart kept as declared", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"text": "body", "files": [{"name": "f", "accept": ["image/*"]}]}}`,
+			&ShareTarget{"/share", "POST", "multipart/form-data", ShareParams{Text: "body"}}, ""},
+		{"off origin", `{"action": "https://elsewhere.example/share", "params": {"url": "url"}}`, nil, "isn't a path on the app's own origin"},
+		{"another host in a path's clothes", `{"action": "//elsewhere.example/share", "params": {"url": "url"}}`, nil, "isn't a path on the app's own origin"},
+		{"no action", `{"params": {"url": "url"}}`, nil, "isn't a path on the app's own origin"},
+		{"another method", `{"action": "/share", "method": "PUT", "params": {"url": "url"}}`, nil, "only GET and POST"},
+		{"no params", `{"action": "/share", "params": {}}`, nil, "no title, text or url"},
+		{"only files", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"files": []}}`, nil, "no title, text or url"},
+		{"wrong shape", `"share"`, nil, "isn't an object"},
+		{"wrong param shape", `{"action": "/share", "params": {"url": 1}}`, nil, "isn't an object"},
+	}
+	for _, c := range cases {
+		var m webManifest
+		manifest := `{"theme_color": "#123456"}`
+		if c.declared != "" {
+			manifest = `{"theme_color": "#123456", "share_target": ` + c.declared + `}`
+		}
+		if err := json.Unmarshal([]byte(manifest), &m); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got, why := m.shareTarget(manifestURL)
+		if !reflect.DeepEqual(got, c.want) || !strings.Contains(why, c.why) || (c.why == "" && why != "") {
+			t.Errorf("%s: %+v, %q; want %+v, %q", c.name, got, why, c.want, c.why)
+		}
+		site := buildSiteManifest(App{Name: "T", Slug: "t"}, manifestURL, pageInfo{}, manifestURL, &m)
+		if !reflect.DeepEqual(site.ShareTarget, c.want) || site.ThemeColor == nil {
+			t.Errorf("%s: the site's manifest: %+v", c.name, site)
+		}
+	}
+}
+
 func TestFetchSiteManifestFromUpstream(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
