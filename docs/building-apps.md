@@ -491,7 +491,9 @@ To let people share links and text from other apps on their phone into your app,
 - Use GET for text and links, and answer with a page that shows what arrived and lets the
   person save it, since a GET changes nothing
   ([app-contract.md](app-contract.md#make-get-change-nothing)). The connector keeps no copy
-  of a GET to `action` with a query, so it never holds what was shared or asks for it again.
+  of a GET to `action` with a query, or of where you redirect a share, so it doesn't hold
+  what was shared or ask for it again. Any other address your page puts the words in is
+  kept like any page: send it `Cache-Control: no-store`.
 - A POST arrives with `Origin: null` and no `Referer`, so a same-origin or CSRF check has to
   let `action` through. Answer it with a 303 to a page that shows what arrived, so a reload
   or going back doesn't take it twice.

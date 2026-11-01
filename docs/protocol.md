@@ -108,8 +108,9 @@ describes the app for the launcher:
 
 `icon` (a path on the app's own origin), `themeColor` and `shareTarget` may be `null`. In
 `shareTarget`, `action` is a path on the app's own origin, `method` is `GET` or `POST`, and
-`params` holds at least one of `title`, `text` and `url`. The phone
-ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
+`params` holds at least one of `title`, `text` and `url`. The phone sends a share with
+`Ovenlight-Share: 1`, which keeps it out of the sender's copy and doesn't reach the app. The
+phone ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
 in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
 
 ### `POST /__ovenlight/claim`
