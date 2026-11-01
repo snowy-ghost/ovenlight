@@ -56,10 +56,10 @@ enum class AppLoadGate {
         ShowCopy,
     }
 
-    /** Written as iOS writes the gate, for Report a Problem's Opening line. */
     /** On its way to the live app, or there: not given up, and no copy. */
     val headsForLive: Boolean get() = this == Waiting || this == Probing || this == Ready
 
+    /** Written as iOS writes the gate, for Report a Problem's Opening line. */
     val logDescription: String get() = name.replaceFirstChar { it.lowercase() }
 
     fun next(event: Event): AppLoadGate = when {

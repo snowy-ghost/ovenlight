@@ -90,6 +90,8 @@ class WebViewPool(
 
     /** Opens [request] in [app]'s page, in a new one when this one can't take it (see [AppPage.canTakeShare]). */
     fun share(request: ShareRequest, app: WebApp) {
+        // Its computer just answered, so no copy a page before this one handed on.
+        showedCopy.remove(app.id)
         pages[app.id]?.let {
             if (!it.canTakeShare) {
                 discard(app.id)

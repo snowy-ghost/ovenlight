@@ -567,6 +567,33 @@ class OpenPageTests {
      * where the picker's Set was changes nothing. After the unlock the picker is still open, as on
      * iOS, and the same tap does set it, so the tap above was in the right place.
      */
+    /** The lock holds a share's picker back and stops a send, with the item kept for after it. */
+    @Test
+    fun testTheLockHoldsAShareAndItsSend() {
+        val item = ShareItem(text = "Soup")
+        try {
+            lock()
+            onMain {
+                model.shareHandoff.write(item)
+                model.shareMayShow()
+                assertNull(model.router.shareItem.value)
+                assertNull(model.router.sheet.value)
+            }
+            runBlocking { model.lock.unlock(fingerprint) }
+            waitFor("the picker past the lock") { onMain { model.router.sheet.value == RootSheet.Share } }
+            assertTrue(onMain { model.shareMaySend(item) })
+            onMain { model.lock.lock() }
+            assertFalse(onMain { model.shareMaySend(item) })
+            assertEquals(item, onMain { model.shareHandoff.read() })
+        } finally {
+            runBlocking { model.lock.unlock(fingerprint) }
+            onMain {
+                model.router.sheet.value = null
+                model.shareHandoff.delete()
+            }
+        }
+    }
+
     @Test
     fun testAPickerLeftOpenStaysUnderTheLock() {
         val pickers = listOf(

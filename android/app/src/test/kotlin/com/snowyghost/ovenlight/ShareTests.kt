@@ -467,14 +467,29 @@ class ShareTests {
     @Test
     fun testASharePickerClosingMeanwhileSendsNothing() {
         val item = ShareItem(text = "Soup")
+        val handoff = handoff()
+        handoff.write(item)
         val router = Router()
         router.shareItem.value = item
         router.present(RootSheet.Share)
-        assertTrue(router.mayStillSend(item))
-        assertFalse(router.mayStillSend(ShareItem(text = "Bread")))
+        assertTrue(router.mayStillSend(item, handoff))
+        assertFalse(router.mayStillSend(ShareItem(text = "Bread"), handoff))
         router.sheet.value = null
         assertEquals(item, router.shareItem.value)
-        assertFalse(router.mayStillSend(item))
+        assertFalse(router.mayStillSend(item, handoff))
+    }
+
+    /** A new share's file landing while the reach check finishes isn't the old item's to delete. */
+    @Test
+    fun testANewShareLandingMeanwhileStopsTheOldOnesSend() {
+        val item = ShareItem(text = "Soup")
+        val handoff = handoff()
+        handoff.write(item)
+        val router = Router()
+        router.shareItem.value = item
+        router.present(RootSheet.Share)
+        handoff.write(ShareItem(text = "Bread"))
+        assertFalse(router.mayStillSend(item, handoff))
     }
 
     // What comes in from outside (Android's: the iPhone's extension only ever gets a share)

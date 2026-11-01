@@ -224,7 +224,6 @@ class AppModel(context: Context) {
     /** Missing icons being fetched, each app's once its node is connected; the next return starts over. */
     private var iconRefresh: Job? = null
 
-    /** The last link or tapped notification that came while Send feedback held work it would lose (see [handleLink]). */
     /** The open app's Send feedback, while its page is live. */
     private val openFeedback: StateFlow<FeedbackDraft?>? get() = router.openApp.value?.let { pool.feedback(it.id) }
 
@@ -277,6 +276,9 @@ class AppModel(context: Context) {
         pool.shareFailure.value = null
         if (openFeedback?.value?.holdsLinks == true) waitForFeedback()
     }
+
+    /** A tap may send [item]. Locked, the picker's still there past the lock. */
+    fun shareMaySend(item: ShareItem): Boolean = router.mayStillSend(item, shareHandoff) && !lock.holdsLinks
 
     /** A Firebase message, on the main thread (OvenlightMessagingService). */
     suspend fun pushReceived(data: Map<String, String>) = delivery.receive(data)
@@ -583,8 +585,12 @@ class Router(
         present(RootSheet.Share)
     }
 
-    /** The item still has a picker up. [shareItem] alone says nothing of a picker closing. */
-    fun mayStillSend(item: ShareItem): Boolean = sheet.value == RootSheet.Share && shareItem.value == item
+    /**
+     * The item still has a picker up, and is still the one waiting. [shareItem] alone says nothing
+     * of a picker closing, or of a new share that hasn't reached the picker yet.
+     */
+    fun mayStillSend(item: ShareItem, handoff: ShareHandoff): Boolean =
+        sheet.value == RootSheet.Share && shareItem.value == item && handoff.read() == item
 
     /** The picker has closed: the item goes, sent or not. */
     fun shareClosed(handoff: ShareHandoff) {

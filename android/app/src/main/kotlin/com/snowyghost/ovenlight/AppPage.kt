@@ -425,6 +425,9 @@ class AppPage(
     /** The address the share went to, which a reload must not send again. */
     private var sharedAddress: String? = null
 
+    /** A page has started since the share's load did, so what finishes now is no page it replaced. */
+    private var shareCommitted = false
+
     /** A failed share is on its way to taking the place of the page on screen (see [backFromFailedShare]). */
     private var shareFailingOverPage = false
 
@@ -458,7 +461,10 @@ class AppPage(
 
     /** The share's own load failed. */
     private fun shareLoadFailed() {
-        if (shareStarted && pendingShare != null && loaded.value) shareFailingOverPage = true
+        if (shareStarted && pendingShare != null) {
+            // With no page before it, the next page takes its place, so Back can't send it.
+            if (loaded.value) shareFailingOverPage = true else clearHistoryOnLoad = true
+        }
         failShare()
     }
 
@@ -467,6 +473,8 @@ class AppPage(
      * the page: the page on screen comes back, or the start page with nothing to go back to.
      */
     private fun backFromFailedShare(): Boolean {
+        if (!shareFailingOverPage) return false
+        shareFailingOverPage = false
         val history = view.copyBackForwardList()
         if (history.currentItem?.url?.let(::withoutFragment) != sharedAddress) return false
         if (history.currentIndex > 0) view.goBack() else loadStart()
@@ -658,6 +666,7 @@ class AppPage(
         pendingShare?.let { request ->
             shareStarted = true
             sharedAddress = withoutFragment(request.url)
+            shareCommitted = false
             // Its failure is no link the person tapped.
             tapped = false
             if (request.body != null) view.postUrl(request.url, request.body) else view.loadUrl(request.url, request.headers)
@@ -873,9 +882,9 @@ class AppPage(
             Core.clearRoute(routeKey)
             OvenlightLog.i("${app.host}: showing its copy")
             mutableCopyMade.value = made
-            // Only a page at the app's own address: one elsewhere, such as a blob: document the
-            // live page made, is gone once the copy replaces it, so the live app starts over.
-            returnTo = returnTo ?: replaced?.takeIf { url -> KeepWarm.address(url)?.let { keepWarm.server?.serves(it) } == true }
+            // Only a page the copy stands in for: anything else, such as a blob: document the live
+            // page made, is gone once the copy replaces it, so the live app starts over.
+            returnTo = returnTo ?: replaced?.takeIf { url -> keepWarm.server?.let { copyStandsIn(it, url) } == true }
             copyLanding = null
             failedLoads = 0
             appDownLoads = 0
@@ -892,6 +901,13 @@ class AppPage(
             copyOpening = null
         }
     }
+
+    /**
+     * Whether the copy takes the place of [url]: a page at the app's own address, and never the
+     * share's, which a load would send again with no tap.
+     */
+    private fun copyStandsIn(server: CopyServer, url: String): Boolean =
+        withoutFragment(url) != sharedAddress && KeepWarm.address(url)?.let(server::serves) == true
 
     /** Loads the first of [pages] the copy holds, or the start page, and returns it. */
     private suspend fun loadInCopy(pages: List<String?>, keepWarm: KeepWarmSession): String {
@@ -968,7 +984,7 @@ class AppPage(
      */
     private suspend fun clearPage(server: CopyServer): Boolean {
         val current = view.url ?: return true
-        val page = current.takeIf { KeepWarm.address(it)?.let(server::serves) == true } ?: app.startURL.toString()
+        val page = current.takeIf { copyStandsIn(server, it) } ?: app.startURL.toString()
         endClearing(false)
         val done = CompletableDeferred<Boolean>()
         clearingPage = withoutFragment(page)
@@ -1154,6 +1170,7 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            shareCommitted = shareStarted
             val empty = url?.let(::withoutFragment) == clearingPage
             if (empty && (clearing != null || clearingLate)) {
                 clearingStarted = true
@@ -1174,12 +1191,7 @@ class AppPage(
         override fun onPageFinished(view: WebView, url: String?) {
             edges.pageFinished(url)
             bridge.documentFinished()
-            // Only now has it got there: WebView starts a page for a load that failed, too.
-            if (shareStarted && url?.let(::withoutFragment) == sharedAddress) pendingShare = null
-            if (shareFailingOverPage) {
-                shareFailingOverPage = false
-                if (backFromFailedShare()) return
-            }
+            if (backFromFailedShare()) return
             // The empty page ends the wait for it, or, finishing after the wait gave up, loads the
             // page again. Only one that committed counts: WebView also finishes a load it dropped,
             // with no commit before. As the copy leaves, nothing else counts, and as it opens, a
@@ -1199,10 +1211,17 @@ class AppPage(
                 view.clearHistory()
             }
             val unloads = unloads
+            val shareFinished = shareCommitted
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
                 // a page that has since gone no longer counts.
-                if (destroyed || navigationFailed || this@AppPage.unloads != unloads || PageLook.isBlank(it)) return@evaluateJavascript
+                if (destroyed || navigationFailed || this@AppPage.unloads != unloads) return@evaluateJavascript
+                // Only now has the share got there, unless this is the connector's 502, which WebView
+                // may finish before it reports the error.
+                if (shareFinished && pendingShare != null) {
+                    if (PageLook.appIsDown(it)) shareLoadFailed() else pendingShare = null
+                }
+                if (backFromFailedShare() || PageLook.isBlank(it)) return@evaluateJavascript
                 val inCopy = copyMade.value != null
                 if (!loaded.value && !inCopy && PageLook.appIsDown(it)) {
                     navigationFailed = true

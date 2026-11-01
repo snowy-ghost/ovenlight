@@ -63,8 +63,8 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
             sending = app.id
             val reach = reach(model, app)
             sending = null
-            // Closed or replaced meanwhile, nothing goes. Locked, the picker's still there past the lock.
-            if (!model.router.mayStillSend(item) || model.lock.holdsLinks) return@launch
+            // Closed, replaced or locked meanwhile, nothing goes.
+            if (!model.shareMaySend(item)) return@launch
             model.shareHandoff.delete()
             if (reach != Reach.Reached) {
                 failure = ShareCopy.cantReach(app)
