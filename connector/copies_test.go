@@ -256,9 +256,6 @@ func TestWhatCountsAsOpeningTheApp(t *testing.T) {
 	}
 }
 
-// A start page the app marks no-store leaves no copy a phone would show. Once that has
-// lasted 10 minutes, as for any start page the app refuses, the owner is told there's no
-// copy, and the app is asked for nothing more.
 // What a person shares into an app stays off the disk: a GET share's address, the one way it
 // could come back, is neither kept nor asked for again. The page without a query still is.
 func TestAGETShareIsNotKept(t *testing.T) {
@@ -277,6 +274,37 @@ func TestAGETShareIsNotKept(t *testing.T) {
 	}
 }
 
+// A share the app redirects lands at an address the manifest doesn't name, with the phone's
+// header still on it, so it stays out too. The app never sees the header.
+func TestARedirectedShareIsNotKept(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	getAs(n, ownerID, "/")
+	whoIsAs(n, ownerID)
+	req := httptest.NewRequest("GET", "https://coach.tail1.ts.net/notes/other?text=Soup", nil)
+	req.Header.Set("Sec-Fetch-Site", "none")
+	req.Header.Set(shareHeader, "1")
+	rec := httptest.NewRecorder()
+	n.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("share: %d %s", rec.Code, rec.Body)
+	}
+	a.mu.Lock()
+	marked := a.live[len(a.live)-1].Get(shareHeader)
+	a.mu.Unlock()
+	if marked != "" {
+		t.Error("the app saw the header")
+	}
+	for _, e := range manifestOf(t, getAs(n, ownerID, copyPath)).Entries {
+		if strings.Contains(e.Path, "text=Soup") {
+			t.Errorf("the copy kept %s", e.Path)
+		}
+	}
+}
+
+// A start page the app marks no-store leaves no copy a phone would show. Once that has
+// lasted 10 minutes, as for any start page the app refuses, the owner is told there's no
+// copy, and the app is asked for nothing more.
 func TestANoStoreStartPageIsNoCopy(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, a := serveCopyApp(t, d)

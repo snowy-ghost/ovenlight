@@ -30,6 +30,10 @@ const (
 	// copyHeader marks the connector's own requests for a copy, so an app can tell them
 	// from a visit. Like every Ovenlight-* header, a client can't send it.
 	copyHeader = "Ovenlight-Copy"
+	// shareHeader marks a phone's share, and WebKit carries it across a redirect, which the
+	// manifest's action can't see. Like every Ovenlight-* header it stops here, and a page
+	// that sets it on its own fetch only keeps that request out of its own person's copy.
+	shareHeader = "Ovenlight-Share"
 )
 
 // Who an app keeps copies for, its App.KeepWarm.
@@ -97,7 +101,8 @@ func removedGuestCopyLine(name, app string) string {
 // when one of its pages sent the request, whatever the answer, then a GET the caller's
 // copy should keep. A start page marked no-store is recorded too, as one the caller
 // opened: no phone shows a copy without it, so the build ends their copy (see
-// copies.Store.Build) rather than ask the app for every other path.
+// copies.Store.Build) rather than ask the app for every other path. A share isn't (see
+// isGETShare and shareHeader).
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
@@ -117,7 +122,7 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	}
 	path := req.URL.RequestURI()
 	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&
-		(path == "/" || !copies.NoStore(resp.Header)) && !n.isGETShare(req.URL) {
+		(path == "/" || !copies.NoStore(resp.Header)) && !c.share && !n.isGETShare(req.URL) {
 		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil
@@ -125,6 +130,7 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 
 // isGETShare is a request to the app's GET share target with a query, which holds what the
 // person shared. It goes on no disk and is never asked for again, and a copy never holds it.
+// The page's own reload of it comes without the phone's header.
 func (n *appNode) isGETShare(u *url.URL) bool {
 	target := n.siteManifest().ShareTarget
 	if target == nil || target.Method != http.MethodGet || u.RawQuery == "" {

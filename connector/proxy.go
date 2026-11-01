@@ -21,6 +21,7 @@ type caller struct {
 	Identity
 	Role  Role
 	Guest *Guest // set for RoleGuest
+	share bool   // this request is a phone's share (see recordForCopy)
 }
 
 // logName is who the access logs name: a login, or a tagged device and its guest.
@@ -232,6 +233,7 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if c.Role == RoleGuest && n.host != nil && fromAppPage(r) {
 		n.host.sh.noteOpened(c.DeviceID, n.App().Slug, start)
 	}
+	c.share = r.Header.Get(shareHeader) != ""
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 }
 
