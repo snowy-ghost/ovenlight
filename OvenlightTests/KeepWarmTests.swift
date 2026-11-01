@@ -1806,6 +1806,40 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(coordinator.isDownloading, "the download ended")
     }
 
+    /// The same, when the download ends before the page shows: no download keeps the view, so
+    /// `appeared` replaces it, and the share goes on to the new one.
+    func testAShareWaitingOutADownloadThatEndsGoesToTheNewView() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "<h1>Thanks</h1>"),
+                                           "/export.csv": .init(delay: 3, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        inWindow(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "the download didn't start")
+        webView.removeFromSuperview()
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        let url = try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))
+        pool.share(URLRequest(url: url), to: app)
+        XCTAssertTrue(pool.webView(for: app).1 === coordinator, "a new view took the download's place")
+        let ended = await within { !coordinator.isDownloading }
+        XCTAssertTrue(ended, "the download didn't end")
+        inWindow(webView)
+        coordinator.appeared()
+        let (view, new) = pool.webView(for: app)
+        XCTAssertFalse(new === coordinator, "the view stayed")
+        inWindow(view)
+        new.appeared()
+        let arrived = await within { view.url == url && !view.isLoading }
+        XCTAssertTrue(arrived, "\(String(describing: view.url))")
+        XCTAssertNil(new.pendingShare)
+    }
+
     /// Reload, or Try Again, while a share is on its way loads the page, not the share again:
     /// the app may already have it.
     func testAReloadWhileAShareIsOnItsWayDoesntSendItTwice() async throws {

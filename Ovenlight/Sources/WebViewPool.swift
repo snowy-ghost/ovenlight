@@ -463,8 +463,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// cancel, it loads again in place (see `pageAppeared`).
     func appeared() {
         if endedUnseen, isOnScreen, !isDownloading {
+            let share = pendingShare
             WebViewPool.shared.replace(self)
             if let firstPage { WebViewPool.shared.open(app, at: firstPage) }
+            if let share { WebViewPool.shared.share(share, to: app) }
             return
         }
         presentWaitingDownloads()
