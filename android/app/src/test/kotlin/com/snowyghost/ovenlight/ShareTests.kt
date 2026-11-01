@@ -479,9 +479,9 @@ class ShareTests {
         assertFalse(router.mayStillSend(item, handoff))
     }
 
-    /** A new share's file landing while the reach check finishes isn't the old item's to delete. */
+    /** A newer share lands while the first's computer is being asked: sending the first would delete the second's file unseen. */
     @Test
-    fun testANewShareLandingMeanwhileStopsTheOldOnesSend() {
+    fun testASecondShareLandingMeanwhileIsNotDeletedBySending() {
         val item = ShareItem(text = "Soup")
         val handoff = handoff()
         handoff.write(item)
