@@ -358,7 +358,7 @@ class AppModel(context: Context) {
      */
     private fun askForNotifications() {
         if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null || notificationPromptPutAside) return
-        push.askWhenClear({ registry.apps }, Build.VERSION.SDK_INT, router::afterClear) { app -> notificationPrompt.value = PushCopy.prompt(app.sharedBy, app.name) }
+        push.askWhenClear({ registry.apps }, Build.VERSION.SDK_INT, { router.afterClear(action = it) }) { app -> notificationPrompt.value = PushCopy.prompt(app.sharedBy, app.name) }
     }
 
     /** The line was answered: Android's own question follows a Continue, once. */
@@ -634,7 +634,8 @@ class Router(
         prepare(app)
         opening = app
         sheet.value = null
-        afterClear {
+        // First in line, so a notice waiting too comes up once the app closes, not over it.
+        afterClear(first = true) {
             opening = null
             openApp.value = app
         }
@@ -663,8 +664,12 @@ class Router(
     }
 
     /** Runs [action] now if nothing is presented, otherwise once it has all closed. */
-    fun afterClear(action: () -> Unit) {
-        if (isClear) action() else whenClear += action
+    fun afterClear(first: Boolean = false, action: () -> Unit) {
+        when {
+            isClear -> action()
+            first -> whenClear.add(0, action)
+            else -> whenClear += action
+        }
     }
 
     fun appAppeared() {
@@ -686,11 +691,9 @@ class Router(
         drain()
     }
 
+    /** One action presents at a time: those left wait for the next time everything's closed. */
     private fun drain() {
-        if (!isClear) return
-        val actions = whenClear.toList()
-        whenClear.clear()
-        actions.forEach { it() }
+        while (isClear && whenClear.isNotEmpty()) whenClear.removeAt(0)()
     }
 
     /**

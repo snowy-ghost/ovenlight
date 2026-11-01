@@ -23,6 +23,8 @@ testAWaitOnANodeEndsAtTheFirstOfTwoChanges      # Combine only: objectWillChange
 testASessionHeldAcrossAStopStillTakesRequests   # URLSession only: a request on an invalidated session ends the app; Android never invalidates its OkHttp clients
 testOnlyTheAppsOwnPagesOpenAPopupInPlace        # Android opens no popups: setSupportMultipleWindows(false)
 testAPageCantAnswerForItsViewport               # WebView has no script world apart from the page's: PageLook checks what comes back instead
+testAShareDuringADownloadWaitsForAnEndedPageToShow    # Android: an ended renderer's view can't load again: it goes as the app opens, download and all (WebViewPool.page), so the share starts in the new page (testAShareReachesAPageWhoseProcessEndedWhileAway)
+testAShareWaitingOutADownloadThatEndsGoesToTheNewView # Android: no share waits out a download, as above
 testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)
 testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopback and the phone's own address past the proxy; Android's proxy refuses them (proxy_test.go)
 testTheRulesCompile                             # iOS only, as above: WebKit's content rule list

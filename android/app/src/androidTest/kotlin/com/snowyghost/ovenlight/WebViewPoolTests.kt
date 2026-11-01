@@ -25,13 +25,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URI
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -382,6 +386,61 @@ class WebViewPoolTests {
         onMain { page.reload() }
         waitFor("the start page") { onMain { page.view.url } == app.startURL.toString() && evaluate(page.view, "document.body.innerText")?.contains("Live") == true }
         assertEquals("the share went twice", 1, shares.get())
+    }
+
+    /**
+     * WebView carries the mark of a GET share across a redirect, so the connector leaves the
+     * page it lands on out of a copy too. postUrl takes no headers: a POST's mark never goes,
+     * and the page its redirect lands on is an ordinary GET. A test server, since a page's
+     * answers here can't be a redirect.
+     */
+    @Test
+    fun testAShareKeepsItsMarkAcrossARedirect() {
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val marks = ConcurrentHashMap<String, String>()
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    val first = reader.readLine().orEmpty().split(" ")
+                    val lines = generateSequence { reader.readLine()?.takeIf { it.isNotEmpty() } }.toList()
+                    val path = URI(first[1]).path
+                    marks["${first[0]} $path"] = lines.firstOrNull { it.startsWith("${ShareTarget.header}:", ignoreCase = true) }?.substringAfter(':')?.trim() ?: "none"
+                    val length = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }?.substringAfter(':')?.trim()?.toInt() ?: 0
+                    repeat(length) { reader.read() }
+                    val answer = when (path) {
+                        "/share" -> "HTTP/1.1 303 See Other\r\nLocation: /thanks\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        else -> "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    socket.getOutputStream().write(answer.toByteArray())
+                }
+            }
+        }
+        // Every view goes through the proxy, so the test server plays it.
+        useProxy("http://127.0.0.1:${server.localPort}")
+        val view = onMain { WebView(context).apply { webViewClient = WebViewClient() } }
+        try {
+            val page = "http://localhost:${server.localPort}/share"
+            onMain { view.loadUrl("$page?text=Soup", mapOf(ShareTarget.header to "1")) }
+            waitFor("the GET's redirect") { marks.containsKey("GET /thanks") }
+            assertEquals("1", marks["GET /share"])
+            assertEquals("the redirect's target didn't carry the mark", "1", marks["GET /thanks"])
+            marks.clear()
+            onMain { view.postUrl(page, "text=Soup".toByteArray()) }
+            waitFor("the POST's redirect") { marks.containsKey("GET /thanks") }
+            assertEquals("none", marks["POST /share"])
+            assertEquals("none", marks["GET /thanks"])
+        } finally {
+            onMain { view.destroy() }
+            useProxy("http://${TailnetCore.proxyAddress}")
+            server.close()
+        }
+    }
+
+    private fun useProxy(address: String) {
+        val set = CountDownLatch(1)
+        onMain { WebViewSetup.overrideProxy(context, address) { set.countDown() } }
+        assertTrue(set.await(5, TimeUnit.SECONDS))
     }
 
     /**

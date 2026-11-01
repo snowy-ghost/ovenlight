@@ -377,6 +377,24 @@ class ShareTests {
         assertEquals("share", router.sheet.value?.id)
     }
 
+    /** A notice queued under the picker comes up after the app a send opens closes, not over it. */
+    @Test
+    fun testAnAppTheSendOpensComesBeforeANoticeQueuedUnderThePicker() {
+        val router = Router()
+        val app = app()
+        router.present(RootSheet.Share)
+        router.sheetAppeared()
+        var noticeShown = false
+        router.afterClear { noticeShown = true }
+        router.open(app)
+        router.sheetDismissed()
+        assertEquals(app.id, router.openApp.value?.id)
+        assertFalse("the notice came up with the app", noticeShown)
+        router.openApp.value = null
+        router.appDismissed()
+        assertTrue(noticeShown)
+    }
+
     /** A link held for a sheet with work in it still goes when the sheet closes. The share's file stays, for the next look. */
     @Test
     fun testAShareWaitingLeavesAHeldInviteAlone() {
