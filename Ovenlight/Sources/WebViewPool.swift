@@ -705,8 +705,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func load() {
         guard routeIsCurrent(), nodeMayCarry, let webView else { return }
+        if shareStarted { pendingShare = nil }
         if let pendingShare {
             guard start(.request(pendingShare)) != nil else { return failShare() }
+            shareStarted = true
             opening = pendingShare.url
             return
         }
@@ -764,17 +766,26 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// A share on its way to the live app. It goes when the gate loads, or at once on a live
     /// page, and leaves here when the app answers it or it fails, so nothing loads it twice.
     private(set) var pendingShare: URLRequest?
+    /// It's on its way, and goes once: a load after this (Reload, Try Again) is the page's own,
+    /// since the app may already have the share and a second POST could add it twice.
+    private var shareStarted = false
     /// Its failure's words still owed to a page that wasn't on screen to say them.
     private var shareFailureOwed = false
 
-    var canTakeShare: Bool { gate.headsForLive && copyMade == nil && copyOpening == nil && clearing == nil }
+    /// A view whose process ended unseen is replaced as it shows, and a share in it would go with
+    /// it. One that keeps its view for a download loads again in place, with the share.
+    var canTakeShare: Bool {
+        gate.headsForLive && copyMade == nil && copyOpening == nil && clearing == nil && (!endedUnseen || isDownloading)
+    }
 
     /// Opens the share's request in the live app, or tells the person nothing was sent. Every way
     /// a copy could open, or a failed load be tried again, drops it first (`failShare`).
     func share(_ request: URLRequest) {
         pendingShare = request
+        shareStarted = false
         guard canTakeShare, !rendererEnds.stopped else { return failShare() }
-        guard gate == .ready else { return }
+        // An ended page's process comes back as it shows, and the load then is the share's.
+        guard gate == .ready, !endedUnseen else { return }
         guard routeIsCurrent(), nodeMayCarry else { return failShare() }
         load()
     }

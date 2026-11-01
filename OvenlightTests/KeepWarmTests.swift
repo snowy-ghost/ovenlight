@@ -1255,7 +1255,11 @@ final class PageServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "page-server")
     private let pages: [String: Page]
+    private var requests: [String: Int] = [:]
     var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    /// How many requests have reached `path`.
+    func requests(to path: String) -> Int { queue.sync { requests[path] ?? 0 } }
 
     init(_ pages: [String: Page]) async throws {
         self.pages = pages
@@ -1270,8 +1274,9 @@ final class PageServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: HTTPHead.maxSize) { [queue, pages] data, _, _, _ in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: HTTPHead.maxSize) { [self, queue, pages] data, _, _, _ in
             let path = data.flatMap(HTTPHead.parse).map { String($0.target.split(separator: "?")[0]) } ?? ""
+            requests[path, default: 0] += 1
             let page = pages[path]
             let body = Data((page?.body ?? "not found").utf8)
             let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
@@ -1743,6 +1748,84 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(coordinator.isDownloading, "the download ended")
         let again = await loaded(coordinator)
         XCTAssertTrue(again, "back in its window, the page didn't load")
+    }
+
+    /// A share to a page whose process ended out of its window would go with the view that
+    /// `appeared` replaces, so it starts in the new one, and reaches the app.
+    func testAShareReachesAPageWhoseProcessEndedWhileAway() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        XCTAssertFalse(coordinator.canTakeShare)
+        let url = try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))
+        pool.share(URLRequest(url: url), to: app)
+        let (view, new) = pool.webView(for: app)
+        XCTAssertFalse(new === coordinator, "a share waited in a view that goes as it shows")
+        inWindow(view)
+        new.appeared()
+        XCTAssertTrue(pool.webView(for: app).1 === new, "the share's view was replaced")
+        let arrived = await within { view.url == url && !view.isLoading }
+        XCTAssertTrue(arrived, "\(String(describing: view.url))")
+        XCTAssertNil(new.pendingShare)
+    }
+
+    /// The same with a download running, which a new view would cancel: the share waits in the
+    /// view, and is what loads back in its window.
+    func testAShareDuringADownloadWaitsForAnEndedPageToShow() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "<h1>Thanks</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        inWindow(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "the download didn't start")
+        webView.removeFromSuperview()
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        let url = try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))
+        pool.share(URLRequest(url: url), to: app)
+        XCTAssertTrue(pool.webView(for: app).1 === coordinator, "a new view took the download's place")
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(server.requests(to: "/share"), 0, "a page loaded out of its window")
+        XCTAssertNotNil(coordinator.pendingShare)
+        inWindow(webView)
+        coordinator.appeared()
+        let arrived = await within { webView.url == url && !webView.isLoading }
+        XCTAssertTrue(arrived, "\(String(describing: webView.url))")
+        XCTAssertTrue(coordinator.isDownloading, "the download ended")
+    }
+
+    /// Reload, or Try Again, while a share is on its way loads the page, not the share again:
+    /// the app may already have it.
+    func testAReloadWhileAShareIsOnItsWayDoesntSendItTwice() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(delay: 30, body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        let (coordinator, _) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share")))
+        request.httpMethod = "POST"
+        request.httpBody = Data("text=Soup".utf8)
+        coordinator.share(request)
+        let sent = await within { server.requests(to: "/share") == 1 }
+        XCTAssertTrue(sent)
+        coordinator.reload()
+        // Time for a probe and a load.
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(server.requests(to: "/share"), 1, "the share went twice")
+        XCTAssertNil(coordinator.pendingShare)
     }
 
     /// A page whose process ends under the privacy cover or the lock screen loads nothing
