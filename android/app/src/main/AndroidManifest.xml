@@ -164,6 +164,22 @@
             android:exported="true"
             tools:ignore="ExportedService" />
 
+        <!-- The share sheet's one Ovenlight row. It only writes down the text it was given, and
+             Ovenlight's own picker decides from there, past the lock. It shows nothing itself. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+        </activity>
+
         <!-- The one activity. singleTask, so links arrive in onNewIntent and bringing it
              back closes a tab above it. It handles rotation, size, density, keyboard, UI
              mode, text size and bold text changes itself, so pages survive them. No task

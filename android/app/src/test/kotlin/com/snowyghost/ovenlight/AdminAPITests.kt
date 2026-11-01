@@ -158,6 +158,9 @@ class AdminAPITests {
                     assertEquals(string(data, "icon"), manifest.icon)
                     assertEquals(string(data, "themeColor"), manifest.themeColor)
                     assertNotNull("the icon is on the app's own host", DiscoveredApp("coach.tail1.ts.net", manifest).iconURL)
+                    val target = manifest.shareTarget!!
+                    assertEquals("link", target.params.url)
+                    assertTrue(target.canSend(WebApp("Coach", URI("https://coach.tail1.ts.net/"))))
                 }
                 name == "error-name_taken" -> {
                     assertEquals(Claim.Step.NameTaken, Claim.interpret(409, body = data, group = true))

@@ -314,6 +314,7 @@ class AppRegistry(
                         manifestName = manifest.name,
                         themeColorHex = manifest.themeColor ?: it.themeColorHex,
                         slug = it.slug ?: manifest.slug,
+                        shareTarget = manifest.shareTarget,
                     )
                 }
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL
@@ -331,9 +332,12 @@ class AppRegistry(
         var meta = ManifestParser.Metadata(name = title)
         val manifestURL = links.manifest
         val manifestData = manifestURL?.let { body(fetch, it) }
+        // A manifest that didn't load says nothing about its share target.
+        var readTarget = manifestURL == null
         if (manifestURL != null && manifestData != null) {
             val fromManifest = withContext(Dispatchers.Default) { ManifestParser.metadata(manifestData, manifestURL) }
-            meta = ManifestParser.Metadata(fromManifest.name ?: meta.name, fromManifest.themeColorHex, fromManifest.iconURL)
+            meta = ManifestParser.Metadata(fromManifest.name ?: meta.name, fromManifest.themeColorHex, fromManifest.iconURL, fromManifest.shareTarget)
+            readTarget = true
         }
         if (apps.none { it.id == id }) return
         update(id) {
@@ -342,6 +346,7 @@ class AppRegistry(
             it.copy(
                 name = if (name != null && it.hasDefaultName && !it.hasConnector) name else it.name,
                 themeColorHex = meta.themeColorHex ?: it.themeColorHex,
+                shareTarget = if (readTarget) meta.shareTarget else it.shareTarget,
             )
         }
         val iconURL = meta.iconURL ?: links.touchIcon

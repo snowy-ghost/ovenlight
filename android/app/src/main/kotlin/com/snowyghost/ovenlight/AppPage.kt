@@ -407,6 +407,70 @@ class AppPage(
 
     private fun advance(event: AppLoadGate.Event) {
         mutableGate.value = mutableGate.value.next(event)
+        if (!mutableGate.value.headsForLive) failShare()
+    }
+
+    // A share
+
+    /** A share waiting for the gate, or on its way until the computer answers. */
+    internal var pendingShare: ShareRequest? = null
+        private set
+
+    /**
+     * It's on its way, and goes once: a load after this (Reload, Try Again) is the page's own,
+     * since the app may already have the share and a second POST could add it twice.
+     */
+    private var shareStarted = false
+
+    /** The address the share went to, which a reload must not send again. */
+    private var sharedAddress: String? = null
+
+    /** A failed share is on its way to taking the place of the page on screen (see [backFromFailedShare]). */
+    private var shareFailingOverPage = false
+
+    /**
+     * Whether a share can start here. A view on a copy gives way to a new one, so the share's own
+     * gate decides, and one whose renderer went can't load again.
+     */
+    val canTakeShare: Boolean
+        get() = mutableGate.value.headsForLive && copyMade.value == null && copyOpening == null && clearing == null && !rendererGone && !destroyed
+
+    /**
+     * Opens the share's request in the live app, or tells the person nothing was sent. Every way
+     * a copy could open, or a failed load be tried again, drops it first ([failShare]).
+     */
+    fun share(request: ShareRequest) {
+        pendingShare = request
+        shareStarted = false
+        if (!canTakeShare || pool.rendererEnds.exhausted(app.id)) return failShare()
+        if (mutableGate.value != AppLoadGate.Ready) return
+        if (!routeIsCurrent() || !nodeMayCarry) return failShare()
+        loadStart()
+    }
+
+    /** The share goes no further, and the page carries on as it would have: the live app, its copy, or Can't Reach. */
+    private fun failShare() {
+        if (pendingShare == null) return
+        pendingShare = null
+        OvenlightLog.i("${app.host}: a share wasn't sent")
+        pool.shareFailure.value = ShareCopy.cantReach(app)
+    }
+
+    /** The share's own load failed. */
+    private fun shareLoadFailed() {
+        if (shareStarted && pendingShare != null && loaded.value) shareFailingOverPage = true
+        failShare()
+    }
+
+    /**
+     * WebView commits a failed load, its error page or the connector's answer, where iOS keeps
+     * the page: the page on screen comes back, or the start page with nothing to go back to.
+     */
+    private fun backFromFailedShare(): Boolean {
+        val history = view.copyBackForwardList()
+        if (history.currentItem?.url?.let(::withoutFragment) != sharedAddress) return false
+        if (history.currentIndex > 0) view.goBack() else loadStart()
+        return true
     }
 
     /** Waits for the node, then probes this app's host until it answers or time runs out. */
@@ -554,6 +618,8 @@ class AppPage(
      * could only fail to change anything.
      */
     private suspend fun giveUp(neverConnected: Boolean = false) {
+        // Its failure says so itself.
+        val sharing = pendingShare != null
         // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
         // looks for the computer.
         if (copyMade.value != null) return
@@ -566,7 +632,7 @@ class AppPage(
         // A page already on screen keeps it; the person's Reload checks the path again.
         if (loaded.value) {
             mutableGate.value = AppLoadGate.Ready
-            cantReachAlert.value = true
+            cantReachAlert.value = !sharing
         }
     }
 
@@ -584,15 +650,25 @@ class AppPage(
      */
     internal fun loadStart(reload: Boolean = false) {
         appDownCounted = false
-        if (!routeIsCurrent() || !nodeMayCarry || destroyed) return
+        if (!routeIsCurrent() || !nodeMayCarry || destroyed) return failShare()
         error.value = null
         fragmentAfterLoad = null
         clearingLate = false
+        if (shareStarted) pendingShare = null
+        pendingShare?.let { request ->
+            shareStarted = true
+            sharedAddress = withoutFragment(request.url)
+            // Its failure is no link the person tapped.
+            tapped = false
+            if (request.body != null) view.postUrl(request.url, request.body) else view.loadUrl(request.url, request.headers)
+            return
+        }
         val current = view.url?.takeIf { it != "about:blank" }
         val page = returnTo
         when {
             page != null -> scope.launch { loadAnew(page) }
-            reload && current != null -> view.reload()
+            // Never the share again: the start page instead.
+            reload && current != null && withoutFragment(current) != sharedAddress -> view.reload()
             else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
     }
@@ -697,6 +773,7 @@ class AppPage(
     }
 
     private fun failed(code: Int, description: String, url: String?) {
+        shareLoadFailed()
         // Once the app has rendered, a failed load leaves the page as it is. A link the person
         // tapped that can't reach the computer says so, or opens the copy where it was going
         // when the copy holds that page; what the page loads by itself never does.
@@ -754,6 +831,7 @@ class AppPage(
      * which the caller starts.
      */
     private suspend fun showCopy(lookingForLive: Boolean = true, landing: String? = null): Boolean {
+        failShare()
         val keepWarm = keepWarm ?: return false
         if (destroyed) return false
         if (copyMade.value == null) {
@@ -1010,6 +1088,7 @@ class AppPage(
 
     /** The pool dropped this page: its route goes nowhere, its view stops and goes. */
     internal fun destroy() {
+        failShare()
         destroyed = true
         feedback.value = null
         edges.destroy()
@@ -1068,6 +1147,8 @@ class AppPage(
                 return true
             }
             if (request.isForMainFrame) tapped = request.hasGesture()
+            // The computer answered.
+            if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
             return overridden
         }
 
@@ -1093,6 +1174,12 @@ class AppPage(
         override fun onPageFinished(view: WebView, url: String?) {
             edges.pageFinished(url)
             bridge.documentFinished()
+            // Only now has it got there: WebView starts a page for a load that failed, too.
+            if (shareStarted && url?.let(::withoutFragment) == sharedAddress) pendingShare = null
+            if (shareFailingOverPage) {
+                shareFailingOverPage = false
+                if (backFromFailedShare()) return
+            }
             // The empty page ends the wait for it, or, finishing after the wait gave up, loads the
             // page again. Only one that committed counts: WebView also finishes a load it dropped,
             // with no commit before. As the copy leaves, nothing else counts, and as it opens, a
@@ -1157,6 +1244,7 @@ class AppPage(
             // The copy's own 404 and 503 are its answers, not the computer's.
             if (!request.isForMainFrame || copyMade.value != null) return
             val header = response.responseHeaders?.entries?.firstOrNull { it.key.equals(ConnectorError.header, ignoreCase = true) }?.value
+            if (AppLoadGate.appIsDown(response.statusCode, header)) shareLoadFailed()
             if (!loaded.value && AppLoadGate.appIsDown(response.statusCode, header)) {
                 // The page's script found it first.
                 if (navigationFailed) return
@@ -1181,6 +1269,7 @@ class AppPage(
          */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             OvenlightLog.w("${app.host}: the page's renderer went (crashed: ${detail.didCrash()})")
+            failShare()
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
             val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }

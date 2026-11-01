@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
         lock.screenLockChecked(getSystemService(KeyguardManager::class.java).isDeviceSecure)
         lifecycleScope.launch { lock.didBecomeActive(unlockPrompt) }
         returnedFromTab()
+        model.shareMayShow()
     }
 
     override fun onPause() {

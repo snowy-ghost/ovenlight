@@ -1212,7 +1212,7 @@ private fun sendInvite(context: Context, message: String, subject: String) {
     val picked = PendingIntent.getBroadcast(
         context, 0, Intent(inviteSent(context)).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-    context.startOrFalse(Intent.createChooser(send, null, picked.intentSender).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    context.startOrFalse(Intent.createChooser(send, null, picked.intentSender).leavingOutShare(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 /** Whether a clip went on the clipboard at [since] (as System.currentTimeMillis) or after it. */

@@ -15,6 +15,7 @@ data class OvenlightManifest(
     /** Path of the app's icon on its own origin, for example `/icon-512.png`. */
     val icon: String? = null,
     val themeColor: String? = null,
+    val shareTarget: ShareTarget? = null,
     val version: Int,
 ) {
     companion object {

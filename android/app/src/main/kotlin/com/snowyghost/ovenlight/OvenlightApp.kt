@@ -62,8 +62,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -128,6 +130,7 @@ class AppModel(context: Context) {
     val router = Router(
         isLocked = { lock.holdsLinks }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
         openPage = { app, url -> if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(app).open(url) },
+        holdsScreen = { composer.value?.holdsLinks == true || openFeedback?.value?.holdsLinks == true },
     )
     val nodes = NodeManager(
         TailnetCore, preferences, MembershipStore(ovenlight), nodesDirectory, scope, Dispatchers.IO, SystemClock::elapsedRealtime,
@@ -222,7 +225,13 @@ class AppModel(context: Context) {
     private var iconRefresh: Job? = null
 
     /** The last link or tapped notification that came while Send feedback held work it would lose (see [handleLink]). */
-    private var held: (() -> Unit)? = null
+    /** The open app's Send feedback, while its page is live. */
+    private val openFeedback: StateFlow<FeedbackDraft?>? get() = router.openApp.value?.let { pool.feedback(it.id) }
+
+    /** Waits for the open app's Send feedback to close, for what it holds back. */
+    private var feedbackWait: Job? = null
+
+    internal val shareHandoff = ShareHandoff(context)
 
     /**
      * A link from outside, which opens a screen or another app and so closes the open one: while
@@ -235,19 +244,38 @@ class AppModel(context: Context) {
 
     /** Runs [open] now, or once the open app's Send feedback lets it (see [handleLink]). */
     private fun afterFeedback(open: () -> Unit) {
-        val feedback = router.openApp.value?.let { pool.feedback(it.id) }
-        if (feedback?.value?.holdsLinks != true) {
-            held = null
+        if (openFeedback?.value?.holdsLinks != true) {
+            router.heldLink = null
             return open()
         }
-        if (held == null) {
-            scope.launch {
-                feedback.first { it == null }
-                held?.invoke()
-                held = null
-            }
+        router.heldLink = open
+        waitForFeedback()
+    }
+
+    /** A link first. A share's file stays, and shows at the next look ([shareMayShow]). */
+    private fun waitForFeedback() {
+        val feedback = openFeedback ?: return
+        if (feedbackWait?.isActive == true) return
+        feedbackWait = scope.launch {
+            feedback.first { it == null }
+            feedbackWait = null
+            if (!router.holdEnded()) shareMayShow()
         }
-        held = open
+    }
+
+    /**
+     * A share waiting in the hand-off shows its picker, only past the lock and in front, and once
+     * a question at the root has closed. Looks each time any of those changes, and as a page
+     * closes to the launcher, since nothing else looks then.
+     */
+    fun shareMayShow() {
+        if (lock.holdsLinks || !lifecycle.started || guests.notice.value != null || notificationPrompt.value != null || rating.shown.value) return
+        // As a link goes in front of an invite not yet made (MainActivity.receive).
+        if (shareHandoff.file.exists()) composer.value?.let { if (!it.holdsLinks) composer.value = null }
+        router.shareMayShow(shareHandoff)
+        if (router.shareItem.value == null) return
+        pool.shareFailure.value = null
+        if (openFeedback?.value?.holdsLinks == true) waitForFeedback()
     }
 
     /** A Firebase message, on the main thread (OvenlightMessagingService). */
@@ -434,6 +462,14 @@ class AppModel(context: Context) {
             registry.appsFlow.map { apps -> apps.filter { !it.isShared && it.discovered }.map { it.host }.toSet() }
                 .distinctUntilChanged().drop(1).collectLatest { refreshSharing(force = true) }
         }
+        // Closing the picker, whatever closes it, deletes its share. Not as its screen leaves: the lock takes that apart too.
+        scope.launch {
+            router.sheet.map { it == RootSheet.Share }.distinctUntilChanged().drop(1).collect { up -> if (!up) router.shareClosed(shareHandoff) }
+        }
+        scope.launch {
+            merge(lock.isLocked, guests.notice, notificationPrompt, rating.shown, composer.filter { it == null }, router.openApp.filter { it == null }).collect { shareMayShow() }
+        }
+        scope.launch(Dispatchers.IO) { shareHandoff.sweep() }
         // An app a link asked for while locked opens once Ovenlight unlocks.
         scope.launch { lock.isLocked.drop(1).collect { locked -> if (!locked) router.appsChanged(registry.apps) } }
         scope.launch {
@@ -515,9 +551,46 @@ class Router(
     /** Opens a page of the app's, as a notification's tap asks (see [openNotification]). */
     private val openPage: (WebApp, String) -> Unit = { _, _ -> },
     private val now: () -> Long = SystemClock::elapsedRealtime,
+    /** A sheet with work in it, which only a link's own hold lets go of. */
+    private val holdsScreen: () -> Boolean = { false },
 ) {
     val openApp = MutableStateFlow<WebApp?>(null)
     val sheet = MutableStateFlow<RootSheet?>(null)
+
+    /** A share waiting for the person to choose where it goes (see [SharePicker]). */
+    val shareItem = MutableStateFlow<ShareItem?>(null)
+
+    /** The link a sheet with work in it holds back, the newest only. */
+    var heldLink: (() -> Unit)? = null
+
+    /** The sheet let go: a link it held goes, and this says whether one did. */
+    fun holdEnded(): Boolean {
+        val link = heldLink ?: return false
+        heldLink = null
+        link()
+        return true
+    }
+
+    /**
+     * Past the lock and in front: a share waiting shows its picker, or takes the place of the one
+     * the picker shows. The sweep comes first, so a stale one never shows.
+     */
+    fun shareMayShow(handoff: ShareHandoff) {
+        handoff.sweep()
+        val item = handoff.read() ?: return
+        shareItem.value = item
+        if (holdsScreen() || sheet.value == RootSheet.Share) return
+        present(RootSheet.Share)
+    }
+
+    /** The item still has a picker up. [shareItem] alone says nothing of a picker closing. */
+    fun mayStillSend(item: ShareItem): Boolean = sheet.value == RootSheet.Share && shareItem.value == item
+
+    /** The picker has closed: the item goes, sent or not. */
+    fun shareClosed(handoff: ShareHandoff) {
+        handoff.delete()
+        shareItem.value = null
+    }
 
     /** The app open, or opening behind a screen that closes first, whose page brings its own copy once it has loaded. */
     val openOrOpening: WebApp? get() = openApp.value ?: opening
@@ -707,7 +780,7 @@ sealed class RootSheet {
      * Shown as a screen over the launcher by RootView. Add App is a dialog, and the sign-in and
      * Machines pages show in a Custom Tab (see MainActivity).
      */
-    val isScreen: Boolean get() = this is Settings || this is Join || this is Sharing || this is People
+    val isScreen: Boolean get() = this is Settings || this is Join || this is Sharing || this is People || this is Share
 
     /** An invite link, or the Join with Invite entry. */
     data class Join(val request: JoinRequest) : RootSheet() {
@@ -744,6 +817,11 @@ sealed class RootSheet {
         /** The computer whose sleep alert sheet is open on Pilot Light, kept for the same reason. */
         val alertHost = mutableStateOf<String?>(null)
         override val id: String get() = "settings"
+    }
+
+    /** Where a share goes ([Router.shareItem]). */
+    data object Share : RootSheet() {
+        override val id: String get() = "share"
     }
 
     /** One app's people, from its menu, holding the pages opened from there as [Sharing] does. */
@@ -850,6 +928,7 @@ private fun ScreenLayer(model: AppModel) {
                 is RootSheet.Join -> JoinFlowView(model, shown.request, onClose = close)
                 is RootSheet.Sharing -> SharingView(model, shown.place, onClose = close)
                 is RootSheet.People -> SharingView(model, shown.place, onClose = close)
+                RootSheet.Share -> SharePicker(model, onClose = close)
                 else -> Unit
             }
         }
@@ -876,8 +955,18 @@ private fun DialogLayer(model: AppModel) {
     val prompt = model.notificationPrompt.collectAsState().value
     val rating = model.rating.shown.collectAsState().value
     val shown = model.guests.notice.collectAsState().value
-    // One dialog at a time, in this order, as one app's close can queue all three: the others wait their turn.
+    val shareFailure = model.pool.shareFailure.collectAsState().value
+    // One dialog at a time, in this order, as one app's close can queue all of them: the others wait their turn.
     when {
+        shareFailure != null -> {
+            val done = { model.pool.shareFailure.value = null }
+            CoversPage()
+            AlertDialog(
+                onDismissRequest = done,
+                text = { DialogText(shareFailure) },
+                confirmButton = { TextButton(onClick = done) { Text(stringResource(R.string.ok)) } },
+            )
+        }
         shown != null -> {
             val done = { model.guests.notice.value = null }
             CoversPage()

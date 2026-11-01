@@ -1,0 +1,147 @@
+package com.snowyghost.ovenlight
+
+import java.net.URI
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * Where an app takes a share: its web manifest's `share_target`, from its connector's
+ * ovenlight.json or, without a connector, from the manifest itself.
+ */
+@Serializable
+data class ShareTarget(
+    /** A path on the app's own origin. */
+    val action: String,
+    val method: String,
+    val enctype: String,
+    val params: Params,
+) {
+    @Serializable
+    data class Params(val title: String? = null, val text: String? = null, val url: String? = null) {
+        val isEmpty: Boolean get() = listOf(title, text, url).all { it.isNullOrEmpty() }
+    }
+
+    /** What sending an item comes to. */
+    sealed interface Send {
+        data class Request(val request: ShareRequest) : Send
+        data object TooLong : Send
+        data object Unusable : Send
+    }
+
+    /** Text and links, as a GET or an urlencoded POST, to the app's own origin. This comes from the app's manifest as saved, so nothing it says is taken on trust. */
+    fun canSend(app: WebApp): Boolean =
+        (method == "GET" || method == "POST") && enctype == urlencoded && !params.isEmpty && Router.page(action, app) != null
+
+    /** The form an item makes: only declared params, none empty. A URL with no param of its own goes at the end of the text. */
+    fun fields(item: ShareItem): List<Pair<String, String>> {
+        var text = item.text
+        if (params.url.isNullOrEmpty() && item.url.isNotEmpty()) {
+            text = if (text.isEmpty()) item.url else "$text ${item.url}"
+        }
+        return listOf(params.title to item.title, params.text to text, params.url to item.url).mapNotNull { (name, value) ->
+            if (name.isNullOrEmpty() || value.isEmpty()) null else name to value
+        }
+    }
+
+    /** The request that sends [item]: a GET with the form in its query, or a POST with it as its body. */
+    fun send(item: ShareItem, app: WebApp): Send {
+        val form = fields(item)
+        if (!canSend(app) || form.isEmpty()) return Send.Unusable
+        // A fragment never reaches the app, and a query added after one wouldn't either.
+        val page = Router.page(action, app)?.let(AppPage::withoutFragment) ?: return Send.Unusable
+        val encoded = form.joinToString("&") { (name, value) -> "${formEncoded(name)}=${formEncoded(value)}" }
+        if (method == "POST") {
+            val body = encoded.encodeToByteArray()
+            if (body.size > maxBody) return Send.TooLong
+            return Send.Request(ShareRequest(page, body))
+        }
+        // After any query the action has of its own.
+        val separator = if (uri(page)?.rawQuery == null) "?" else "&"
+        val full = page + separator + encoded
+        if (full.encodeToByteArray().size > maxURL) return Send.TooLong
+        return Send.Request(ShareRequest(full, null, mapOf(header to "1")))
+    }
+
+    companion object {
+        const val urlencoded = "application/x-www-form-urlencoded"
+        const val maxURL = 8 * 1024
+        const val maxBody = 64 * 1024
+
+        /**
+         * Tells the app's connector this request is a share, so it keeps no copy of the answer and
+         * no record of the address (the connector's `shareHeader`). `WebView.postUrl` takes no
+         * headers, so only a GET says it; the connector never records a POST anyway.
+         */
+        const val header = "Ovenlight-Share"
+
+        /**
+         * The manifest's `share_target`, as the connector reads it (`webManifest.shareTarget`):
+         * null for an action off the manifest's origin, a method other than GET or POST, or no
+         * params. A multipart target stays as declared, and [canSend] turns it down for now.
+         */
+        fun fromManifest(json: JsonObject, manifestURL: URI): ShareTarget? {
+            val declared = json["params"] as? JsonObject
+            val params = Params(declared?.string("title"), declared?.string("text"), declared?.string("url"))
+            val method = (json.string("method") ?: "GET").uppercase(Locale.ROOT)
+            val enctype = (json.string("enctype") ?: urlencoded).lowercase(Locale.ROOT)
+            val action = json.string("action")?.takeIf { it.isNotEmpty() } ?: return null
+            val url = manifestURL.resolving(action)?.takeIf { NavigationPolicy.isAppOrigin(it, manifestURL) } ?: return null
+            if (params.isEmpty || (method != "GET" && method != "POST")) return null
+            val path = url.rawPath.orEmpty() + (url.rawQuery?.let { "?$it" } ?: "")
+            return ShareTarget(path, method, enctype, params)
+        }
+
+        /** application/x-www-form-urlencoded, as a browser submits a form. */
+        private fun formEncoded(value: String): String = URLEncoder.encode(value, "UTF-8")
+    }
+}
+
+/** A share on its way to a page: a GET's [url] with [headers], or a POST's [body] (`WebView.postUrl`). */
+class ShareRequest(val url: String, val body: ByteArray? = null, val headers: Map<String, String> = emptyMap())
+
+/** The words a share's picker and its failures use. */
+object ShareCopy {
+    const val empty = "None of your apps takes shares yet."
+    const val ownGroup = "Your computers"
+    const val sharedGroup = "Shared with you"
+    const val dontSend = "Don’t Send"
+    const val send = "Send"
+    const val cantTake = "Ovenlight couldn’t take this. Share it again."
+
+    fun tooLong(app: String) = "This is too long for $app."
+
+    fun whose(app: WebApp) = if (app.isShared) "${owner(app)}’s computer" else "Your computer"
+
+    fun confirmTitle(app: WebApp) = "Send to ${owner(app)}’s Computer?"
+
+    fun confirmMessage(app: WebApp) = "${owner(app)} runs ${app.name} and can read what you send."
+
+    fun cantReach(app: WebApp) = "${whose(app)} can’t be reached, so nothing was sent. Share it again when it’s back."
+
+    private fun owner(app: WebApp) = app.sharedBy ?: "Its owner"
+}
+
+/** A row of the share picker: an app that takes this item, and whether its computer answers. */
+data class ShareRow(val app: WebApp, val isUnreachable: Boolean)
+
+/**
+ * The picker's rows. Which apps it lists comes from each one's saved target; a starter copy is
+ * not the live app, and its claim is still waiting, so it takes nothing.
+ */
+class ShareRows(apps: List<WebApp>, item: ShareItem, unreachable: Set<UUID>) {
+    val own: List<ShareRow>
+    val shared: List<ShareRow>
+
+    init {
+        val rows = apps.filter { app ->
+            !app.isStarter && app.shareTarget?.let { it.canSend(app) && it.fields(item).isNotEmpty() } == true
+        }.map { ShareRow(it, it.id in unreachable) }
+        own = rows.filter { !it.app.isShared }
+        shared = rows.filter { it.app.isShared }
+    }
+
+    val isEmpty: Boolean get() = own.isEmpty() && shared.isEmpty()
+}

@@ -59,6 +59,8 @@ data class WebApp(
      */
     val starterExpires: Instant? = null,
     val starterInvite: String? = null,
+    /** Where the app takes a share, from its manifest. */
+    val shareTarget: ShareTarget? = null,
 ) {
     /** Shared with this phone by someone else, as a guest. */
     val isShared: Boolean get() = membershipID != null
@@ -104,6 +106,7 @@ data class WebApp(
                 slug = fields.string("slug"),
                 sharedBy = fields.string("sharedBy"),
                 isNew = fields.boolean("isNew") ?: false,
+                shareTarget = fields["shareTarget"]?.let { runCatching { ovenlightJSON.decodeFromJsonElement(ShareTarget.serializer(), it) }.getOrNull() },
             )
         }
 
@@ -124,6 +127,7 @@ data class WebApp(
                     value.membershipID?.let { put("membershipID", it) }
                     value.sharedBy?.let { put("sharedBy", it) }
                     put("isNew", value.isNew)
+                    value.shareTarget?.let { put("shareTarget", ovenlightJSON.encodeToJsonElement(ShareTarget.serializer(), it)) }
                 },
             )
         }
@@ -162,13 +166,14 @@ object DiscoveryMerge {
                     manifestName = item.manifest.name,
                     themeColorHex = item.manifest.themeColor ?: app.themeColorHex,
                     slug = item.manifest.slug ?: app.slug,
+                    shareTarget = item.manifest.shareTarget,
                     // Added by its address, it's still a connector's app: Send Feedback and Share.
                     discovered = true,
                 )
             } else {
                 apps += WebApp(
                     name = item.manifest.name, startURL = item.startURL, themeColorHex = item.manifest.themeColor, discovered = true,
-                    manifestName = item.manifest.name, slug = item.manifest.slug, isNew = true,
+                    manifestName = item.manifest.name, slug = item.manifest.slug, isNew = true, shareTarget = item.manifest.shareTarget,
                 )
             }
         }
@@ -178,7 +183,7 @@ object DiscoveryMerge {
 
 /** Parses an app's home page and web manifest into display metadata. */
 object ManifestParser {
-    data class Metadata(val name: String? = null, val themeColorHex: String? = null, val iconURL: URI? = null)
+    data class Metadata(val name: String? = null, val themeColorHex: String? = null, val iconURL: URI? = null, val shareTarget: ShareTarget? = null)
 
     data class Links(val manifest: URI?, val touchIcon: URI?)
 
@@ -236,7 +241,8 @@ object ManifestParser {
             val score = if (size > 512) 512 - (size - 512) / 1000 else size
             if (best == null || score > best.first) best = score to url
         }
-        return Metadata(name, theme, best?.second)
+        val shareTarget = (json["share_target"] as? JsonObject)?.let { ShareTarget.fromManifest(it, manifestURL) }
+        return Metadata(name, theme, best?.second, shareTarget)
     }
 
     private fun isOnHost(url: URI, base: URI): Boolean =

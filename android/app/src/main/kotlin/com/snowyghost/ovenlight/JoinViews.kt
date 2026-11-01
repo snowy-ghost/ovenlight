@@ -699,7 +699,7 @@ object LauncherWelcome {
     /** The setup page through the Android Sharesheet, so it can be sent to that computer. */
     fun shareSetUp(context: Context) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, setUp)
-        context.startOrFalse(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startOrFalse(Intent.createChooser(send, null).leavingOutShare(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 

@@ -1,0 +1,94 @@
+package com.snowyghost.ovenlight
+
+import android.content.Context
+import java.io.File
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** What a share sheet gave Ovenlight: text and links only. */
+class ShareItem(title: String = "", text: String = "", url: String = "") {
+    val title: String = cleaned(title)
+    val text: String
+    val url: String
+
+    init {
+        // A text that is exactly one web URL is that URL, as many apps share a link.
+        val cleanText = cleaned(text)
+        val cleanURL = cleaned(url)
+        val moves = cleanURL.isEmpty() && isWebURL(cleanText)
+        this.text = if (moves) "" else cleanText
+        this.url = if (moves) cleanText else cleanURL
+    }
+
+    val isEmpty: Boolean get() = title.isEmpty() && text.isEmpty() && url.isEmpty()
+
+    override fun equals(other: Any?) = other is ShareItem && title == other.title && text == other.text && url == other.url
+
+    override fun hashCode() = listOf(title, text, url).hashCode()
+
+    companion object {
+        /**
+         * Each field keeps this much. It's past every size a share can be sent at
+         * ([ShareTarget.maxBody]), so a cut item can't go out as if it were whole: it's too long.
+         */
+        const val maxFieldBytes = 65 * 1024
+
+        // The prefix first: OkHttp reads "http:example.com" as a host too.
+        private val webPrefix = Regex("^https?://[^/]", RegexOption.IGNORE_CASE)
+
+        fun isWebURL(text: String): Boolean =
+            text.none(Char::isWhitespaceOrNewline) && webPrefix.containsMatchIn(text) && text.toHttpUrlOrNull() != null
+
+        private fun cleaned(field: String): String {
+            val trimmed = field.trimmingWhitespaceAndNewlines()
+            val bytes = trimmed.encodeToByteArray()
+            return if (bytes.size > maxFieldBytes) bytes.copyOf(maxFieldBytes).decodeToString() else trimmed
+        }
+    }
+}
+
+/**
+ * The one file a share rests in between the share sheet and the picker: in the app's no-backup
+ * folder, which device-to-device transfers and cloud backups both leave out. Writing replaces
+ * it, so one item at most is ever at rest.
+ */
+class ShareHandoff(val directory: File) {
+    constructor(context: Context) : this(File(context.noBackupFilesDir, "Share"))
+
+    val file: File get() = File(directory, "item.json")
+
+    fun write(item: ShareItem) {
+        directory.mkdirs()
+        val json = buildJsonObject {
+            put("title", item.title)
+            put("text", item.text)
+            put("url", item.url)
+        }
+        SavedJSON.write(json.toString(), file)
+    }
+
+    fun read(): ShareItem? = runCatching {
+        val json = ovenlightJSON.parseToJsonElement(file.readText()) as JsonObject
+        ShareItem(json.string("title") ?: "", json.string("text") ?: "", json.string("url") ?: "")
+    }.getOrNull()
+
+    fun delete() {
+        file.delete()
+    }
+
+    /**
+     * Nothing on the phone can run on time, so a share goes the first time Ovenlight runs past
+     * [maxAge], by the file's date.
+     */
+    fun sweep(now: Long = System.currentTimeMillis()) {
+        val written = file.lastModified()
+        if (written != 0L && now - written >= maxAge) delete()
+    }
+
+    companion object {
+        /** How long a share waits for the picker. */
+        const val maxAge = 24 * 60 * 60 * 1000L
+    }
+}

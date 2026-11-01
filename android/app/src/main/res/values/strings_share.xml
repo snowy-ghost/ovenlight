@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The picker a share opens. ShareCopy holds the words its tests read. -->
+    <string name="share_choose_app">Choose an App</string>
+    <string name="share_cant_be_reached">Can’t be reached</string>
+</resources>

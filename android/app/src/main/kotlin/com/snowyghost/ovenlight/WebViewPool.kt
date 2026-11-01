@@ -85,6 +85,20 @@ class WebViewPool(
         return page
     }
 
+    /** Why a share went no further, until the person closes it. It outlasts the page that failed. */
+    val shareFailure = MutableStateFlow<String?>(null)
+
+    /** Opens [request] in [app]'s page, in a new one when this one can't take it (see [AppPage.canTakeShare]). */
+    fun share(request: ShareRequest, app: WebApp) {
+        pages[app.id]?.let {
+            if (!it.canTakeShare) {
+                discard(app.id)
+                revision.value += 1
+            }
+        }
+        page(app).share(request)
+    }
+
     /** Ovenlight came back to the front: the page on screen looks for its computer, or checks it's still there. */
     fun cameToFront() {
         onScreen?.let { pages[it]?.appeared(cameToFront = true) }
