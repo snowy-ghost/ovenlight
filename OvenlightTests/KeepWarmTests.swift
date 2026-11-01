@@ -1250,16 +1250,22 @@ final class PageServer: @unchecked Sendable {
         var body: String
         /// Sent as a download: its head at once, and its body after the delay.
         var attachment = false
+        /// Answered with a 303 to this path instead.
+        var redirect: String?
     }
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "page-server")
     private let pages: [String: Page]
     private var requests: [String: Int] = [:]
+    private var heads: [String: [String: String]] = [:]
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
     /// How many requests have reached `path`.
     func requests(to path: String) -> Int { queue.sync { requests[path] ?? 0 } }
+
+    /// A header (named in lowercase) of the last request that reached `path`.
+    func header(_ name: String, on path: String) -> String? { queue.sync { heads[path]?[name] } }
 
     init(_ pages: [String: Page]) async throws {
         self.pages = pages
@@ -1275,12 +1281,15 @@ final class PageServer: @unchecked Sendable {
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
         connection.receive(minimumIncompleteLength: 1, maximumLength: HTTPHead.maxSize) { [self, queue, pages] data, _, _, _ in
-            let path = data.flatMap(HTTPHead.parse).map { String($0.target.split(separator: "?")[0]) } ?? ""
+            let request = data.flatMap(HTTPHead.parse)
+            let path = request.map { String($0.target.split(separator: "?")[0]) } ?? ""
             requests[path, default: 0] += 1
+            heads[path] = request?.headers
             let page = pages[path]
             let body = Data((page?.body ?? "not found").utf8)
             let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
-            let head = Data("HTTP/1.1 \(page == nil ? "404 Not Found" : "200 OK")\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+            let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" } ?? "200 OK"
+            let head = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
             if page?.attachment == true { connection.send(content: head, completion: .idempotent) }
             queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
                 connection.send(content: page?.attachment == true ? body : head + body, completion: .contentProcessed { _ in connection.cancel() })
@@ -1838,6 +1847,25 @@ final class CoordinatorLoadTests: XCTestCase {
         let arrived = await within { view.url == url && !view.isLoading }
         XCTAssertTrue(arrived, "\(String(describing: view.url))")
         XCTAssertNil(new.pendingShare)
+    }
+
+    /// The connector keeps the copy of nothing a share's redirect leads to because WebKit carries
+    /// the share's mark across it (see `shareHeader` in the connector's copies.go).
+    func testAShareKeepsItsMarkAcrossARedirect() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "", redirect: "/thanks"),
+                                           "/thanks": .init(body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let target = ShareTarget(action: "/share", method: "POST", params: .init(text: "text"))
+        guard case .request(let request) = target.send(ShareItem(text: "Soup"), to: coordinator.app) else { return XCTFail("no request") }
+        coordinator.share(request)
+        let arrived = await within { webView.url?.path == "/thanks" && !webView.isLoading }
+        XCTAssertTrue(arrived, "\(String(describing: webView.url))")
+        XCTAssertEqual(server.header("ovenlight-share", on: "/share"), "1")
+        XCTAssertEqual(server.header("ovenlight-share", on: "/thanks"), "1", "the redirect's target didn't carry the mark")
     }
 
     /// Reload, or Try Again, while a share is on its way loads the page, not the share again:
