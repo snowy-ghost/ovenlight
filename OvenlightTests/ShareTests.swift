@@ -359,4 +359,23 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(router.shareItem, item)
         XCTAssertFalse(router.mayStillSend(item))
     }
+
+    /// An alert and a cover released together both fail to show, so a notice queued under the
+    /// picker comes up after the app a send opens closes, not with it.
+    func testAnAppTheSendOpensComesBeforeANoticeQueuedUnderThePicker() {
+        let router = Router()
+        let app = app()
+        addTeardownBlock { @MainActor in WebViewPool.shared.discard(app.id) }
+        router.present(.share)
+        router.sheetAppeared()
+        var noticeShown = false
+        router.afterClear { noticeShown = true }
+        router.open(app)
+        router.sheetDismissed()
+        XCTAssertEqual(router.openApp?.id, app.id)
+        XCTAssertFalse(noticeShown, "the notice came up with the app")
+        router.openApp = nil
+        router.appDismissed()
+        XCTAssertTrue(noticeShown)
+    }
 }

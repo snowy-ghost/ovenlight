@@ -146,7 +146,8 @@ final class Router: ObservableObject {
         _ = WebViewPool.shared.webView(for: app)
         opening = app
         sheet = nil
-        afterClear {
+        // First in line: a cover and an alert released together both fail to show.
+        afterClear(first: true) {
             self.opening = nil
             self.openApp = app
         }
@@ -160,8 +161,14 @@ final class Router: ObservableObject {
     }
 
     /// Runs `action` now if nothing is presented, otherwise once it has all closed.
-    func afterClear(_ action: @escaping () -> Void) {
-        if isClear { action() } else { whenClear.append(action) }
+    func afterClear(first: Bool = false, _ action: @escaping () -> Void) {
+        if isClear {
+            action()
+        } else if first {
+            whenClear.insert(action, at: 0)
+        } else {
+            whenClear.append(action)
+        }
     }
 
     func appAppeared(_ app: WebApp) {
@@ -192,11 +199,9 @@ final class Router: ObservableObject {
         drain()
     }
 
+    /// One action presents at a time: those left wait for the next time everything's closed.
     private func drain() {
-        guard isClear else { return }
-        let actions = whenClear
-        whenClear = []
-        actions.forEach { $0() }
+        while isClear, !whenClear.isEmpty { whenClear.removeFirst()() }
     }
 
     /// A notification's path as a page of the app: on the app's own origin, or nil.
