@@ -498,8 +498,9 @@ To let people share links and text from other apps on their phone into your app,
   ([app-contract.md](app-contract.md#make-get-change-nothing)). The connector keeps no copy
   of a GET to `action` with a query, or of the page the share's own load is redirected to,
   so it doesn't hold what was shared or ask for it again. A later load of that address,
-  such as the phone coming back to the page, carries no mark and is kept like any page. So send `Cache-Control: no-store` with any page that holds the
-  words: the redirect's target, and any other address your page puts them in.
+  such as the phone coming back to the page, carries no mark and is kept like any page. So
+  send `Cache-Control: no-store` with any page that holds the words: the redirect's target,
+  and any other address your page puts them in.
 - A POST arrives with `Origin: null` and no `Referer`, so a same-origin or CSRF check has to
   let `action` through. Answer it with a 303 to a page that shows what arrived, so a reload
   or going back doesn't take it twice.
