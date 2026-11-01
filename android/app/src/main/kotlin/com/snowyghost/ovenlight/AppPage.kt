@@ -445,6 +445,7 @@ class AppPage(
     fun share(request: ShareRequest) {
         pendingShare = request
         shareStarted = false
+        shareCommitted = false
         if (!canTakeShare || pool.rendererEnds.exhausted(app.id)) return failShare()
         if (mutableGate.value != AppLoadGate.Ready) return
         if (!routeIsCurrent() || !nodeMayCarry) return failShare()
@@ -1205,20 +1206,28 @@ class AppPage(
                 return emptyPageCameLate()
             }
             if (navigationFailed || url == null || url == "about:blank" || destroyed) return
+            if (shareStarted && !shareCommitted && pendingShare != null && withoutFragment(url) == sharedAddress && view.progress == 100) {
+                // The app answered with no page, as a 204 does: WebView commits nothing, and what's
+                // on screen stays. With nothing on screen, the app's start page comes. A load still
+                // going means this finish is an earlier share's, dropped for one to the same address.
+                pendingShare = null
+                if (!loaded.value) loadStart()
+                return
+            }
             if (!loaded.value && clearHistoryOnLoad) {
                 // The app-down page never counts, and Back never returns to it.
                 clearHistoryOnLoad = false
                 view.clearHistory()
             }
             val unloads = unloads
-            val shareFinished = shareCommitted
+            val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
                 // a page that has since gone no longer counts.
                 if (destroyed || navigationFailed || this@AppPage.unloads != unloads) return@evaluateJavascript
                 // Only now has the share got there, unless this is the connector's 502, which WebView
                 // may finish before it reports the error.
-                if (shareFinished && pendingShare != null) {
+                if (landed != null && pendingShare === landed) {
                     if (PageLook.appIsDown(it)) shareLoadFailed() else pendingShare = null
                 }
                 if (backFromFailedShare() || PageLook.isBlank(it)) return@evaluateJavascript

@@ -290,6 +290,163 @@ class WebViewPoolTests {
         assertEquals(1, tries.get())
     }
 
+    /** A page finishing while a later share waits for the gate is no answer to it, so the share still goes. */
+    @Test
+    fun testALaterShareIsntClearedByAnEarlierPageFinishing() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val shares = CopyOnWriteArrayList<String>()
+        val page = open(app, reachable = reachable::get) { request ->
+            when (request.url.path) {
+                "/share" -> thanks().also { shares += request.url.query.orEmpty() }
+                "/slow" -> WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<h1>Live</h1><img src='/held'>".byteInputStream())
+                "/held" -> {
+                    asked.countDown()
+                    answer.await(30, TimeUnit.SECONDS)
+                    null
+                }
+                else -> live()
+            }
+        }
+        try {
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            onMain { page.share(shareTo(app)) }
+            waitFor("the first share's page") { evaluate(page.view, "document.title") == "Thanks" && onMain { page.pendingShare == null } }
+            onMain { page.open("${app.startURL}slow") }
+            assertTrue(asked.await(20, TimeUnit.SECONDS))
+            reachable.set(false)
+            val later = ShareRequest("${app.startURL}share?text=Stew", headers = mapOf(ShareTarget.header to "1"))
+            onMain {
+                page.reload()
+                page.share(later)
+                assertSame(later, page.pendingShare)
+            }
+            answer.countDown()
+            waitFor("the slow page finishing") { onMain { page.view.progress } == 100 }
+            Thread.sleep(500)
+            reachable.set(true)
+            waitFor("the later share", 20_000) { shares.size == 2 }
+            assertEquals("text=Stew", shares.last())
+            assertNull(pool.shareFailure.value)
+        } finally {
+            answer.countDown()
+        }
+    }
+
+    /** Nor is a page's look that answers late: a later share on its way still says so when it fails. */
+    @Test
+    fun testALaterShareIsntClearedByAnEarlierPagesLateLook() {
+        val app = recipes()
+        val answer = CountDownLatch(1)
+        val later = CountDownLatch(1)
+        // Holds up the page's script past the look onPageFinished asks for.
+        val busy = "<title>Busy</title><h1>Busy</h1><script>addEventListener('load', () => setTimeout(() => { const end = Date.now() + 2000; while (Date.now() < end); }))</script>"
+        val page = open(app) { request ->
+            when {
+                request.url.path == "/busy" -> WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), busy.byteInputStream())
+                request.url.query == "text=Stew" -> {
+                    later.countDown()
+                    answer.await(30, TimeUnit.SECONDS)
+                    null
+                }
+                request.url.path == "/share" -> thanks()
+                else -> live()
+            }
+        }
+        try {
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            onMain { page.share(shareTo(app)) }
+            waitFor("the first share's page") { evaluate(page.view, "document.title") == "Thanks" && onMain { page.pendingShare == null } }
+            onMain { page.open("${app.startURL}busy") }
+            waitFor("the busy page finishing") { onMain { page.view.url == "${app.startURL}busy" && page.view.progress == 100 } }
+            onMain { page.share(ShareRequest("${app.startURL}share?text=Stew", headers = mapOf(ShareTarget.header to "1"))) }
+            assertTrue(later.await(20, TimeUnit.SECONDS))
+            // Past the script, and the look.
+            Thread.sleep(3_000)
+            assertNotNull("cleared on its way", onMain { page.pendingShare })
+            answer.countDown()
+            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.cantReach(app) }
+        } finally {
+            answer.countDown()
+        }
+    }
+
+    private fun noContent() = WebResourceResponse("text/plain", "utf-8", 204, "No Content", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+
+    /** A 204 commits no page, and the app has the words: nothing later calls that share failed. */
+    @Test
+    fun testAShareTheAppAnswersWithNoContentIsntCalledFailed() {
+        val app = recipes()
+        val shares = AtomicInteger()
+        val gone = AtomicInteger()
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/share" -> noContent().also { shares.incrementAndGet() }
+                "/gone" -> null.also { gone.incrementAndGet() }
+                else -> live()
+            }
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.share(shareTo(app)) }
+        waitFor("the share's end") { onMain { page.pendingShare == null } }
+        assertEquals(app.startURL.toString(), onMain { page.view.url })
+        // A load of the page's own fails, with no share to answer for.
+        evaluate(page.view, "location.href = '/gone'")
+        waitFor("the failed load") { gone.get() == 1 }
+        Thread.sleep(1_000)
+        assertNull(pool.shareFailure.value)
+        assertEquals("sent again", 1, shares.get())
+    }
+
+    /** As the first page, a 204 leaves nothing on screen, so the app's start page comes. */
+    @Test
+    fun testAShareTheAppAnswersWithNoContentAsTheFirstPageLeavesTheAppsStart() {
+        val app = recipes()
+        val shares = AtomicInteger()
+        val page = open(app, then = { share(shareTo(app)) }) { request ->
+            if (request.url.path == "/share") noContent().also { shares.incrementAndGet() } else live()
+        }
+        waitFor("the start page", 30_000) { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.body.innerText")?.contains("Live") == true }
+        assertNull(onMain { page.pendingShare })
+        assertNull(pool.shareFailure.value)
+        assertFalse("Back goes to the share", onMain { page.view.canGoBack() })
+        assertEquals(1, shares.get())
+    }
+
+    /** A share dropped for another to the same address still finishes, and that's no answer to the second. */
+    @Test
+    fun testASecondShareIsntClearedByTheOneItDropped() {
+        val app = recipes()
+        val first = CountDownLatch(1)
+        val second = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val posts = AtomicInteger()
+        val page = open(app) { request ->
+            if (request.url.path == "/share") {
+                if (posts.incrementAndGet() == 1) first.countDown() else second.countDown()
+                answer.await(30, TimeUnit.SECONDS)
+                null
+            } else {
+                live()
+            }
+        }
+        try {
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            onMain { page.share(ShareRequest("${app.startURL}share", "text=Soup".toByteArray())) }
+            assertTrue(first.await(20, TimeUnit.SECONDS))
+            onMain { page.share(ShareRequest("${app.startURL}share", "text=Stew".toByteArray())) }
+            assertTrue(second.await(20, TimeUnit.SECONDS))
+            Thread.sleep(2_000)
+            assertNotNull("cleared on its way", onMain { page.pendingShare })
+            answer.countDown()
+            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.cantReach(app) }
+        } finally {
+            answer.countDown()
+        }
+    }
+
     /** A share that failed is never sent later: not to the copy, and not when the live app picks up after it. */
     @Test
     fun testAFailedShareNeverComesBackWithACopy() {

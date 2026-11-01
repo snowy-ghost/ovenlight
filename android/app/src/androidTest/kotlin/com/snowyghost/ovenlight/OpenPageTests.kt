@@ -560,13 +560,6 @@ class OpenPageTests {
      */
     private class Picker(val opens: String, val value: String, val was: String, val choice: String?, val takes: String, val chosen: String, val staysOpen: Boolean = true, val atEnd: Boolean = false)
 
-    /**
-     * WebView's select lists and pickers are windows of their own, which leaving composition
-     * doesn't close, and nothing reaches one a closed shadow root holds. Whatever a page left
-     * open stays under the lock window, on both ways in: the lock is the topmost window, and a tap
-     * where the picker's Set was changes nothing. After the unlock the picker is still open, as on
-     * iOS, and the same tap does set it, so the tap above was in the right place.
-     */
     /** The lock holds a share's picker back and stops a send, with the item kept for after it. */
     @Test
     fun testTheLockHoldsAShareAndItsSend() {
@@ -594,6 +587,13 @@ class OpenPageTests {
         }
     }
 
+    /**
+     * WebView's select lists and pickers are windows of their own, which leaving composition
+     * doesn't close, and nothing reaches one a closed shadow root holds. Whatever a page left
+     * open stays under the lock window, on both ways in: the lock is the topmost window, and a tap
+     * where the picker's Set was changes nothing. After the unlock the picker is still open, as on
+     * iOS, and the same tap does set it, so the tap above was in the right place.
+     */
     @Test
     fun testAPickerLeftOpenStaysUnderTheLock() {
         val pickers = listOf(
