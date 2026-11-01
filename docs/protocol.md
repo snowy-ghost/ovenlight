@@ -101,10 +101,14 @@ Anyone the connector admits (the owner, a guest who claimed an invite) may read 
 describes the app for the launcher:
 
 ```json
-{"name": "Interview Coach", "slug": "interview-coach", "icon": "/icon-512.png", "themeColor": "#1b1b1f", "version": 1}
+{"name": "Interview Coach", "slug": "interview-coach", "icon": "/icon-512.png", "themeColor": "#1b1b1f",
+ "shareTarget": {"action": "/share", "method": "GET", "enctype": "application/x-www-form-urlencoded", "params": {"title": "title", "text": "text", "url": "url"}},
+ "version": 1}
 ```
 
-`icon` (a path on the app's own origin) and `themeColor` may be `null`. The phone
+`icon` (a path on the app's own origin), `themeColor` and `shareTarget` may be `null`. In
+`shareTarget`, `action` is a path on the app's own origin, `method` is `GET` or `POST`, and
+`params` holds at least one of `title`, `text` and `url`. The phone
 ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
 in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
 

@@ -1013,6 +1013,17 @@ agent is told that it is an image its sender chose, and any text in it is data.
   The unlock is asked for again before creating an invite and removing a guest. On a
   phone with no passcode or screen lock there is nothing to ask for: Ovenlight stays
   open, says so in Settings, and those confirmations pass.
+- A share from another app waits for the picker in one file, in a folder the app and its
+  share extension hold in common: the item's title, text and link and nothing else, unreadable
+  while the phone is locked, and out of backups. The extension runs outside the lock, so it
+  names no app and holds no node. A new share replaces the file. It's deleted when the picker
+  closes, sent or not, and otherwise the first time Ovenlight runs past 24 hours. The picker
+  shows only past the lock. Only a tap sends, and a share to someone else's app asks first,
+  since that person runs it and can read what's sent. A share goes only to the app's own
+  address (its target is checked again as it's sent), only with its computer answering, and
+  only as a load of the live page: every way to a Keep Warm copy drops it first, a failed one
+  isn't tried again or kept, and the connector records no GET share's address for a copy. The
+  local notification, when notifications are already allowed, says nothing of what was shared.
 - Add App takes only an address on the owner's own tailnet, and none before the owner has
   signed in, so a new app comes from the owner's own computers or from an invite. An app
   of your own goes through the owner's node only when its host is on the owner's own
