@@ -1307,6 +1307,8 @@ class AppPage(
                 rendererGone = true
                 copyWhenGone = copy
             } else {
+                // The new view can't carry on what this one fetches, so the person hears it stopped.
+                downloads.cancel(saying = true)
                 pool.replace(this@AppPage, copy)
             }
             return true

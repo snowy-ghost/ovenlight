@@ -107,7 +107,8 @@ class PageDownloads(
     private val started = mutableMapOf<String, Started>()
     private val clicks = mutableMapOf<String, Clicked>()
     private val reads = mutableMapOf<String, Read>()
-    private val jobs = mutableSetOf<Job>()
+    /** Each download under way, with its name for a failure (see [track]). */
+    private val jobs = mutableMapOf<Job, () -> String?>()
 
     /** The refetches under way, which [cancel] ends at once: a blocked read never sees its job end. */
     private val calls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
@@ -185,9 +186,13 @@ class PageDownloads(
         }
     }
 
-    /** The page is going, or the person stopped it: its downloads stop, and their partial files go. */
-    fun cancel() {
-        jobs.toList().forEach { it.cancel() }
+    /**
+     * The page is going, or the person stopped it: its downloads stop, and their partial files go.
+     * One the person is still waiting on as the page goes says so ([saying]).
+     */
+    fun cancel(saying: Boolean = false) {
+        if (saying) jobs.values.forEach { failed(it()) }
+        jobs.keys.toList().forEach { it.cancel() }
         calls.forEach { it.cancel() }
         started.clear()
         clicks.clear()
@@ -310,11 +315,11 @@ class PageDownloads(
                 if (isActive && mayStart()) failed(name())
             }
         }
-        jobs += job
+        jobs[job] = name
         busy(true)
         job.invokeOnCompletion {
             scope.launch {
-                jobs -= job
+                jobs.remove(job)
                 busy(jobs.isNotEmpty())
             }
         }

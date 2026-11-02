@@ -196,6 +196,16 @@ class PageDownloadsTests {
         assertEquals(0, folder.listFiles()!!.size)
     }
 
+    /** A page whose renderer goes on screen is replaced, and the download it can't carry on says it stopped, under its name. */
+    @Test
+    fun testADownloadEndedWithItsPageSaysSo() {
+        held = java.util.concurrent.CountDownLatch(1)
+        start("https://$host/export.csv", "text/csv")
+        downloads.cancel(saying = true)
+        held!!.countDown()
+        assertEquals(listOf<String?>("export.csv"), failures.toList())
+    }
+
     /** Android only: the page's report of an `<a download>` click can come after WebView's start, over the port. */
     @Test
     fun testAnHttpDownloadTakesTheNameOfAClickReportedJustAfter() {
