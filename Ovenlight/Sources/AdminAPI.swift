@@ -354,8 +354,9 @@ struct AdminGuestList: Decodable, Equatable {
         return groupInvites.filter { $0.state == AdminInvite.sent && used.contains($0.id) }.map { .init(id: $0.id, label: $0.to) }
     }
 
-    func hasOpenInvites(_ person: String, review: Bool = false) -> Bool {
-        invites.contains { $0.person == person && $0.state == AdminInvite.sent && (!review || $0.review == true) }
+    /// Whether the person has an open invite, for `app` or any: removing them cancels those.
+    func hasOpenInvites(_ person: String, app: String? = nil, review: Bool = false) -> Bool {
+        invites.contains { $0.person == person && $0.state == AdminInvite.sent && (app == nil || $0.app == app) && (!review || $0.review == true) }
     }
 }
 

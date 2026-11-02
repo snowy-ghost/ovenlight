@@ -2631,6 +2631,15 @@ final class AppMenuPlanTests: XCTestCase {
     func testRemovingAReviewerSaysTheReviewNeedsTheInvite() {
         XCTAssertEqual(SharingCopy.invitesCanceled(review: false), " Their unused invites are canceled too.")
         XCTAssertTrue(SharingCopy.invitesCanceled(review: true).hasSuffix(" " + SharingCopy.cancelReview))
+        // Removing someone from one app cancels their open invites for it, as from every app.
+        let expires = Date(timeIntervalSince1970: 1_790_000_000)
+        var review = AdminInvite(id: "r", to: "App Review", person: "p", app: "coach", state: AdminInvite.sent, expires: expires)
+        review.review = true
+        let list = AdminGuestList(invites: [review])
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "coach"), SharingCopy.invitesCanceled(review: true))
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p"), SharingCopy.invitesCanceled(review: true))
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "notes"), "", "no invite for Notes")
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "q"), "")
         // While choosing people to remove, the one that invite protects says why it can't be chosen.
         XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: false, reviewed: true), "2 devices")
         XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: true, reviewed: false), "2 devices")

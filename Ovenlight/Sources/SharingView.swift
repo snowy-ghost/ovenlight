@@ -130,6 +130,12 @@ enum SharingCopy {
     static func invitesCanceled(review: Bool) -> String {
         " Their unused invites are canceled too." + (review ? " " + cancelReview : "")
     }
+
+    /// The same, when removing the person from `app`, or from every app, cancels an open invite.
+    static func invitesCanceled(_ guests: AdminGuestList?, person: String, app: String? = nil) -> String {
+        guard let guests, guests.hasOpenInvites(person, app: app) else { return "" }
+        return invitesCanceled(review: guests.hasOpenInvites(person, app: app, review: true))
+    }
     static let cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
     static let thisIsSomeoneElse = "This Is Someone Else…"
     static let someoneElse = "Someone Else"
@@ -563,7 +569,8 @@ struct SharingAppView: View {
                 Button(SharingCopy.removeAndStop(links), role: .destructive) { Task { await remove(person, stopping: true) } }
             }
         } message: { person in
-            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true))
+            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
+                 + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug))
         }
         .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil }, set: { if !$0 { cancelingReview = nil } }),
                presenting: cancelingReview) { invite in
