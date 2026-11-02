@@ -617,6 +617,32 @@ class NodeManagerTests {
         assertFalse(nodes.stateDirectory(membership.id).exists())
     }
 
+    /** A start that comes while a guest is removed, as Ovenlight comes to the front, brings back no node for it. */
+    @Test
+    fun testAStartDuringARemovalBringsBackNoNode() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        val guest = nodes.guestNode(membership.id)!!
+        clients.status[membership.id] = status("Running")
+        guest.start()
+        var start: Job? = null
+        clients.onLogout = { start = launch { guest.start() } }
+        nodes.removeGuest(membership.id)
+        start!!.join()
+        assertEquals("only the removed node was made", 1, clients.nodes.count { it.id == membership.id })
+        assertFalse(guest.isRunning)
+        assertFalse("its state stays gone", nodes.stateDirectory(membership.id).exists())
+    }
+
     /** A start that comes as a node is forgotten finds its state gone and a folder of its own, never deleted from under the node it makes. */
     @Test
     fun testAStartCantSlipInBetweenALogOutsStopAndItsDelete() = runTest {

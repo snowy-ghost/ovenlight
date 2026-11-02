@@ -354,6 +354,9 @@ class MembershipNode(
     private var generation = 0
     private val restarting = AtomicBoolean(false)
 
+    /** Set by [forget]: its membership is being removed, so no start brings the node back. */
+    private var forgotten = false
+
     val isRunning: Boolean get() = node != null
 
     /** The key this node registered with: set by a start with no saved login, which is when tsnet uses one. */
@@ -384,7 +387,7 @@ class MembershipNode(
      */
     suspend fun start(withinMillis: Long = STEP_LIMIT_MILLIS) = withContext(NonCancellable) {
     inOrder(withinMillis) {
-        if (node != null) return@inOrder
+        if (node != null || forgotten) return@inOrder
         val settings = settings() ?: return@inOrder
         generation += 1
         send(NodeEvent.Start)
@@ -544,6 +547,12 @@ class MembershipNode(
         mutableAnswers.value = null
         mutableDiscovered.value = emptyList()
         seenHosts = emptySet()
+    }
+
+    /** Logs out and forgets for good, as its membership goes: no start, even one waiting on the logout, runs after. */
+    suspend fun forget() {
+        forgotten = true
+        logOutAndForget()
     }
 
     // Status and reachability
@@ -991,7 +1000,7 @@ class NodeManager(
         scope.async(start = CoroutineStart.LAZY) {
             try {
                 val node = mutableGuests.value[membershipID]
-                if (node != null) node.logOutAndForget() else withContext(io) { stateDirectory(membershipID).deleteRecursively() }
+                if (node != null) node.forget() else withContext(io) { stateDirectory(membershipID).deleteRecursively() }
                 mutableGuests.value = mutableGuests.value - membershipID
                 clients.forget(membershipID)
                 memberships.delete(membershipID)
