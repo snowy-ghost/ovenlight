@@ -38,6 +38,7 @@ app claims too: the join page's Open in Ovenlight on iPhone links there, since i
 for a tapped link only to another domain than the page's own. The Worker
 (`scripts/siteworker`) marks them `X-Robots-Tag: noindex` and redirects every other path
 there to the same path on `ovenlight.app`, so the join page names its images by full URL.
+Every request now runs the Worker (`run_worker_first`), since a route pattern can't name a host.
 `node --test scripts/siteworker/*.test.js` tests it and the join page.
 `.well-known/assetlinks.json` does the same on Android, for builds signed with Google
 Play's app signing key only (Play Console, Test and release, App integrity), never the upload
