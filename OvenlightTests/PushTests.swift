@@ -891,15 +891,15 @@ final class PushRegistrationTests: XCTestCase {
     /// back: the awake one's removal goes after its registration, and the asleep one's stays owed.
     func testSigningOutGivesUpOnAnAsleepComputerAtTheCap() async throws {
         let out = try await signOut(answering: 200, hosts: [Self.coach, Self.recipes], registering: [Self.coach],
-                                    asleep: [Self.recipes], cap: .seconds(2))
+                                    asleep: [Self.recipes], cap: .seconds(5))
         XCTAssertEqual(out.posted[Self.coach]?.last ?? nil, out.removals[Self.coach])
         XCTAssertNil(out.owed[Self.coach], "the awake computer's removal is still owed")
         XCTAssertNotNil(out.owed[Self.recipes], "the asleep computer's removal isn't owed")
-        XCTAssertLessThan(out.took, .seconds(10), "Sign Out waited past the cap")
+        XCTAssertLessThan(out.took, .seconds(15), "Sign Out waited past the cap")
     }
 
     /// A registration answered once its app's removal is owed, as after Sign Out's forget, isn't
-    /// taken: the removal stays owed, and its computer isn't counted as having Pilot Light.
+    /// taken: its computer isn't counted as having Pilot Light, and the removal goes after it.
     @MainActor
     func testARegistrationAnsweredDuringASignOutIsNotTaken() async throws {
         let registration = PushRegistration.shared, nodes = NodeManager.shared
@@ -928,11 +928,13 @@ final class PushRegistrationTests: XCTestCase {
         registration.cameToFront()
         registration.registerIfDue(app, node: nodes.owner)
         registration.forget(app, now: false)
-        try await Task.sleep(for: .seconds(1.5))
-        XCTAssertEqual(StubProtocol.seen.count, 1, "the registration went")
-        let owed = defaults.data(forKey: PushRegistration.pendingKey)
-            .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
-        XCTAssertNotNil(owed[Self.coach], "the answer dropped the removal")
+        // The removal goes only once the registration's answer is in.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while StubProtocol.seen.count < 2, ContinuousClock.now < deadline {
+            registration.retryPending()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(StubProtocol.seen.count, 2, "the registration and then its removal")
         XCTAssertFalse(registration.hasPilotLight(Self.coach), "the answer was taken")
     }
 
@@ -955,6 +957,7 @@ final class PushRegistrationTests: XCTestCase {
             nodes.appsForCopies = { registry.apps }
             guard let app = registry.apps.first else { return XCTFail("no app found") }
             nodes.registerForNotifications()
+            XCTAssertNotNil(PushRegistration.shared.due(app), "nothing was due, so the tap proves nothing")
             // And a notifications switch flipped meanwhile.
             PushRegistration.shared.setOn(false, for: app)
             try? await Task.sleep(for: .milliseconds(500))

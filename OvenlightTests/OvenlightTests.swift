@@ -1896,15 +1896,21 @@ final class AppRegistryTests: XCTestCase {
         await nodes.disableOwner()
         XCTAssertTrue(nodes.owner.isRunning, "the node didn't start after the Sign Out")
 
-        nodes.owner.launcherApps = { [] }
+        var reached = false
+        nodes.owner.launcherApps = {
+            reached = true
+            return []
+        }
         nodes.pretend(ownerEnabled: false)
         await nodes.owner.stop(untilClosed: true)
         defaults.removeObject(forKey: "ownTailnetEnabled")
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
         forgotten = 0
         nodes.enableOwner()
-        let deadline = ContinuousClock.now + .seconds(10)
-        while forgotten == 0 || !nodes.owner.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<1000 where !reached { await Task.yield() }
+        XCTAssertTrue(reached, "the tap didn't start finishing the Sign Out")
+        // Joins the one the tap started, and returns at its end.
+        await nodes.finishSignOut()
         XCTAssertEqual(forgotten, 1, "the tap didn't finish the Sign Out left unfinished")
         XCTAssertTrue(nodes.owner.isRunning, "the node didn't start after it")
         XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
