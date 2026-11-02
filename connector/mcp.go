@@ -464,13 +464,19 @@ func fencePilot(v *pilotView, f *fence) {
 			w.Name = f.wrap(w.Name)
 		}
 	}
-	if two := v.TwoOwners; two != nil {
-		fenced := &twoOwners{First: f.wrap(two.First), FirstApps: two.FirstApps}
-		for _, o := range two.Others {
-			fenced.Others = append(fenced.Others, appLogin{o.Slug, f.wrap(o.Login)})
-		}
-		v.TwoOwners = fenced
+	v.TwoOwners = v.TwoOwners.fenced(f)
+}
+
+// fenced is the two owners' logins fenced, and nil for nil.
+func (two *twoOwners) fenced(f *fence) *twoOwners {
+	if two == nil {
+		return nil
 	}
+	out := &twoOwners{First: f.wrap(two.First), FirstApps: two.FirstApps}
+	for _, o := range two.Others {
+		out.Others = append(out.Others, appLogin{o.Slug, f.wrap(o.Login)})
+	}
+	return out
 }
 
 // unknownArgs refuses arguments the tool's schema doesn't list, rather than ignoring

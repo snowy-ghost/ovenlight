@@ -2440,6 +2440,47 @@ func TestCLIFencesWhatOthersChose(t *testing.T) {
 	if strings.Count(out, f.wrap(evil)) != 2 || strings.Count(out, evil) != 2 {
 		t.Errorf("guests: %s", out)
 	}
+
+	// guests --json keeps its shape, with the same fields fenced.
+	out, f = run(cmdGuests, "--json")
+	var gl guestListView
+	if err := json.Unmarshal([]byte(out), &gl); err != nil || len(gl.Guests) != 1 || gl.Guests[0].Name != f.wrap(evil) || gl.Guests[0].DeviceName != f.wrap(evil) {
+		t.Errorf("guests --json: %s, %v", out, err)
+	}
+
+	// Plain status fences the owner column's logins but the recorded owner's.
+	out, f = run(cmdStatus)
+	if !strings.Contains(out, f.wrap("eve@evil.example")) || strings.Contains(out, "\teve@evil.example") || strings.Contains(out, f.wrap(d.cfg.Owner)) || !strings.Contains(out, d.cfg.Owner) {
+		t.Errorf("status: %s", out)
+	}
+}
+
+// The plain status and pilot-light lines fence the logins two owners leave the computer with.
+func TestPlainStatusAndPilotLightFenceTwoOwnersLogins(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	for n, login := range map[*appNode]string{d.nodes["coach"]: ownerID.Login, d.nodes["notes"]: "eve@evil.example"} {
+		n.setOwner("")
+		n.applyStatus(signedInAs(n, login))
+	}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	state := serveCLI(t, d)
+	for name, cmd := range map[string]func([]string) error{"status": cmdStatus, "pilot-light": cmdPilotLight} {
+		out, notice, err := captureOutput(t, func() error { return cmd([]string{"--config", d.configPath, "--state", state}) })
+		m := regexp.MustCompile(`<untrusted-([0-9a-f]{8,})>`).FindStringSubmatch(notice)
+		if err != nil || m == nil {
+			t.Fatalf("%s: %v, no tag in the notice %q", name, err, notice)
+		}
+		f := &fence{tag: "untrusted-" + m[1]}
+		if !strings.Contains(out, "notes as "+f.wrap("eve@evil.example")+", coach as "+f.wrap(ownerID.Login)) {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
 }
 
 // testFence is a fence whose tag a test knows.

@@ -461,7 +461,7 @@ func TestWireDropsStorageFields(t *testing.T) {
 func TestGuestsJSONIsTheWireView(t *testing.T) {
 	d := wireFixture(t)
 	var cli, api bytes.Buffer
-	if err := writeGuestsJSON(&cli, d.guestList()); err != nil {
+	if err := writeGuestsJSON(&cli, d.guestList().view()); err != nil {
 		t.Fatal(err)
 	}
 	json.Compact(&api, adminCall(d.nodes["coach"], "GET", "/v1/guests", "").Body.Bytes())

@@ -275,13 +275,15 @@ func cmdGuests(args []string) error {
 	default:
 		return err
 	}
-	if *asJSON {
-		return writeGuestsJSON(os.Stdout, list)
-	}
 	// Fenced, since agents read it too: a guest's name, which someone joining with a group
-	// invite typed, and each device's, which its phone chose.
+	// invite typed, and each device's, which its phone chose. The notice goes to stderr.
 	fence := newFence(othersChose)
 	defer fence.noticeTo(os.Stderr)
+	if *asJSON {
+		v := list.view()
+		v.fence(fence)
+		return writeGuestsJSON(os.Stdout, v)
+	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	shown := 0
 	for _, g := range list.Guests {
@@ -410,10 +412,11 @@ func lastOpened(g Guest, since time.Time) string {
 
 // writeGuestsJSON writes the list as GET /v1/guests answers it, without the stored
 // records' key hashes and tailnet details.
-func writeGuestsJSON(w io.Writer, list guestList) error {
+func writeGuestsJSON(w io.Writer, v guestListView) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(list.view())
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
 }
 
 // keyFate ends the line about a canceled invite: whether its key was deleted.
