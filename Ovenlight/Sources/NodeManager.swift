@@ -1250,6 +1250,9 @@ final class NodeManager: ObservableObject {
     /// and lets it start again: now if Use My Own Computers is on by then, since one tapped
     /// meanwhile couldn't start it during the forget. A later sign-in starts it otherwise.
     private func forgetOwner() async {
+        // While the node still reaches the computers, which would otherwise go on notifying
+        // this iPhone. A Sign Out finished at launch has no node up to send them.
+        await PushRegistration.shared.forgetOwnersApps(in: owner.launcherApps())
         await owner.forget()
         // Once the node has stopped, so no discovery from before can bring them back.
         MembershipNode.rememberOwnerSuffix(nil)
@@ -1459,7 +1462,8 @@ final class NodeManager: ObservableObject {
     func registerForNotifications() {
         PushRegistration.shared.retryPending()
         for app in appsForCopies() where app.hasConnector {
-            guard let node = node(for: app), node.state == .ready,
+            // None for the owner's apps during a Sign Out, whose removals have gone.
+            guard let node = node(for: app), node !== owner || ownerEnabled, node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
             PushRegistration.shared.registerIfDue(app, node: node)
         }

@@ -73,7 +73,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// them, gets them, and its answer says whether Pilot Light started or lapsed there; a
     /// connector doesn't rewrite one that hasn't changed.
     private var sent: [String: Data] = [:]
-    private var sending: Set<String> = []
+    /// Each slot's registration or removal on its way.
+    private var sending: [String: Task<Void, Never>] = [:]
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
     init(defaults: UserDefaults = .standard) {
@@ -187,6 +188,20 @@ final class PushRegistration: NSObject, ObservableObject {
         forget(host: app.host, telling: registered, through: app.membershipID)
     }
 
+    /// Sign Out: tells the computers of the apps found on them to forget this iPhone while the
+    /// owner's node still reaches them, since a logged-out node sends nothing. Each removal
+    /// waits for its slot's send on its way, then gets one try, and one that fails stays owed
+    /// for a later sign-in to the same tailnet.
+    func forgetOwnersApps(in apps: [WebApp]) async {
+        // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).
+        let staying = Set(apps.filter { !$0.discovered || $0.isShared }.map { PushKeys.normalized($0.host) })
+        for app in apps where app.discovered && !app.isShared && !staying.contains(PushKeys.normalized(app.host)) { forget(app) }
+        let owed = pending.filter { $0.value.membershipID == nil }.map(\.key)
+        for slot in owed { await sending[slot]?.value }
+        retryPending()
+        for slot in owed { await sending[slot]?.value }
+    }
+
     /// Forgets, as `forget` does, each key whose app is gone without it (Ovenlight quit partway
     /// through a removal), whose connector's notifications would go on opening as the app.
     /// A key names no host (PushKeys), so its connector is told only when it's a computer
@@ -250,18 +265,17 @@ final class PushRegistration: NSObject, ObservableObject {
     /// iPhone (`settle`).
     func retryPending() {
         let nodes = NodeManager.shared
-        for (slot, owed) in pending where !sending.contains(slot) {
+        for (slot, owed) in pending where sending[slot] == nil {
             let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
             guard let node, Date.now.timeIntervalSince(owed.since) < Self.pendingFor else {
                 drop(slot)
                 continue
             }
             guard node.state == .ready, let session = node.makeSession(timeout: 20) else { continue }
-            sending.insert(slot)
-            Task {
+            sending[slot] = Task {
                 let outcome = await Self.post(owed.body, to: String(slot.prefix { $0 != " " }), session: session)
                 session.finishTasksAndInvalidate()
-                sending.remove(slot)
+                sending[slot] = nil
                 removalAnswered(outcome, at: slot)
             }
         }
@@ -301,11 +315,10 @@ final class PushRegistration: NSObject, ObservableObject {
     func registerIfDue(_ app: WebApp, node: MembershipNode) {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
         guard let (body, misses) = due(app), let session = node.makeSession(timeout: 20) else { return }
-        sending.insert(slot)
-        Task {
+        sending[slot] = Task {
             let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
             session.finishTasksAndInvalidate()
-            sending.remove(slot)
+            sending[slot] = nil
             answered(outcome, for: host, body: body, misses: misses)
             // A switch flipped while this was on its way goes now, and so does the token
             // once an answer says Pilot Light started, or its going once one says it lapsed.
@@ -345,7 +358,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// to the front and again whenever it changes, as when iOS gives a token. Nil while none is due.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
-        guard !sending.contains(slot), pending[slot] == nil,
+        guard sending[slot] == nil, pending[slot] == nil,
               let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return nil }
         let body = Self.body(key: PushKeys.publicKey(of: key), token: notifies.contains(host) ? token : nil,
                              alerts: !denied && !off.contains(host), sleep: !denied)

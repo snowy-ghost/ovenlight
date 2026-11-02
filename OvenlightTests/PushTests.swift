@@ -798,6 +798,62 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(misses.counts(for: kept.host), CopyMisses.Counts(none: 1))
     }
 
+    /// Sign Out tells the computers of the apps found on them to forget this iPhone before the
+    /// owner's node logs out, since a node logged out sends nothing.
+    func testSigningOutTellsTheConnectors() async throws {
+        let nodes = NodeManager.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = UserDefaults.standard
+        let keys = [PushRegistration.pendingKey, "ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey,
+                    NodeManager.hostNameKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        defaults.removeObject(forKey: PushRegistration.pendingKey)
+        // Signing out deletes the owner's node state: the test host's own waits aside.
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let hook = nodes.onOwnerForgotten, apps = nodes.owner.launcherApps
+        nodes.onOwnerForgotten = { await registry.removeDiscovered() }
+        nodes.owner.launcherApps = { registry.apps }
+        defer {
+            nodes.onOwnerForgotten = hook
+            nodes.owner.launcherApps = apps
+        }
+        StubProtocol.seen = []
+        StubProtocol.answers = ["/__ovenlight/push": (200, [:], Data("{}".utf8))]
+        defer {
+            StubProtocol.answers = [:]
+            StubProtocol.seen = []
+        }
+        nodes.owner.pretend(sessionsThrough: [StubProtocol.self])
+        defer { nodes.owner.pretend(sessionsThrough: nil) }
+        nodes.owner.pretend(readyWith: StubProtocol.session())
+
+        let host = "coach.tailabc123.ts.net"
+        await registry.mergeDiscovered([DiscoveredApp(host: host, manifest: OvenlightManifest(name: "Coach", version: 1))])
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: true, create: true))
+        await nodes.disableOwner()
+        func body(of request: URLRequest) -> Data? {
+            guard let stream = request.httpBodyStream else { return request.httpBody }
+            stream.open()
+            defer { stream.close() }
+            var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
+            return data
+        }
+        let posted = StubProtocol.seen.filter { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" }.map(body)
+        XCTAssertEqual(posted, [PushRegistration.removal(key: PushKeys.publicKey(of: key))], "the computer wasn't told")
+        let owed = defaults.data(forKey: PushRegistration.pendingKey)
+            .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
+        XCTAssertNil(owed[host], "the removal is still owed")
+    }
+
     /// Leaving tells the app's connector to forget this iPhone even with its computer
     /// asleep: the membership's node stays, holding nothing and shown nowhere, until a look
     /// delivers the removal or 30 days pass, and then logs out.
