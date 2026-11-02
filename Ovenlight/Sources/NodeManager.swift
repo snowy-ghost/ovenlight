@@ -444,19 +444,20 @@ final class MembershipNode: ObservableObject {
     /// new process can safely replace a node that won't close: while it lingers it can still
     /// hold the login's connection and write over the state, so nothing else opens that
     /// directory. Later steps keep their place behind it, running if it ever ends. Past
-    /// `stepLimit` the state says to reopen Ovenlight until the step ends, and past `limit` the
-    /// caller goes on (nil waits however long it takes). Both clocks stop while the phone sleeps,
-    /// and the step's while iOS suspends Ovenlight.
-    private func inOrder(within limit: Duration?, _ work: @escaping @MainActor () async -> Void) async {
+    /// `stuckAfter` (`stepLimit` if nil) the state says to reopen Ovenlight until the step ends,
+    /// and past `limit` the caller goes on (nil waits however long it takes). Both clocks stop
+    /// while the phone sleeps, and the step's while iOS suspends Ovenlight.
+    private func inOrder(within limit: Duration?, stuckAfter: Duration? = nil, _ work: @escaping @MainActor () async -> Void) async {
         let previous = lifecycle
         let returned = FirstResult<Void>()
         let task = Task { @MainActor in
             await previous?.value
             let watch = Task {
                 // In short sleeps, so a suspension with the phone awake counts as one of them.
-                let tick = min(stepLimit, .milliseconds(500))
+                let stuck = stuckAfter ?? stepLimit
+                let tick = min(stuck, .milliseconds(500))
                 var waited = Duration.zero
-                while waited < stepLimit {
+                while waited < stuck {
                     try await Task.sleep(for: tick, clock: .suspending)
                     waited += tick
                 }
@@ -615,7 +616,8 @@ final class MembershipNode: ObservableObject {
         let task = Task { [self] in
             WebViewPool.shared.discard(attachedTo: self)
             front.stop()
-            await inOrder(within: nil) { [self] in
+            // A start and a close, each given a step's time, and the logout its 5 seconds.
+            await inOrder(within: nil, stuckAfter: stepLimit * 2 + .seconds(5)) { [self] in
                 if node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() {
                     generation += 1
                     await launch(settings, generation: generation, forLogout: true)
