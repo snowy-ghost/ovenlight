@@ -90,9 +90,6 @@ testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage  # iPhone only: th
 testTheSignInPageHandsItsSignInToTheMachinesPage  # iPhone only, as above
 testAPagesSafariViewForgetsTheSignInWhenWhatItSitsOnGoes  # iPhone only, as above
 testAPagesSafariViewForgetsTheSignInAsItIsDismissed  # iPhone only, as above
-testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
-testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's NSItemProvider reading. Android reads its share Intent's one EXTRA_TEXT
-testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 testATappedNotificationForAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above
 testAnOvenlightLinkTakesThePagesSafariViewAway  # iPhone only, as above
 testOpeningAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above
@@ -111,6 +108,9 @@ testAnEndOutOfItsWindowGivesTheAppsScreenANewView  # iPhone only: WebKit's end o
 testAStoppedCopyStaysStoppedAsItsComputerComesBack  # iPhone only: one gate for every load into a page. Android's stop is the page itself: the pool makes the page after the third end stopped (WebViewPool.page, AppPage.failRenderer), and it never opens its gate, the only way to its copy or a load, until Try Again (testAPageWhoseRendererKeepsEndingStaysStoppedUntilTryAgain)
 testAStoppedPageStaysStoppedThroughItsCopyAndItsComputer  # iPhone only, as above
 testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordinator.start. Android's page loads sit in AppPage, PageEdges and the app's Back (AppHostView), and its stop is the stopped page above, not a gate on each load
+testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
+testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's NSItemProvider reading. Android reads its share Intent's one EXTRA_TEXT
+testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 EOF
 }
 
