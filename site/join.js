@@ -81,7 +81,7 @@
     }
     document.getElementById("open").hidden = !onAndroid && !opensOnIPhone;
     document.getElementById("copy").hidden = !onIPhone;
-    document.getElementById("have").hidden = onOpenHost;
+    document.getElementById("have").hidden = document.getElementById("open").hidden;
     document.getElementById("copy").textContent = "Copy Invite";
     document.getElementById("paste").hidden = !onIPhone;
     document.getElementById("title").textContent = title;
