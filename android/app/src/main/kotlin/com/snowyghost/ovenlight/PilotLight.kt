@@ -20,8 +20,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -313,7 +317,8 @@ data class PlayPurchase(
     val acknowledged: Boolean,
     val autoRenewing: Boolean,
 ) {
-    enum class State { Purchased, Pending, Other }
+    /** [OnHold]: Play suspended it for a payment it couldn't take (account hold), which the relay doesn't count. */
+    enum class State { Purchased, Pending, OnHold, Other }
 }
 
 /** What Play said about a purchase it was asked for, or found on its own. */
@@ -375,7 +380,7 @@ class PilotLightStore(
     /** Makes the billing client, handing it where Play's purchases go: only when it's first needed. */
     private val makeBilling: (updated: (PurchaseUpdate) -> Unit) -> Billing,
     private val scope: CoroutineScope,
-    /** Sends the test notification for a purchase (see [PilotLightTest]): false while it's owed, with no address yet, say. */
+    /** Sends the test notification for a purchase unless it went already (see [PilotLightTest.sendIfDue]): false while it's owed, with no address yet, say. */
     private val sendTest: suspend (proof: String) -> Boolean = { true },
     /** Deletes the key only the test is sealed to ([PushKeys.SELF_HOST]), once this phone holds no purchase. */
     private val forgetTestKey: suspend () -> Unit = {},
@@ -418,6 +423,11 @@ class PilotLightStore(
 
     /** A purchase waits for its payment (cash, say): nothing is handed over until Play confirms it. */
     val pending: StateFlow<Boolean> = mutablePending
+
+    private val mutableOnHold = MutableStateFlow(false)
+
+    /** This account's subscription is on hold, as Play last said: Pilot Light is off until the payment is fixed in Google Play. */
+    val onHold: StateFlow<Boolean> = mutableOnHold
 
     /** Each computer's last answer, by the host it answered on (see [setComputers]). */
     private var answers = remembered(preferences.getString(ACTIVE_KEY), clock())
@@ -573,16 +583,24 @@ class PilotLightStore(
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
-        restore()
+        restore(asking = false)
         look(apps)
     }
+
+    /**
+     * While the purchase screen is open, after [opened]'s look: another at each change of
+     * [changes] (the owner's node coming up, their computers coming online, their apps found), as
+     * the iPhone's screen looks again.
+     */
+    suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) =
+        changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
 
     /**
      * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
      * a restore the person started may raise Android's notification question ([asking]): one the
      * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
      */
-    suspend fun restore(asking: Boolean = true): Boolean {
+    suspend fun restore(asking: Boolean): Boolean {
         lastRestore = now()
         val purchases = billing().purchases() ?: return false
         take(purchases)
@@ -611,9 +629,9 @@ class PilotLightStore(
                 testPurchase(asking = true)
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
-            // Play says the account has it, yet shows no purchase of ours: on account hold, which
-            // queryPurchasesAsync leaves out. Play's page for it is where the payment is fixed.
-            PurchaseUpdate.Owned -> if (restore() && mutablePurchase.value == null && !mutablePending.value) openManage()
+            // Play says the account has it, yet shows no purchase of ours that counts: on account
+            // hold, say. Play's page for it is where the payment is fixed.
+            PurchaseUpdate.Owned -> if (restore(asking = true) && mutablePurchase.value == null && !mutablePending.value) openManage()
             PurchaseUpdate.Canceled -> {}
         }
     }
@@ -631,13 +649,16 @@ class PilotLightStore(
         }
         // Once per purchase, ever: a refusal isn't asked again in a later launch.
         if (preferences.getString(ASKED_KEY) == proof) return
-        preferences.putString(ASKED_KEY, proof)
         mutableNotificationQuestion.value = proof
     }
 
-    /** Android's notification question was answered: the test goes only if they're allowed. */
+    /**
+     * Android's notification question was answered: the test goes only if they're allowed. Only
+     * an answer counts it as asked, so a question Ovenlight ended before comes again.
+     */
     fun notificationsAnswered(allowed: Boolean) {
         val proof = mutableNotificationQuestion.value ?: return
+        preferences.putString(ASKED_KEY, proof)
         mutableNotificationQuestion.value = null
         if (allowed) scope.launch { test(proof) }
     }
@@ -652,7 +673,7 @@ class PilotLightStore(
 
     /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
     private suspend fun test(proof: String) = testing.withLock {
-        testOwed = if (proof != ownProof || preferences.getString(PilotLightTest.SENT_KEY) == proof || sendTest(proof)) null else proof
+        testOwed = if (proof != ownProof || sendTest(proof)) null else proof
     }
 
     /**
@@ -666,6 +687,7 @@ class PilotLightStore(
         val ours = purchases.filter { PRODUCT in it.products }
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
+        mutableOnHold.value = bought == null && ours.any { it.state == PlayPurchase.State.OnHold }
         mutablePurchase.value = bought
         // One back from an account hold or a pause keeps its token: a computer that refused it
         // hears of it again now. One Play had at its last answer goes at most hourly (see
@@ -896,8 +918,14 @@ class PilotLightStore(
         if (turnedOnOne) turnedOn()
     }
 
-    /** Sharing listed the owner's computers: [computerStates] follows its listing. */
-    fun listed() = setComputers(answers)
+    /**
+     * Sharing listed the owner's computers: [computerStates] follows its listing, and one read
+     * before the listing named it gets the purchase now, not at a later look.
+     */
+    suspend fun listed() {
+        setComputers(answers)
+        forward()
+    }
 
     /**
      * Each computer's answers as now known, shown by Sharing's listing (see [computerStates]).
@@ -1132,6 +1160,8 @@ object PilotLightCopy {
     const val TWO_SUBSCRIPTIONS = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
+    /** This account's subscription is on hold (see [PilotLightStore.onHold]). */
+    const val ON_HOLD = "Google Play couldn’t take your payment, so Pilot Light is off. Fix the payment in Google Play to turn it back on."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
     const val NOT_SOLD = "Google Play doesn’t sell Pilot Light to your account."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"

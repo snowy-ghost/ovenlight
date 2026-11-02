@@ -6,10 +6,13 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -157,8 +160,14 @@ class PushRegistration(
         registerAll()
     }
 
-    /** Sends this phone's registration to the app's connector, when due. */
-    fun registerIfDue(app: WebApp, node: MembershipNode) = registerIfDue(app) { node.makeSession(TIMEOUT) }
+    /**
+     * Sends this phone's registration to the app's connector, when due. Signed out, or signing
+     * out (see [ownerSigningOut]), the owner's computers are only told to forget this phone.
+     */
+    fun registerIfDue(app: WebApp, node: MembershipNode) {
+        if (node === nodes.owner && !nodes.ownerEnabled.value) return
+        registerIfDue(app) { node.makeSession(TIMEOUT) }
+    }
 
     /** [session]: a session through the app's node, null while it can't make one. */
     internal fun registerIfDue(app: WebApp, session: () -> Send?) {
@@ -217,7 +226,10 @@ class PushRegistration(
     /** The sleep alert shows: Android shows notifications, on its channel too. Sent only to the phone's own apps, since only an owner has it. */
     fun sleep(): Boolean = notices.enabled && notices.allows(PushChannels.COMPUTERS)
 
-    fun isOn(app: WebApp): Boolean = Discovery.normalizedHost(app.host) !in off
+    fun isOn(app: WebApp): Boolean = isOn(app.host)
+
+    /** As a message names its app: its host. */
+    fun isOn(host: String): Boolean = Discovery.normalizedHost(host) !in off
 
     /**
      * The app's computer said it has Pilot Light at its last answer to this phone's
@@ -357,19 +369,31 @@ class PushRegistration(
      * to forget this phone for it, now or each time Ovenlight looks until it can be: a computer
      * asleep when the app goes would otherwise go on sealing copies for a key that's gone.
      */
-    suspend fun forget(app: WebApp, apps: List<WebApp>) {
+    suspend fun forget(app: WebApp, apps: List<WebApp>): List<Job> {
         val host = Discovery.normalizedHost(app.host)
-        if (apps.any { Discovery.normalizedHost(it.host) == host }) return
+        if (apps.any { Discovery.normalizedHost(it.host) == host }) return emptyList()
         val through = app.membershipID
         // Owed from the moment the app leaves the list, though the removal's body waits for its key.
         through?.let { forgetting = forgetting + it }
-        try {
+        val sends = try {
             val key = withContext(Dispatchers.IO) { keys.all().firstOrNull { it.host == host }?.key }
             forget(host, key, telling = app.hasConnector, through = through)
         } finally {
             through?.let { forgetting = forgetting - it }
         }
         if (through != null && !owes(through)) onRemovalSettled()
+        return sends
+    }
+
+    /**
+     * Sign Out, before the owner's node logs out: the removals of [gone], the apps found on the
+     * owner's computers, go through it now, waited for up to [TIMEOUT], since nothing sends them
+     * once it has. One that doesn't land stays owed, for a later sign-in to the same tailnet.
+     */
+    suspend fun ownerSigningOut(gone: List<WebApp>) {
+        val left = apps() - gone.toSet()
+        val sends = gone.flatMap { forget(it, left) }
+        withTimeoutOrNull(TIMEOUT) { sends.joinAll() }
     }
 
     /**
@@ -416,7 +440,7 @@ class PushRegistration(
      * registration, which goes through the membership's node, or the owner's for null. The keys'
      * file is read and written off the main thread, as Keystore opens each key.
      */
-    private suspend fun forget(host: String, key: ByteArray?, telling: Boolean, through: String?) {
+    private suspend fun forget(host: String, key: ByteArray?, telling: Boolean, through: String?): List<Job> {
         sent.remove(host)
         // An app added at the host later starts with none of these.
         misses.forget { it == host }
@@ -429,21 +453,23 @@ class PushRegistration(
         val owed = if (telling && !excused) key?.let { removal(keys.publicKey(it)) } else null
         if (owed != null) pending = pending + (slot(host, through) to Pending(owed, through, now().toEpochMilli()))
         withContext(Dispatchers.IO) { keys.delete(host) }
-        if (owed != null) retryPending()
+        val sends = if (owed != null) retryPending() else emptyList()
         if (host in wanted) {
             wanted = wanted - host
             followWanted()
         }
+        return sends
     }
 
     /**
      * Sends each removal still owed, through the node that reaches its computer. One is done once
-     * the connector answers, but for its own failure (5xx), and given up on after 30 days, or once
+     * the connector answers ([removalAnswered]), and given up on after 30 days, or once
      * its membership has gone. A membership left keeps its node until then
      * (GuestManager.collectOrphans), but one whose device the owner removed owes nothing
-     * ([deviceRemoved]).
+     * ([deviceRemoved]). Returns the sends it started.
      */
-    fun retryPending() {
+    fun retryPending(): List<Job> {
+        val sends = mutableListOf<Job>()
         for ((slot, owed) in pending) {
             if (slot in sending) continue
             val node = if (owed.membershipID == null) nodes.owner else nodes.guestNode(owed.membershipID)
@@ -454,15 +480,29 @@ class PushRegistration(
             if (node.state.value != NodeState.Ready) continue
             val session = node.makeSession(TIMEOUT) ?: continue
             sending += slot
-            scope.launch {
+            sends += scope.launch {
                 val outcome = try {
                     post(owed.body, hostOf(slot), session)
                 } finally {
                     sending -= slot
                 }
-                if (outcome != null && (outcome !is Outcome.Refused || outcome.status < 500)) settle(slot)
+                if (removalAnswered(outcome, owed)) settle(slot)
             }
         }
+        return sends
+    }
+
+    /**
+     * Whether a removal's answer is the last: any but the connector's own failure (5xx). Through
+     * the owner's node an answer without Pilot Light isn't either: it may come from a computer
+     * rolled back to 1.1.3, which its next update brings back with this phone's registration. A
+     * guest's node, which stays while one is owed, isn't kept for that.
+     */
+    private fun removalAnswered(outcome: Outcome?, owed: Pending): Boolean = when (outcome) {
+        null -> false
+        is Outcome.Refused -> outcome.status < 500
+        Outcome.Unsupported -> owed.membershipID != null
+        is Outcome.Registered -> true
     }
 
     /** Guest memberships an app's removal is being made through (see [forget]). */

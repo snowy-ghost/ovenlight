@@ -551,10 +551,14 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                         }
                     }
                     if (asksName) {
+                        val problem = ConnectionCopy.nameProblem(name.text.toString())
                         OutlinedTextField(
                             name,
                             label = { Text(ConnectionCopy.yourName) },
                             lineLimits = TextFieldLineLimits.SingleLine,
+                            isError = problem != null,
+                            // Why Join waits.
+                            supportingText = problem?.let { message -> { FieldWarning(message) } },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Go),
                             onKeyboardAction = { join() },
                             modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),

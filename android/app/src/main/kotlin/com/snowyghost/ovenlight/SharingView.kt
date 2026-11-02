@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -185,6 +186,10 @@ object SharingCopy {
 
     /** What a removal adds when the person has unused invites; a review invite is said so, as canceling it alone is. */
     fun invitesCanceled(review: Boolean) = " Their unused invites are canceled too." + if (review) " $cancelReview" else ""
+
+    /** The same, when removing the person from [app], or from every app, cancels an open invite. */
+    fun invitesCanceled(guests: AdminGuestList?, person: String, app: String? = null) =
+        if (guests?.hasOpenInvites(person, app) == true) invitesCanceled(review = guests.hasOpenInvites(person, app, review = true)) else ""
 
     const val thisIsSomeoneElse = "This is someone else…"
     const val someoneYouShareWith = "Someone you share with"
@@ -812,7 +817,8 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
         val offered = openGroups(person)
         RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
-            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug),
+            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug) +
+                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug),
             offered.size, onDismiss = { removing = null },
         ) { stopping ->
             scope.launch {
@@ -849,18 +855,23 @@ class InviteComposer(
 
     /** A group invite's label, on the form [grouping] shows. */
     val groupName = TextFieldState()
-    var grouping by mutableStateOf(false)
+
+    /** The group form, or the person's again: either opens without the other's error. */
+    var grouping: Boolean
+        get() = groupForm
+        set(value) {
+            groupForm = value
+            error = null
+        }
+    private var groupForm by mutableStateOf(false)
     var working by mutableStateOf(false)
 
-    /** Why Create failed, for the name and group label it was for: once either changes it goes, so a namesake warning shows again. */
-    var error: String?
-        get() = failure?.takeIf { it.typed == typed() }?.message
-        private set(value) {
-            failure = value?.let { Failure(it, typed()) }
-        }
-    private class Failure(val message: String, val typed: List<String>)
-    private var failure by mutableStateOf<Failure?>(null)
-    private fun typed() = listOf(name.text.toString(), groupName.text.toString())
+    /** Why Create failed, until the form or its text changes: then it goes for good, so a namesake warning shows again. */
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    /** On both fields: an edit that changes the text takes the error away. A cursor move changes nothing. */
+    val clearsError = InputTransformation { if (!asCharSequence().contentEquals(originalText)) error = null }
 
     var result by mutableStateOf<AdminShareResult?>(null)
 
@@ -1035,7 +1046,8 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
 /** One link for a group chat: its label, and what the link does. Back returns to inviting a person. */
 @Composable
 private fun GroupInviteForm(composer: InviteComposer, create: () -> Unit) {
-    val error = composer.error
+    // Or why Create waits for another name.
+    val error = composer.error ?: ConnectionCopy.nameProblem(composer.groupName.text.toString())
     BackHandler(!composer.working) { composer.grouping = false }
     GroupedScreen(
         SharingCopy.inviteGroup, onBack = { if (!composer.working) composer.grouping = false }, scroll = rememberScrollState(),
@@ -1056,6 +1068,7 @@ private fun GroupInviteForm(composer: InviteComposer, create: () -> Unit) {
             composer.groupName,
             label = { Text(SharingCopy.groupName) },
             placeholder = { Text(SharingCopy.groupNamePrompt) },
+            inputTransformation = composer.clearsError,
             lineLimits = TextFieldLineLimits.SingleLine,
             isError = error != null,
             // A failed Create is announced.
@@ -1073,7 +1086,8 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
     val app = composer.app
     val trimmed = composer.trimmed
     val namesake = composer.namesake
-    val error = composer.error
+    // Or why Create waits for another name.
+    val error = composer.error ?: ConnectionCopy.nameProblem(composer.name.text.toString())
     val focus = remember { FocusRequester() }
     // Here, in the dialog's own window, so the field is there to take focus.
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -1090,6 +1104,7 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
         OutlinedTextField(
             composer.name,
             label = { Text(stringResource(R.string.sharing_their_name)) },
+            inputTransformation = composer.clearsError,
             lineLimits = TextFieldLineLimits.SingleLine,
             isError = error != null || namesake != null,
             // A failed Create is announced; the rest is guidance that changes as they type.
@@ -1314,7 +1329,13 @@ private fun Thumbnail(item: AdminFeedback, shots: ScreenshotCache, client: Admin
 @Composable
 private fun feedbackMeta(machine: OwnerSharing.Machine, item: AdminFeedback): String {
     val app = machine.apps.firstOrNull { it.slug == item.app }?.name ?: item.app
-    val who = if (item.isFromGuest) item.from else stringResource(R.string.feedback_inbox_you)
+    val you = stringResource(R.string.feedback_inbox_you)
+    // A group joiner types their own name: one that reads as the owner's is marked as a guest's.
+    val who = when {
+        !item.isFromGuest -> you
+        item.from.trim().equals(you, ignoreCase = true) -> stringResource(R.string.feedback_inbox_guest_named_you, item.from)
+        else -> item.from
+    }
     return "$who · $app · ${RelativePhrase.relative(item.at, Instant.now(), ZoneId.systemDefault(), RelativePhrase.allUnits)}"
 }
 

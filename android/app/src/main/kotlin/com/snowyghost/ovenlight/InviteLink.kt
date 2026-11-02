@@ -105,6 +105,12 @@ data class InviteLink(
         /** The page App Links open. With Ovenlight installed Android hands them to it; otherwise the page offers Ovenlight. */
         val joinPage: URI = URI("https://ovenlight.app/join")
 
+        /**
+         * The join page's hosts. The page on iPhone links its Open in Ovenlight to `open`, so a
+         * link copied from there is one too.
+         */
+        private val universalHosts = setOf("ovenlight.app", "open.ovenlight.app")
+
         /** Paths of the App Link: the site serves the page with and without `.html`, and a trailing slash still reaches it. */
         internal val universalPaths = setOf("/join", "/join/", "/join.html")
 
@@ -146,7 +152,7 @@ data class InviteLink(
                 if (url.host?.lowercase() != "join") return null
                 return url.rawQuery?.takeIf { it.isNotEmpty() } ?: url.rawFragment ?: ""
             }
-            if (scheme != "https" || url.host?.lowercase() != joinPage.host || url.port != -1) return null
+            if (scheme != "https" || url.host?.lowercase() !in universalHosts || url.port != -1) return null
             // As iOS reads a path, without its trailing slash.
             val path = url.path?.let { if (it.length > 1) it.removeSuffix("/") else it }
             if (path !in universalPaths) return null
@@ -244,9 +250,9 @@ data class InviteLink(
         /**
          * A character that shows, as the connector's nameKey counts them: not a format character,
          * a variation selector, one of Unicode's other default-ignorables (Hangul fillers among
-         * them) or a space.
+         * them), a space or the blank braille pattern (U+2800), which it counts as one.
          */
-        private fun shows(c: Int): Boolean = !ignorable(c) && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != 0x85
+        private fun shows(c: Int): Boolean = !ignorable(c) && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != 0x85 && c != 0x2800
 
         /** A format character, a variation selector or one of Unicode's other default-ignorables: it doesn't show. */
         internal fun ignorable(c: Int): Boolean = Character.getType(c) == Character.FORMAT.toInt() || notShowing.any { c in it }

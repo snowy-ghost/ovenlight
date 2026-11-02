@@ -48,6 +48,7 @@ class CopyResponder(
     val made: String = CopyManifest.formatDate(copy.manifest.made)
 
     fun reply(request: CopyRequest): CopyReply {
+        // WebView sends no Sec-Fetch-Mode, so a frame's navigation is answered as a script's request.
         val navigation = request.mainFrame
         if (request.method != "GET" && request.method != "HEAD") {
             return if (navigation) notSaved() else readOnly()

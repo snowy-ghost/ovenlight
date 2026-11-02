@@ -354,6 +354,9 @@ class MembershipNode(
     private var generation = 0
     private val restarting = AtomicBoolean(false)
 
+    /** Set by [forget]: its membership is being removed, so no start brings the node back. */
+    private var forgotten = false
+
     val isRunning: Boolean get() = node != null
 
     /** The key this node registered with: set by a start with no saved login, which is when tsnet uses one. */
@@ -384,7 +387,7 @@ class MembershipNode(
      */
     suspend fun start(withinMillis: Long = STEP_LIMIT_MILLIS) = withContext(NonCancellable) {
     inOrder(withinMillis) {
-        if (node != null) return@inOrder
+        if (node != null || forgotten) return@inOrder
         val settings = settings() ?: return@inOrder
         generation += 1
         send(NodeEvent.Start)
@@ -392,14 +395,11 @@ class MembershipNode(
     }
     }
 
-    /**
-     * Closes the node, keeping its state on disk, or with [forget] deleting it before any start
-     * waiting on the stop can run. Finishes even when its caller is canceled (see [start]).
-     */
-    suspend fun stop(forget: Boolean = false) = withContext(NonCancellable) {
+    /** Closes the node, keeping its state on disk. Finishes even when its caller is canceled (see [start]). */
+    suspend fun stop() = withContext(NonCancellable) {
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
-    inOrder(STEP_LIMIT_MILLIS) { close(forget) }
+    inOrder(STEP_LIMIT_MILLIS) { close(forget = false) }
     }
 
     /**
@@ -544,6 +544,12 @@ class MembershipNode(
         mutableAnswers.value = null
         mutableDiscovered.value = emptyList()
         seenHosts = emptySet()
+    }
+
+    /** Logs out and forgets for good, as its membership goes: no start, even one waiting on the logout, runs after. */
+    suspend fun forget() {
+        forgotten = true
+        logOutAndForget()
     }
 
     // Status and reachability
@@ -795,6 +801,9 @@ class NodeManager(
     /** A node starts to log out: the web views it carried go (the pool sets this). */
     var onLoggingOut: (MembershipNode) -> Unit = {}
 
+    /** A Sign Out begins, with the owner's node still up: what has to go through it goes first (the app model sets this). */
+    var onOwnerSigningOut: suspend () -> Unit = {}
+
     /** The owner's node is forgotten: the apps found on the owner's computers go too (the app model sets this). */
     var onOwnerForgotten: suspend () -> Unit = {}
 
@@ -882,8 +891,9 @@ class NodeManager(
 
     fun enableOwner() {
         mutableOwnerEnabled.value = true
-        // During a Sign Out only its end saves this, so a force quit till then still finishes it.
-        if (!preferences.getBoolean(SIGN_OUT_PENDING_KEY)) preferences.putBoolean(OWNER_ENABLED_KEY, true)
+        // During a Sign Out only its end saves this, so a force quit till then still finishes it,
+        // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
+        preferences.putBoolean(if (preferences.getBoolean(SIGN_OUT_PENDING_KEY)) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
         scope.launch { owner.start() }
     }
 
@@ -895,8 +905,10 @@ class NodeManager(
      */
     suspend fun disableOwner() = withContext(NonCancellable) {
         mutableOwnerEnabled.value = false
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         preferences.remove(OWNER_ENABLED_KEY)
+        onOwnerSigningOut()
         forgetOwner()
     }
 
@@ -909,7 +921,10 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
+        // Tapped during a Sign Out a force quit cut short.
+        if (preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY) && !mutableOwnerEnabled.value) enableOwner()
         if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true)
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         preferences.remove(SIGN_OUT_PENDING_KEY)
     }
 
@@ -987,7 +1002,7 @@ class NodeManager(
         scope.async(start = CoroutineStart.LAZY) {
             try {
                 val node = mutableGuests.value[membershipID]
-                if (node != null) node.logOutAndForget() else withContext(io) { stateDirectory(membershipID).deleteRecursively() }
+                if (node != null) node.forget() else withContext(io) { stateDirectory(membershipID).deleteRecursively() }
                 mutableGuests.value = mutableGuests.value - membershipID
                 clients.forget(membershipID)
                 memberships.delete(membershipID)
@@ -1085,6 +1100,9 @@ class NodeManager(
 
         /** Set from the start of a Sign Out to its end, as on the iPhone. */
         const val SIGN_OUT_PENDING_KEY = "ownerSignOutPending"
+
+        /** Use My Own Computers tapped during a Sign Out, for a launch that finishes the Sign Out after a force quit. */
+        const val ENABLE_AFTER_SIGN_OUT_KEY = "ownerEnableAfterSignOut"
         const val HOST_NAME_KEY = "tailnetHostName"
         const val CONTROL_URL_KEY = "controlURL"
         const val AUTH_KEY_KEY = "authKey"

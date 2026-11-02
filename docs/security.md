@@ -1054,15 +1054,18 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - Through Ovenlight's proxy, pages reach only a node's peers and the internet. A name in a
   tailnet resolves only among that node's peers, never in public DNS. Any other address
   must be on the internet: the proxy refuses the phone itself, its local networks, the
-  network's public address, other tailnets and the ranges that aren't globally reachable,
-  NAT64 and IPv4-mapped forms included (on iPhone and on Android 10, NAT64 under the
-  well-known prefix only, since neither gives Ovenlight the network's own), unless the
-  address is one of the node's peers. So no page reaches the phone's own network, or the
-  router in front of it, through Ovenlight. On iPhone, WebKit sends a load to one of the
-  phone's own addresses straight out, past the proxy. Content rules block loopback,
-  private and link-local IP literals (outside Tailscale's fd7a:115c:a1e0::/48), but not
-  the phone's other addresses, so a page can still reach the phone itself at one of those,
-  such as a public address, a carrier's in 100.64.0.0/10 or another VPN's.
+  network's public address once the node has found it, other tailnets and the ranges that
+  aren't globally reachable, NAT64 and IPv4-mapped forms included (on iPhone and on
+  Android 10, NAT64 under the well-known prefix only, since neither gives Ovenlight the
+  network's own), unless the address is one of the node's peers. So no page reaches the
+  phone's own network, or the router in front of it at its local address, through
+  Ovenlight. Until the node has found the public address, as on a network that blocks its
+  UDP, a page can reach the router there as it would any address on the internet. On
+  iPhone, WebKit sends a load to one of the phone's own addresses straight out, past the
+  proxy. Content rules block loopback, private and link-local IP literals (outside
+  Tailscale's fd7a:115c:a1e0::/48), but not the phone's other addresses, so a page can
+  still reach the phone itself at one of those, such as a public address, a carrier's in
+  100.64.0.0/10 or another VPN's.
 - Ovenlight takes WebRTC away from pages. Its traffic wouldn't go through Ovenlight's
   proxy: through a TURN relay a page could reach any address it names, the phone's own
   network included. On iPhone it takes WebTransport away too. On iOS 26, WebKit sends
@@ -1178,7 +1181,8 @@ agent is told that it is an image its sender chose, and any text in it is data.
   runs from the moment Ovenlight's screen goes, even for a file picker or Tailscale's
   sign-in tab, unlike on iPhone, since Android can't tell someone still in a picker from
   someone who left. A file picked meanwhile reaches the page only after the unlock.
-  Recents shows no picture of Ovenlight.
+  Recents shows no picture of Ovenlight. On Android 10 to 12 that takes a secure window, so
+  screenshots and screen recordings of Ovenlight come out black there.
 - **Microphone and camera.** WebView can't stop a stream it handed out. On lock and when
   an app closes to the launcher, Ovenlight's page script stops the tracks it saw, and if
   the phone still records or holds a camera two seconds later, Ovenlight closes any
