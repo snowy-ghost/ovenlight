@@ -46,6 +46,8 @@ class PushRegistration(
     private val appsReadInFull: () -> Boolean = { true },
     private val now: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
+    /** How long a Sign Out waits for the removals it sends, in milliseconds. */
+    private val removalsWaitMillis: Long = TIMEOUT,
 ) {
     /**
      * What each connector took since Ovenlight last came to the front. Each launch and return
@@ -171,12 +173,14 @@ class PushRegistration(
      * out (see [ownerSigningOut]), the owner's computers are only told to forget this phone.
      */
     fun registerIfDue(app: WebApp, node: MembershipNode) {
-        if (node === nodes.owner && (!nodes.ownerEnabled.value || nodes.ownerSignOutPending)) return
+        if (node === nodes.owner && !nodes.ownerEnabled.value) return
         registerIfDue(app) { node.makeSession(TIMEOUT) }
     }
 
     /** [session]: a session through the app's node, null while it can't make one. */
     internal fun registerIfDue(app: WebApp, session: () -> Send?) {
+        // Every registration goes through here, so none goes through the owner's node once a Sign Out is marked.
+        if (app.membershipID == null && nodes.ownerSignOutPending) return
         val host = Discovery.normalizedHost(app.host)
         val slot = slot(host, app.membershipID)
         // One sent stands until something it says changes (see registerAgain) or Ovenlight comes to the front, unless copies were missed since.
@@ -397,19 +401,21 @@ class PushRegistration(
     /**
      * Sign Out, before the owner's node logs out: the removals of [gone], the apps found on the
      * owner's computers, go through it now, all at once and each once, with a registration
-     * under way ended first, and the whole wait capped at [TIMEOUT], since nothing sends them
+     * under way ended first, and the whole wait capped at [removalsWaitMillis], since nothing sends them
      * once it has. One that doesn't land stays owed, for a later sign-in to the same tailnet.
      */
     suspend fun ownerSigningOut(gone: List<WebApp>) {
-        val registering = sending.filterKeys { slot -> ' ' !in slot }
+        // The owner's registrations: a registration never starts on an owed slot, so a removal under way isn't one.
+        val registering = sending.filterKeys { slot -> ' ' !in slot && slot !in pending }
         val left = apps() - gone.toSet()
         val sends = gone.flatMap { forget(it, left) }
         // A registration still under way kept [forget] from sending its slot's removal. One ended meanwhile had it sent.
         val underWay = registering.filterValues { it.isActive }
-        withTimeoutOrNull(TIMEOUT) {
+        withTimeoutOrNull(removalsWaitMillis) {
             for ((slot, registration) in underWay) launch {
                 registration.join()
-                pending[slot]?.let { sendOwed(slot, it)?.join() }
+                // The removal a retry started meanwhile is waited for too.
+                pending[slot]?.let { sendOwed(slot, it) ?: sending[slot] }?.join()
             }
             sends.joinAll()
         }
@@ -470,10 +476,12 @@ class PushRegistration(
         // The removal names the key, so it's made before the key goes. A device the owner removed is owed none.
         val excused = devicesRemoved.remove(slot(host, through))
         val owed = if (telling && !excused) key?.let { removal(keys.publicKey(it)) } else null
-        if (owed != null) pending = pending + (slot(host, through) to Pending(owed, through, now().toEpochMilli(), registered = host in registered))
+        val entry = owed?.let { Pending(it, through, now().toEpochMilli(), registered = host in registered) }
+        if (entry != null) pending = pending + (slot(host, through) to entry)
         if (host in registered) registered = registered - host
         withContext(Dispatchers.IO) { keys.delete(host) }
-        val sends = if (owed != null) retryPending() else emptyList()
+        // Only its own removal: one try each, the others' are theirs.
+        val sends = listOfNotNull(entry?.let { sendOwed(slot(host, through), it) })
         if (host in wanted) {
             wanted = wanted - host
             followWanted()
@@ -486,9 +494,12 @@ class PushRegistration(
      * the connector answers ([removalAnswered]), and given up on after 30 days, or once
      * its membership has gone. A membership left keeps its node until then
      * (GuestManager.collectOrphans), but one whose device the owner removed owes nothing
-     * ([deviceRemoved]). Returns the sends it started.
+     * ([deviceRemoved]). Returns the sends it started. While a Sign Out is marked the owner's
+     * are left to it, which tries each once ([ownerSigningOut]).
      */
-    fun retryPending(): List<Job> = pending.mapNotNull { (slot, owed) -> sendOwed(slot, owed) }
+    fun retryPending(): List<Job> = pending.mapNotNull { (slot, owed) ->
+        if (owed.membershipID == null && nodes.ownerSignOutPending) null else sendOwed(slot, owed)
+    }
 
     /** [retryPending] for one slot: its send, or null when none started. */
     private fun sendOwed(slot: String, owed: Pending): Job? {

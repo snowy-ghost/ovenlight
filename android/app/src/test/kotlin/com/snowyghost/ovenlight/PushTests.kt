@@ -322,9 +322,35 @@ class PushTests {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testSigningOutTriesAFailingRemovalOnce() = runTest {
-        val (order, removal, owed) = signOut(answering = 503)
-        assertEquals("the removal was tried again", listOf("https://coach.tailabc123.ts.net/__ovenlight/push $removal", "logout"), order)
-        assertNotNull("the removal isn't owed", owed)
+        val rig = ownerRig("coach.tailabc123.ts.net", "notes.tailabc123.ts.net")
+        val (coach, notes) = rig.apps
+        val posts = mutableMapOf<String, Int>()
+        val registering = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            val host = request.url.host
+            posts[host] = (posts[host] ?: 0) + 1
+            if (host == notes.host && posts[host] == 1) {
+                registering.complete(Unit)
+                answer.await()
+            }
+            FetchResponse(if (host == coach.host) 503 else 200, "{}".toByteArray())
+        }
+        // A look answering as the node logs out registers all again, which sends no removal a second time.
+        rig.clients.onLogout = { rig.push.registerAll() }
+        rig.push.registerIfDue(notes, rig.nodes.owner)
+        registering.await()
+
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("forgot both apps") { gone(coach) && gone(notes) }
+        Thread.sleep(50)
+        runCurrent()
+        answer.complete(Unit)
+        signOut.join()
+        advanceTimeBy(100)
+        assertEquals("the failing removal was tried once", 1, posts[coach.host])
+        assertEquals("the other computer got its registration and its removal", 2, posts[notes.host])
+        assertEquals("only the failing removal stays owed", setOf(coach.host), json(rig.preferences.getString(PushRegistration.PENDING_KEY)!!).keys)
     }
 
     /**
@@ -416,7 +442,7 @@ class PushTests {
 
     /** The owner's node up with an app found at each of [hosts], each with a key, and Sign Out wired to tell their connectors. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun TestScope.ownerRig(vararg hosts: String): OwnerRig {
+    private fun TestScope.ownerRig(vararg hosts: String, removalsWait: Long = 20_000L): OwnerRig {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -425,7 +451,7 @@ class PushTests {
         )
         val apps = hosts.map { WebApp(it.substringBefore('.'), URI("https://$it/"), discovered = true) }
         val address = FakeAddress()
-        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, address, { apps })
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, address, { apps }, removalsWaitMillis = removalsWait)
         apps.forEach { keys.key(it.host, owner = true, create = true)!! }
         nodes.onOwnerSigningOut = { push.ownerSigningOut(apps) }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
@@ -456,7 +482,7 @@ class PushTests {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testSigningOutGivesUpOnAnAsleepComputerAtTheCap() = runTest {
-        val rig = ownerRig("coach.tailabc123.ts.net", "notes.tailabc123.ts.net")
+        val rig = ownerRig("coach.tailabc123.ts.net", "notes.tailabc123.ts.net", removalsWait = 5_000)
         val (coach, notes) = rig.apps
         val order = mutableListOf<String>()
         val registering = CompletableDeferred<Unit>()
@@ -488,7 +514,7 @@ class PushTests {
         answer.complete(Unit)
         until("sent the awake computer's removal") { "removal" in order }
         assertTrue("the asleep computer holds the Sign Out", signOut.isActive)
-        advanceTimeBy(19_000)
+        advanceTimeBy(4_000)
         assertTrue(signOut.isActive)
         advanceTimeBy(1_500)
         signOut.join()
@@ -558,6 +584,9 @@ class PushTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
 
         push.registerIfDue(app, nodes.owner)
+        // The app's menu toggle registers again too.
+        push.setOn(false, app)
+        push.setOn(true, app)
         // The registration's key is made off the main thread, so give one time to reach the node.
         repeat(20) {
             runCurrent()

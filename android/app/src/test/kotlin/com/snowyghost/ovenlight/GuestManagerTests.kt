@@ -824,6 +824,8 @@ class GuestManagerTests {
         // The new app removed in turn, with the computer asleep: both removals are owed.
         asleep = true
         s.registry.remove(again.id)
+        // Removing an app sends its own removal, and the next look the one still owed.
+        push.retryPending()
         val removals = listOf(posted.receive(), posted.receive()).toMap()
         assertEquals(setOf("node-$old", "node-$new"), removals.keys)
         assertTrue(removals.values.all { it["remove"] == JsonPrimitive(true) })
