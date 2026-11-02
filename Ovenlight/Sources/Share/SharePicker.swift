@@ -114,11 +114,13 @@ struct SharePicker: View {
         sending = nil
         // Closed or replaced meanwhile, nothing goes. Locked, the picker's still there past the lock.
         guard router.mayStillSend(item), !lock.holdsLinks else { return }
-        ShareHandoff().delete()
+        // A failed one keeps the item until its alert's OK closes the picker, so a return to
+        // Ovenlight meanwhile finds the same share and leaves the alert up.
         guard reach == .reached else {
             failure = ShareCopy.cantReach(app)
             return
         }
+        ShareHandoff().delete()
         WebViewPool.shared.share(request, to: app)
         router.open(app)
     }
