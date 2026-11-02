@@ -815,6 +815,26 @@ class SharingViewTests {
         inDialog("Who uses Kim’s device?").assertIsDisplayed()
     }
 
+    /** Android only: a move that went with errors comes back through the lock as it was, with what went wrong and Done, never Move again. */
+    @Test
+    fun testAMoveWithErrorsStaysDoneThroughTheLock() {
+        val place = SharingPlace(SharingPage.List).apply { pages += SharingPage.Person(machine.id, "p2") }
+        var locked by mutableStateOf(false)
+        answer = { FetchResponse(200, """{"from":"Kim","to":"Sam","person":"p1","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}""".toByteArray()) }
+        composeRule.setContent { OvenlightTheme { if (!locked) SharingScreen(state(flow = MutableStateFlow(listOf(groupMachine))), place, onClose = {}, scope = rememberCoroutineScope()) } }
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Sam").performClick()
+        inDialog("Move").performClick()
+        composeRule.waitForIdle()
+        inDialog("Done").assertIsDisplayed()
+        composeRule.runOnIdle { locked = true }
+        composeRule.runOnIdle { locked = false }
+        inDialog("moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
+        inDialog("Done").assertIsDisplayed()
+        composeRule.onNodeWithText("Move").assertDoesNotExist()
+        assertEquals("moved once", 1, requests.count { it.url.encodedPath == "/v1/guests/n2/move" })
+    }
+
     /** The screen opens where its place says, as after the lock took it apart. */
     @Test
     fun testTheScreenComesBackToItsPage() {
