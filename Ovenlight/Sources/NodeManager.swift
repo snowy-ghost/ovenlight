@@ -480,6 +480,7 @@ final class MembershipNode: ObservableObject {
     /// it neither routes the front proxy and the web views to itself nor polls and looks, and a
     /// stop meanwhile, which waits for the logout's step, doesn't close it before the logout.
     private func launch(_ settings: Settings, generation current: Int, forLogout: Bool = false) async {
+        var started: TailscaleNode?
         do {
             let directory = try NodeManager.makeStateDirectory(for: id)
             if NodeManager.hasNoLogin(in: directory) { registeredWith = settings.authKey }
@@ -488,6 +489,7 @@ final class MembershipNode: ObservableObject {
             // tailscale_start returns once the node is running; login and connection
             // continue in the background and show up in the status polls.
             let node = try await Task.detached { try TailscaleNode(config: config, logger: GoLogSink()) }.value
+            started = node
             guard forLogout || current == generation else { try? await node.close(); return }
             let loopback = try await node.loopback()
             guard forLogout || current == generation else { try? await node.close(); return }
@@ -510,6 +512,8 @@ final class MembershipNode: ObservableObject {
             log.notice("\(self.id, privacy: .public): node started, loopback \(loopback.address, privacy: .public), proxy applied to \(self.stores.count) stores")
             pollTask = Task { [weak self] in await self?.poll(generation: current) }
         } catch {
+            // One that started is closed here, as the guards close theirs, never by its deinit on the main actor.
+            try? await started?.close()
             log.error("\(self.id, privacy: .public): node start failed: \(String(describing: error), privacy: .public)")
             send(.error(ConnectionCopy.couldNotStart))
         }
