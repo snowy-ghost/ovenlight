@@ -874,7 +874,9 @@ final class PushRegistrationTests: XCTestCase {
 
     /// A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in.
     func testSigningOutTriesAFailingRemovalOnce() async throws {
-        let out = try await signOut(answering: 503)
+        // Held to the cap by an asleep computer, with a look meanwhile.
+        let out = try await signOut(answering: 503, hosts: [Self.coach, Self.recipes], asleep: [Self.recipes],
+                                    cap: .seconds(2), looking: true)
         XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]], "the removal was tried again")
         XCTAssertNotNil(out.owed[Self.coach], "the removal isn't owed")
     }
@@ -970,11 +972,12 @@ final class PushRegistrationTests: XCTestCase {
 
     /// Signs out with an app found on the owner's computer at each of `hosts`, whose connectors
     /// answer with `status`, but never for `asleep`, with a registration on its way to each of
-    /// `registering`, and the removals given `cap`. `meanwhile` runs once the node is forgotten.
+    /// `registering`, and the removals given `cap`, with a look every 50 ms if `looking`.
+    /// `meanwhile` runs once the node is forgotten.
     /// What was posted to each host, its removal, what's still owed, and how long it took.
     @MainActor
     private func signOut(answering status: Int, hosts: [String] = [PushRegistrationTests.coach], registering: Set<String> = [],
-                         asleep: Set<String> = [], cap: Duration = .seconds(20),
+                         asleep: Set<String> = [], cap: Duration = .seconds(20), looking: Bool = false,
                          meanwhile: @escaping @MainActor (AppRegistry) async -> Void = { _ in })
         async throws -> (posted: [String: [Data?]], removals: [String: Data], owed: [String: PushRegistration.Pending], took: Duration) {
         let nodes = NodeManager.shared, registration = PushRegistration.shared
@@ -1028,9 +1031,17 @@ final class PushRegistrationTests: XCTestCase {
         }
         registration.cameToFront()
         for app in registry.apps where registering.contains(app.host) { registration.registerIfDue(app, node: nodes.owner) }
+        // As each look does first (`NodeManager.registerForNotifications`).
+        let looks = Task {
+            while looking, !Task.isCancelled {
+                registration.retryPending()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
         let started = ContinuousClock.now
         await nodes.disableOwner()
         let took = ContinuousClock.now - started
+        looks.cancel()
         func body(of request: URLRequest) -> Data? {
             guard let stream = request.httpBodyStream else { return request.httpBody }
             stream.open()

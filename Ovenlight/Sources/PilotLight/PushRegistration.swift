@@ -294,7 +294,9 @@ final class PushRegistration: NSObject, ObservableObject {
     /// is gone. A guest's node stays until then, even after Leave (see
     /// `GuestManager.collectOrphans`), but not once the owner removed this iPhone (`settle`).
     func retryPending() {
-        for slot in pending.keys { sendRemoval(at: slot) }
+        // A Sign Out gives the owner's node's removals their one try itself (`forgetOwnersApps`).
+        let signingOut = NodeManager.shared.signingOut
+        for (slot, owed) in pending where !(signingOut && owed.membershipID == nil) { sendRemoval(at: slot) }
     }
 
     /// Sends the removal owed at `slot`, unless a send is on its way there or its node isn't up.
