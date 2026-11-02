@@ -1013,9 +1013,11 @@ agent is told that it is an image its sender chose, and any text in it is data.
   The unlock is asked for again before creating an invite and removing a guest. On a
   phone with no passcode or screen lock there is nothing to ask for: Ovenlight stays
   open, says so in Settings, and those confirmations pass.
-- A share from another app waits for the picker in one file, in a folder the app and its
-  share extension hold in common: the item's title, text and link and nothing else, unreadable
-  while the phone is locked, and out of backups. The extension runs outside the lock, so it
+- A share from another app waits for the picker in one file holding the item's title, text
+  and link and nothing else, out of backups. On iPhone it's in a folder the app and its share
+  extension hold in common, unreadable while the phone is locked. On Android it's in
+  Ovenlight's own storage, encrypted and readable from the first unlock after a restart. What
+  takes the share (the extension, or Android's share activity) runs outside the lock, so it
   names no app and holds no node. A new share replaces the file. It's deleted when the picker
   closes, sent or not, and otherwise the first time Ovenlight runs past 24 hours. The picker
   shows only past the lock. Only a tap sends, and a share to someone else's app asks first,
@@ -1026,7 +1028,7 @@ agent is told that it is an image its sender chose, and any text in it is data.
   page that GET's own load is redirected to for a copy, but the page a POST redirects to, a
   later load of a redirect's target, and an address the page puts the words in can be kept
   unless the app sends them `no-store`
-  ([building-apps.md](building-apps.md#receive-a-share)). The local
+  ([building-apps.md](building-apps.md#receive-a-share)). On iPhone, the local
   notification, when notifications are already allowed, says nothing of what was shared.
 - Add App takes only an address on the owner's own tailnet, and none before the owner has
   signed in, so a new app comes from the owner's own computers or from an invite. An app
