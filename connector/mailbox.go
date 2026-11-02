@@ -447,11 +447,8 @@ func (d *daemon) mailboxRound() bool {
 	var missing []string
 	// While a rate limit pauses copies, only a revocation brings one.
 	if slices.ContainsFunc(r.targets, r.goes) || !r.paused && (!slices.Equal(names, box.indexed) || now.Sub(box.last) >= mailboxBackstop) {
-		// One for a round that sends no copy or starter, as a revocation's, says so, and the
-		// relay lets it in on the room it keeps for revocations.
-		revoking := !slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() })
 		var err error
-		if missing, err = p.relay.Index(ctx, r.proof, conn, names, revoking); err != nil {
+		if missing, err = p.relay.Index(ctx, r.proof, conn, names); err != nil {
 			r.failed("sending the mailbox's index", err)
 			if !rateLimited(err) {
 				return true
