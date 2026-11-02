@@ -187,6 +187,10 @@ object SharingCopy {
     /** What a removal adds when the person has unused invites; a review invite is said so, as canceling it alone is. */
     fun invitesCanceled(review: Boolean) = " Their unused invites are canceled too." + if (review) " $cancelReview" else ""
 
+    /** The same, when removing the person from [app], or from every app, cancels an open invite. */
+    fun invitesCanceled(guests: AdminGuestList?, person: String, app: String? = null) =
+        if (guests?.hasOpenInvites(person, app) == true) invitesCanceled(review = guests.hasOpenInvites(person, app, review = true)) else ""
+
     const val thisIsSomeoneElse = "This is someone else…"
     const val someoneYouShareWith = "Someone you share with"
     const val someoneNew = "Someone new"
@@ -813,7 +817,8 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
         val offered = openGroups(person)
         RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
-            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug),
+            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug) +
+                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug),
             offered.size, onDismiss = { removing = null },
         ) { stopping ->
             scope.launch {

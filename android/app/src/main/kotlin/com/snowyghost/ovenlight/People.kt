@@ -225,7 +225,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
     if (removing.isNotEmpty()) {
         val refs = removing
         val who = if (refs.size == 1) name(refs[0]) else stringResource(R.string.people_they)
-        fun invited(review: Boolean) = refs.any { ref -> machines.any { it.id == ref.machineID && it.guests.hasOpenInvites(ref.person, review) } }
+        fun invited(review: Boolean) = refs.any { ref -> machines.any { it.id == ref.machineID && it.guests.hasOpenInvites(ref.person, review = review) } }
         val copies = machines.any { machine ->
             SharingCopy.keepsCopies(machine.guests.guests.filter { guest -> guest.isActive && refs.any { it.machineID == machine.id && it.person == guest.person } }, machine.apps)
         }
@@ -380,10 +380,11 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
             Removal.Everything -> stringResource(R.string.remove_title, name)
         }
         val message = when (removal) {
-            is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name)
+            is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name) +
+                SharingCopy.invitesCanceled(machine?.guests, page.personID, removal.app.slug)
             is Removal.Device -> stringResource(SharingCopy.removalOfDevice(SharingCopy.keepsCopies(person.guests.filter { it.deviceId == removal.id }, machine?.apps.orEmpty())), name)
             Removal.Everything -> stringResource(SharingCopy.removal(SharingCopy.keepsCopies(person.guests, machine?.apps.orEmpty())), name) +
-                if (machine?.guests?.hasOpenInvites(page.personID) == true) SharingCopy.invitesCanceled(review = machine.guests.hasOpenInvites(page.personID, review = true)) else ""
+                SharingCopy.invitesCanceled(machine?.guests, page.personID)
         }
         RemoveConfirmation(title, message, openGroups(removal).size, onDismiss = { removing = null }) { stopping -> remove(removal, stopping) }
     }
