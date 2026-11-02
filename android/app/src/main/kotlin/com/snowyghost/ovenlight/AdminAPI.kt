@@ -472,8 +472,9 @@ data class AdminGuestList(
         return groupInvites.filter { it.state == AdminInvite.sent && it.id in used }.map { AdminRevokeResult.Group(it.id, it.to) }
     }
 
-    fun hasOpenInvites(person: String, review: Boolean = false): Boolean =
-        invites.any { it.person == person && it.state == AdminInvite.sent && (!review || it.review == true) }
+    /** Whether the person has an open invite, for [app] or any: removing them cancels those. */
+    fun hasOpenInvites(person: String, app: String? = null, review: Boolean = false): Boolean =
+        invites.any { it.person == person && it.state == AdminInvite.sent && (app == null || it.app == app) && (!review || it.review == true) }
 
     companion object {
         val decoder = ObjectDecoder("AdminGuestList") { fields ->

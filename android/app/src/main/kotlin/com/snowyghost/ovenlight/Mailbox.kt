@@ -462,8 +462,7 @@ object PilotLightRelay {
 /**
  * When this phone asks the mailbox: after each look, for apps whose computer didn't answer and
  * whose copy is ten minutes old, and as an app gives up on its computer, only ever for an app
- * whose computer last said it has Pilot Light ([hasPilotLight]). A wake, once Android has one
- * (the plan's phase 2), calls [revoke] with the record it carries and [backgroundWork]. Copies
+ * whose computer last said it has Pilot Light ([hasPilotLight]). A wake runs [wake]. Copies
  * staged while locked are committed once the phone is unlocked. Main thread only, as
  * KeepWarmSession is; [scope] runs on it.
  */
@@ -550,6 +549,21 @@ class MailboxRefresh(
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) } ?: return null
         handle(outcome, app)
         return outcome
+    }
+
+    /**
+     * A wake's message: its record ([revoke]), then [backgroundWork] for most of the 10 seconds
+     * Firebase gives it (OvenlightMessagingService). Whatever cuts it short, its own limit or
+     * Firebase's, [rest] has a job finish what didn't fit.
+     */
+    suspend fun wake(record: ByteArray?, rest: () -> Unit) {
+        var done = false
+        try {
+            record?.let { revoke(it) }
+            done = backgroundWork(6.seconds)
+        } finally {
+            if (!done) rest()
+        }
     }
 
     /**

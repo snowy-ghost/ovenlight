@@ -19,6 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -232,6 +235,69 @@ class PushTests {
         assertNull(keys.key(app.host, owner = true, create = false))
         assertEquals(PushRegistration.removal(keys.publicKey(key)), json(preferences.getString(PushRegistration.PENDING_KEY)!!)
             .getValue("chores.example.ts.net").jsonObject.string("body"))
+    }
+
+    /**
+     * A removal through the owner's node stays owed when a computer answers without Pilot
+     * Light, as one rolled back to 1.1.3 does, until an update brings Pilot Light back there.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalAnsweredWithoutPilotLightStaysOwed() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
+        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        keys.key(app.host, owner = true, create = true)!!
+        var answer = FetchResponse(404, """{"error":"not found","code":"not_found"}""".toByteArray())
+        clients.respond = { answer }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        fun owed() = preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] }
+
+        push.forget(app, apps = emptyList()).joinAll()
+        assertNotNull("a rolled-back computer's answer dropped the removal", owed())
+        answer = FetchResponse(200, "{}".toByteArray())
+        push.retryPending().joinAll()
+        assertNull(owed())
+    }
+
+    /**
+     * Signing out tells each of the owner's computers to forget this phone, through the owner's
+     * node before it logs out, since nothing could send it after.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutTellsTheConnectors() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        val key = keys.key(app.host, owner = true, create = true)!!
+        nodes.onOwnerSigningOut = { push.ownerSigningOut(listOf(app)) }
+        val order = mutableListOf<String>()
+        clients.respond = { request ->
+            order += "${request.url} ${okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()}"
+            FetchResponse(200, "{}".toByteArray())
+        }
+        clients.onLogout = { order += "logout" }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        nodes.disableOwner()
+        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push ${PushRegistration.removal(keys.publicKey(key))}", "logout"), order)
+        assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
     }
 
     /** A removed app's missed copies go with its registration, and so do those of apps gone at launch. */
@@ -759,7 +825,7 @@ class PushTests {
         val host = "chores.example.ts.net"
         val key = keys.key(host, owner = true, create = true)!!
         val woken = mutableListOf<String?>()
-        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) { woken += it?.decodeToString() }
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) { woken += it?.decodeToString() }
         val now = Instant.ofEpochSecond(1_760_300_060)
         val app = """{"v":1,"kind":"app","host":"$host","app":"Chores","title":"Bins tonight","body":"Green bin out by 8.","path":"/today","id":"a","at":1760300000}"""
         val sealed = sealing.sealPush(app, key)
@@ -787,6 +853,22 @@ class PushTests {
         assertEquals("each wake runs the mailbox, with its record", listOf(null, "record"), woken)
     }
 
+    /** An app turned off in its menu shows nothing that arrives for it, though its connector hasn't heard yet and still sends. */
+    @Test
+    fun testAnAppTurnedOffInItsMenuNeverAlerts() = runTest {
+        val push = registration()
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val key = keys.key(app.host, owner = true, create = true)!!
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), push::isOn) {}
+        fun message(id: String) = sealing.sealPush("""{"v":1,"kind":"app","host":"chores.example.ts.net","app":"Chores","title":"Bins tonight","id":"$id","at":1760300000}""", key)
+        push.setOn(false, app)
+        delivery.receive(mapOf("s" to message("a")), Instant.ofEpochSecond(1_760_300_060))
+        assertEquals(emptyList<FakeNotices.Posted>(), notices.posted)
+        push.setOn(true, app)
+        delivery.receive(mapOf("s" to message("b")), Instant.ofEpochSecond(1_760_300_060))
+        assertEquals(listOf("Bins tonight"), notices.posted.map { it.shown.title })
+    }
+
     /**
      * Android only: a message sealed with a time no calendar holds (an owner's modified connector)
      * is refused where it's decoded, so nothing shows and the date arithmetic never runs.
@@ -795,7 +877,7 @@ class PushTests {
     fun testAMessageFromBeyondTheCalendarShowsNothing() = runTest {
         val host = "chores.example.ts.net"
         val key = keys.key(host, owner = true, create = true)!!
-        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) {}
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
         for (at in listOf(Long.MAX_VALUE, 10_000_000_000_000_000, -1L)) {
             val app = """{"v":1,"kind":"app","host":"$host","app":"Chores","title":"Bins tonight","id":"a","at":$at}"""
             delivery.receive(mapOf("s" to sealing.sealPush(app, key)), Instant.ofEpochSecond(1_760_300_060))
@@ -816,7 +898,7 @@ class PushTests {
     fun testOnlyABackgroundPushIsAWake() = runTest {
         val key = keys.key("chores.example.ts.net", owner = true, create = true)!!
         var wakes = 0
-        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) { wakes++ }
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) { wakes++ }
         val app = """{"v":1,"kind":"app","host":"chores.example.ts.net","app":"Chores","title":"Chores","body":"Bins","id":"a","at":1760300000}"""
         delivery.receive(mapOf("s" to sealing.sealPush(app, key)), Instant.ofEpochSecond(1_760_300_060))
         delivery.receive(emptyMap())
@@ -1109,7 +1191,7 @@ class PushMessageTests {
     fun testRenderingOpensReplacesAndRemembers() = runTest {
         val notices = FakeNotices()
         val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
-        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
         val sealed = sealing.sealPush(appPlain, key)
         val now = Instant.ofEpochSecond(1_760_300_060)
         delivery.receive(mapOf("s" to sealed), now)
@@ -1124,7 +1206,7 @@ class PushMessageTests {
         assertTrue("the same message again comes quietly", again.shown.quiet)
 
         notices.posted.clear()
-        PushDelivery({ emptyList() }, sealing, notices, PushSeen(MemoryStore())) {}.receive(mapOf("s" to sealed), now)
+        PushDelivery({ emptyList() }, sealing, notices, PushSeen(MemoryStore()), { true }) {}.receive(mapOf("s" to sealed), now)
         delivery.receive(mapOf("s" to "AAAA"), now)
         assertEquals("without the key, or with a message it can't open, nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
     }
@@ -1176,7 +1258,7 @@ class PushMessageTests {
     fun testAnUpReplacesItsComputersAlert() = runTest {
         val notices = FakeNotices()
         val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
-        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
         val now = Instant.ofEpochSecond(1_760_300_660)
         val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":1760300000}"""
         val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
@@ -1206,7 +1288,7 @@ class PushMessageTests {
     fun testALateAlertDoesntReplaceItsAllClear() = runTest {
         val notices = FakeNotices()
         val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
-        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
         val now = Instant.ofEpochSecond(1_760_301_300)
         val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
         val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":1760300000}"""
@@ -1225,7 +1307,7 @@ class PushMessageTests {
     fun testALateAllClearDoesntReplaceANewerAlert() = runTest {
         val notices = FakeNotices()
         val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
-        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
         val now = Instant.ofEpochSecond(1_760_302_100)
         val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
         val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d2","at":1760302000}"""
@@ -1236,7 +1318,7 @@ class PushMessageTests {
 
         // A check-in seals its alert and the all-clear it owes with the same at: the alert wins.
         val tied = FakeNotices()
-        val same = PushDelivery({ keys }, sealing, tied, PushSeen(MemoryStore())) {}
+        val same = PushDelivery({ keys }, sealing, tied, PushSeen(MemoryStore()), { true }) {}
         same.receive(mapOf("s" to sealing.sealPush(down, key)), now)
         same.receive(mapOf("s" to sealing.sealPush(up.replace("1760301200", "1760302000"), key)), now)
         assertEquals("an all-clear as old as the alert posts nothing", 1, tied.posted.size)
@@ -1244,7 +1326,7 @@ class PushMessageTests {
 
         // The other way round, the alert replaces the all-clear it arrived after.
         val reversed = FakeNotices()
-        val other = PushDelivery({ keys }, sealing, reversed, PushSeen(MemoryStore())) {}
+        val other = PushDelivery({ keys }, sealing, reversed, PushSeen(MemoryStore()), { true }) {}
         other.receive(mapOf("s" to sealing.sealPush(up.replace("1760301200", "1760302000"), key)), now)
         other.receive(mapOf("s" to sealing.sealPush(down, key)), now)
         assertEquals(2, reversed.posted.size)
@@ -1256,7 +1338,7 @@ class PushMessageTests {
     fun testAClockThatRanAheadDoesntHoldBackLaterAlerts() = runTest {
         val notices = FakeNotices()
         val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
-        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
         val now = Instant.ofEpochSecond(1_760_301_300)
         val ahead = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":${now.epochSecond + 3 * 86_400}}"""
         delivery.receive(mapOf("s" to sealing.sealPush(ahead, key)), now)
@@ -1274,7 +1356,7 @@ class PushMessageTests {
     fun testALateAlertFromAClockAFewMinutesAheadStillShowsWhatIsNewer() = runTest {
         val notices = FakeNotices()
         val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
-        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
         val now = Instant.ofEpochSecond(1_760_301_300)
         val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":${now.epochSecond + 60}}"""
         val late = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":${now.epochSecond + 30}}"""

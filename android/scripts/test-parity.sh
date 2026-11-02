@@ -108,6 +108,7 @@ testAnEndOutOfItsWindowGivesTheAppsScreenANewView  # iPhone only: WebKit's end o
 testAStoppedCopyStaysStoppedAsItsComputerComesBack  # iPhone only: one gate for every load into a page. Android's stop is the page itself: the pool makes the page after the third end stopped (WebViewPool.page, AppPage.failRenderer), and it never opens its gate, the only way to its copy or a load, until Try Again (testAPageWhoseRendererKeepsEndingStaysStoppedUntilTryAgain)
 testAStoppedPageStaysStoppedThroughItsCopyAndItsComputer  # iPhone only, as above
 testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordinator.start. Android's page loads sit in AppPage, PageEdges and the app's Back (AppHostView), and its stop is the stopped page above, not a gate on each load
+testARestartDuringTheLogoutStartsNoNode  # iPhone only: its forget hold. Android's restart during a logout waits its turn behind it, so its node starts once the old login is gone (testARestartDuringTheLogoutStartsItsNodeOnlyOnceTheOldLoginIsGone)
 EOF
 }
 

@@ -617,6 +617,32 @@ class NodeManagerTests {
         assertFalse(nodes.stateDirectory(membership.id).exists())
     }
 
+    /** A start that comes while a guest is removed, as Ovenlight comes to the front, brings back no node for it. */
+    @Test
+    fun testAStartDuringARemovalBringsBackNoNode() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        val guest = nodes.guestNode(membership.id)!!
+        clients.status[membership.id] = status("Running")
+        guest.start()
+        var start: Job? = null
+        clients.onLogout = { start = launch { guest.start() } }
+        nodes.removeGuest(membership.id)
+        start!!.join()
+        assertEquals("only the removed node was made", 1, clients.nodes.count { it.id == membership.id })
+        assertFalse(guest.isRunning)
+        assertFalse("its state stays gone", nodes.stateDirectory(membership.id).exists())
+    }
+
     /** A start that comes as a node is forgotten finds its state gone and a folder of its own, never deleted from under the node it makes. */
     @Test
     fun testAStartCantSlipInBetweenALogOutsStopAndItsDelete() = runTest {
@@ -642,9 +668,14 @@ class NodeManagerTests {
         assertFalse("with nothing left of the old login", File(directory, "tailscaled.state").exists())
     }
 
-    /** A restart that comes during a logout and forget, as a foreground check's on a dead loopback, starts no node over the state the logout deletes. */
+    /**
+     * A restart that comes during a logout and forget, as a foreground check's on a dead
+     * loopback, waits its turn behind the logout: its node starts only once the old login is
+     * gone, never over the state the logout deletes. Android holds no forget across the logout,
+     * as the iPhone does, so the restart's node does start then.
+     */
     @Test
-    fun testARestartDuringTheLogoutStartsNoNode() = runTest {
+    fun testARestartDuringTheLogoutStartsItsNodeOnlyOnceTheOldLoginIsGone() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         val invite = InviteLink.parse(
@@ -668,6 +699,45 @@ class NodeManagerTests {
         restart!!.join()
         assertTrue("the first node logged out", clients.nodes.first().loggedOut)
         assertEquals("the restart's node starts only once the old login is gone", listOf(false), startedOverState)
+    }
+
+    /** Two logouts of one node that overlap, Sign Out's and a removal's say, log it out once and start no node over its state while either runs. */
+    @Test
+    fun testOverlappingLogoutsOfOneNodeLogItOutOnce() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        val state = File(nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }, "tailscaled.state").apply { writeText(savedLogin) }
+        nodes.owner.start()
+        val startedOverState = mutableListOf<Boolean>()
+        clients.onStart = { startedOverState += state.exists() }
+        var restart: Job? = null
+        clients.onLogout = { if (restart == null) restart = launch { nodes.owner.restart() } }
+        listOf(launch { nodes.owner.logOutAndForget() }, launch { nodes.owner.logOutAndForget() }).joinAll()
+        restart!!.join()
+        assertTrue("the node logged out", clients.nodes.first().loggedOut)
+        assertEquals("the restart's node starts only once both logouts are done", listOf(false), startedOverState)
+        assertEquals("the second logout found nothing left to log out", 1, clients.nodes.count { it.loggedOut })
+        assertFalse(state.exists())
+    }
+
+    /** A restart that comes while the logout's own node starts from the saved login waits for the logout: that node logs out, and the restart's starts only once the old login is gone. */
+    @Test
+    fun testARestartDuringTheLogoutsOwnStartStillLogsOut() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        val state = File(nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }, "tailscaled.state").apply { writeText(savedLogin) }
+        val startedOverState = mutableListOf<Boolean>()
+        var restart: Job? = null
+        clients.onStart = {
+            startedOverState += state.exists()
+            if (restart == null) restart = launch { nodes.owner.restart() }
+        }
+        nodes.owner.logOutAndForget()
+        restart!!.join()
+        assertTrue("the logout's own node logged out", clients.nodes.first().loggedOut)
+        assertEquals("the logout's node from the saved login, then the restart's once it's gone", listOf(true, false), startedOverState)
     }
 
     @Test

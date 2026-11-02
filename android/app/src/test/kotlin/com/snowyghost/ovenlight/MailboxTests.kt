@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -384,7 +385,7 @@ class MailboxTests {
             key,
         )
         val notices = FakeNotices()
-        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) { it?.let { record -> refresh.revoke(record) } }
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) { it?.let { record -> refresh.revoke(record) } }
         commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
         assertNotNull(store.copy(app.dataStoreID, now))
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(record)), now)
@@ -403,6 +404,21 @@ class MailboxTests {
         fun refresh(mailbox: Mailbox) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, this, hasPilotLight = { true })
         assertTrue("finished", refresh(mailbox).backgroundWork(10.seconds))
         assertFalse("ended by its time", refresh(hanging).backgroundWork(1.seconds))
+    }
+
+    /** A wake cut short by Firebase's time, before its own limit ends it, still leaves a job for what didn't fit. */
+    @Test
+    fun testAWakeCutShortLeavesTheRestToAJob() = runBlocking {
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley", dataStoreID = storeID)
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        keys.key(host, owner = false, create = true)
+        val hanging = Mailbox(relay, { awaitCancellation() }, store, MailboxLedger(File(root, "hanging.json")), File(root, "hanging"), sealing)
+        fun refresh(mailbox: Mailbox) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, this, hasPilotLight = { true })
+        var jobs = 0
+        withTimeoutOrNull(1.seconds) { refresh(hanging).wake(null) { jobs += 1 } }
+        assertEquals("cut short", 1, jobs)
+        refresh(mailbox).wake(null) { jobs += 1 }
+        assertEquals("finished in its time", 1, jobs)
     }
 
     /**
@@ -457,7 +473,7 @@ class MailboxTests {
         relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(MailboxVectors.plain("copy"), key), mapOf("ETag" to "\"1\""))
         assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
         assertNull("the mailbox isn't asked", refresh.fetch(app))
-        val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore())) { it?.let { record -> refresh.revoke(record) } }
+        val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore()), { true }) { it?.let { record -> refresh.revoke(record) } }
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(sealing.seal(MailboxVectors.plain("removed"), key))), now)
         assertFalse("what was staged is gone", mailbox.hasStaged(storeID))
         assertEquals("access ended", listOf(app), ended)

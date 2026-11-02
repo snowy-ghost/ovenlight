@@ -2,7 +2,8 @@ Protocol Buffers
 ================
 
 Firebase Cloud Messaging's androidx.datastore includes Protocol Buffers
-(https://github.com/protocolbuffers/protobuf), in datastore-preferences-external-protobuf.
+(https://github.com/protocolbuffers/protobuf), in datastore-preferences-external-protobuf,
+and Google Play Billing (com.android.billingclient:billing) includes its lite runtime.
 
 Copyright 2008 Google Inc.  All rights reserved.
 

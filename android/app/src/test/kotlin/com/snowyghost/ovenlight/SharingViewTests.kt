@@ -198,6 +198,19 @@ class SharingViewTests {
         text("Sam · Book Club · 30 minutes ago").assertIsDisplayed()
     }
 
+    /** A group joiner can type any name: one that reads as "You" is marked as a guest's, so it never reads as the owner's own feedback. */
+    @Test
+    fun testAGuestNamedYouDoesntReadAsTheOwner() {
+        val feedback = listOf(
+            AdminFeedback("f1", now.minusSeconds(1_800), "book-club", "you", "guest", note = "The chapter list stops scrolling."),
+            AdminFeedback("f2", now.minusSeconds(7_200), "book-club", "Dimitri", "owner", note = "The cover is blurry."),
+        )
+        show(state(listOf(machine.copy(feedback = feedback))))
+        composeRule.onNodeWithText("Feedback").performClick()
+        text("you (guest) · Book Club · 30 minutes ago").assertIsDisplayed()
+        text("You · Book Club · 2 hours ago").assertIsDisplayed()
+    }
+
     @Test
     fun testPeopleAndSharingSaysWhyItsEmpty() {
         show(state(emptyList()).copy(isAvailable = false))
@@ -802,6 +815,26 @@ class SharingViewTests {
         inDialog("Who uses Kim’s device?").assertIsDisplayed()
     }
 
+    /** Android only: a move that went with errors comes back through the lock as it was, with what went wrong and Done, never Move again. */
+    @Test
+    fun testAMoveWithErrorsStaysDoneThroughTheLock() {
+        val place = SharingPlace(SharingPage.List).apply { pages += SharingPage.Person(machine.id, "p2") }
+        var locked by mutableStateOf(false)
+        answer = { FetchResponse(200, """{"from":"Kim","to":"Sam","person":"p1","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}""".toByteArray()) }
+        composeRule.setContent { OvenlightTheme { if (!locked) SharingScreen(state(flow = MutableStateFlow(listOf(groupMachine))), place, onClose = {}, scope = rememberCoroutineScope()) } }
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Sam").performClick()
+        inDialog("Move").performClick()
+        composeRule.waitForIdle()
+        inDialog("Done").assertIsDisplayed()
+        composeRule.runOnIdle { locked = true }
+        composeRule.runOnIdle { locked = false }
+        inDialog("moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
+        inDialog("Done").assertIsDisplayed()
+        composeRule.onNodeWithText("Move").assertDoesNotExist()
+        assertEquals("moved once", 1, requests.count { it.url.encodedPath == "/v1/guests/n2/move" })
+    }
+
     /** The screen opens where its place says, as after the lock took it apart. */
     @Test
     fun testTheScreenComesBackToItsPage() {
@@ -969,7 +1002,10 @@ class SharingViewTests {
         inDialog(detail).assertDoesNotExist()
     }
 
-    /** A Create that failed says why under the name until the name changes: then the footer is the name's again, with any namesake warning that says why Create waits. */
+    /**
+     * A Create that failed says why under the name until the name changes: then the footer is the name's again, with any namesake
+     * warning that says why Create waits. The name edited back to the one it failed for doesn't bring the error back.
+     */
     @Test
     fun testAFailedCreatesErrorGoesWithTheNameItWasFor() {
         val composer = InviteComposer(machine, club)
@@ -983,10 +1019,35 @@ class SharingViewTests {
         field.performTextInput("e")
         composeRule.onNode(hasText("Joe sees this name", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+        field.performTextReplacement("Jo")
+        composeRule.onNode(hasText("Jo sees this name", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
         inDialog("Create").performClick()
         inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
         field.performTextReplacement("Sam")
         composeRule.onNode(hasText("Sam is already in the list below.", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+    }
+
+    /** Android only: a Create that failed on the group form says why there only, and one that failed for a person doesn't follow onto the group form. */
+    @Test
+    fun testAFailedCreatesErrorStaysOnItsForm() {
+        val composer = InviteComposer(groupMachine, club)
+        composeRule.setContent {
+            OvenlightTheme { InviteComposerDialog(composer, state(listOf(groupMachine)).copy(isAvailable = false, ownerState = NodeState.Connecting), rememberCoroutineScope(), onDismiss = {}) }
+        }
+        inDialog(SharingCopy.inviteGroup).performScrollTo().performClick()
+        composeRule.onNodeWithText(SharingCopy.groupName).performTextInput("Family chat")
+        inDialog("Create").performClick()
+        inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        inDialog("Their name, like Sam").assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+        composeRule.onNodeWithText("Their name, like Sam").performTextInput("Jo")
+        inDialog("Create").performClick()
+        inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
+        inDialog(SharingCopy.inviteGroup).performScrollTo().performClick()
+        inDialog(SharingCopy.groupFooter).assertIsDisplayed()
         inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
     }
 

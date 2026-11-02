@@ -698,7 +698,8 @@ private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Un
                 text = {
                     Column {
                         Text(feedback)
-                        Text(why, style = MaterialTheme.typography.bodySmall)
+                        // Why, at full contrast, past the item's disabled color.
+                        Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_feedback), contentDescription = null) },

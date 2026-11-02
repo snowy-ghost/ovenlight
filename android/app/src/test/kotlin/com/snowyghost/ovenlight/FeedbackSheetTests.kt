@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
 import java.util.Base64
@@ -218,6 +219,12 @@ class FeedbackSheetTests {
         composeRule.waitForIdle()
         inEveryLook { text("Keep the note under 4,000 characters.").assertIsDisplayed() }
         assertTrue("nothing sent", sent.isEmpty())
+
+        // Cut to fit, the line goes with the note it was about.
+        field.performTextReplacement("é".repeat(FeedbackPayload.maxNote))
+        composeRule.waitForIdle()
+        text("Keep the note under 4,000 characters.").assertDoesNotExist()
+        text("Goes to your feedback in People & sharing.").assertIsDisplayed()
     }
 
     @Test

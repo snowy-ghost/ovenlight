@@ -228,6 +228,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** What [warm] read, by store, and what commits and removals since have said: all [stamp] reads. */
     private val stamps = ConcurrentHashMap<UUID, Known>()
 
+    /** Each store's [person] once read, empty for none, so a look on the main thread reads no file ([warm] fills it). */
+    private val persons = ConcurrentHashMap<UUID, String>()
+
     /** Stores made since launch, which [sweep] leaves: one is filled before its app names it. */
     private val made = ConcurrentHashMap.newKeySet<UUID>()
 
@@ -406,6 +409,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.
             val known = stamps[id] ?: read(id, now)?.also { stamps.putIfAbsent(id, it) }
+            // Off the main thread, so a look finds it held.
+            person(id)
             // A fetch under way has the store to itself, and its commit waits for the lock.
             locked(id) {
                 if (fetches[id] != null) return@locked
@@ -470,7 +475,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             // Never over a whoami written meanwhile.
             if (names && person == null) decoded.person?.let { id ->
                 people.mkdirs()
-                runCatching { Files.write(personFile(storeID).toPath(), id.toByteArray(), StandardOpenOption.CREATE_NEW) }
+                runCatching { Files.write(personFile(storeID).toPath(), id.toByteArray(), StandardOpenOption.CREATE_NEW) }.onSuccess { persons[storeID] = id }
             }
             val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
             directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
@@ -500,7 +505,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * `made` is, so a removal of the copy keeps it, until the store goes. An empty file, the first
      * copy's create-only write cut short, is none.
      */
-    fun person(storeID: UUID): String? = runCatching { personFile(storeID).readText() }.getOrNull()?.ifEmpty { null }
+    fun person(storeID: UUID): String? =
+        persons.computeIfAbsent(storeID) { runCatching { personFile(storeID).readText() }.getOrNull().orEmpty() }.ifEmpty { null }
 
     /**
      * The store's computer takes this phone for [person] now, as its whoami says (see [person]).
@@ -509,13 +515,14 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     fun see(person: String, storeID: UUID): Boolean {
         val before = person(storeID)
         if (before == person) return false
-        runCatching { write(personFile(storeID), person.toByteArray()) }
+        runCatching { write(personFile(storeID), person.toByteArray()) }.onSuccess { persons[storeID] = person }
         return before != null
     }
 
     /** Deletes whom the store's computer took this phone for, as its app goes (see [person]). */
     fun removePerson(storeID: UUID) {
         personFile(storeID).delete()
+        persons.remove(storeID)
     }
 
     private fun personFile(storeID: UUID) = File(people, storeID.toString().uppercase())
@@ -535,6 +542,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
                 locked(id) {
                     folder.deleteRecursively()
                     know(id, Known.None)
+                    persons.remove(id)
                 }
             }
         }
