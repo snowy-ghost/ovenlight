@@ -477,6 +477,12 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound]
     }
 
+    /// The share notification leads into Ovenlight, and inside it shows nothing: the picker is
+    /// already up, or comes up past the lock.
+    nonisolated static func presentation(of request: UNNotificationRequest) -> UNNotificationPresentationOptions {
+        request.identifier == ShareHandoff.notification ? [] : presentation(of: request.content)
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
         #if DEBUG
@@ -491,7 +497,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
             SavedJSON.appendToDocuments(line, file: "push-log.txt")
         }
         #endif
-        return Self.presentation(of: notification.request.content)
+        return Self.presentation(of: notification.request)
     }
 
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.

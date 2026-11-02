@@ -90,6 +90,7 @@ testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage  # iPhone only: th
 testTheSignInPageHandsItsSignInToTheMachinesPage  # iPhone only, as above
 testAPagesSafariViewForgetsTheSignInWhenWhatItSitsOnGoes  # iPhone only, as above
 testAPagesSafariViewForgetsTheSignInAsItIsDismissed  # iPhone only, as above
+testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
 testATappedNotificationForAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above
 testAnOvenlightLinkTakesThePagesSafariViewAway  # iPhone only, as above
 testOpeningAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above
