@@ -934,7 +934,11 @@ func discoveryChecks(app App, host string) []Check {
 	checks := []Check{manifest, iconCheck(app, host, d, site), themeCheck(site)}
 	if d.manifest != nil {
 		// Only an unusable one: most apps take no shares, and that's no fault.
-		if _, why := d.manifest.shareTarget(d.manifestURL); why != "" {
+		target, why := d.manifest.shareTarget(d.manifestURL)
+		if target != nil && target.Enctype != formEnctype {
+			why = "its enctype is " + target.Enctype + ", and files don't come through yet, so only " + formEnctype + " works"
+		}
+		if why != "" {
 			checks = append(checks, Check{ID: "share-target", Status: statusWarn, Actor: actorAgent,
 				Message: "the web manifest's share_target isn't used, so Ovenlight won't offer the app for shares: " + clip(why, 200),
 				Fix:     `Declare it as {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}}, with a relative action, method GET or POST, and at least one of those params.`})

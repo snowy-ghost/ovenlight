@@ -35,6 +35,10 @@ type ShareTarget struct {
 	Params  ShareParams `json:"params"`
 }
 
+// formEnctype is the one enctype phones send a share as. Another, such as multipart/form-data,
+// is kept as declared for the day they take files.
+const formEnctype = "application/x-www-form-urlencoded"
+
 // ShareParams names the fields the app reads a share from.
 type ShareParams struct {
 	Title string `json:"title,omitempty"`
@@ -203,7 +207,7 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	return &ShareTarget{
 		Action:  action,
 		Method:  method,
-		Enctype: strings.ToLower(cmp.Or(declared.Enctype, "application/x-www-form-urlencoded")),
+		Enctype: strings.ToLower(cmp.Or(declared.Enctype, formEnctype)),
 		Params:  declared.Params,
 	}, ""
 }
