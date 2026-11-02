@@ -1113,6 +1113,29 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A taken name is saved with its claim, so after a relaunch the join still waits for
+    /// another name and says why, rather than sending the taken one again.
+    @MainActor
+    func testATakenNameStillWaitsForAnotherAfterARelaunch() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared, store = NodeManager.shared.memberships
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        // As the connector's refusal left it, before Ovenlight was closed.
+        store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
+        await guests.resumePending()
+        XCTAssertEqual(guests.phases[invite.invite], .nameTaken("Annie"), "the taken name went again")
+        await guests.rename(invite.invite, to: "Annie B")
+        let claim = try XCTUnwrap(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite })
+        XCTAssertEqual(claim.name, "Annie B")
+        XCTAssertNil(claim.nameTaken, "the new name waits as taken")
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
     func testAFullGroupSaysSo() {
         let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
