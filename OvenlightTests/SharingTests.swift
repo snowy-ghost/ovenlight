@@ -2674,9 +2674,11 @@ final class AppMenuPlanTests: XCTestCase {
         var review = AdminInvite(id: "r", to: "App Review", person: "p", app: "coach", state: AdminInvite.sent, expires: expires)
         review.review = true
         let list = AdminGuestList(invites: [review])
-        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "coach"), SharingCopy.invitesCanceled(review: true))
+        // From one app, the line names it: their invites to other apps stay.
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "coach", appName: "Coach"),
+                       " Their unused invites to Coach are canceled too. " + SharingCopy.cancelReview)
         XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p"), SharingCopy.invitesCanceled(review: true))
-        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "notes"), "", "no invite for Notes")
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "notes", appName: "Notes"), "", "no invite for Notes")
         XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "q"), "")
         // While choosing people to remove, the one that invite protects says why it can't be chosen.
         XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: false, reviewed: true), "2 devices")
