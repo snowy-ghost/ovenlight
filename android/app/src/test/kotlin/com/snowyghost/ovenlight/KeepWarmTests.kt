@@ -153,6 +153,25 @@ class KeepWarmTests {
     }
 
     /**
+     * A commit leaves the bodies it doesn't name while another fetch is under way, which may
+     * be about to save a copy that names them, and the next commit takes them.
+     */
+    @Test
+    fun testACopyKeepsTheBodiesOfAFetchStillUnderWay() = runBlocking {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        store.fetching(id) {
+            store.fetching(id) {
+                store.writeBody("the other fetch's".toByteArray(), sha("the other fetch's"), id)
+                saveCopy(recipeBox, store, id)
+                assertTrue("deleted under the other fetch", store.hasBody(sha("the other fetch's"), id))
+            }
+            saveCopy(recipeBox, store, id)
+            assertFalse("kept once only this fetch was under way", store.hasBody(sha("the other fetch's"), id))
+        }
+    }
+
+    /**
      * A commit from the mailbox never puts a copy made earlier in place of the one here, which may
      * have come from the computer or the mailbox: after a computer's clock ran ahead and was set
      * right, the copy made while it was ahead stays until a later one comes.

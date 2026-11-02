@@ -454,7 +454,10 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer] at [now],
      * as a mailbox copy's [fetched] is its `made`, which may be days before). With none
      * yet, it names them unless [names] is false, as for a starter: its claim may settle to the
-     * person this phone already is, which the first whoami says. Bodies it doesn't name then go.
+     * person this phone already is, which the first whoami says. Bodies it doesn't name then go,
+     * once no other fetch is under way: one may have written or counted on a body for a copy it
+     * hasn't saved yet. Each caller commits from its own [fetching], and a later commit takes
+     * what this one leaves.
      */
     fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true, names: Boolean = true, now: Instant = Instant.now()) {
         val decoded = CopyManifest.decode(manifest)
@@ -477,8 +480,10 @@ class CopyStore(val root: File, private val seal: CopySeal) {
                 people.mkdirs()
                 runCatching { Files.write(personFile(storeID).toPath(), id.toByteArray(), StandardOpenOption.CREATE_NEW) }.onSuccess { persons[storeID] = id }
             }
-            val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
-            directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
+            if ((fetches[storeID] ?: 0) <= 1) {
+                val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
+                directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
+            }
         }
     }
 
