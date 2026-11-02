@@ -776,7 +776,7 @@ The JVM tests run the screens under Robolectric, and
 `connector/testdata/wire/`: a new file fails it until it has a case there.
 `test-parity.sh` fails when an iPhone test has no Android twin of the same name, outside
 a short list of exclusions, each with its reason. It reads the iPhone tests from
-`origin/app-1.0.2`, or the ref that `OVENLIGHT_SWIFT_SPEC` names. CI runs all three, with
+this tree's HEAD, or the ref that `OVENLIGHT_SWIFT_SPEC` names. CI runs all three, with
 `go vet` and `govulncheck` for the core, a release bundle and `verify-bundle.sh` (see
 [Shipping on Google Play](#shipping-on-google-play)).
 
