@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -114,8 +113,23 @@ type webManifest struct {
 	ThemeColor string         `json:"theme_color"`
 	Icons      []manifestIcon `json:"icons"`
 	// Read apart from the rest, so a share_target of the wrong shape costs the app its
-	// shares and not its icon.
-	ShareTarget json.RawMessage `json:"share_target"`
+	// shares and not its icon, and by its exact name (see UnmarshalJSON).
+	ShareTarget json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON reads share_target by its exact name, as phones and the spec do:
+// encoding/json alone would also take SHARE_TARGET.
+func (m *webManifest) UnmarshalJSON(data []byte) error {
+	type fields webManifest
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, (*fields)(m)); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	m.ShareTarget = members["share_target"]
+	return nil
 }
 
 type manifestIcon struct {
@@ -183,45 +197,80 @@ func sameOriginPath(base *url.URL, ref string) (string, bool) {
 
 // shareTarget turns the manifest's share_target into what a phone can use. Without one
 // it returns nil and no reason; with one it can't use, nil and why, for ovenlight check.
+// Members are read by their exact names, as phones and the spec read them: a missing or
+// null one takes its default, and one of another type makes the target unusable.
 func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	if len(m.ShareTarget) == 0 || string(m.ShareTarget) == "null" {
 		return nil, ""
 	}
-	var declared struct {
-		Action  string      `json:"action"`
-		Method  string      `json:"method"`
-		Enctype string      `json:"enctype"`
-		Params  ShareParams `json:"params"`
-	}
+	var declared, params map[string]json.RawMessage
 	if err := json.Unmarshal(m.ShareTarget, &declared); err != nil {
 		return nil, "it isn't an object with action, method and params"
 	}
-	method := strings.ToUpper(cmp.Or(declared.Method, "GET"))
+	if raw, ok := declared["params"]; ok && json.Unmarshal(raw, &params) != nil {
+		return nil, "its params isn't an object"
+	}
+	member := map[string]*string{}
+	for _, key := range []string{"action", "method", "enctype"} {
+		v, ok := stringMember(declared, key)
+		if !ok {
+			return nil, "its " + key + " isn't a string"
+		}
+		member[key] = v
+	}
+	var named ShareParams
+	for _, p := range []struct {
+		key  string
+		into *string
+	}{{"title", &named.Title}, {"text", &named.Text}, {"url", &named.URL}} {
+		v, ok := stringMember(params, p.key)
+		if !ok {
+			return nil, "its params' " + p.key + " isn't a string"
+		}
+		if v != nil {
+			*p.into = *v
+		}
+	}
+	method := "GET"
+	if v := member["method"]; v != nil {
+		method = strings.ToUpper(*v)
+	}
 	if method != "GET" && method != "POST" {
-		return nil, "its method is " + declared.Method + ", and only GET and POST work"
+		return nil, "its method is " + strconv.Quote(*member["method"]) + ", and only GET and POST work"
 	}
 	// The spec's two, the first with or without a parameter such as a charset, and files
 	// only with POST.
-	enctype, _, _ := strings.Cut(strings.ToLower(cmp.Or(declared.Enctype, formEnctype)), ";")
+	declaredEnctype := formEnctype
+	if v := member["enctype"]; v != nil {
+		declaredEnctype = *v
+	}
+	enctype, _, _ := strings.Cut(strings.ToLower(declaredEnctype), ";")
 	switch enctype = strings.TrimSpace(enctype); {
 	case enctype == filesEnctype && method != "POST":
 		return nil, "its enctype, " + filesEnctype + ", takes files, which need method POST"
 	case enctype != formEnctype && enctype != filesEnctype:
-		return nil, "its enctype is " + declared.Enctype + ", and only " + formEnctype + " and " + filesEnctype + " work"
+		return nil, "its enctype is " + strconv.Quote(declaredEnctype) + ", and only " + formEnctype + " and " + filesEnctype + " work"
 	}
-	if declared.Params == (ShareParams{}) {
+	if named == (ShareParams{}) {
 		return nil, "its params name no title, text or url"
 	}
-	action, ok := sameOriginPath(manifestURL, declared.Action)
-	if !ok || strings.TrimSpace(declared.Action) == "" {
-		return nil, "its action, " + declared.Action + ", isn't a path on the app's own origin"
+	var declaredAction string
+	if v := member["action"]; v != nil {
+		declaredAction = strings.TrimSpace(*v)
 	}
-	return &ShareTarget{
-		Action:  action,
-		Method:  method,
-		Enctype: enctype,
-		Params:  declared.Params,
-	}, ""
+	action, ok := sameOriginPath(manifestURL, declaredAction)
+	if !ok || declaredAction == "" {
+		return nil, "its action, " + declaredAction + ", isn't a path on the app's own origin"
+	}
+	return &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}, ""
+}
+
+// stringMember reads obj[key] as a string: nil when it's missing or null, and not ok when
+// it's another type.
+func stringMember(obj map[string]json.RawMessage, key string) (*string, bool) {
+	var v *string
+	raw, found := obj[key]
+	return v, !found || json.Unmarshal(raw, &v) == nil
 }
 
 // buildSiteManifest combines the page and its web manifest (nil when there is none).

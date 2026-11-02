@@ -376,7 +376,14 @@ func TestShareTarget(t *testing.T) {
 		{"no params", `{"action": "/share", "params": {}}`, nil, "no title, text or url"},
 		{"only files", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"files": []}}`, nil, "no title, text or url"},
 		{"wrong shape", `"share"`, nil, "isn't an object"},
-		{"wrong param shape", `{"action": "/share", "params": {"url": 1}}`, nil, "isn't an object"},
+		// The phones read these the same way (testAShareTargetReadsAsTheConnectorReadsIt).
+		{"empty method", `{"action": "/share", "method": "", "params": {"text": "t"}}`, nil, "method"},
+		{"null method", `{"action": "/share", "method": null, "params": {"text": "t"}}`, &ShareTarget{"/share", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
+		{"numeric method", `{"action": "/share", "method": 5, "params": {"text": "t"}}`, nil, "its method isn't a string"},
+		{"empty enctype", `{"action": "/share", "method": "POST", "enctype": "", "params": {"text": "t"}}`, nil, "enctype"},
+		{"numeric param", `{"action": "/share", "params": {"url": 1, "text": "t"}}`, nil, "its params' url isn't a string"},
+		{"upper-case keys", `{"ACTION": "/share", "Method": "POST", "Params": {"URL": "u"}}`, nil, "no title, text or url"},
+		{"padded action", `{"action": " /share ", "params": {"text": "t"}}`, &ShareTarget{"/share", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
 	}
 	for _, c := range cases {
 		var m webManifest
@@ -395,6 +402,13 @@ func TestShareTarget(t *testing.T) {
 		if !reflect.DeepEqual(site.ShareTarget, c.want) || site.ThemeColor == nil {
 			t.Errorf("%s: the site's manifest: %+v", c.name, site)
 		}
+	}
+	var m webManifest
+	if err := json.Unmarshal([]byte(`{"SHARE_TARGET": {"action": "/share", "params": {"text": "t"}}}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	if got, why := m.shareTarget(manifestURL); got != nil || why != "" {
+		t.Errorf("SHARE_TARGET read as share_target: %+v, %q", got, why)
 	}
 }
 
