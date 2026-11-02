@@ -1328,16 +1328,19 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				return nil
 			})
-			s.remove(sam)
-			s.round(time.Minute)
 			slot := strings.TrimPrefix(slotOf(t, tablet.device), "/v1/box/")
-			indexes, puts := len(s.relay.calls("/v1/box/index")), s.putsTo(slot)
-			s.live(10 * time.Minute)
+			puts := s.putsTo(slot)
+			s.remove(sam)
+			s.round(10 * time.Second)
+			indexes := len(s.relay.calls("/v1/box/index"))
+			for range 29 {
+				s.round(10 * time.Second)
+			}
 			if got := len(s.relay.calls("/v1/box/index")); got != indexes {
 				t.Errorf("%d indexes while the removal waited out its 429", got-indexes)
 			}
-			if got := s.putsTo(slot); got != puts {
-				t.Errorf("%d tries of the removal within its Retry-After", got-puts)
+			if got := s.putsTo(slot) - puts; got != 1 {
+				t.Errorf("%d tries of the removal in 30 rounds 10 s apart within its Retry-After", got)
 			}
 			s.refuseFor(nil)
 			s.round(10 * time.Hour)
