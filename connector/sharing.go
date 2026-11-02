@@ -486,6 +486,17 @@ func (st *sharingState) claimants(inviteID string) []string {
 	return out
 }
 
+// activeOn counts the devices that claimed the invite and still have their app.
+func (st *sharingState) activeOn(inviteID string) int {
+	var devices []string
+	for _, g := range st.Guests {
+		if g.InviteID == inviteID && g.Active() && !slices.Contains(devices, g.DeviceID) {
+			devices = append(devices, g.DeviceID)
+		}
+	}
+	return len(devices)
+}
+
 // matchGuests finds active guest records, optionally for one app only: with byPerson,
 // every device of that person; otherwise by device ID or invite ID, else person, else
 // name (any case). An ID any device has had names only the devices that had it (several

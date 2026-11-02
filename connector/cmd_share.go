@@ -117,8 +117,8 @@ func cmdShare(args []string) error {
 			return daemonRequired(p, err)
 		}
 		fmt.Printf("Canceled invite %s for %s%s.\n", reply.Invite.ID, reply.Invite.To, keyFate(*reply.Invite))
-		if reply.Invite.Group && reply.Invite.Joined > 0 {
-			fmt.Printf("The %d who joined with it keep the app; to remove them too: ovenlight revoke %s\n", reply.Invite.Joined, reply.Invite.ID)
+		if reply.Invite.Group && reply.StillJoined > 0 {
+			fmt.Printf("The %d who joined with it keep the app; to remove them too: ovenlight revoke %s\n", reply.StillJoined, reply.Invite.ID)
 		}
 		return nil
 	}

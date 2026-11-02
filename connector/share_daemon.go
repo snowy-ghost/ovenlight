@@ -178,6 +178,9 @@ func (d *daemon) handleSharingControl(req controlRequest, reply controlReply) co
 			return fail(err)
 		}
 		reply.Invite = &inv
+		d.sh.mu.Lock()
+		reply.StillJoined = d.sh.st.activeOn(inv.ID)
+		d.sh.mu.Unlock()
 	case "guests":
 		g := d.guestList()
 		reply.Guests = &g

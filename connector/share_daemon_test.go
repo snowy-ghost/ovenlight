@@ -2349,6 +2349,47 @@ func TestSyncWithoutGuestsLogsNoAllClear(t *testing.T) {
 	}
 }
 
+// serveCLI serves the daemon's control socket in a new state folder, which it returns,
+// for the CLI commands to call.
+func serveCLI(t *testing.T, d *daemon) string {
+	t.Helper()
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go d.serveControl(ln)
+	return state
+}
+
+// Canceling a group link says how many of those who joined with it still have the app,
+// not how many ever joined.
+func TestCancelGroupLinkCountsThoseWhoKeepTheApp(t *testing.T) {
+	d, _ := testDaemon(t)
+	gone := time.Now()
+	d.sh.mu.Lock()
+	d.sh.st.Groups = append(d.sh.st.Groups, Invite{ID: "g1", To: "Family chat", App: "coach", Group: true, State: inviteSent, Expires: gone.Add(time.Hour)})
+	d.sh.st.Guests = append(d.sh.st.Guests,
+		Guest{DeviceID: "nAnnie", Person: "pAnnie", Name: "Annie", App: "coach", InviteID: "g1", ClaimedAt: gone},
+		Guest{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach", InviteID: "g1", ClaimedAt: gone, RemovedAt: &gone})
+	d.sh.mu.Unlock()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	state := serveCLI(t, d)
+	out, _, err := captureOutput(t, func() error {
+		return cmdShare([]string{"--config", d.configPath, "--state", state, "--cancel", "g1"})
+	})
+	if err != nil || !strings.Contains(out, "The 1 who joined with it keep the app; to remove them too: ovenlight revoke g1\n") {
+		t.Errorf("cancel: %q, %v", out, err)
+	}
+}
+
 // The CLI's JSON and the plain guests list fence what others chose, each with a notice on
 // stderr naming its tag, and leave the recorded owner's login as it is.
 func TestCLIFencesWhatOthersChose(t *testing.T) {
@@ -2363,17 +2404,7 @@ func TestCLIFencesWhatOthersChose(t *testing.T) {
 	if err := d.cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
-	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(state) })
-	ln, err := listenControl(socketPath(state))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go d.serveControl(ln)
+	state := serveCLI(t, d)
 	run := func(cmd func([]string) error, args ...string) (string, *fence) {
 		t.Helper()
 		out, notice, err := captureOutput(t, func() error { return cmd(append([]string{"--config", d.configPath, "--state", state}, args...)) })
