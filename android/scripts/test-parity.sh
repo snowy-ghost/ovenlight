@@ -112,7 +112,6 @@ testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share exte
 testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's NSItemProvider reading. Android reads its share Intent's one EXTRA_TEXT
 testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 testAShareInAViewThatGoesSaysNothingWasSent      # Android's twin and fix come after the 1.1.0 code freeze, before the second check.sh full; remove this line with them
-testAnAppGoneWhileItsComputerIsAskedGetsNothing  # as above
 EOF
 }
 

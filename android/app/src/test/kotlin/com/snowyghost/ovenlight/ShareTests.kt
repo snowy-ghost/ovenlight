@@ -531,11 +531,31 @@ class ShareTests {
         val router = Router()
         router.shareItem.value = item
         router.present(RootSheet.Share)
-        assertTrue(router.mayStillSend(item, handoff))
-        assertFalse(router.mayStillSend(ShareItem(text = "Bread"), handoff))
+        val app = app()
+        assertNotNull(router.mayStillSend(item, app, listOf(app), handoff))
+        assertNull(router.mayStillSend(ShareItem(text = "Bread"), app, listOf(app), handoff))
         router.sheet.value = null
         assertEquals(item, router.shareItem.value)
-        assertFalse(router.mayStillSend(item, handoff))
+        assertNull(router.mayStillSend(item, app, listOf(app), handoff))
+    }
+
+    /**
+     * An app that leaves the list while its computer is asked (access ended, the owner
+     * forgotten) gets nothing: no page, which would make its data store again, and no app
+     * opening. One still listed goes as it's listed now.
+     */
+    @Test
+    fun testAnAppGoneWhileItsComputerIsAskedGetsNothing() {
+        val item = ShareItem(text = "Soup")
+        val handoff = handoff()
+        handoff.write(item)
+        val router = Router()
+        router.shareItem.value = item
+        router.present(RootSheet.Share)
+        val asked = app(shareTarget = target())
+        val renamed = asked.copy(name = "Recipes", shareTarget = target(action = "/notes/new"))
+        assertEquals(renamed, router.mayStillSend(item, asked, listOf(renamed), handoff))
+        assertNull(router.mayStillSend(item, asked, listOf(app("Notes")), handoff))
     }
 
     /** A newer share lands while the first's computer is being asked: sending the first would delete the second's file unseen. */
@@ -548,7 +568,8 @@ class ShareTests {
         router.shareItem.value = item
         router.present(RootSheet.Share)
         handoff.write(ShareItem(text = "Bread"))
-        assertFalse(router.mayStillSend(item, handoff))
+        val app = app()
+        assertNull(router.mayStillSend(item, app, listOf(app), handoff))
     }
 
     // What comes in from outside (Android's: the iPhone's extension only ever gets a share)

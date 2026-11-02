@@ -58,20 +58,22 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
 
     // Only with its computer answering this moment: the item goes before the app opens, and the
     // share is the page's to load, which a copy never takes (see [AppPage.share]).
-    fun send(app: WebApp) {
-        val request = (app.shareTarget?.send(item, app) as? ShareTarget.Send.Request)?.request ?: return
+    fun send(asked: WebApp) {
+        if (asked.shareTarget?.send(item, asked) !is ShareTarget.Send.Request) return
         scope.launch {
-            sending = app.id
-            val reach = reach(model, app)
+            sending = asked.id
+            val reach = reach(model, asked)
             sending = null
-            // Closed, replaced or locked meanwhile, nothing goes.
-            if (!model.shareMaySend(item)) return@launch
+            // Closed, replaced or locked meanwhile, or the app gone from the list, nothing goes.
+            // One still listed goes as it's listed now, its name and its target.
+            val app = model.shareMaySend(item, asked) ?: return@launch
             // A failed one keeps the item until its alert's OK closes the picker, so a return
             // to Ovenlight meanwhile finds the same share and leaves the alert up.
             if (reach != Reach.Reached) {
                 failure = ShareCopy.cantReach(app)
                 return@launch
             }
+            val request = (app.shareTarget?.send(item, app) as? ShareTarget.Send.Request)?.request ?: return@launch
             model.shareHandoff.delete()
             model.pool.share(request, app)
             model.router.open(app)

@@ -574,9 +574,9 @@ class OpenPageTests {
             }
             runBlocking { model.lock.unlock(fingerprint) }
             waitFor("the picker past the lock") { onMain { model.router.sheet.value == RootSheet.Share } }
-            assertTrue(onMain { model.shareMaySend(item) })
+            assertEquals(app.id, onMain { model.shareMaySend(item, app)?.id })
             onMain { model.lock.lock() }
-            assertFalse(onMain { model.shareMaySend(item) })
+            assertNull(onMain { model.shareMaySend(item, app) })
             assertEquals(item, onMain { model.shareHandoff.read() })
         } finally {
             runBlocking { model.lock.unlock(fingerprint) }
