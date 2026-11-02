@@ -1625,15 +1625,20 @@ func refusedForGood(err error) bool {
 }
 
 // endHeartbeat is the heartbeat loop's last request. An uninstall, which a person does
-// on purpose, stops the relay's watch, so no sleep alert follows. Any other stop, as the
-// computer restarts or shuts down or an update swaps the binary, can't tell whether the
-// connector comes back, so the watch stays, held restartGrace by one last check-in.
+// on purpose, stops the relay's watch, so no sleep alert follows, and so does a rollback,
+// to a release that may have no Pilot Light: either sends the all-clear owed once more
+// too, as no connector may send it after. Any other stop, as the computer restarts or
+// shuts down or an update swaps the binary, can't tell whether the connector comes back,
+// so the watch stays, held restartGrace by one last check-in.
 func (d *daemon) endHeartbeat() {
 	select {
 	case <-d.pilot.ending:
 		if err := d.pilot.stopWatch(); err != nil {
 			log.Printf("Pilot Light: %v", err)
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		d.allClear(ctx)
+		cancel()
 	default:
 		d.checkInFor(restartGrace)
 		d.pilot.keepSent()

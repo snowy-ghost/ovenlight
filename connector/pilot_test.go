@@ -2341,6 +2341,31 @@ func TestARefusalAnsweredAfterAHandOnKeepsTheNewPurchasesRun(t *testing.T) {
 	}
 }
 
+// The stop as the connector ends for good, at an uninstall or a rollback to a release
+// that may have no Pilot Light, sends the all-clear it hears is owed before it goes.
+func TestTheLastStopSendsTheAllClearItOwes(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	clock.add(time.Hour) // asleep, and the relay sent the alert
+	relay.mu.Lock()
+	relay.alertedAt = clock.now().Add(-30 * time.Minute).Unix()
+	relay.mu.Unlock()
+	d.pilot.end()
+	d.endHeartbeat()
+	var to []string
+	for _, c := range relay.calls("/v1/send") {
+		for _, m := range c.Body["messages"].([]any) {
+			to = append(to, tokenOf(m))
+		}
+	}
+	if len(relay.calls("/v1/heartbeat/stop")) != 1 || !slices.Equal(to, []string{phone.token}) {
+		t.Fatalf("%d stops, the all-clear to %d phones", len(relay.calls("/v1/heartbeat/stop")), len(to))
+	}
+}
+
 // The ask after a watch's end owes the all-clear for the alert it hears of to the phones
 // the alert went to, as the check-in that armed the watch had them, not every phone.
 func TestTheEndedAsksAllClearGoesWhereTheAlertWent(t *testing.T) {
