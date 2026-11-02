@@ -275,9 +275,14 @@ class ShareTests {
     @Test
     fun testAShareToSomeonesAppSaysWhoCanReadIt() {
         val rileys = app("Recipe Box", sharedBy = "Riley")
-        assertEquals("Send to Riley’s Computer?", ShareCopy.confirmTitle(rileys))
+        assertEquals("Send to Riley’s computer?", ShareCopy.confirmTitle(rileys))
         assertEquals("Riley runs Recipe Box and can read what you send.", ShareCopy.confirmMessage(rileys))
-        assertEquals("Don’t Send", ShareCopy.dontSend)
+        val unnamed = app("Recipe Box").copy(membershipID = "m-unnamed")
+        assertEquals("Send to its owner’s computer?", ShareCopy.confirmTitle(unnamed))
+        assertEquals("The person who runs Recipe Box can read what you send.", ShareCopy.confirmMessage(unnamed))
+        assertEquals("Its owner’s computer", ShareCopy.whose(unnamed))
+        assertEquals("Its owner’s computer can’t be reached, so nothing was sent. Share it again when it’s back.", ShareCopy.cantReach(unnamed))
+        assertEquals("Don’t send", ShareCopy.dontSend)
         assertEquals("Send", ShareCopy.send)
     }
 

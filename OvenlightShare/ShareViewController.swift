@@ -33,8 +33,11 @@ final class ShareViewController: UIViewController {
 
         Task { @MainActor in
             let item = await Self.item(from: extensionContext?.inputItems as? [NSExtensionItem] ?? [])
+            guard !item.isEmpty else {
+                message.text = "Ovenlight takes links and text, not files."
+                return
+            }
             do {
-                guard !item.isEmpty else { throw CocoaError(.fileReadUnknown) }
                 try ShareHandoff().write(item)
                 message.text = "Open Ovenlight to choose an app"
                 Self.notify()

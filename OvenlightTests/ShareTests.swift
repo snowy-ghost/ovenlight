@@ -239,6 +239,12 @@ final class ShareTests: XCTestCase {
         let rileys = app("Recipe Box", sharedBy: "Riley")
         XCTAssertEqual(ShareCopy.confirmTitle(rileys), "Send to Riley’s Computer?")
         XCTAssertEqual(ShareCopy.confirmMessage(rileys), "Riley runs Recipe Box and can read what you send.")
+        var unnamed = app("Recipe Box")
+        unnamed.membershipID = "m-unnamed"
+        XCTAssertEqual(ShareCopy.confirmTitle(unnamed), "Send to Its Owner’s Computer?")
+        XCTAssertEqual(ShareCopy.confirmMessage(unnamed), "The person who runs Recipe Box can read what you send.")
+        XCTAssertEqual(ShareCopy.whose(unnamed), "Its owner’s computer")
+        XCTAssertEqual(ShareCopy.cantReach(unnamed), "Its owner’s computer can’t be reached, so nothing was sent. Share it again when it’s back.")
         XCTAssertEqual(ShareCopy.dontSend, "Don’t Send")
         XCTAssertEqual(ShareCopy.send, "Send")
     }

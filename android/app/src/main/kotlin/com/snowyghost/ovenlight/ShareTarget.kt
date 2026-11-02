@@ -107,17 +107,20 @@ object ShareCopy {
     const val empty = "None of your apps takes shares yet."
     const val ownGroup = "Your computers"
     const val sharedGroup = "Shared with you"
-    const val dontSend = "Don’t Send"
+    const val dontSend = "Don’t send"
     const val send = "Send"
     const val cantTake = "Ovenlight couldn’t take this. Share it again."
+    const val notFiles = "Ovenlight takes links and text, not files."
 
     fun tooLong(app: String) = "This is too long for $app."
 
     fun whose(app: WebApp) = if (app.isShared) "${owner(app)}’s computer" else "Your computer"
 
-    fun confirmTitle(app: WebApp) = "Send to ${owner(app)}’s Computer?"
+    // With no sharer's name the confirmation has words of its own, since "Its owner" starts a sentence.
+    fun confirmTitle(app: WebApp) = "Send to ${app.sharedBy ?: "its owner"}’s computer?"
 
-    fun confirmMessage(app: WebApp) = "${owner(app)} runs ${app.name} and can read what you send."
+    fun confirmMessage(app: WebApp) =
+        app.sharedBy?.let { "$it runs ${app.name} and can read what you send." } ?: "The person who runs ${app.name} can read what you send."
 
     fun cantReach(app: WebApp) = "${whose(app)} can’t be reached, so nothing was sent. Share it again when it’s back."
 

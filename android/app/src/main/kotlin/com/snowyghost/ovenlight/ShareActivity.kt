@@ -25,7 +25,7 @@ class ShareActivity : Activity() {
         if (written) {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
-            Toast.makeText(applicationContext, ShareCopy.cantTake, Toast.LENGTH_LONG).show()
+            Toast.makeText(applicationContext, if (item == null) ShareCopy.notFiles else ShareCopy.cantTake, Toast.LENGTH_LONG).show()
         }
         finish()
     }

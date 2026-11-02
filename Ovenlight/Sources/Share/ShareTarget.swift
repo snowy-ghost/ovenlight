@@ -132,9 +132,12 @@ enum ShareCopy {
 
     static func whose(_ app: WebApp) -> String { app.isShared ? "\(owner(of: app))’s computer" : "Your computer" }
 
-    static func confirmTitle(_ app: WebApp) -> String { "Send to \(owner(of: app))’s Computer?" }
+    // With no sharer's name the confirmation has words of its own, since "Its owner" starts a sentence.
+    static func confirmTitle(_ app: WebApp) -> String { "Send to \(app.sharedBy ?? "Its Owner")’s Computer?" }
 
-    static func confirmMessage(_ app: WebApp) -> String { "\(owner(of: app)) runs \(app.name) and can read what you send." }
+    static func confirmMessage(_ app: WebApp) -> String {
+        app.sharedBy.map { "\($0) runs \(app.name) and can read what you send." } ?? "The person who runs \(app.name) can read what you send."
+    }
 
     static func cantReach(_ app: WebApp) -> String {
         "\(whose(app)) can’t be reached, so nothing was sent. Share it again when it’s back."
