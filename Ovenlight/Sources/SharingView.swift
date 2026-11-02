@@ -797,8 +797,9 @@ struct InviteComposer: View {
         }
     }
 
+    /// The error, or why Create waits for another name.
     @ViewBuilder private func footer(_ text: String, group: Bool = false) -> some View {
-        if let error = error(group: group) {
+        if let error = error(group: group) ?? ConnectionCopy.nameProblem(group ? groupName : name) {
             ProblemLabel(error)
         } else {
             Text(text)

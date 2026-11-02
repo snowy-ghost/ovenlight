@@ -235,6 +235,17 @@ final class InviteLinkTests: XCTestCase {
                      "27 characters, but 69 scalars")
     }
 
+    /// Join, Create and Move say why they wait for a name the connector refuses, and say
+    /// nothing while none is typed or for one it takes.
+    func testARefusedNameSaysWhy() {
+        for refused in [String(repeating: "a", count: 65), "An\u{7}nie", "\u{200B}", "Annie =?utf-8?b?Qm9i?="] {
+            XCTAssertEqual(ConnectionCopy.nameProblem(refused), ConnectionCopy.nameRefused, refused)
+        }
+        for taken in ["", " \n ", "Annie B", String(repeating: "a", count: 64)] {
+            XCTAssertNil(ConnectionCopy.nameProblem(taken), taken)
+        }
+    }
+
     func testParseErrorsHaveNeutralMessages() {
         let errors: [InviteLink.ParseError] = [.notAnInvite, .unsupportedVersion, .insecureControl, .missingField("key"), .invalidField("host")]
         for message in errors.map(\.message) { CopyRules.assertNeutral(message) }

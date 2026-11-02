@@ -539,7 +539,7 @@ struct MoveDeviceSheet: View {
                     FormHeader { Text(SharingCopy.someoneNew) }
                 } footer: {
                     FormFooter {
-                        if let error {
+                        if let error = error ?? ConnectionCopy.nameProblem(name) {
                             ProblemLabel(error)
                         } else if let namesakeWarning {
                             Label(namesakeWarning, systemImage: "person.2.fill")
