@@ -1151,15 +1151,11 @@ final class PilotLightActivationTests: XCTestCase {
                        "a computer listed offline is handed nothing until it's back")
     }
 
-    /// The Pilot Light screen asks only the computers listed online: one asleep keeps its last
-    /// answer, so the screen never waits out its timeout.
+    /// The Pilot Light screen asks only the computers listed online, so it never waits out an
+    /// asleep one's timeout.
     @MainActor
-    func testAnAsleepComputerIsntAsked() throws {
-        let on = PilotLightStore.Computer.status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(#"{"active":true,"refused":false,"apps":[]}"#.utf8)))
-        let asking = PilotLightStore.asking(["a.ts.net", "b.ts.net", "c.ts.net"], online: ["a.ts.net", "c.ts.net"],
-                                            last: ["a.ts.net": .tooOld, "b.ts.net": on, "gone.ts.net": on])
-        XCTAssertEqual(asking.hosts, ["a.ts.net", "c.ts.net"])
-        XCTAssertEqual(asking.kept, ["b.ts.net": on], "the asleep computer counts as it last said, one no longer listed doesn't")
+    func testAnAsleepComputerIsntAsked() {
+        XCTAssertEqual(PilotLightStore.asking(["a.ts.net", "b.ts.net", "c.ts.net"], online: ["a.ts.net", "c.ts.net"]), ["a.ts.net", "c.ts.net"])
     }
 
     /// A purchase this iPhone hands a computer that turns its Pilot Light on registers every

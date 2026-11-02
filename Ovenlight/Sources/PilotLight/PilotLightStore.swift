@@ -98,8 +98,12 @@ final class PilotLightStore: ObservableObject {
         case plans(looking: Bool)
     }
 
+    /// Coverage as the Pilot Light screen shows it: a subscription in billing retry is still the
+    /// iPhone's own, so Manage Subscription stays and no offer shows over it.
+    var shownCoverage: Coverage { isLapsing ? .own : coverage }
+
     var offer: Offer {
-        Self.offer(isLapsing ? .own : coverage, looking: looking,
+        Self.offer(shownCoverage, looking: looking,
                    anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now))
     }
 
@@ -298,7 +302,7 @@ final class PilotLightStore: ObservableObject {
         await sharing.refreshIfStale(apps: apps)
         guard forgotten == self.forgotten, let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
         defer { session.finishTasksAndInvalidate() }
-        let hosts = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts, last: computers).hosts
+        let hosts = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts)
         for read in hosts.map({ read($0, session: session, asked: asked) }) { await read.value }
         guard forgotten == self.forgotten else { return }
         // One no longer among the owner's computers drops out, and one asleep keeps its last answer.
@@ -339,12 +343,11 @@ final class PilotLightStore: ObservableObject {
         return read
     }
 
-    /// Of the owner's computers, those to ask, the ones listed online, and the last answers
-    /// of the rest. One listed offline (asleep) is asked nothing, as `OwnerSharing.load` asks
-    /// it nothing, so the screen never waits out its timeout.
-    static func asking(_ hosts: [String], online: Set<String>, last: [String: Computer]) -> (hosts: [String], kept: [String: Computer]) {
-        let asleep = Set(hosts).subtracting(online)
-        return (hosts.filter(online.contains), last.filter { asleep.contains($0.key) })
+    /// Of the owner's computers, those to ask: the ones listed online. One listed offline
+    /// (asleep) is asked nothing, as `OwnerSharing.load` asks it nothing, so the screen never
+    /// waits out its timeout, and it keeps its last answer.
+    static func asking(_ hosts: [String], online: Set<String>) -> [String] {
+        hosts.filter(online.contains)
     }
 
     /// The owner's computers answered, or Ovenlight came to the front: they're read again, at
@@ -730,10 +733,6 @@ struct PilotLightView: View {
     /// each interpolation into a placeholder, and the links would carry that instead.
     static let policies = "[Terms of Use](\(terms.absoluteString)) and [Privacy Policy](\(AppLinks.privacyPolicy.absoluteString))"
 
-    /// A subscription in billing retry is still the iPhone's own for the screen: Manage
-    /// Subscription stays, and no offer shows over it.
-    private var coverage: PilotLightStore.Coverage { store.isLapsing ? .own : store.coverage }
-
     var body: some View {
         Group {
             if store.offer == .status {
@@ -808,7 +807,7 @@ struct PilotLightView: View {
                     EmptyView()
                 }
                 // The store has no control of its own for changing or cancelling a subscription.
-                if coverage == .own {
+                if store.shownCoverage == .own {
                     Button(PilotLightCopy.manage) { managing = true }
                         .buttonStyle(.bordered)
                     notificationsOff
@@ -819,7 +818,7 @@ struct PilotLightView: View {
                         .buttonStyle(.bordered)
                 }
                 PilotLightPitch()
-                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: coverage != .none)
+                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.shownCoverage != .none)
                 // Terms and Privacy, as App Review asks of a subscription, where the store would
                 // show its own. Those push Safari under this page's Back, a second way out whose
                 // Close shuts the whole sheet. These open in a sheet, as Settings opens the
