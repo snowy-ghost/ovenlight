@@ -1339,6 +1339,28 @@ class PilotLightTests {
         assertEquals(setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
     }
 
+    /** The screen's wait for a look, ended by the next change, leaves the change to the look under way: it reads once that ends. */
+    @Test
+    fun testAChangeWhileTheScreenIsLookingIsReadWhenThatLookEnds() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val gate = CompletableDeferred<Unit>()
+        computers.gate = gate
+        val store = store(computers)
+        val changes = MutableStateFlow<Set<String>?>(setOf("a.ts.net"))
+        backgroundScope.launch { store.lookAgainWhileOpen(changes) { emptyList() } }
+        launch { store.look(emptyList()) }
+        runCurrent()
+        computers.statuses["b.ts.net"] = off
+        changes.value = setOf("a.ts.net", "b.ts.net")
+        runCurrent()
+        changes.value = setOf("a.ts.net", "b.ts.net", "c.ts.net")
+        runCurrent()
+        assertEquals("the look under way is still waiting", emptySet<String>(), store.computerStates.value.keys)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
+    }
+
     /** Opening Pilot Light reads Play on its own, so a purchase it finds leaves the test owed, as a return to the app does. */
     @Test
     fun testOpeningPilotLightDoesntRaiseTheNotificationQuestion() = runTest {
