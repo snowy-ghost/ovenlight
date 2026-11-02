@@ -296,7 +296,14 @@ class ShareTests {
             app("Only Titles", shareTarget = target(params = ShareTarget.Params(title = "t"))),
         )
         assertTrue(ShareRows(apps, ShareItem(text = "Soup"), emptySet()).isEmpty)
-        assertEquals("None of your apps takes shares yet.", ShareCopy.empty)
+        assertEquals("None of your apps takes this yet.", ShareCopy.empty)
+    }
+
+    @Test
+    fun testATitleAloneListsNoApp() {
+        val links = app("Bookmarks", shareTarget = target(params = ShareTarget.Params(title = "t", url = "u")))
+        assertTrue("a titled note", ShareRows(listOf(links), ShareItem("Groceries", "milk", ""), emptySet()).isEmpty)
+        assertEquals("a titled link", listOf("Bookmarks"), ShareRows(listOf(links), ShareItem("Groceries", "milk", "https://a.example/"), emptySet()).own.map { it.app.name })
     }
 
     @Test

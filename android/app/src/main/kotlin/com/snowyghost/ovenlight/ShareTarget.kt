@@ -48,6 +48,9 @@ data class ShareTarget(
         }
     }
 
+    /** Whether the app gets the item's text or link. A title is only their label, so an app it alone reaches isn't offered. */
+    fun takes(item: ShareItem) = fields(ShareItem(text = item.text, url = item.url)).isNotEmpty()
+
     /** The request that sends [item]: a GET with the form in its query, or a POST with it as its body. */
     fun send(item: ShareItem, app: WebApp): Send {
         val form = fields(item)
@@ -112,7 +115,7 @@ class ShareRequest(val url: String, val body: ByteArray? = null, val headers: Ma
 
 /** The words a share's picker and its failures use. */
 object ShareCopy {
-    const val empty = "None of your apps takes shares yet."
+    const val empty = "None of your apps takes this yet."
     const val ownGroup = "Your computers"
     const val sharedGroup = "Shared with you"
     const val dontSend = "Don’t send"
@@ -151,7 +154,7 @@ class ShareRows(apps: List<WebApp>, item: ShareItem, unreachable: Set<UUID>) {
 
     init {
         val rows = apps.filter { app ->
-            !app.isStarter && app.shareTarget?.let { it.canSend(app) && it.fields(item).isNotEmpty() } == true
+            !app.isStarter && app.shareTarget?.let { it.canSend(app) && it.takes(item) } == true
         }.map { ShareRow(it, it.id in unreachable) }
         own = rows.filter { !it.app.isShared }
         shared = rows.filter { it.app.isShared }
