@@ -386,7 +386,7 @@ jobs:
             ${{ runner.temp }}/*.log
 
   # The docs as the site renders them: a link or #anchor in docs/ that goes nowhere fails,
-  # as does a security.txt within a month of expiring.
+  # as does a security.txt within a month of expiring. Also the site worker's tests.
   docs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -409,3 +409,6 @@ jobs:
           fi
       - run: go vet ./...
       - run: go run .
+      - name: site worker tests
+        working-directory: .
+        run: node --test scripts/siteworker/*.test.js

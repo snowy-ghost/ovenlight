@@ -58,6 +58,7 @@ editing. Use the pinned wrangler, which `npm ci` installs from the lockfile (sig
     git worktree add --detach /tmp/ovenlight-site origin/master
     cd /tmp/ovenlight-site
     npm ci
+    node --test scripts/siteworker/*.test.js
     node_modules/.bin/wrangler deploy --message "$(git rev-parse HEAD)"
 
 Then fetch every file back and compare it with the commit and the docs pages the deploy
