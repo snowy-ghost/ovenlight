@@ -120,11 +120,11 @@ class WebViewPool(
         set(value) {
             if (field == value) return
             field = value
-            // Leaving also ends every download, and every check that a page's computer is still
-            // there: none runs on while the person is elsewhere.
+            // Leaving also ends every download, said on the page's return, and every check that a
+            // page's computer is still there: none runs on while the person is elsewhere.
             if (value) {
                 pages.values.forEach {
-                    it.downloads.cancel()
+                    it.downloads.left()
                     it.endLiveCheck()
                 }
             }

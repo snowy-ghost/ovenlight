@@ -113,6 +113,9 @@ class PageDownloads(
     /** The refetches under way, which [cancel] ends at once: a blocked read never sees its job end. */
     private val calls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
 
+    /** The names of downloads Ovenlight's leaving ended, for the page's return (see [left]). */
+    private val endedAway = mutableListOf<String?>()
+
     /** A blob message is being taken apart; another meanwhile is dropped. */
     private var parsing = false
 
@@ -197,6 +200,18 @@ class PageDownloads(
         started.clear()
         clicks.clear()
         reads.clear()
+    }
+
+    /** Ovenlight left: its downloads stop as [cancel] stops them, and each says so once its page is back on screen ([returned]). */
+    fun left() {
+        endedAway += jobs.values.map { it() }
+        cancel()
+    }
+
+    /** The page is on screen again: each download Ovenlight's leaving ended says so. */
+    fun returned() {
+        endedAway.forEach(failed)
+        endedAway.clear()
     }
 
     private fun match(url: String) {

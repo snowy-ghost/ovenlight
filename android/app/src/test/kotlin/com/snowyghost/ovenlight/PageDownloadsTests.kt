@@ -206,6 +206,23 @@ class PageDownloadsTests {
         assertEquals(listOf<String?>("export.csv"), failures.toList())
     }
 
+    /** Android only: a download that leaving Ovenlight ended says so, under its name, once its page is back on screen. */
+    @Test
+    fun testADownloadLeavingEndedSaysSoOnReturn() {
+        held = java.util.concurrent.CountDownLatch(1)
+        start("https://$host/export.csv", "text/csv")
+        onScreen = false
+        downloads.left()
+        held!!.countDown()
+        Thread.sleep(100)
+        assertTrue("not while away", failures.isEmpty())
+        onScreen = true
+        downloads.returned()
+        downloads.returned()
+        assertEquals("once", listOf<String?>("export.csv"), failures.toList())
+        assertTrue("and nothing reached the sheet", shelf().isEmpty())
+    }
+
     /** Android only: the page's report of an `<a download>` click can come after WebView's start, over the port. */
     @Test
     fun testAnHttpDownloadTakesTheNameOfAClickReportedJustAfter() {

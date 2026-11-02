@@ -165,6 +165,8 @@ class AppPage(
         freeBytes = { DownloadShelf.freeBytes(this.context.applicationContext) },
         busy = { busy ->
             isDownloading = busy
+            // A screen that times out mid-download would end it as leaving Ovenlight does.
+            view.keepScreenOn = busy
             if (!busy && rendererGone) pool.replace(this, copyWhenGone)
         },
         failed = { name ->
@@ -338,9 +340,10 @@ class AppPage(
      * copy when it's due, and checks that its computer is still there. A copy that doesn't look
      * by itself looks only as the app opens and at Try Again, as the error screen it stands in
      * for did: back from another app, one whose pages won't load with the app up would only
-     * fail again.
+     * fail again. A download that leaving Ovenlight ended says so now.
      */
     internal fun appeared(cameToFront: Boolean = false) {
+        downloads.returned()
         if (copyMade.value != null) {
             if (copyLooksForLive || !cameToFront) watchForLive()
         } else if (loaded.value) {
