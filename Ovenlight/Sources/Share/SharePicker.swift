@@ -168,10 +168,14 @@ enum ShareReach {
 
 extension Router {
     /// Past the lock and in front: a share waiting shows its picker, or takes the place of the
-    /// one the picker shows. The sweep comes first, so a stale one never shows.
+    /// one the picker shows. The sweep comes first, so a stale one never shows, and a picker
+    /// whose share is gone closes.
     func shareMayShow(_ handoff: ShareHandoff = ShareHandoff()) {
         handoff.sweep()
-        guard let item = handoff.read() else { return }
+        guard let item = handoff.read() else {
+            if case .share = sheet { sheet = nil }
+            return
+        }
         shareItem = item
         presentSharePicker()
     }
@@ -188,6 +192,6 @@ extension Router {
     func shareClosed(_ handoff: ShareHandoff = ShareHandoff()) {
         handoff.delete()
         shareItem = nil
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["share"])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [ShareHandoff.notification])
     }
 }

@@ -83,7 +83,7 @@ final class ShareViewController: UIViewController {
             guard settings.authorizationStatus == .authorized else { return }
             let content = UNMutableNotificationContent()
             content.body = "Tap to choose where it goes"
-            center.add(UNNotificationRequest(identifier: "share", content: content, trigger: nil))
+            center.add(UNNotificationRequest(identifier: ShareHandoff.notification, content: content, trigger: nil))
         }
     }
 }

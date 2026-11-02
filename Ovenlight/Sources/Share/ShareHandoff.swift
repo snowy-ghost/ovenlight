@@ -39,6 +39,8 @@ struct ShareItem: Codable, Equatable {
 /// at rest. The app and its share extension share the folder through their App Group.
 struct ShareHandoff {
     static let appGroup = "group.com.snowyghost.ovenlight"
+    /// The notification that leads back to the picker. It goes with the share it's for.
+    static let notification = "share"
 
     let directory: URL?
 

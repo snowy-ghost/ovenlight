@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 /// Where an app takes a share: its web manifest's `share_target`, from its connector's
 /// ovenlight.json or, without a connector, from the manifest itself.
@@ -110,13 +111,15 @@ struct ShareTarget: Codable, Hashable {
 
 extension ShareHandoff {
     /// How long a share waits for the picker. Nothing on the phone can run on time, so it goes
-    /// the first time Ovenlight runs past this, by the file's date, which reads on a locked phone.
+    /// the first time Ovenlight runs past this, by the file's date, which reads on a locked phone,
+    /// and its notification goes with it.
     static let maxAge: TimeInterval = 24 * 60 * 60
 
     func sweep(now: Date = .now) {
         guard let file, let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
               now.timeIntervalSince(written) >= Self.maxAge else { return }
         delete()
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.notification])
     }
 }
 

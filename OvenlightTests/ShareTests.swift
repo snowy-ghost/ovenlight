@@ -301,6 +301,20 @@ final class ShareTests: XCTestCase {
         XCTAssertNil(router.sheet)
     }
 
+    /// A picker left up past its share's time closes as Ovenlight comes back, rather than staying
+    /// with rows that send nothing.
+    func testAPickerLeftPastItsTimeCloses() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let router = Router()
+        router.shareMayShow(handoff)
+        XCTAssertEqual(router.sheet?.id, "share")
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-25 * 60 * 60)], ofItemAtPath: XCTUnwrap(handoff.file).path)
+        router.shareMayShow(handoff)
+        XCTAssertNil(handoff.read())
+        XCTAssertNil(router.sheet)
+    }
+
     /// A share past its time goes as Ovenlight comes back, before the lock: what UIKit posts
     /// first on a return sweeps the app's own hand-off, and nothing on the way reads the lock.
     func testADayOldShareGoesAsOvenlightComesBack() throws {
