@@ -252,8 +252,8 @@ type pilot struct {
 	// acked is the AlertedAt last saved, which check-ins and stops echo to the relay as
 	// heard: only once the all-clear it owes is kept.
 	acked int64
-	// lastRefusal is the relay's last refusal of any request, by its code (see
-	// refusalCode), and lastRefusalAt when: the view's.
+	// lastRefusal is the relay's last refusal of a request under the stored purchase, by
+	// its code (see refusalCode), and lastRefusalAt when: the view's.
 	lastRefusal   string
 	lastRefusalAt time.Time
 	box           *mailboxState // the mailbox loop's (mailbox.go)
@@ -415,8 +415,9 @@ type pilotView struct {
 	// CheckedIn is when the relay last took a check-in that watches this computer for the
 	// sleep alert, while it watches.
 	CheckedIn *time.Time `json:"checkedIn,omitempty"`
-	// LastRefusal is the relay's last refusal of a request from this computer, since the
-	// connector started, by its code (see refusalCode), and LastRefusalAt when.
+	// LastRefusal is the relay's last refusal of a request from this computer under the
+	// stored purchase, since the connector started, by its code (see refusalCode), and
+	// LastRefusalAt when.
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
@@ -511,7 +512,7 @@ func (p *pilot) paid(proof string, err error) {
 	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e != nil {
+	if e != nil && proof == p.st.Proof {
 		p.lastRefusal, p.lastRefusalAt = refusalCode(e), p.now().Round(0)
 	}
 	if answered && proof == p.st.Proof {

@@ -2260,6 +2260,24 @@ func TestAnEndedAskUnderAnOlderLapsedPurchaseSettles(t *testing.T) {
 	}
 }
 
+// A refusal under an older purchase, as the stop of its watch gets, leaves the status of
+// the stored one alone: the relay refused that purchase, not this computer's.
+func TestARefusalUnderAnOlderPurchaseIsNotTheLastRefusal(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	notSubscribed := &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
+	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(older)
+	d.pilot.paid(older, notSubscribed)
+	refused := d.pilotView().LastRefusalAt
+	d.pilot.setProof(stored)
+	d.pilot.paid(stored, nil)
+	clock.add(time.Minute)
+	d.pilot.paid(older, notSubscribed)
+	if v := d.pilotView(); !v.Active || v.LastRefusalAt == nil || !v.LastRefusalAt.Equal(*refused) {
+		t.Fatalf("active %v, last refusal at %v, the older purchase's own at %v", v.Active, v.LastRefusalAt, refused)
+	}
+}
+
 // The ask after a watch's end owes the all-clear for the alert it hears of to the phones
 // the alert went to, as the check-in that armed the watch had them, not every phone.
 func TestTheEndedAsksAllClearGoesWhereTheAlertWent(t *testing.T) {
