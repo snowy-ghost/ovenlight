@@ -429,12 +429,13 @@ A group invite's link is `v=2`, with the same fields but `to`, plus `group=1`. O
 for a phone that can't ask a name.
 
 The first is the one to send. Its fields ride in the fragment, which browsers never send
-to a server, so the key never reaches the website. It opens Ovenlight when it's
-installed; otherwise the page offers a way to get the app and, to a guest who has it,
-Open in Ovenlight (on Android the second form, on iPhone the first on `open.ovenlight.app`,
-which only Ovenlight claims) and on iPhone Copy Invite too, which copies the first to paste
-under Join with Invite. `ovenlight share` prints only the first, since any
-app on the phone may claim the `ovenlight://` scheme. `POST /v1/invites` answers both.
+to a server, so the key never reaches the website. It opens Ovenlight when it's installed.
+Otherwise the page offers a way to get the app and, to a guest who has it, Open in
+Ovenlight: on Android the second form, and on iPhone the first, moved to
+`open.ovenlight.app`, a domain only Ovenlight claims. On iPhone it also offers Copy
+Invite, which copies the first to paste under Join with Invite. `ovenlight share` prints
+only the first, since any app on the phone may claim the `ovenlight://` scheme.
+`POST /v1/invites` answers both.
 On Android, Open in Ovenlight hands the fields over as
 `intent://join#<fields>#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end`,
 which reaches Ovenlight as `ovenlight://join#<fields>`. Naming the package keeps any other
