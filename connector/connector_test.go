@@ -435,6 +435,34 @@ func TestFetchSiteManifestFromUpstream(t *testing.T) {
 	}
 }
 
+// A manifest that failed to load is read again, in the background, once 30 s have passed.
+func TestAFailedManifestReadIsRetried(t *testing.T) {
+	var failing atomic.Bool
+	failing.Store(true)
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/":
+			fmt.Fprint(w, `<link rel="manifest" href="/m.json">`)
+		case failing.Load():
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+		default:
+			fmt.Fprint(w, `{"share_target": {"action": "/share", "params": {"text": "text"}}}`)
+		}
+	})
+	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	t.Cleanup(n.cancel)
+	n.refreshMeta()
+	failing.Store(false)
+	n.mu.Lock()
+	n.metaAt = time.Now().Add(-time.Hour)
+	n.mu.Unlock()
+	for deadline := time.Now().Add(5 * time.Second); n.siteManifest().ShareTarget == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the manifest was never read again")
+		}
+	}
+}
+
 func TestBindAddressParsing(t *testing.T) {
 	found := parseListeners("p98494\ncnode\nf12\nn127.0.0.1:4317\nf13\nn[::1]:4317\np98495\ncnode\nf12\nn127.0.0.1:4317\n")
 	if !reflect.DeepEqual(found, []listener{{98494, "node", "127.0.0.1:4317"}, {98494, "node", "[::1]:4317"}, {98495, "node", "127.0.0.1:4317"}}) {

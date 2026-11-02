@@ -304,24 +304,30 @@ func buildSiteManifest(app App, pageURL *url.URL, page pageInfo, manifestURL *ur
 
 const maxMetaBody = 1 << 20
 
-// fetchSiteManifest reads the app's home page and web manifest from upstream. It
-// returns an error only when the home page itself can't be read.
+// fetchSiteManifest reads the app's home page and web manifest from upstream. It returns
+// an error when the page or the manifest it links failed to load, which a later read may
+// pass, and none for a link or JSON that reading again wouldn't change.
 func fetchSiteManifest(ctx context.Context, client *http.Client, upstream *url.URL, app App) (SiteManifest, error) {
 	d, err := discover(ctx, client, upstream)
 	if err != nil {
 		return SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1}, err
 	}
-	return buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest), nil
+	site := buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest)
+	if d.manifestFailed {
+		return site, d.manifestErr
+	}
+	return site, nil
 }
 
 // discovery is what the connector reads about an app: its home page, and the web
 // manifest that page links when it can be used.
 type discovery struct {
-	pageURL     *url.URL
-	page        pageInfo
-	manifestURL *url.URL // nil without a usable manifest
-	manifest    *webManifest
-	manifestErr error // why a linked manifest went unused
+	pageURL        *url.URL
+	page           pageInfo
+	manifestURL    *url.URL // nil without a usable manifest
+	manifest       *webManifest
+	manifestErr    error // why a linked manifest went unused
+	manifestFailed bool  // manifestErr is a failed fetch (network, timeout or non-2xx)
 }
 
 // discover reads the home page and its web manifest from upstream. It returns an error
@@ -343,7 +349,7 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 	}
 	data, err := fetch(ctx, client, u)
 	if err != nil {
-		d.manifestErr = err
+		d.manifestErr, d.manifestFailed = err, true
 		return d, nil
 	}
 	var m webManifest
