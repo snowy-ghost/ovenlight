@@ -254,7 +254,7 @@ final class ShareTests: XCTestCase {
                     app("Only Titles", shareTarget: target(params: .init(title: "t")))]
         XCTAssertEqual(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []), ShareRows(apps: [], item: ShareItem(), unreachable: []))
         XCTAssertTrue(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []).isEmpty)
-        XCTAssertEqual(ShareCopy.empty, "None of your apps takes shares yet.")
+        XCTAssertEqual(ShareCopy.empty, "None of your apps takes this yet.")
     }
 
     func testAShareToSomeonesAppSaysWhoCanReadIt() {
