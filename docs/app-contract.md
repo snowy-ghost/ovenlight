@@ -371,5 +371,4 @@ The app needs to do nothing. Send Feedback in Ovenlight takes a snapshot of the 
 adds an optional note, and posts both to the connector, which keeps them in the owner's
 inbox. The owner reads it with `ovenlight feedback`, in Ovenlight's People & Sharing,
 or through the MCP server, and `ovenlight status` counts the notes and says when the
-latest three came. Limits are in
-[security.md](security.md#feedback).
+latest three came. Limits are in [security.md](security.md#feedback).
