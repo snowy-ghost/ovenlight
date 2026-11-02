@@ -746,16 +746,16 @@ func (n *appNode) refreshMeta() {
 	}
 }
 
-// siteManifest answers ovenlight.json. Once the last read failed 30 s ago (the app may
-// have started after the connector), it starts one reread in the background and answers
-// what it has, so no request waits on a retry.
+// siteManifest answers ovenlight.json, reading the app again first when the last read
+// failed 30 s ago (the app may have started after the connector): a phone saves what it
+// answers. Page loads ask lastManifest, which never waits on a reread.
 func (n *appNode) siteManifest() SiteManifest {
 	n.mu.Lock()
-	if n.meta != nil && n.metaErr != nil && time.Since(n.metaAt) > 30*time.Second {
-		n.metaAt = time.Now() // one reread at a time
-		go n.refreshMeta()
-	}
+	stale := n.meta != nil && n.metaErr != nil && time.Since(n.metaAt) > 30*time.Second
 	n.mu.Unlock()
+	if stale {
+		n.refreshMeta()
+	}
 	return n.lastManifest()
 }
 

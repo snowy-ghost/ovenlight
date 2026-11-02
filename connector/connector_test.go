@@ -435,7 +435,8 @@ func TestFetchSiteManifestFromUpstream(t *testing.T) {
 	}
 }
 
-// A manifest that failed to load is read again, in the background, once 30 s have passed.
+// A manifest that failed to load is read again by the first ovenlight.json 30 s later, which
+// answers what that read finds.
 func TestAFailedManifestReadIsRetried(t *testing.T) {
 	var failing atomic.Bool
 	failing.Store(true)
@@ -456,10 +457,8 @@ func TestAFailedManifestReadIsRetried(t *testing.T) {
 	n.mu.Lock()
 	n.metaAt = time.Now().Add(-time.Hour)
 	n.mu.Unlock()
-	for deadline := time.Now().Add(5 * time.Second); n.siteManifest().ShareTarget == nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the manifest was never read again")
-		}
+	if n.siteManifest().ShareTarget == nil {
+		t.Fatal("the first ovenlight.json after a failed read answered the stale manifest")
 	}
 }
 
