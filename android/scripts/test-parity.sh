@@ -91,6 +91,7 @@ testTheSignInPageHandsItsSignInToTheMachinesPage  # iPhone only, as above
 testAPagesSafariViewForgetsTheSignInWhenWhatItSitsOnGoes  # iPhone only, as above
 testAPagesSafariViewForgetsTheSignInAsItIsDismissed  # iPhone only, as above
 testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
+testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 testATappedNotificationForAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above
 testAnOvenlightLinkTakesThePagesSafariViewAway  # iPhone only, as above
 testOpeningAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above

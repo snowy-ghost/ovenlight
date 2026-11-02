@@ -4,6 +4,9 @@ import UserNotifications
 /// Where a share goes: shown only past the lock, while a hand-off waits. Nothing is preselected
 /// or remembered, and only a tap sends. Closing it deletes the item, sent or not.
 struct SharePicker: View {
+    /// The lines under a row's name.
+    static let detail = Color.secondaryText
+
     let item: ShareItem
 
     @EnvironmentObject private var registry: AppRegistry
@@ -24,7 +27,7 @@ struct SharePicker: View {
                 Section {
                     if !item.title.isEmpty { Text(item.title).font(.headline).lineLimit(2) }
                     if !item.text.isEmpty { Text(item.text).lineLimit(4) }
-                    if !item.url.isEmpty { Text(item.url).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                    if !item.url.isEmpty { Text(item.url).font(.footnote).foregroundStyle(Self.detail).lineLimit(2) }
                 }
                 .ovenlightRows()
                 if rows.isEmpty {
@@ -83,13 +86,13 @@ struct SharePicker: View {
             AppIconView(app: row.app, image: registry.icon(for: row.app), size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.app.name).foregroundStyle(row.isUnreachable ? .secondary : .primary)
-                Text(ShareCopy.whose(row.app)).font(.footnote).foregroundStyle(.secondary)
+                Text(ShareCopy.whose(row.app)).font(.footnote).foregroundStyle(Self.detail)
             }
             Spacer()
             if sending == row.id {
                 ProgressView()
             } else if row.isUnreachable {
-                Text("Can’t be reached").font(.footnote).foregroundStyle(.secondary)
+                Text("Can’t be reached").font(.footnote).foregroundStyle(Self.detail)
             }
         }
     }
