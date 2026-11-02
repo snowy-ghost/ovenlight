@@ -431,8 +431,9 @@ for a phone that can't ask a name.
 The first is the one to send. Its fields ride in the fragment, which browsers never send
 to a server, so the key never reaches the website. It opens Ovenlight when it's
 installed; otherwise the page offers a way to get the app and, to a guest who has it,
-Open in Ovenlight on Android (the second form) or Copy Invite on iPhone, which copies the
-first to paste under Join with Invite. `ovenlight share` prints only the first, since any
+Open in Ovenlight (on Android the second form, on iPhone the first on `open.ovenlight.app`,
+which only Ovenlight claims) and on iPhone Copy Invite too, which copies the first to paste
+under Join with Invite. `ovenlight share` prints only the first, since any
 app on the phone may claim the `ovenlight://` scheme. `POST /v1/invites` answers both.
 On Android, Open in Ovenlight hands the fields over as
 `intent://join#<fields>#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end`,
