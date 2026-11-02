@@ -354,6 +354,10 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// Sends this iPhone's registration to the app's connector, when due.
     func registerIfDue(_ app: WebApp, node: MembershipNode) {
+        // None through the owner's node during a Sign Out, whose removals have gone, even with
+        // Use My Own Computers tapped meanwhile: the connector would keep one through this
+        // node, which the next one's removal doesn't forget.
+        guard node !== NodeManager.shared.owner || !NodeManager.shared.signingOut else { return }
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
         guard let (body, misses) = due(app), let session = node.makeSession(timeout: 20) else { return }
         sending[slot] = Task {

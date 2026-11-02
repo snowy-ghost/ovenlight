@@ -937,17 +937,26 @@ final class PushRegistrationTests: XCTestCase {
     }
 
     /// Use My Own Computers tapped during a Sign Out, once its removals went, registers nothing
-    /// through the node about to log out: the next node's removal wouldn't forget it.
+    /// through the node about to log out, and nor does a notifications switch: the next node's
+    /// removal wouldn't forget it.
     @MainActor
     func testATapDuringASignOutRegistersNothingThroughTheOldNode() async throws {
         let nodes = NodeManager.shared, copies = nodes.appsForCopies
         defer { nodes.appsForCopies = copies }
+        let defaults = UserDefaults.standard, off = defaults.object(forKey: PushRegistration.offKey)
+        defer {
+            defaults.set(off, forKey: PushRegistration.offKey)
+            PushRegistration.shared.cameToFront()
+        }
         let out = try await signOut(answering: 200) { registry in
             nodes.enableOwner()
             // As a look would while the logout closes the node.
             nodes.owner.pretend(readyWith: StubProtocol.session(), answering: [Self.coach: true])
             nodes.appsForCopies = { registry.apps }
+            guard let app = registry.apps.first else { return XCTFail("no app found") }
             nodes.registerForNotifications()
+            // And a notifications switch flipped meanwhile.
+            PushRegistration.shared.setOn(false, for: app)
             try? await Task.sleep(for: .milliseconds(500))
         }
         nodes.pretend(ownerEnabled: false)

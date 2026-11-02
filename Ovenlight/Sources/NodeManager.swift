@@ -1290,7 +1290,7 @@ final class NodeManager: ObservableObject {
 
     /// From a Sign Out's start, before the computers are told to forget this iPhone, until it
     /// starts the node again, or for one left unfinished.
-    private var signingOut: Bool { UserDefaults.standard.bool(forKey: Self.signOutPendingKey) }
+    var signingOut: Bool { UserDefaults.standard.bool(forKey: Self.signOutPendingKey) }
 
     /// Set from the start of a Sign Out to its end. Apps found before an earlier version's
     /// Sign Out, which kept them, have no such mark and stay.
@@ -1489,10 +1489,7 @@ final class NodeManager: ObservableObject {
     func registerForNotifications() {
         PushRegistration.shared.retryPending()
         for app in appsForCopies() where app.hasConnector {
-            // None for the owner's apps during a Sign Out, whose removals have gone, even with
-            // Use My Own Computers tapped meanwhile: the connector would keep one through this
-            // node, which the next one's removal doesn't forget.
-            guard let node = node(for: app), node !== owner || !signingOut, node.state == .ready,
+            guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
             PushRegistration.shared.registerIfDue(app, node: node)
         }
