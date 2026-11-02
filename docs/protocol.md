@@ -604,7 +604,9 @@ one someone shared, when its host is a `ts.net` name:
   minutes on. `key` is the
   computer's own random ID, also sent in the clear as the message's `collapse`. When the alert would land in the owner's quiet
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
-  `until`, and the relay waits two check-ins and a minute past it. The last check-in as
+  `until`, and the relay waits two check-ins and a minute past it. When they begin
+  later, but within 53 minutes of `at`, only `until` carries their end, so an alert the
+  relay sends late into them comes quietly. The last check-in as
   the connector stops, for a restart or an update, sends a `quietUntil` at least 15
   minutes on, so a restart that comes back brings no alert. An uninstall, a rolled-back
   update, or a stop with the alert no longer wanted ends the watch

@@ -525,7 +525,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
-  from the end of the quiet hours it waited for, if any) or arriving more than 5 minutes
+  from the end of the quiet hours sealed with it, if any) or arriving more than 5 minutes
   before those hours end, an app's message older than a day, or any message it has
   already shown, quietly, with no sound or banner, so a replay or an alert sent early
   interrupts nobody. The all-clear that follows the alert is sealed the same way. Both

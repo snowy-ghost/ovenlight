@@ -70,6 +70,9 @@ const (
 	// the phones count a message more than that ahead as sent then (quietSlack).
 	relayAhead = 24 * time.Hour
 	stampAhead = 5 * time.Minute
+	// alertNews is how long after its stamp the phones sound a sleep alert
+	// (PushPresentation.alertNews on both): the latest the relay can send one that sounds.
+	alertNews = 53 * time.Minute
 )
 
 // errNotSubscribed is a notify without an active Pilot Light purchase.
@@ -1311,19 +1314,26 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	}
 	// The alert would land two check-ins and a minute on, after any grace, in the relay's
 	// time, which the relay and the phones go by. In quiet hours, the relay holds it until
-	// they end.
+	// they end. One the relay sends late may land in quiet hours that begin after that, so
+	// its until is theirs, and the phones take it quietly then, as just before them.
 	at, relayNow := p.stamp(now)
 	skew := relayNow.Sub(now)
-	var quietUntil time.Time
+	var quietUntil, until time.Time
 	if quiet != nil {
 		quietUntil = quiet.end(relayNow.Add(grace + 2*p.every + time.Minute).In(p.loc))
+		if until = quietUntil; until.IsZero() {
+			until = quiet.end(time.Unix(at, 0).Add(alertNews).In(p.loc))
+		}
 	}
 	if grace > 0 && quietUntil.Before(relayNow.Add(grace)) {
 		quietUntil = relayNow.Add(grace)
+		if until.Before(quietUntil) {
+			until = quietUntil
+		}
 	}
 	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), Key: key, ID: push.NewID()}
-	if !quietUntil.IsZero() {
-		msg.Until = quietUntil.Unix()
+	if !until.IsZero() {
+		msg.Until = until.Unix()
 	}
 	msg.Apps, msg.More = d.publishedNames(push.MaxDownApps)
 	seal := func(at int64) (down []push.Outgoing) {

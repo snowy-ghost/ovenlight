@@ -508,10 +508,10 @@ Give an off two minutes to reach the relay before you stop or uninstall the conn
 
 Quiet hours are one daily window, in this computer's own time, when it can sleep without
 an alert, as overnight. If it still can't be reached when they end, the alert comes
-within about 11 minutes, after two missed check-ins. An alert due just before they begin
-can still arrive in them, since alerts wait up to about 30 minutes while Pilot Light's
-relay is updated. They can cross midnight and last up to
-23 hours. A change of time zone, for them and for the UTC offset your phone shows, takes
+within about 11 minutes, after two missed check-ins. An alert due less than about 40
+minutes before they begin comes quietly, with no sound or banner, since alerts wait up
+to about 30 minutes while Pilot Light's relay is updated and could arrive in them. They
+can cross midnight and last up to 23 hours. A change of time zone, for them and for the UTC offset your phone shows, takes
 effect at the connector's next restart:
 
 ```sh

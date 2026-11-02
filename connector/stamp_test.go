@@ -56,7 +56,9 @@ const (
 //  2. an all-clear outranks every alert the relay sent before the check-in that owed it,
 //     whichever comes first;
 //  3. with an honest relay, an alert stamped on its time that a phone takes within two
-//     minutes sounds, whatever the computer's clock, up to a day behind;
+//     minutes sounds, whatever the computer's clock, up to a day behind, unless it was
+//     sealed with quiet hours ahead that the relay could send it in, and none sounds in
+//     quiet hours more than the phones' 5 minutes before they end;
 //  4. a stamp made on an honest relay's time is within the phones' 5 minutes of slack
 //     ahead of it, even after a relay lied, and each alertedAt the connector hears that
 //     differs from the last owes an all-clear;
@@ -115,10 +117,11 @@ type stampMsg struct {
 	call      int // the daemon call that made it
 	sent      int // a down's: the relay alarm that sent it, 0 for none yet
 	sentAt    time.Time
-	trusted   bool  // stamped where (1) and (2) hold (see stampWorld.trust)
-	honest    bool  // stamped on the relay's honest time
-	delivered bool  // an all-clear's: the relay took it for the phones
-	alert     int64 // an all-clear's: the relay's alertedAt it answers
+	trusted   bool        // stamped where (1) and (2) hold (see stampWorld.trust)
+	honest    bool        // stamped on the relay's honest time
+	quiet     *quietHours // a down's: the owner's quiet hours as it was sealed
+	delivered bool        // an all-clear's: the relay took it for the phones
+	alert     int64       // an all-clear's: the relay's alertedAt it answers
 }
 
 func (m *stampMsg) String() string { return fmt.Sprintf("%s %s at %d", m.kind, m.id[:6], m.at) }
@@ -212,6 +215,7 @@ type stampWorld struct {
 	// well has the relay take every request, with no lie and no fault, and on is the
 	// alert's switch.
 	well, on bool
+	quiet    *quietHours // the owner's quiet hours
 	// anchor is what the connector last heard of the relay's time since its start: "",
 	// "honest" or "lying", as a Date the connector cut to relayAhead counts. lastTrusted is
 	// whether its last stamp was trusted.
@@ -350,7 +354,7 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		w.seq++
-		m.made, m.call, m.trusted, m.honest = w.seq, w.calls, w.trust(), w.anchor == "honest"
+		m.made, m.call, m.trusted, m.honest, m.quiet = w.seq, w.calls, w.trust(), w.anchor == "honest", w.quiet
 		w.lastTrusted = m.trusted
 		w.msgs[m.id] = m
 		down = append(down, m)
@@ -613,8 +617,10 @@ func (w *stampWorld) deliver(ph *alertPhone) {
 	switch {
 	case m.kind == "down" && clean && by != nil && by.made < m.sent:
 		w.fail("(1) the held alert %s on the %s shows as %s, sealed before the relay sent it", m, ph.name, by)
-	case m.kind == "down" && m.honest && by == nil && !loud && w.now.Sub(m.sentAt) <= 2*time.Minute:
+	case m.kind == "down" && m.honest && by == nil && !loud && w.now.Sub(m.sentAt) <= 2*time.Minute && m.until-w.now.Unix() <= 5*60:
 		w.fail("(3) the alert %s, stamped on the relay's honest time, comes quietly to the %s %s after the relay sent it", m, ph.name, w.now.Sub(m.sentAt))
+	case m.kind == "down" && m.honest && loud && m.quiet != nil && m.quiet.end(w.now.In(w.d.pilot.loc)).After(w.now.Add(5*time.Minute)):
+		w.fail("(3) the alert %s, stamped on the relay's honest time, sounds on the %s in quiet hours %v", m, ph.name, m.quiet)
 	}
 	if m.kind == "up" {
 		ph.ups = append(ph.ups, m)
@@ -832,7 +838,11 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 				from := rng.IntN(24)
 				quiet = &quietHours{From: fmt.Sprintf("%02d:00", from), To: fmt.Sprintf("%02d:30", (from+1+rng.IntN(10))%24)}
 			}
-			w.daemon(fmt.Sprintf("quiet hours %v", quiet), func() { d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: quiet}) })
+			var err error
+			w.daemon(fmt.Sprintf("quiet hours %v", quiet), func() { err = d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: quiet}) })
+			if err == nil {
+				w.quiet = quiet
+			}
 		case k < 83:
 			w.refusing, w.refusal = 1+rng.IntN(4), []int{http.StatusBadRequest, http.StatusPaymentRequired, http.StatusForbidden}[rng.IntN(3)]
 			w.event("a faulty version refuses the next %d requests %d", w.refusing, w.refusal)
