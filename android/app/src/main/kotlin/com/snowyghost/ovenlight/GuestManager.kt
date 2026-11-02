@@ -159,8 +159,12 @@ class GuestManager(
         if (inviteID in inFlight) return false
         val phase = mutablePhases.value[inviteID]
         if (phase is JoinPhase.Failed && !phase.error.isRetryable) return false
-        // A taken name is sent again only once another is typed (rename).
-        if (phase is JoinPhase.NameTaken) return false
+        // A taken name is sent again only once another is typed (rename), and says so again after a relaunch.
+        val claim = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }
+        if (claim?.nameTaken == true) {
+            setPhase(inviteID, JoinPhase.NameTaken(claim.name.orEmpty()))
+            return false
+        }
         scope.launch { run(inviteID, membershipID) }
         return true
     }
@@ -398,6 +402,7 @@ class GuestManager(
             Claim.Step.NameTaken -> {
                 val taken = pending?.name.orEmpty()
                 log("invite $inviteID: the name is taken")
+                store.update(membershipID) { it.nameTaken(inviteID) }
                 setPhase(inviteID, JoinPhase.NameTaken(taken))
                 Notice.nameTaken(taken, invite, screenShown = router.showsInvite(inviteID))?.let { notice ->
                     router.afterClear { this@GuestManager.notice.value = notice }

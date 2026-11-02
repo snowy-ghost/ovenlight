@@ -408,6 +408,44 @@ class GuestManagerTests {
         assertEquals("Annie B", s.guests.knownName(groupInvite))
     }
 
+    /**
+     * A taken name is saved with its claim, so after a relaunch the join still waits for
+     * another name and says why, rather than sending the taken one again.
+     */
+    @Test
+    fun testATakenNameStillWaitsForAnotherAfterARelaunch() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val sent = mutableListOf<String?>()
+        s.clients.respond = { request ->
+            if (request.url.toString() != claimURL) {
+                null
+            } else {
+                val name = (ovenlightJSON.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()) as JsonObject)["name"]
+                    ?.let { (it as JsonPrimitive).content }
+                sent += name
+                if (name == "Annie") {
+                    answer(409, """{"error":"someone here is already called \"annie\"; join under another name","code":"name_taken"}""")
+                } else {
+                    answer(200, """{"name":"$name","app":"echo-board","appName":"Echo Board","owner":"Riley"}""")
+                }
+            }
+        }
+        s.guests.accept(groupInvite, name = "Annie")
+
+        // A new process: what was saved, and nothing else.
+        val again = setup(FakeClients().apply { anyStatus = guestRunning; respond = s.clients.respond })
+        again.guests.resumePending()
+        advanceTimeBy(5_000)
+        assertEquals("the taken name went again", listOf<String?>("Annie"), sent)
+        assertEquals(JoinPhase.NameTaken("Annie"), again.guests.phases.value[groupInvite.invite])
+
+        again.guests.rename(groupInvite.invite, "Annie B")
+        advanceTimeBy(5_000)
+        assertEquals(listOf<String?>("Annie", "Annie B"), sent)
+        assertEquals(JoinPhase.Joined(again.registry.apps.single().id), again.guests.phases.value[groupInvite.invite])
+    }
+
     /** The name goes with the pending join, saved, so a join resumed after Ovenlight was closed still sends it. */
     @Test
     fun testATypedNameRidesWithAJoinThatResumes() = runTest {
