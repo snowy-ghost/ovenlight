@@ -158,7 +158,6 @@ class KeepWarmSession(
         abandoned = false
         val id = app.dataStoreID
         showing[id] = (showing[id] ?: 0) + 1
-        CopyStore.shared.fetching(id, true)
         val task = scope.async(start = CoroutineStart.LAZY) { start(appName, refused, clear) }
         opening = task
         try {
@@ -171,8 +170,12 @@ class KeepWarmSession(
     private suspend fun start(appName: String, refused: () -> Unit, clear: suspend (CopyServer) -> Boolean): Instant? {
         val id = app.dataStoreID
         stopFetching(id)
+        // Counted before the copy is read, off the main thread, since the store's lock may be held across file work.
         // Read off the main thread: a manifest can run to megabytes.
-        val copy = withContext(Dispatchers.IO) { CopyStore.shared.copy(id) }
+        val copy = withContext(Dispatchers.IO) {
+            CopyStore.shared.fetching(id, true)
+            CopyStore.shared.copy(id)
+        }
         if (copy?.manifest?.entry(app.copyStartTarget) == null) {
             stopShowing(id)
             return null

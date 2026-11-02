@@ -171,6 +171,51 @@ class KeepWarmTests {
         }
     }
 
+    /** The count a page on the main thread raises and drops waits on no file work a lock is held across. */
+    @Test
+    fun testTheFetchCountDropsWhileTheStoreIsLocked() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        store.fetching(id, true)
+        holdingTheLock(store, id) {
+            val done = java.util.concurrent.CompletableFuture.runAsync { store.fetching(id, false) }
+            done.get(2, java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
+
+    /** An open on the main thread doesn't wait on the store's lock either: the copy is read, and the fetch counted, off it. */
+    @Test
+    fun testAnOpenDoesntBlockTheCallerOnTheStoresLock() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        val session = KeepWarmSession(app, { null }, this)
+        val opening = holdingTheLock(shared, app.dataStoreID, holdFor = 3) {
+            val begun = System.nanoTime()
+            val opening = async { session.open(app.name) }
+            testScheduler.runCurrent()
+            assertTrue("the caller waited on the lock", System.nanoTime() - begun < 1_500_000_000L)
+            opening
+        }
+        assertNotNull(opening.await())
+        session.close()
+    }
+
+    /** Runs [work] with the store's lock for [id] held by another thread, which lets go after [holdFor] seconds if [work] hasn't. */
+    private fun <T> holdingTheLock(store: CopyStore, id: UUID, holdFor: Long = 10, work: () -> T): T {
+        val locks = ReflectionHelpers.getField<java.util.concurrent.ConcurrentHashMap<UUID, Any>>(store, "locks")
+        val held = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val holder = Thread { synchronized(locks.computeIfAbsent(id) { Any() }) { held.countDown(); release.await(holdFor, java.util.concurrent.TimeUnit.SECONDS) } }
+        holder.start()
+        held.await()
+        try {
+            return work()
+        } finally {
+            release.countDown()
+            holder.join()
+        }
+    }
+
     /**
      * A commit from the mailbox never puts a copy made earlier in place of the one here, which may
      * have come from the computer or the mailbox: after a computer's clock ran ahead and was set
