@@ -56,9 +56,14 @@ data class PilotLightStatus(
     val computer: String? = null,
     /** When the relay last took a check-in that watches the computer for the sleep alert: none while it isn't watching, as `ovenlight status` says. */
     val checkedIn: Instant? = null,
+    /** Whether another purchase's watch covers the computer instead, as `ovenlight status` says. */
+    val watchedElsewhere: Boolean = false,
     /** When it answered, which an answer with no expiry lapses from: stamped as it arrives. */
     val answered: Instant? = null,
 ) {
+    /** Whether the relay is watching the computer for the sleep alert, through this purchase or another. */
+    val watched: Boolean get() = checkedIn != null || watchedElsewhere
+
     /** What one published app missed for want of Pilot Light, over 7 days. */
     @Serializable
     data class AppCounts(
@@ -104,6 +109,7 @@ data class PilotLightStatus(
                 },
                 computer = fields.string("computer")?.takeIf { it.isNotBlank() },
                 checkedIn = runCatching { fields.date("checkedIn") }.getOrNull(),
+                watchedElsewhere = bool("sleepWatchedElsewhere") ?: false,
             )
         }
 

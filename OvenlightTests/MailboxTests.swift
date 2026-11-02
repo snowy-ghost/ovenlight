@@ -1785,6 +1785,9 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertNil(unwatched.checkedIn)
         XCTAssertEqual(SleepAlert(unwatched).row(watched: false, locale: us), "On, not watching yet", "quiet hours or not")
         XCTAssertEqual(SleepAlert(try status(["alerts": false])).row(watched: false, locale: us), "Off")
+        let elsewhere = try status(["alerts": true, "alertsDefault": false, "sleepWatchedElsewhere": true])
+        XCTAssertTrue(elsewhere.watched, "another purchase's watch covers it")
+        XCTAssertFalse(unwatched.watched)
     }
 
     func testTheSleepAlertRowShowsTheSetting() throws {

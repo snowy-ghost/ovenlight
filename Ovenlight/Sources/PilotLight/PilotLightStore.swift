@@ -563,6 +563,10 @@ struct PilotLightStatus: Decodable, Equatable {
     /// When the relay last took a check-in that watches the computer for the sleep alert:
     /// none while it isn't watching, as `ovenlight status` says.
     var checkedIn: Date?
+    /// Whether another purchase's watch covers the computer instead, as `ovenlight status` says.
+    var watchedElsewhere = false
+    /// Whether the relay is watching the computer for the sleep alert, through this purchase or another.
+    var watched: Bool { checkedIn != nil || watchedElsewhere }
     /// When it answered, which an answer with no expiry lapses from: decoded as it arrives.
     var answered: Date
 
@@ -617,10 +621,11 @@ struct PilotLightStatus: Decodable, Equatable {
         utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         checkedIn = (try? c.decodeIfPresent(Date.self, forKey: .checkedIn)).flatMap { $0 }
+        watchedElsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .sleepWatchedElsewhere)).flatMap { $0 } ?? false
         answered = .now
     }
 
-    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn }
+    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn, sleepWatchedElsewhere }
 }
 
 /// A computer's quiet hours: one daily window, in its own local time, as "HH:MM". The
@@ -943,7 +948,7 @@ struct PilotLightComputers: View {
 
     private func sleepAlertButton(_ status: PilotLightStatus, host: String) -> some View {
         let label = Text(PilotLightCopy.sleepAlert).font(.subheadline.weight(.semibold))
-        let value = Text(SleepAlert(status).row(watched: status.checkedIn != nil)).foregroundStyle(Color.secondaryText)
+        let value = Text(SleepAlert(status).row(watched: status.watched)).foregroundStyle(Color.secondaryText)
         let chevron = Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
             .accessibilityHidden(true)
         return Button { alertSheet = AlertSheet(id: host) } label: {
