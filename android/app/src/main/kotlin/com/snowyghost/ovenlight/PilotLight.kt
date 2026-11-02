@@ -366,7 +366,7 @@ class PilotLightStore(
     /** Makes the billing client, handing it where Play's purchases go: only when it's first needed. */
     private val makeBilling: (updated: (PurchaseUpdate) -> Unit) -> Billing,
     private val scope: CoroutineScope,
-    /** Sends the test notification for a purchase (see [PilotLightTest]): false while it's owed, with no address yet, say. */
+    /** Sends the test notification for a purchase unless it went already (see [PilotLightTest.sendIfDue]): false while it's owed, with no address yet, say. */
     private val sendTest: suspend (proof: String) -> Boolean = { true },
     /** Deletes the key only the test is sealed to ([PushKeys.SELF_HOST]), once this phone holds no purchase. */
     private val forgetTestKey: suspend () -> Unit = {},
@@ -564,7 +564,7 @@ class PilotLightStore(
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
-        restore()
+        restore(asking = false)
         look(apps)
     }
 
@@ -573,7 +573,7 @@ class PilotLightStore(
      * a restore the person started may raise Android's notification question ([asking]): one the
      * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
      */
-    suspend fun restore(asking: Boolean = true): Boolean {
+    suspend fun restore(asking: Boolean): Boolean {
         lastRestore = now()
         val purchases = billing().purchases() ?: return false
         take(purchases)
@@ -604,7 +604,7 @@ class PilotLightStore(
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours: on account hold, which
             // queryPurchasesAsync leaves out. Play's page for it is where the payment is fixed.
-            PurchaseUpdate.Owned -> if (restore() && mutablePurchase.value == null && !mutablePending.value) openManage()
+            PurchaseUpdate.Owned -> if (restore(asking = true) && mutablePurchase.value == null && !mutablePending.value) openManage()
             PurchaseUpdate.Canceled -> {}
         }
     }
@@ -622,13 +622,16 @@ class PilotLightStore(
         }
         // Once per purchase, ever: a refusal isn't asked again in a later launch.
         if (preferences.getString(ASKED_KEY) == proof) return
-        preferences.putString(ASKED_KEY, proof)
         mutableNotificationQuestion.value = proof
     }
 
-    /** Android's notification question was answered: the test goes only if they're allowed. */
+    /**
+     * Android's notification question was answered: the test goes only if they're allowed. Only
+     * an answer counts it as asked, so a question Ovenlight ended before comes again.
+     */
     fun notificationsAnswered(allowed: Boolean) {
         val proof = mutableNotificationQuestion.value ?: return
+        preferences.putString(ASKED_KEY, proof)
         mutableNotificationQuestion.value = null
         if (allowed) scope.launch { test(proof) }
     }
@@ -643,7 +646,7 @@ class PilotLightStore(
 
     /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
     private suspend fun test(proof: String) = testing.withLock {
-        testOwed = if (proof != ownProof || preferences.getString(PilotLightTest.SENT_KEY) == proof || sendTest(proof)) null else proof
+        testOwed = if (proof != ownProof || sendTest(proof)) null else proof
     }
 
     /**

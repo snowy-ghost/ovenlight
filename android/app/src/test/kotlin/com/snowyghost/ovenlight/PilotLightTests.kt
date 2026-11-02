@@ -190,7 +190,11 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated, { plansProblem }).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testHeld?.await(); testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { proof ->
+            // As sendIfDue: once the relay takes it, it doesn't go again.
+            preferences.getString(PilotLightTest.SENT_KEY) == proof ||
+                run { tests += proof; testHeld?.await(); testsGo }.also { if (it) preferences.putString(PilotLightTest.SENT_KEY, proof) }
+        }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -498,7 +502,7 @@ class PilotLightTests {
         runCurrent()
         // On hold: Play returns nothing.
         owned = emptyList()
-        store.restore()
+        store.restore(asking = true)
         assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall))
         assertTrue("Manage still shows", store.boughtOnPlayHere)
         assertTrue(store(FakeComputers()).boughtOnPlayHere)
@@ -607,7 +611,7 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
         owned = listOf(purchase("t1"))
-        val restore = async { store.restore() }
+        val restore = async { store.restore(asking = true) }
         runCurrent()
         gate.complete(Unit)
         restore.await()
@@ -674,7 +678,7 @@ class PilotLightTests {
 
         billing!!.acknowledges = false
         owned = listOf(purchase("t2"))
-        store.restore()
+        store.restore(asking = true)
         owned = emptyList()
         assertFalse(store.settle())
         assertTrue(store.settle())
@@ -689,7 +693,7 @@ class PilotLightTests {
         val store = store(computers)
         store.computersAnswered(emptyList())
         owned = listOf(purchase("t1", acknowledged = true))
-        store.restore()
+        store.restore(asking = true)
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
         // The test goes once a purchase, however it was found (testTheTestOpensOnlyWithTheSelfKey).
@@ -697,13 +701,13 @@ class PilotLightTests {
         assertEquals("a restore asks for the test", listOf("play:t1"), tests)
         // Play has none any more: the saved token goes, and nothing is handed on.
         owned = emptyList()
-        store.restore()
+        store.restore(asking = true)
         assertNull(store.ownProof)
         // Play couldn't be reached: what was saved stays.
         owned = listOf(purchase("t2", acknowledged = true))
-        store.restore()
+        store.restore(asking = true)
         owned = null
-        store.restore()
+        store.restore(asking = true)
         assertEquals("play:t2", store.ownProof)
         // Already owned: the sheet's answer restores.
         owned = listOf(purchase("t3", acknowledged = true))
@@ -746,17 +750,17 @@ class PilotLightTests {
         repeat(2) { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
         runCurrent()
         owned = listOf(purchase("t1"))
-        store.restore()
+        store.restore(asking = true)
         assertEquals(listOf("t1" to true), billing!!.acknowledged)
         // Each update and restore asks for the test, which goes once a purchase (testTheTestOpensOnlyWithTheSelfKey).
         runCurrent()
-        assertEquals(listOf("play:t1", "play:t1", "play:t1"), tests)
+        assertEquals(listOf("play:t1"), tests)
         val again = store(FakeComputers("a.ts.net" to off))
-        again.restore()
+        again.restore(asking = true)
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
         // A new purchase, a resubscribe say, is acknowledged too.
         owned = listOf(purchase("t2"))
-        again.restore()
+        again.restore(asking = true)
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
     }
 
@@ -834,7 +838,7 @@ class PilotLightTests {
         owned = listOf(purchase("t1", acknowledged = true))
         held.refusedProofs -= "play:t1"
         clock += 600_000
-        launch.restore()
+        launch.restore(asking = true)
         assertEquals("handed again at once", 2, held.puts.size)
         assertTrue((launch.computerStates.value.getValue("a.ts.net") as PilotLightComputer.Status).status.active)
     }
@@ -1183,13 +1187,13 @@ class PilotLightTests {
         preferences.putString(PilotLightTest.SENT_KEY, "play:t3")
         owned = listOf(purchase("t3", acknowledged = true))
         val relaunched = store(FakeComputers("a.ts.net" to off))
-        relaunched.restore()
+        relaunched.restore(asking = true)
         runCurrent()
         assertNull("the test went", relaunched.notificationQuestion.value)
         allowed = true
         testHeld = CompletableDeferred()
         owned = listOf(purchase("t4", acknowledged = true))
-        val restoring = async { relaunched.restore() }
+        val restoring = async { relaunched.restore(asking = true) }
         runCurrent()
         assertTrue("the restore didn't wait for the test", restoring.isCompleted)
         assertEquals("play:t4", tests.last())
@@ -1237,9 +1241,40 @@ class PilotLightTests {
         allowed = false
         val restoring = store(FakeComputers("a.ts.net" to off))
         preferences.remove(PilotLightTest.SENT_KEY)
-        restoring.restore()
+        restoring.restore(asking = true)
         runCurrent()
         assertEquals("a restore they started asks", "play:t1", restoring.notificationQuestion.value)
+    }
+
+    /** Opening Pilot Light reads Play on its own, so a purchase it finds leaves the test owed, as a return to the app does. */
+    @Test
+    fun testOpeningPilotLightDoesntRaiseTheNotificationQuestion() = runTest {
+        allowed = false
+        owned = listOf(purchase("t1", acknowledged = true))
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        runCurrent()
+        assertNull(store.notificationQuestion.value)
+        allowed = true
+        store.cameToFront()
+        runCurrent()
+        assertEquals("the owed test goes once allowed", listOf("play:t1"), tests)
+    }
+
+    /** A question Ovenlight ended before it was answered comes again at the next purchase or restore they start. */
+    @Test
+    fun testAnUnansweredNotificationQuestionIsAskedAgain() = runTest {
+        allowed = false
+        val first = store(FakeComputers("a.ts.net" to off))
+        first.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", first.notificationQuestion.value)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val relaunched = store(FakeComputers("a.ts.net" to off))
+        relaunched.restore(asking = true)
+        runCurrent()
+        assertEquals("play:t1", relaunched.notificationQuestion.value)
     }
 
     /** Two things asking for the same owed test at once send it once: the second finds it sent. */
@@ -1256,8 +1291,6 @@ class PilotLightTests {
         val arrived = async { store.addressArrived() }
         val front = async { store.cameToFront() }
         runCurrent()
-        // The relay took it: sendIfDue records that before it returns.
-        preferences.putString(PilotLightTest.SENT_KEY, "play:t1")
         testHeld?.complete(Unit)
         runCurrent()
         arrived.await()
@@ -1471,7 +1504,7 @@ class PilotLightTests {
         store.cameToFront()
         assertEquals("while it holds one", listOf("chores.example.ts.net", PushKeys.SELF_HOST), keys.all().map { it.host }.sorted())
         // It lapsed, and a restore found none.
-        store.restore()
+        store.restore(asking = true)
         store.cameToFront()
         assertEquals(listOf("chores.example.ts.net"), keys.all().map { it.host })
     }

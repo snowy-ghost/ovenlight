@@ -341,7 +341,7 @@ class AppModel(context: Context) {
 
     /** Restore purchases. */
     fun pilotLightRestore() {
-        scope.launch { pilotLight.restore() }
+        scope.launch { pilotLight.restore(asking = true) }
     }
 
     /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */
