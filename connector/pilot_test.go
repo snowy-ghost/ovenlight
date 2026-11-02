@@ -46,9 +46,11 @@ type fakeRelay struct {
 	results      map[string]push.Result
 	sleepRefused map[string]bool
 	refuse       *push.Error
-	// box is the mailbox's objects, by kind/name, with each manifest's seq.
-	box  map[string][]byte
-	seqs map[string]int64
+	// box is the mailbox's objects, by kind/name, with each manifest's seq, and indexed
+	// the last index's.
+	box     map[string][]byte
+	seqs    map[string]int64
+	indexed int64
 	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
 	// relay answers it.
 	putHook func(name string, object []byte)
@@ -196,6 +198,15 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				w.WriteHeader(http.StatusBadRequest)
 				w.Write([]byte(`{"error": "The body is too large.", "code": "bad_request"}`))
 				return
+			}
+			// One whose seq isn't above the last applied's changes nothing, as the relay's.
+			if seq, err := strconv.ParseInt(r.Header.Get("Ovenlight-Seq"), 10, 64); err == nil {
+				if seq <= f.indexed {
+					w.WriteHeader(http.StatusConflict)
+					w.Write([]byte(`{"error": "stale", "code": "stale"}`))
+					return
+				}
+				f.indexed = seq
 			}
 			missing := []string{}
 			listed := map[string]bool{}
