@@ -1009,7 +1009,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 		if err := api.DeleteDevice(ctx, old); err != nil && !tsapi.IsNotFound(err) {
 			d.dropKey(api, slug, key.ID)
 			if ctx.Err() != nil { // the stop or the bound cut the call off, which may have landed
-				return "", fmt.Errorf("couldn't tell whether the old node left the tailnet: %w", err)
+				return "", fmt.Errorf("couldn't tell whether the old node left the tailnet: %w; once the connector runs, run `%s` again", err, reshareCommand(slug))
 			}
 			return "", fmt.Errorf("couldn't remove the old node from the tailnet, nothing changed: %w", err)
 		}

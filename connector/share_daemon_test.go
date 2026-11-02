@@ -3436,7 +3436,7 @@ func TestAKeyDropEndsWithTheStop(t *testing.T) {
 }
 
 // A conversion the stop cuts off while it removes the old node doesn't say nothing
-// changed, since the removal may have landed.
+// changed, since the removal may have landed, and says what to run again.
 func TestMakeShareableCutOffByTheStop(t *testing.T) {
 	d, _ := testDaemon(t)
 	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
@@ -3451,7 +3451,8 @@ func TestMakeShareableCutOffByTheStop(t *testing.T) {
 	close(d.stopping())
 	select {
 	case err := <-done:
-		if err == nil || strings.Contains(err.Error(), "nothing changed") || !strings.Contains(err.Error(), "couldn't tell whether the old node left the tailnet") {
+		if err == nil || strings.Contains(err.Error(), "nothing changed") || !strings.Contains(err.Error(), "couldn't tell whether the old node left the tailnet") ||
+			!strings.Contains(err.Error(), "run `"+reshareCommand("notes")+"` again") {
 			t.Errorf("err = %v", err)
 		}
 	case <-time.After(10 * time.Second):
