@@ -445,9 +445,10 @@ output is gitignored and cached; `--force` rebuilds. It needs Go, and fetches th
 - raises `golang.org/x` modules past libtailscale's own when they have security fixes;
 - adds a privacy manifest to the framework, which Apple requires of a framework that
   calls a required-reason API;
-- ends a node's waits for Up when it closes, and writes the Go stacks of each close, with
-  arguments and directories stripped, to the iPhone's unified log (subsystem
-  `com.snowyghost.ovenlight`, category `close`), where a sysdiagnose keeps them.
+- ends a node's waits for Up when it closes, and writes the stacks of every goroutine, with
+  arguments and directories stripped, to the iPhone's unified log as a close starts and
+  again if it's still waiting 20 seconds later (subsystem `com.snowyghost.ovenlight`,
+  category `close`), where a sysdiagnose keeps them.
 
 ### Tests
 

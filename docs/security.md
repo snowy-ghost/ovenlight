@@ -408,9 +408,10 @@ kept as carefully as the app's own:
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
   such mark. A person's copy, and the paths recorded for it, are deleted when they're
   removed, when the app's setting no longer covers them, when the app is unpublished, and
-  when the connector is uninstalled with a current release's uninstall script (the copy in
-  `~/ovenlight-connector` is replaced within a minute of an update's trial passing; an
-  older one leaves the `copies` folder, see [connector.md](connector.md#uninstall)). Even when no
+  when the connector is uninstalled with a current release's uninstall script. After an
+  update passes its trial, the connector usually replaces the script in
+  `~/ovenlight-connector` within a minute. An older script leaves the `copies` folder (see
+  [connector.md](connector.md#uninstall)). Even when no
   phone of theirs asks again, a copy goes once it's 30 days old, and so does a path the
   person hasn't used for 30 days. Both go once the person hasn't opened the app for 30
   days, however often their phone asks.
