@@ -197,11 +197,14 @@ final class PushRegistration: NSObject, ObservableObject {
     func forgetOwnersApps(in apps: [WebApp]) async {
         // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).
         let staying = Set(apps.filter { !$0.discovered || $0.isShared }.map { PushKeys.normalized($0.host) })
+        let before = Set(sending.keys)
         for app in apps where app.discovered && !app.isShared && !staying.contains(PushKeys.normalized(app.host)) { forget(app) }
         let owed = pending.filter { $0.value.membershipID == nil }.map(\.key)
+        // The removals these forgets sent have had their try.
+        let tried = Set(owed.filter { sending[$0] != nil && !before.contains($0) })
         for slot in owed { await sending[slot]?.value }
-        retryPending()
-        for slot in owed { await sending[slot]?.value }
+        retryPending(except: tried)
+        for slot in owed where !tried.contains(slot) { await sending[slot]?.value }
     }
 
     /// Forgets, as `forget` does, each key whose app is gone without it (Ovenlight quit partway
@@ -260,15 +263,15 @@ final class PushRegistration: NSObject, ObservableObject {
         membershipID.map { "\(host) \($0)" } ?? host
     }
 
-    /// Sends each removal still owed, through the node that reaches its computer. One is
-    /// done once the connector answers, but for its own failure (5xx) and others the owner's
-    /// node waits past (`removalAnswered`), and given up on
-    /// after 30 days, or once its guest node is gone. A guest's node stays until then, even
+    /// Sends each removal still owed but those in `tried`, through the node that reaches its
+    /// computer. One is done once the connector answers, but for its own failure (5xx) and
+    /// others the owner's node waits past (`removalAnswered`), and given up on after 30 days,
+    /// or once its guest node is gone. A guest's node stays until then, even
     /// after Leave (see `GuestManager.collectOrphans`), but not once the owner removed this
     /// iPhone (`settle`).
-    func retryPending() {
+    func retryPending(except tried: Set<String> = []) {
         let nodes = NodeManager.shared
-        for (slot, owed) in pending where sending[slot] == nil {
+        for (slot, owed) in pending where sending[slot] == nil && !tried.contains(slot) {
             let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
             guard let node, Date.now.timeIntervalSince(owed.since) < Self.pendingFor else {
                 drop(slot)

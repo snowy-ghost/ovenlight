@@ -796,6 +796,57 @@ final class SafariClearTests: XCTestCase {
         router.sheetDismissed()
         XCTAssertEqual(router.openApp?.id, photos.id)
     }
+
+    private func safari(in controller: UIViewController) -> SafariController? {
+        controller as? SafariController ?? controller.children.lazy.compactMap { self.safari(in: $0) }.first
+    }
+
+    private func tailscaleSheet(_ signIn: URL?) -> UIHostingController<some View> {
+        var sheet: RootSheet? = signIn.map { .login($0) } ?? .approve
+        let binding = Binding<RootSheet?>(get: { sheet }, set: { sheet = $0 })
+        return UIHostingController(rootView: TailscaleSheet(signIn: signIn, sheet: binding).environmentObject(Router()))
+    }
+
+    /// The sheet itself, not only the steps it calls: each page counts itself as up while on
+    /// screen, and the sign-in page closing with no approval to hand on to forgets the sign-in.
+    func testTheSignInSheetCountsItselfAndForgetsTheSignInAsItCloses() async throws {
+        let root = UIViewController()
+        _ = try window(root)
+        for signIn in [URL(string: "https://login.tailscale.com/a/abc123")!, nil] {
+            let before = cleared
+            let sheet = tailscaleSheet(signIn)
+            await present(sheet, on: root)
+            try await until("up: \(String(describing: signIn))") { TailscaleSheet.shown == 1 && safari(in: sheet) != nil }
+            await dismiss(root)
+            try await until("gone: \(String(describing: signIn))") { TailscaleSheet.shown == 0 && cleared == before + 1 }
+        }
+    }
+
+    /// A page's Safari view closed just before the sign-in opens: its clear, still under way,
+    /// would take what the sign-in page signs in, so that page and the Machines page show once it's done.
+    func testTheSignInPageWaitsForAClearUnderWay() async throws {
+        let root = UIViewController()
+        _ = try window(root)
+        var finish: [@MainActor () -> Void] = []
+        SafariData.clearData = { finish.append($0) }
+        for signIn in [URL(string: "https://login.tailscale.com/a/abc123")!, nil] {
+            SafariData.clear()
+            let sheet = tailscaleSheet(signIn)
+            await present(sheet, on: root)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertNil(safari(in: sheet), "shown under the clear: \(String(describing: signIn))")
+            var went = 0
+            SafariData.whenSettled { went += 1 }
+            XCTAssertEqual(went, 0)
+            finish.forEach { $0() }
+            XCTAssertEqual(went, 1, "\(finish.count) clears")
+            finish = []
+            try await until("shown once it's done: \(String(describing: signIn))") { safari(in: sheet) != nil }
+            await dismiss(root)
+            try await until("gone") { TailscaleSheet.shown == 0 }
+        }
+        finish.forEach { $0() }
+    }
 }
 
 /// SplitMix64, for random runs that repeat from a fixed seed.
@@ -1755,6 +1806,71 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertTrue(nodes.ownerEnabled)
         XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"), "the tap is kept")
         XCTAssertFalse(defaults.bool(forKey: NodeManager.enableAfterSignOutKey))
+        await nodes.disableOwner()
+        XCTAssertFalse(nodes.ownerEnabled)
+    }
+
+    /// Use My Own Computers tapped while a Sign Out still tells the computers to forget this
+    /// iPhone, before its node logs out: a force quit then leaves the Sign Out's mark, and the
+    /// next launch finishes it before it turns the tap on. A tap at that launch, before the
+    /// Sign Out finishes, waits for it too.
+    func testATapWhileASignOutTellsTheComputersWaitsForItsEnd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let (hook, apps) = (nodes.onOwnerForgotten, nodes.owner.launcherApps)
+        defer { (nodes.onOwnerForgotten, nodes.owner.launcherApps) = (hook, apps) }
+        var forgotten = 0
+        nodes.onOwnerForgotten = { forgotten += 1 }
+        // What a force quit would leave, as the tap lands while the computers are told.
+        var atTap: [Any?]?
+        var forgettingAtTap: Bool?
+        nodes.owner.launcherApps = {
+            if atTap == nil {
+                forgettingAtTap = nodes.owner.forgetting
+                nodes.enableOwner()
+                atTap = keys.map { defaults.object(forKey: $0) }
+            }
+            return []
+        }
+        await nodes.disableOwner()
+        let left = try XCTUnwrap(atTap)
+        XCTAssertEqual(forgettingAtTap, false, "the node was already logging out")
+        XCTAssertEqual(left[0] as? Bool ?? false, false, "a force quit now would bring back the old login")
+        XCTAssertEqual(left[2] as? Bool, true, "a force quit now would lose the Sign Out")
+        XCTAssertEqual(left[3] as? Bool, true, "a force quit now would lose the tap")
+
+        // The force quit, and the launch after it.
+        nodes.owner.launcherApps = { [] }
+        nodes.pretend(ownerEnabled: false)
+        for (key, value) in zip(keys, left) { defaults.set(value, forKey: key) }
+        forgotten = 0
+        await nodes.finishSignOut()
+        XCTAssertEqual(forgotten, 1, "the launch didn't finish the Sign Out")
+        XCTAssertTrue(nodes.ownerEnabled, "the tap was lost")
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+
+        // A tap at a launch before it finishes the Sign Out a force quit cut short.
+        nodes.pretend(ownerEnabled: false)
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        nodes.enableOwner()
+        forgotten = 0
+        await nodes.finishSignOut()
+        XCTAssertEqual(forgotten, 1, "the tap kept the old login")
+        XCTAssertTrue(nodes.ownerEnabled)
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
+        nodes.onOwnerForgotten = {}
         await nodes.disableOwner()
         XCTAssertFalse(nodes.ownerEnabled)
     }

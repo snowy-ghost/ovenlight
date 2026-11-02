@@ -663,6 +663,25 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes once the close ends")
     }
 
+    /// A Sign Out's one step, the logout and a close that takes longer than a step but within
+    /// its own, never says it's stuck.
+    @MainActor
+    func testALogoutWhoseCloseTakesAStepIsntStuck() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        node.stepLimit = .seconds(1)
+        node.closeNode = { try await Task.sleep(for: .milliseconds(1500)); try await $0.close() }
+        var stuck = false
+        let watch = node.$state.sink { if $0.isStuck { stuck = true } }
+        defer { watch.cancel() }
+        await node.logOutAndForget()
+        XCTAssertFalse(stuck, "the logout said it was stuck")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
     /// A Create that failed says why under the name until the name changes: then the footer is
     /// the name's again, with any namesake warning that says why Create waits. Editing back to
     /// the name doesn't bring the error back, and a group's failed Create says why on its own
@@ -1595,6 +1614,22 @@ final class FeedbackTests: XCTestCase {
         let full = try XCTUnwrap(FeedbackPayload.png(from: image, limit: .max))
         let limited = try XCTUnwrap(FeedbackPayload.png(from: image, limit: full.count - 1))
         XCTAssertLessThan(limited.count, full.count)
+    }
+
+    /// Sent closes the sheet after VoiceOver has said it, not on a timer that cuts it off.
+    @MainActor
+    func testTheSentSheetWaitsForVoiceOverToFinishSpeaking() async throws {
+        let wait = FeedbackSheet.announcementEnds()
+        var closed = false
+        Task { await wait.value; closed = true }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(closed, "still being said")
+        NotificationCenter.default.post(name: UIAccessibility.announcementDidFinishNotification, object: nil)
+        await wait.value
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(closed)
+        let capped = FeedbackSheet.announcementEnds(cap: .milliseconds(100))
+        await capped.value
     }
 
     func testScreenshotsAreDecodedSmall() throws {
