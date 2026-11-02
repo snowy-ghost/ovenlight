@@ -123,10 +123,7 @@ class PilotLightScreenTests {
         assertEquals(1, managed)
     }
 
-    /**
-     * This account's subscription on hold: the line to fix the payment in Google Play and Manage
-     * subscription, in place of the plans, and Pilot Light reads as off.
-     */
+    /** This account's subscription on hold or paused: the line to resume it or fix the payment, and Manage subscription, in place of the plans. */
     @Test
     fun testAHeldSubscriptionAsksToFixThePaymentInPlaceOfThePlans() {
         var managed = 0
@@ -139,13 +136,16 @@ class PilotLightScreenTests {
         assertEquals(1, managed)
     }
 
-    /** A held subscription while a computer's purchase keeps Pilot Light on: on, with the line to fix the payment and Manage subscription. */
+    /**
+     * Held here, but another store's purchase on one of the owner's computers covers: it reads as
+     * on, with the line to resume the held one or fix its payment, and Manage for it.
+     */
     @Test
-    fun testAHeldSubscriptionReadsAsOnWhileAComputersPurchaseKeepsItOn() {
-        show(PilotLightScreenState(onHold = true, active = true, boughtHere = false, notificationsOff = true, plans = listOf(yearly, monthly)))
+    fun testAHeldSubscriptionReadsAsOnWhileAnotherStoreCovers() {
+        show(PilotLightScreenState(onHold = true, active = true, boughtOnPlay = true, notificationsOff = true, plans = listOf(yearly, monthly)))
         inEveryLook {
-            assertShows(PilotLightCopy.ON, PilotLightCopy.ON_HOLD_COVERED, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE)
-            assertLacks(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGED_ELSEWHERE, "Yearly", PilotLightCopy.SUBSCRIBE)
+            assertShows(PilotLightCopy.ON, PilotLightCopy.ON_HOLD_COVERED, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE)
+            assertLacks(PilotLightCopy.ON_HOLD, "Yearly", PilotLightCopy.SUBSCRIBE)
         }
     }
 

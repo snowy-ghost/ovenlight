@@ -317,8 +317,8 @@ copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
 `GET /__ovenlight/whoami` answers as the connector did, with
 `"copy": {"at": "<when it was made>"}` added.
 
-On Android, WebView takes no redirect from Ovenlight's answers, hands it no WebSocket
-and doesn't say which of a frame's requests are navigations, so three things differ. A
+On Android, WebView takes no redirect from Ovenlight's answers, doesn't say which of a
+frame's requests are navigations and hands it no WebSocket, so three things differ. A
 redirect the copy holds arrives, for a navigation, as a short page that goes on with
 `location.replace`, and for a script's request as the answer it leads to, at the address
 the script asked for. Inside a frame, a navigation is answered as a script's request: a
