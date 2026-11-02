@@ -463,6 +463,28 @@ func TestAFailedManifestReadIsRetried(t *testing.T) {
 	}
 }
 
+// A page load asks whether it's the GET share target of what the connector last read, and
+// never waits on a reread of the app's page.
+func TestIsGETShareReadsTheLastManifest(t *testing.T) {
+	var pages atomic.Int32
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			pages.Add(1)
+		}
+		http.Error(w, "sign in", http.StatusUnauthorized)
+	})
+	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	t.Cleanup(n.cancel)
+	n.refreshMeta()
+	n.mu.Lock()
+	n.metaAt = time.Now().Add(-time.Hour)
+	n.mu.Unlock()
+	n.isGETShare(&url.URL{Path: "/notes", RawQuery: "x=1"})
+	if got := pages.Load(); got != 1 {
+		t.Errorf("the app's page was read %d times, want 1", got)
+	}
+}
+
 func TestBindAddressParsing(t *testing.T) {
 	found := parseListeners("p98494\ncnode\nf12\nn127.0.0.1:4317\nf13\nn[::1]:4317\np98495\ncnode\nf12\nn127.0.0.1:4317\n")
 	if !reflect.DeepEqual(found, []listener{{98494, "node", "127.0.0.1:4317"}, {98494, "node", "[::1]:4317"}, {98495, "node", "127.0.0.1:4317"}}) {

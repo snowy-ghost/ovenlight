@@ -130,9 +130,10 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 
 // isGETShare is a request to the app's GET share target with a query, which holds what the
 // person shared. It goes on no disk and is never asked for again, and a copy never holds it.
-// The phone coming back to that address comes without the header.
+// The phone coming back to that address comes without the header. It asks what the connector
+// last read, so a page load never waits on a reread of the app.
 func (n *appNode) isGETShare(u *url.URL) bool {
-	target := n.siteManifest().ShareTarget
+	target := n.lastManifest().ShareTarget
 	if target == nil || target.Method != http.MethodGet || u.RawQuery == "" {
 		return false
 	}
