@@ -214,30 +214,42 @@ func stopWatchHere(stateDir string) error {
 		return err
 	}
 	defer lock.Close()
-	proof, connector, err := savedWatch(stateDir)
-	if err != nil || proof == "" {
+	proofs, connector, err := savedWatch(stateDir)
+	if err != nil {
 		return err
 	}
-	_, _, err = sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
-	return err
+	var errs []error
+	for _, proof := range proofs {
+		_, _, err := sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
-// savedWatch is the watch for the sleep alert that the Pilot Light state saved in
-// stateDir names, and the connector it's for. It reads the state and writes none, and
-// takes no lock: openPilot would make a state where none was, or move a damaged one away.
-func savedWatch(stateDir string) (proof, connector string, err error) {
+// savedWatch is the purchases the Pilot Light state saved in stateDir may have the relay
+// watching for the sleep alert under (see mayWatch), each to be stopped, and the
+// connector it's for: the one it took a watch under, and another's check-in with no
+// answer. It reads the state and writes none, and takes no lock: openPilot would make a
+// state where none was, or move a damaged one away.
+func savedWatch(stateDir string) (proofs []string, connector string, err error) {
 	data, err := jsonfile.ReadFile(pilotPath(stateDir))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", "", nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 	var st pilotState
 	if json.Unmarshal(data, &st) != nil {
 		st = salvagePilot(data) // what reads of it, as openPilot keeps
 	}
-	return st.mayWatch(), st.Connector, nil
+	if st.Watched != "" {
+		proofs = append(proofs, st.Watched)
+	}
+	if u := st.Unanswered; u != nil && u.Proof != st.Watched {
+		proofs = append(proofs, u.Proof)
+	}
+	return proofs, st.Connector, nil
 }
 
 // pilotLightUsage is the pilot-light command's.

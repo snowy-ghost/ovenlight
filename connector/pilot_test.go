@@ -2119,6 +2119,40 @@ func TestWatchUnderAHeldPurchase(t *testing.T) {
 	}
 }
 
+// An uninstall's stop refused for good under the older purchase it took a watch under
+// goes again under the stored one, whose check-in with no answer may have armed the
+// relay's watch: it's the connector's last request.
+func TestAStopRefusedUnderAnOlderPurchaseStopsTheStoredOnesToo(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(stored)
+	if err := d.pilot.update(func(st *pilotState) {
+		st.Watched, st.Took = older, clock.now().Add(-time.Hour)
+		st.Unanswered = &sentCheckIn{Proof: stored, At: clock.now().Add(-time.Minute)}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var under []any
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		if path != "/v1/heartbeat/stop" {
+			return nil
+		}
+		under = append(under, relay.requests[len(relay.requests)-1].Body["proof"])
+		if len(under) == 1 {
+			return &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed} // the older purchase lapsed
+		}
+		return nil
+	}
+	relay.mu.Unlock()
+	if err := d.pilot.stopWatch(); err != nil {
+		t.Fatal(err)
+	}
+	if len(under) != 2 || under[0] != older || under[1] != stored || d.pilot.st.mayWatch() != "" {
+		t.Fatalf("%d stops, the second under the stored purchase %v, still watched %v", len(under), len(under) == 2 && under[1] == stored, d.pilot.st.mayWatch() != "")
+	}
+}
+
 // An empty check-in the relay refuses, as a bad version refuses every request, may leave
 // it holding the watch: it goes again each minute while the refusals run under
 // refusedWhile, as a watching one's does, and only then is the watch let go.

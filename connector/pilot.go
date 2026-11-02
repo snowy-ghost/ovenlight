@@ -1662,39 +1662,45 @@ func (d *daemon) uninstalling() {
 func (p *pilot) end() { p.endOnce.Do(func() { close(p.ending) }) }
 
 // stopWatch tells the relay to stop watching this computer, so no sleep alert follows.
-// With nothing watched it does nothing.
+// With nothing watched it does nothing. A stop refused for good under one purchase settles
+// only what's under it, so the check-in with no answer under another, which may have
+// armed the watch, is stopped next: two stops at most.
 func (p *pilot) stopWatch() error {
-	p.mu.Lock()
-	watched, cut, heard := p.st.mayWatch(), p.cut, p.acked
-	p.mu.Unlock()
-	if watched == "" {
-		return nil
-	}
-	if cut {
-		// A check-in with no answer may still be on its way: a moment makes it likelier,
-		// not certain, to reach the relay before the stop, which refuses it then.
-		time.Sleep(stopAfterCut)
-	}
-	alertedAt, took, err := sendStop(p.relay, watched, p.connectorID(), heard)
-	if err != nil {
-		return err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.cut = false
-	now := p.now().Round(0)
-	if err := p.saveLocked(func(st *pilotState) {
-		p.oweAllClearLocked(st, alertedAt, 0, now, st.Unanswered) // as a check-in's answer would
-		if took {
-			st.endWatch(&sentCheckIn{Proof: watched, At: now})
-		} else {
-			st.settle(watched)
+	for {
+		p.mu.Lock()
+		watched, cut, heard := p.st.mayWatch(), p.cut, p.acked
+		p.mu.Unlock()
+		if watched == "" {
+			return nil
 		}
-	}); err != nil {
-		return err
+		if cut {
+			// A check-in with no answer may still be on its way: a moment makes it likelier,
+			// not certain, to reach the relay before the stop, which refuses it then.
+			time.Sleep(stopAfterCut)
+		}
+		alertedAt, took, err := sendStop(p.relay, watched, p.connectorID(), heard)
+		if err != nil {
+			return err
+		}
+		p.mu.Lock()
+		p.cut = false
+		now := p.now().Round(0)
+		err = p.saveLocked(func(st *pilotState) {
+			p.oweAllClearLocked(st, alertedAt, 0, now, st.Unanswered) // as a check-in's answer would
+			if took {
+				st.endWatch(&sentCheckIn{Proof: watched, At: now})
+			} else {
+				st.settle(watched)
+			}
+		})
+		if err == nil {
+			p.acked = p.st.AlertedAt
+		}
+		p.mu.Unlock()
+		if err != nil || took {
+			return err
+		}
 	}
-	p.acked = p.st.AlertedAt
-	return nil
 }
 
 // sendStop tells the relay to stop the watch held under proof for this connector, echoing
