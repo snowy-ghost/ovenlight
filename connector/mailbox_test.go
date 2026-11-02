@@ -5611,3 +5611,44 @@ func TestMailboxBudgetGivesGuestsCopiesBesideAnOwnersManyApps(t *testing.T) {
 		t.Errorf("the relay refused %d of the day's %d writes", puts-wrote, puts)
 	}
 }
+
+// Once the relay said none of the day's writes are left, no copy goes until the day ends,
+// not even the owner's small refresh the room kept for revocations would let in, and
+// removals still go.
+func TestMailboxBudgetOfNoneHoldsEveryCopyButRemovals(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 100_000
+	s.relay.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	var people []string
+	var phones []*phone
+	for i := range 2 {
+		name := fmt.Sprintf("Guest %d", i)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		people = append(people, s.guest("coach", name, dev))
+		phones = append(phones, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+	}
+	s.live(time.Hour)
+	// The day's pool is spent, so the first removal, let in on the room kept for
+	// revocations, hears that none are left.
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
+	s.relay.mu.Unlock()
+	s.remove(people[0])
+	s.live(time.Minute)
+	slot := strings.TrimPrefix(slotOf(t, owner.device), "/v1/box/")
+	puts := s.putsTo(slot)
+	s.live(mailboxRefresh + time.Hour)
+	if got := s.putsTo(slot); got != puts {
+		t.Errorf("%d copies to the owner with none of the day's writes left", got-puts)
+	}
+	s.remove(people[1])
+	s.live(time.Minute)
+	for _, p := range phones {
+		if got := s.manifest(p); got.Kind != mailbox.KindRemoved {
+			t.Errorf("%s's slot: %+v", p.name, got)
+		}
+	}
+}
