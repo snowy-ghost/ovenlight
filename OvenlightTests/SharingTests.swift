@@ -652,7 +652,9 @@ final class MembershipTests: XCTestCase {
     }
 
     /// A Create that failed says why under the name until the name changes: then the footer is
-    /// the name's again, with any namesake warning that says why Create waits.
+    /// the name's again, with any namesake warning that says why Create waits. Editing back to
+    /// the name doesn't bring the error back, and a group's failed Create says why on its own
+    /// form only.
     @MainActor
     func testAFailedCreatesErrorGoesWithTheNameItWasFor() async throws {
         let owner = NodeManager.shared.owner.state
@@ -660,7 +662,8 @@ final class MembershipTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = AdminApp(slug: "notes", name: "Notes", url: "https://notes.t.ts.net/", online: true, shareable: true, guests: 0)
-        let host = UIHostingController(rootView: InviteComposer(machine: OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [app]), app: app)
+        let machine = OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [app], guests: AdminGuestList(can: ["group"]))
+        let host = UIHostingController(rootView: InviteComposer(machine: machine, app: app)
             .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
             .environmentObject(Router()))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -699,7 +702,41 @@ final class MembershipTests: XCTestCase {
         let renamed = try await shows("Sammy sees this name")
         XCTAssertTrue(renamed, "the footer is the new name's")
         XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "the error went with the name it was for")
+        typed.deleteBackward()
+        typed.deleteBackward()
+        let back = try await shows("Sam sees this name")
+        XCTAssertTrue(back, "the footer is the name's")
+        XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "editing back doesn't bring the error back")
         typed.resignFirstResponder()
+
+        func find(_ label: String, in object: NSObject) -> NSObject? {
+            if object.isAccessibilityElement, object.accessibilityLabel == label { return object }
+            for element in object.accessibilityElements ?? [] {
+                if let element = element as? NSObject, let found = find(label, in: element) { return found }
+            }
+            return ((object as? UIView)?.subviews ?? []).lazy.compactMap { find(label, in: $0) }.first
+        }
+        func fields(in view: UIView) -> [UITextField] { (view as? UITextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+        XCTAssertTrue(try XCTUnwrap(find(SharingCopy.inviteGroup, in: window)).accessibilityActivate())
+        var group: UITextField?
+        for _ in 0..<40 where group == nil {
+            group = fields(in: window).first { $0 !== typed }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let label = try XCTUnwrap(group)
+        label.becomeFirstResponder()
+        label.insertText("Book club")
+        label.insertText("\n")
+        let groupFailed = try await shows(ConnectionCopy.notConnected)
+        XCTAssertTrue(groupFailed, "the group's failed Create says why")
+        label.resignFirstResponder()
+        func navigation(_ controller: UIViewController) -> UINavigationController? {
+            controller as? UINavigationController ?? controller.children.lazy.compactMap(navigation).first
+        }
+        try XCTUnwrap(navigation(host)).popViewController(animated: false)
+        let main = try await shows("Sam sees this name")
+        XCTAssertTrue(main, "back on the name's form")
+        XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "the group's error stays on its form")
     }
 
     /// The invite counts as sent when the share sheet says a way to send it was used, not when it
