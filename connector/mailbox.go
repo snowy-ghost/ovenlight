@@ -488,7 +488,7 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 	}
 	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
-	r.every = box.copyPace(now, r.rec, owner)
+	r.every = box.copyPace(now, r.rec)
 	r.plan()
 	if r.paused = held; held {
 		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
@@ -1425,35 +1425,30 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 }
 
 // copyPace is how far apart a guest's copies and starters go: mailboxPace, or longer once
-// what the relay last said is left of the day's writes wouldn't last to the end of its
-// UTC day, so copies thin out across a busy day rather than stop at its 429. A copy is
-// counted as two writes, its manifest and the body of a page that differs per person,
-// and the owner's slots keep what they spend at mailboxPace with an early copy each pace.
-func (b *mailboxState) copyPace(now time.Time, rec mailbox.Record, owner oneOwner) time.Duration {
+// what the relay last said is left of the day's writes wouldn't give every copy and
+// starter slot a copy a pace until the end of its UTC day, at two writes a copy (its
+// manifest and the body of a page that differs per person). Guests' copies then thin out
+// across a busy day rather than stop at its 429. The owner's keep their pace and go first
+// (see consider and send), so what they spend shows in what's left and stretches the
+// guests' pace in turn.
+func (b *mailboxState) copyPace(now time.Time, rec mailbox.Record) time.Duration {
 	b.mu.Lock()
 	left, at := b.left, b.leftAt
 	b.mu.Unlock()
 	rest := at.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
-	if at.IsZero() || rest <= 0 {
-		return mailboxPace
-	}
-	var owners, guests float64
+	writes := 0 // a pace's, at two a slot
 	for _, slot := range rec.Slots {
-		switch {
-		case slot.Kind != mailbox.KindCopy && slot.Kind != mailbox.KindStarter:
-		case owner.is(slot.As):
-			owners++
-		default:
-			guests++
+		if slot.Kind == mailbox.KindCopy || slot.Kind == mailbox.KindStarter {
+			writes += 2
 		}
 	}
-	spare := float64(left) - 4*owners*float64(rest)/float64(mailboxPace)
-	// Past the day's end, the guests' copies wait for a new day's writes, but for a first.
-	every := 2 * guests * float64(rest) / spare
-	if spare <= 0 || every > float64(rest) {
-		return math.MaxInt64
+	switch {
+	case at.IsZero() || rest <= 0 || writes == 0:
+		return mailboxPace
+	case left < writes:
+		return math.MaxInt64 // past the day's end, but for a first
 	}
-	return max(mailboxPace, time.Duration(every))
+	return max(mailboxPace, time.Duration(float64(writes)*float64(rest)/float64(left)))
 }
 
 // settle records, after an index the relay answered, what landed, the slots dropped, the

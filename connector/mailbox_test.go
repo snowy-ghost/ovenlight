@@ -5527,3 +5527,18 @@ func TestMailboxPacesCopiesToTheDaysWrites(t *testing.T) {
 		}
 	}
 }
+
+// An idle day's writes give every copy slot, the owner's and the guests', a copy a pace,
+// so however many the owner keeps, the guests' copies thin out rather than stop.
+func TestMailboxCopyPaceLeavesGuestsRoomOnAnIdleDay(t *testing.T) {
+	now := time.Date(2026, 11, 3, 0, 1, 0, 0, time.UTC)
+	b := &mailboxState{left: 4_999, leftAt: now}
+	rec := mailbox.Record{Slots: map[string]mailbox.Slot{}}
+	for i := range 20 {
+		rec.Slots[fmt.Sprintf("m/owner%d", i)] = mailbox.Slot{Kind: mailbox.KindCopy, As: ownerID.Login}
+		rec.Slots[fmt.Sprintf("m/guest%d", i)] = mailbox.Slot{Kind: mailbox.KindCopy, As: Guest{Person: fmt.Sprintf("g%d", i)}.UserID()}
+	}
+	if every := b.copyPace(now, rec); every >= 30*time.Minute {
+		t.Errorf("with 4,999 writes left at 00:01 UTC, guests' copies go %v apart", every)
+	}
+}
