@@ -145,7 +145,7 @@ class AppPage(
     /** Downloads are under way (set by [downloads]); the pool keeps such pages. */
     var isDownloading = false
 
-    /** Its renderer went while it was downloading off screen; it goes once they finish. */
+    /** Its renderer went while it was downloading off screen; it goes once they finish, and shows no copy meanwhile (see [showCopy]). */
     var rendererGone = false
         private set
 
@@ -843,7 +843,8 @@ class AppPage(
     private suspend fun showCopy(lookingForLive: Boolean = true, landing: String? = null): Boolean {
         failShare()
         val keepWarm = keepWarm ?: return false
-        if (destroyed) return false
+        // Unseen, the page that replaces it shows the copy (see [copyWhenGone]).
+        if (destroyed || rendererGone) return false
         if (copyMade.value == null) {
             // One open for every call meanwhile, such as a Reload that cancels the gate opening
             // it: each goes on once the copy shows. A call cancelled meanwhile doesn't end it,
