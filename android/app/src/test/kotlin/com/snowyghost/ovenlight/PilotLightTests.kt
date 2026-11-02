@@ -501,10 +501,9 @@ class PilotLightTests {
     }
 
     /**
-     * On account hold, Play's queryPurchasesAsync leaves the subscription out, so it reads as
-     * none and the plans show, but buying again finds it owned. Manage subscription still shows
-     * for a phone that bought here, and an owned answer with no purchase opens Play's page,
-     * where the payment is fixed.
+     * On account hold, Play returns the subscription as suspended: Pilot Light reads as off, and
+     * the screen asks to fix the payment in Google Play. Buying again finds it owned, and an
+     * owned answer with no purchase that counts opens Play's page, where the payment is fixed.
      */
     @Test
     fun testAHeldSubscriptionCanBeFixedFromTheApp() = runTest {
@@ -513,9 +512,10 @@ class PilotLightTests {
         assertFalse(store.boughtOnPlayHere)
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
-        // On hold: Play returns nothing.
-        owned = emptyList()
+        assertFalse(store.onHold.value)
+        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
         store.restore(asking = true)
+        assertTrue(store.onHold.value)
         assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall))
         assertTrue("Manage still shows", store.boughtOnPlayHere)
         assertTrue(store(FakeComputers()).boughtOnPlayHere)
@@ -532,6 +532,7 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Owned)
         runCurrent()
         assertEquals("not once Play shows it again", 1, managesOpened)
+        assertFalse(store.onHold.value)
         assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall))
     }
 

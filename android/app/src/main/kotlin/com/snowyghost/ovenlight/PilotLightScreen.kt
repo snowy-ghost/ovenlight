@@ -84,6 +84,8 @@ data class PilotLightScreenState(
     val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
     val pending: Boolean = false,
+    /** This account's subscription is on hold: the line to fix its payment, and Manage subscription, in place of the plans. */
+    val onHold: Boolean = false,
     /** A read this opening started is out: a covering answer, once in, replaces the plans. */
     val looking: Boolean = false,
     /** This phone's purchase renews alongside another store's that covers the owner (see [PilotLightStore.twoSubscriptions]). */
@@ -130,6 +132,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val plansProblem by store.plansProblem.collectAsState()
     val purchase by store.purchase.collectAsState()
     val pending by store.pending.collectAsState()
+    val onHold by store.onHold.collectAsState()
     val computers by store.computerStates.collectAsState()
     val away by store.away.collectAsState()
     val alertsWanted by store.alertsWanted.collectAsState()
@@ -145,7 +148,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
-        willAutoRenew = purchase?.autoRenewing != false, pending = pending, looking = looking,
+        willAutoRenew = purchase?.autoRenewing != false, pending = pending, onHold = onHold, looking = looking,
         twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
@@ -184,9 +187,11 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 for (line in PilotLightCopy.pitch) Text(line, style = MaterialTheme.typography.bodyLarge)
             }
-            if (state.looking && !state.pending && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
+            if (state.looking && !state.pending && !state.onHold && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
             when {
                 state.pending -> Footer(PilotLightCopy.PENDING)
+                // Off whatever a computer last said: the relay won't count the purchase until it's paid.
+                state.onHold -> Footer(PilotLightCopy.ON_HOLD)
                 state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Footer(PilotLightCopy.ON)
                     if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
@@ -209,7 +214,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
             }
             Column(Modifier.padding(horizontal = 4.dp)) {
-                if (state.boughtHere || state.boughtOnPlay) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
+                if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
                 TextButton(onClick = state.restore) { Text(PilotLightCopy.RESTORE) }
