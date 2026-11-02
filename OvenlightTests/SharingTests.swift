@@ -82,6 +82,8 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(try InviteLink.parse(text: message, allowLocalHTTP: false).invite, "3f9a1c2b7e")
         let universal = "Riley shared Echo Board with you in Ovenlight. Open this link on your iPhone: \(universalLink)\n"
         XCTAssertEqual(try InviteLink.parse(text: universal, allowLocalHTTP: false).invite, "3f9a1c2b7e")
+        let openHost = universal.replacingOccurrences(of: "https://ovenlight.app/join#", with: "https://open.ovenlight.app/join#")
+        XCTAssertEqual(try InviteLink.parse(text: openHost, allowLocalHTTP: false).invite, "3f9a1c2b7e")
         XCTAssertThrowsError(try InviteLink.parse(text: "no link here", allowLocalHTTP: false))
     }
 
