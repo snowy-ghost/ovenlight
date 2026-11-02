@@ -1,6 +1,7 @@
 package core
 
 import (
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -65,9 +66,9 @@ func TestAHungCloseLogsItsStacks(t *testing.T) {
 		}
 	}
 
-	done := watchClose()
+	done := watchClose("hung", false)
 	seen := map[string]bool{}
-	for !seen["close is starting"] || !seen["close is still waiting"] {
+	for !seen["hung: close is starting"] || !seen["hung: close is still waiting"] {
 		seen[next()] = true
 	}
 	returned := make(chan struct{})
@@ -81,6 +82,35 @@ func TestAHungCloseLogsItsStacks(t *testing.T) {
 		t.Fatal("the log held the close up")
 	}
 	close(release)
-	for !strings.HasPrefix(next(), "close returned after ") {
+	for !strings.HasPrefix(next(), "hung: close returned after ") {
+	}
+}
+
+// Ovenlight closes nodes together and again, so only a node's first close writes its stacks
+// as it starts, under the node's ID.
+func TestOnlyANodesFirstCloseLogsItsStartingStacks(t *testing.T) {
+	sink := closeSink
+	defer func() { closeSink = sink }()
+	starting := make(chan struct{}, 10)
+	closeSink = func(line string) {
+		if line == "twice: close is starting" {
+			starting <- struct{}{}
+		}
+	}
+	n, err := NewNode("twice", filepath.Join(t.TempDir(), "twice"), "test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Close()
+	n.Close()
+	select {
+	case <-starting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first close logged nothing under the node's ID")
+	}
+	select {
+	case <-starting:
+		t.Error("the close of a closed node logged its starting stacks")
+	case <-time.After(200 * time.Millisecond):
 	}
 }
