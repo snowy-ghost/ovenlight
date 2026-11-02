@@ -358,13 +358,15 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Changes a computer's sleep alert by a body `SleepAlert.change` made. The connector
-    /// answers with its view, which shows from then on.
+    /// answers with its view, which shows from then on, unless a Sign Out came meanwhile.
     func changeAlerts(_ body: Data, on host: String, session given: URLSession? = nil) async throws {
         guard let session = given ?? NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
         defer { session.finishTasksAndInvalidate() }
         defer { alertAnswers[host, default: 0] += 1 }
-        computers[host] = .status(try await AdminClient(host: host, session: session)
-            .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
+        let forgotten = forgotten
+        let answer = try await AdminClient(host: host, session: session)
+            .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self)
+        if forgotten == self.forgotten { computers[host] = .status(answer) }
     }
 
     /// `computer` as a read sent when the counts were `asked` answered it, with the sleep alert

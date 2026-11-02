@@ -1864,6 +1864,20 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(store.computers[host], .status(before), "a read sent after it")
     }
 
+    /// A change sent before a Sign Out that answers after it shows nothing: the owner's
+    /// computers are forgotten.
+    @MainActor
+    func testAChangeAnsweredAfterASignOutShowsNothing() async throws {
+        let store = PilotLightStore(), host = "a.ts.net"
+        StubProtocol.answers = ["/v1/pilot-light/alerts": (200, [:], Data(#"{"active": true, "apps": [], "alerts": true, "alertsDefault": false}"#.utf8))]
+        StubProtocol.onRequest = { _ in DispatchQueue.main.sync { MainActor.assumeIsolated { store.ownerForgotten() } } }
+        defer { StubProtocol.onRequest = nil }
+        let change = try XCTUnwrap(SleepAlert.change(from: SleepAlert(try status([:])), to: SleepAlert(on: true, isDefault: false, quiet: nil)))
+        try await store.changeAlerts(change, on: host, session: StubProtocol.session())
+        XCTAssertNil(store.computers[host])
+        XCTAssertEqual(store.coverage, .none)
+    }
+
     /// Under the switch, while nobody has set it: why the default is what it is.
     func testTheDefaultSaysWhy() throws {
         XCTAssertEqual(SleepAlert(try status(["alerts": false, "alertsDefault": true])).defaultNote,
