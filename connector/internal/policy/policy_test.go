@@ -79,7 +79,8 @@ var goldenCases = []struct {
 	{name: "app-connectors", devices: untaggedDevices, apps: oneApp},
 	{name: "guest-owns-tag", devices: untaggedDevices, apps: oneApp, refuse: true},
 	{name: "remove-with-hazard", devices: untaggedDevices, remove: []string{"coach"}}, // no app left: the hazard is a note
-	{name: "remove-beside-allow-all", devices: with(Device{Name: "build-1", Tags: []string{"tag:server"}}), remove: oneApp}, // a removal leaves the other rules as they are
+	// A removal leaves the other rules as they are.
+	{name: "remove-beside-allow-all", devices: with(Device{Name: "build-1", Tags: []string{"tag:server"}}), remove: oneApp},
 	{name: "node-attrs-mixed", devices: untaggedDevices, apps: oneApp, refuse: true},
 	// Other shapes of policy.
 	{name: "groups-ssh", devices: untaggedDevices, apps: oneApp},
