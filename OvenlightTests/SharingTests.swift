@@ -1605,19 +1605,37 @@ final class FeedbackTests: XCTestCase {
         XCTAssertLessThan(limited.count, full.count)
     }
 
-    /// Sent closes the sheet after VoiceOver has said it, not on a timer that cuts it off.
+    /// The wait for Sent ends once VoiceOver has said Sent's words, not another announcement's,
+    /// and a while after it was cut off saying them. The sheet's choice to wait is not covered.
     @MainActor
-    func testTheSentSheetWaitsForVoiceOverToFinishSpeaking() async throws {
-        let wait = FeedbackSheet.announcementEnds()
+    func testTheWaitForSentEndsOnlyOnceVoiceOverHasSaidIt() async throws {
+        func finished(_ text: String, _ said: Bool) {
+            NotificationCenter.default.post(name: UIAccessibility.announcementDidFinishNotification, object: nil, userInfo: [
+                UIAccessibility.announcementStringValueUserInfoKey: text, UIAccessibility.announcementWasSuccessfulUserInfoKey: said,
+            ])
+        }
+        let sent = "Sent. Riley sees it."
+        let wait = FeedbackSheet.announcementEnds(of: sent)
         var closed = false
         Task { await wait.value; closed = true }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertFalse(closed, "still being said")
-        NotificationCenter.default.post(name: UIAccessibility.announcementDidFinishNotification, object: nil)
+        finished("Something else", true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(closed, "another announcement ended")
+        finished(sent, true)
         await wait.value
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertTrue(closed)
-        let capped = FeedbackSheet.announcementEnds(cap: .milliseconds(100))
+
+        let cut = FeedbackSheet.announcementEnds(of: sent)
+        var cutClosed = false
+        Task { await cut.value; cutClosed = true }
+        finished(sent, false)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(cutClosed, "cut off, it shows as long as without VoiceOver")
+        await cut.value
+        let capped = FeedbackSheet.announcementEnds(of: sent, cap: .milliseconds(100))
         await capped.value
     }
 
