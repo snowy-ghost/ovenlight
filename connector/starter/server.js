@@ -6,10 +6,11 @@ import { dirname, extname, join, normalize, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 
-// Ovenlight's connector reaches the app on 127.0.0.1, and sets PORT and HOST when it runs
-// it. Never listen on 0.0.0.0 or a LAN address: anyone who reaches the port directly can
-// send whatever identity headers they like. Not "localhost" either, which can mean ::1.
-const HOST = process.env.HOST || "127.0.0.1";
+// Ovenlight's connector reaches the app on 127.0.0.1, and sets PORT when it runs it. Never
+// listen on 0.0.0.0 or a LAN address, whatever HOST a shell exports: anyone who reaches the
+// port directly can send whatever identity headers they like. Not "localhost" either,
+// which can mean ::1.
+const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT) || {{port}};
 
 const PUBLIC = join(import.meta.dirname, "public");
@@ -182,6 +183,7 @@ function peopleView(me) {
 
 async function readJSON(req) {
   if (!(req.headers["content-type"] || "").startsWith("application/json")) throw httpError(415, "Send JSON");
+  req.setEncoding("utf8"); // so a character split between chunks stays whole
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;

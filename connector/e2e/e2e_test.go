@@ -481,7 +481,7 @@ func TestSharingEndToEnd(t *testing.T) {
 		}
 		json.Unmarshal([]byte(out), &st)
 		if len(st.Apps) == 1 && st.Apps[0].State == "serving" {
-			nodeUser = st.Apps[0].NodeUser
+			nodeUser = unfence(st.Apps[0].NodeUser) // fenced until an owner is recorded
 			return true, ""
 		}
 		return false, out
@@ -825,10 +825,10 @@ func TestSharingEndToEnd(t *testing.T) {
 			Name     string `json:"name"`
 		} `json:"guests"`
 	}
-	json.Unmarshal([]byte(r.svOK("guests", "--json")), &list)
+	json.Unmarshal([]byte(r.svJSON("guests", "--json")), &list)
 	leeDevice := ""
 	for _, g := range list.Guests {
-		if g.Name == "Lee" {
+		if unfence(g.Name) == "Lee" {
 			leeDevice = g.DeviceID
 		}
 	}

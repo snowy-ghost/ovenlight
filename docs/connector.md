@@ -335,7 +335,10 @@ list of `checks`. Each check has an `id`, the `app` it's about when there is one
 `status` of `ok`, `warn` or `fail`, and a `message`. Most problems also have a `fix` and an
 `actor`, which says who applies it: `agent` or `person`. A fix the person makes on a web
 page, such as the Tailscale admin console, comes with its `url`. Both commands exit 1 when
-a check fails.
+a check fails. Like the other answers an agent reads, they fence what the app served in
+`<untrusted-...>` tags wherever a message quotes it, such as a status line, a path or the
+viewport. `doctor` fences Tailscale logins other than yours the same way. A notice on
+stderr names the tag whenever they fence anything, so stdout stays the JSON object.
 
 ## Share an app
 
@@ -509,11 +512,11 @@ Give an off two minutes to reach the relay before you stop or uninstall the conn
 
 Quiet hours are one daily window, in this computer's own time, when it can sleep without
 an alert, as overnight. If it still can't be reached when they end, the alert comes
-within about 11 minutes, after two missed check-ins. An alert due just before they begin
-can still arrive in them, since alerts wait up to about 30 minutes while Pilot Light's
-relay is updated. They can cross midnight and last up to
-23 hours. A change of time zone, for them and for the UTC offset your phone shows, takes
-effect at the connector's next restart:
+within about 11 minutes, after two missed check-ins. An alert due less than about 40
+minutes before they begin comes quietly, with no sound or banner. While Pilot Light's
+relay is updated, an alert can arrive up to about 40 minutes late, long enough to land in
+them. They can cross midnight and last up to 23 hours. A change of time zone, for them
+and for the UTC offset your phone shows, takes effect at the connector's next restart:
 
 ```sh
 ovenlight pilot-light alerts quiet 23:00-07:00

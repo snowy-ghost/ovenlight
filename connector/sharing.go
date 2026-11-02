@@ -90,9 +90,9 @@ type Invite struct {
 	// that join later reach it through guestTags.
 	Devices []string `json:"devices,omitempty"`
 	// Signed is whether the invite's link carried the signing key (Link.Sign), so the phone
-	// looks for a starter copy: the mailbox builds starters for these invites only. An
-	// invite saved without it is taken as unsigned.
-	Signed bool `json:"signed,omitempty"`
+	// looks for a starter copy: the mailbox builds starters for these invites only. It is
+	// saved by ID in groups.json, which an older connector never rewrites.
+	Signed bool `json:"-"`
 }
 
 // Guest is one person's device admitted to one app.
@@ -162,6 +162,7 @@ type sharingState struct {
 // groupsFile is groups.json.
 type groupsFile struct {
 	Groups []Invite `json:"groups"`
+	Signed []string `json:"signed,omitempty"` // the personal invites that are Signed
 }
 
 func groupsPath(sharingPath string) string {
@@ -225,6 +226,9 @@ func loadSharingState(path string) (sharingState, error) {
 		}
 	}
 	st.Groups = groups.Groups
+	for i := range st.Invites {
+		st.Invites[i].Signed = slices.Contains(groups.Signed, st.Invites[i].ID)
+	}
 	return st, nil
 }
 
@@ -246,7 +250,13 @@ func openSharing(stateDir string) (*sharing, error) {
 func (sh *sharing) saveLocked() error {
 	err := jsonfile.Save(sh.path, sh.st)
 	if err == nil {
-		err = jsonfile.Save(groupsPath(sh.path), groupsFile{Groups: append([]Invite{}, sh.st.Groups...)})
+		f := groupsFile{Groups: append([]Invite{}, sh.st.Groups...)}
+		for _, inv := range sh.st.Invites {
+			if inv.Signed {
+				f.Signed = append(f.Signed, inv.ID)
+			}
+		}
+		err = jsonfile.Save(groupsPath(sh.path), f)
 	}
 	if err == nil {
 		sh.opened = false
@@ -474,6 +484,17 @@ func (st *sharingState) claimants(inviteID string) []string {
 		}
 	}
 	return out
+}
+
+// activeOn counts the devices that claimed the invite and still have their app.
+func (st *sharingState) activeOn(inviteID string) int {
+	var devices []string
+	for _, g := range st.Guests {
+		if g.InviteID == inviteID && g.Active() && !slices.Contains(devices, g.DeviceID) {
+			devices = append(devices, g.DeviceID)
+		}
+	}
+	return len(devices)
 }
 
 // matchGuests finds active guest records, optionally for one app only: with byPerson,

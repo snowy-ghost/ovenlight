@@ -187,12 +187,19 @@ func cmdPilotLight(args []string) error {
 		return daemonRequired(p, err)
 	}
 	if *asJSON {
+		// Fenced as status --json is, with the notice on stderr.
+		f := newFence(othersChose)
+		fencePilot(reply.PilotLight, f)
+		f.noticeTo(os.Stderr)
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
 		return enc.Encode(reply.PilotLight)
 	}
 	if v := reply.PilotLight; v != nil && v.TwoOwners != nil {
-		fmt.Println(twoOwnersLine(v.TwoOwners))
+		f := newFence(othersChose)
+		defer f.noticeTo(os.Stderr)
+		fmt.Println(twoOwnersLine(v.TwoOwners.fenced(f)))
 	}
 	fmt.Println(pilotLine(reply.PilotLight))
 	for _, line := range pilotRelayLines(reply.PilotLight, time.Now()) {
@@ -209,30 +216,42 @@ func stopWatchHere(stateDir string) error {
 		return err
 	}
 	defer lock.Close()
-	proof, connector, err := savedWatch(stateDir)
-	if err != nil || proof == "" {
+	proofs, connector, err := savedWatch(stateDir)
+	if err != nil {
 		return err
 	}
-	_, _, err = sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
-	return err
+	var errs []error
+	for _, proof := range proofs {
+		_, _, err := sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
-// savedWatch is the watch for the sleep alert that the Pilot Light state saved in
-// stateDir names, and the connector it's for. It reads the state and writes none, and
-// takes no lock: openPilot would make a state where none was, or move a damaged one away.
-func savedWatch(stateDir string) (proof, connector string, err error) {
+// savedWatch is the purchases the Pilot Light state saved in stateDir may have the relay
+// watching for the sleep alert under (see mayWatch), each to be stopped, and the
+// connector it's for: the one it took a watch under, and another's check-in with no
+// answer. It reads the state and writes none, and takes no lock: openPilot would make a
+// state where none was, or move a damaged one away.
+func savedWatch(stateDir string) (proofs []string, connector string, err error) {
 	data, err := jsonfile.ReadFile(pilotPath(stateDir))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", "", nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 	var st pilotState
 	if json.Unmarshal(data, &st) != nil {
 		st = salvagePilot(data) // what reads of it, as openPilot keeps
 	}
-	return st.mayWatch(), st.Connector, nil
+	if st.Watched != "" {
+		proofs = append(proofs, st.Watched)
+	}
+	if u := st.Unanswered; u != nil && u.Proof != st.Watched {
+		proofs = append(proofs, u.Proof)
+	}
+	return proofs, st.Connector, nil
 }
 
 // pilotLightUsage is the pilot-light command's.
@@ -295,20 +314,35 @@ func clockAt(t, now time.Time) string {
 	return t.Format("3:04 PM on 2 Jan 2006")
 }
 
+// mailboxLine is what holds Pilot Light's mailbox back at now, for status and doctor: a
+// hold, or guests' copies paced to the day's writes, and fix, what the owner can do when
+// the purchase's spending brought it. Empty while nothing holds it back.
+func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
+	const fewer = "Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."
+	day := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now)
+	switch {
+	case v.MailboxHeldUntil != nil && v.MailboxCopiesOnly:
+		return fmt.Sprintf("Pilot Light sends no new copies to its mailbox until %s: the relay asked for a pause. Removals still reach phones.", clockAt(*v.MailboxHeldUntil, now)), fewer
+	case v.MailboxHeldUntil != nil:
+		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
+	case v.GuestCopies == guestCopiesThinned:
+		return fmt.Sprintf("Guests' copies update less often until 00:00 UTC (%s), so the relay's daily writes last. Yours update as usual.", day), fewer
+	case v.GuestCopies == guestCopiesWaiting:
+		return fmt.Sprintf("Guests' copies stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Yours update as usual.", day), fewer
+	}
+	return "", ""
+}
+
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
-// paused mailbox, the last refusal and the last sleep-alert check-in. None for a field
+// paused mailbox or guests' copies paced (see mailboxLine), the last refusal and the last sleep-alert check-in. None for a field
 // that isn't set.
 func pilotRelayLines(v *pilotView, now time.Time) []string {
 	if v == nil {
 		return nil
 	}
 	var lines []string
-	if v.MailboxHeldUntil != nil {
-		why := fmt.Sprintf("the relay refused it (%s)", v.MailboxHeldFor)
-		if v.MailboxHeldFor == push.CodeRateLimited {
-			why = "the relay asked for a pause"
-		}
-		lines = append(lines, fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), why))
+	if line, fix := mailboxLine(v, now); line != "" {
+		lines = append(lines, strings.TrimSpace(line+" "+fix))
 	}
 	if v.LastRefusal != "" && v.LastRefusalAt != nil {
 		why := fmt.Sprintf(" (%s)", v.LastRefusal)
@@ -395,7 +429,7 @@ func countLines(v *pilotView, apps []appStatus) []string {
 			said = append(said, fmt.Sprintf("%s weren't sent, for want of Pilot Light", plural(a.Refused, "notification")))
 		}
 		if a.PhoneLimit > 0 {
-			said = append(said, fmt.Sprintf("Pilot Light's relay held back %s, past the %d phones a computer may notify", plural(a.PhoneLimit, "notification"), push.LinePhones))
+			said = append(said, fmt.Sprintf("Pilot Light's relay didn't deliver %s to phones past the %d a computer may notify", plural(a.PhoneLimit, "notification"), push.LinePhones))
 		}
 		if len(a.Waits) > 0 {
 			longest := slices.MaxFunc(a.Waits, func(x, y claimWait) int { return cmp.Compare(x.Seconds, y.Seconds) })

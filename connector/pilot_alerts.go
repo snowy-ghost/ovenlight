@@ -57,20 +57,22 @@ func (q quietHours) check() error {
 	return nil
 }
 
-// end is when the window that alert falls in ends, in alert's location, or zero when it
-// falls in none. Its start and end are resolved on the day each falls on (see wallTime).
-func (q quietHours) end(alert time.Time) time.Time {
+// end is when the first window that holds alert, or a moment up to within after it,
+// ends, in alert's location, or zero when none does. Its start and end are resolved on
+// the day each falls on (see wallTime).
+func (q quietHours) end(alert time.Time, within time.Duration) time.Time {
 	from, _ := clockMinutes(q.From)
 	to, _ := clockMinutes(q.To)
 	y, m, d := alert.Date()
-	// A window under a day that holds alert starts on its day or the one before.
-	for _, day := range []int{d - 1, d} {
+	// A window under a day that holds alert starts on its day or the one before, and one
+	// that begins within an hour of it on its day or the one after.
+	for _, day := range []int{d - 1, d, d + 1} {
 		endDay := day
 		if to < from {
 			endDay++
 		}
 		start, end := wallTime(alert.Location(), y, m, day, from), wallTime(alert.Location(), y, m, endDay, to)
-		if !alert.Before(start) && alert.Before(end) {
+		if !alert.Add(within).Before(start) && alert.Before(end) {
 			return end
 		}
 	}
@@ -415,6 +417,9 @@ func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.
 		to = withIDs(to, unanswered.To)
 	}
 	st.AlertedAt = alertedAt
+	if to != nil && len(to) == 0 {
+		return // the alert reached no phone
+	}
 	st.AllClear = &owedAllClear{ID: push.NewID(), At: at, Until: now.Add(allClearFor), To: to}
 	p.upNext, p.upWait = time.Time{}, allClearWait
 }

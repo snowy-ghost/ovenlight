@@ -239,6 +239,22 @@ func (l guestList) view() guestListView {
 	return v
 }
 
+// fence fences what others chose in the list: each guest's name and device's, who an
+// invite to one person is for, and the names of the tailnet's unclaimed devices.
+func (v *guestListView) fence(f *fence) {
+	for i := range v.Invites {
+		v.Invites[i].To = f.wrap(v.Invites[i].To)
+	}
+	for i := range v.Guests {
+		g := &v.Guests[i]
+		g.Name, g.DeviceName = f.wrap(g.Name), f.wrap(g.DeviceName)
+	}
+	for i := range v.Unclaimed {
+		d := &v.Unclaimed[i]
+		d.Name, d.Hostname = f.wrap(d.Name), f.wrap(d.Hostname)
+	}
+}
+
 func (r shareResult) view() shareView {
 	return shareView{Invite: r.Invite.view(), Link: r.Link, AppLink: r.AppLink, AppName: r.AppName, Owner: r.Owner,
 		Devices: r.Devices, TagErrors: r.TagErrors, Message: r.Message}

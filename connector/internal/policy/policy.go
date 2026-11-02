@@ -803,8 +803,9 @@ func (d *doc) planRemovals(cfg Config) ([]byte, []string, error) {
 				idx[i] = true
 			}
 		}
-		if len(idx) > 0 && len(idx) == len(members) {
-			// Nothing but Ovenlight's tags: the whole tagOwners goes.
+		if len(idx) > 0 && len(idx) == len(members) && onlyOvenlightComments(d.src, d.tagOwners) {
+			// Nothing but Ovenlight's tags: the whole tagOwners goes, unless the owner's
+			// comments are inside.
 			rootDel[memberIndex(d.root, d.tagOwners)] = true
 		} else {
 			edits = append(edits, l.deleteElements(d.tagOwners, idx)...)
@@ -956,11 +957,15 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	}
 
 	// With no app shared, no guest may be on the tailnet, and a plan that removes apps
-	// only takes from guests: what could favor them is a note, not a reason to refuse.
+	// only takes from guests: what could favor them is a note, not a reason to refuse,
+	// and the rules it didn't add stay as the owner has them.
 	hazards := d.hazards(cfg)
 	if len(cfg.Apps) == 0 {
 		report.Notes = append(report.Notes, hazards...)
 		hazards = nil
+		if len(cfg.Remove) > 0 {
+			return d.src, report, nil
+		}
 	}
 
 	guestRules := map[string]bool{}

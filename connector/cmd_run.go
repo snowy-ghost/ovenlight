@@ -18,6 +18,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // The CLI and MCP side of apps the connector runs (supervise.go): publish's --run and
@@ -447,11 +450,12 @@ func descends(pid, leader int) bool {
 type restartResult struct {
 	Restarted string  `json:"restarted"`
 	Problems  []Check `json:"problems,omitempty"`
+	Notice    string  `json:"notice,omitempty"`
 }
 
 // restartProcess has the connector stop the app's process and start it again, then
 // checks it (see restartChecks).
-func restartProcess(p *paths, slug string) (*restartResult, error) {
+func restartProcess(p *paths, slug string, quote func(string) string) (*restartResult, error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return nil, err
@@ -480,7 +484,7 @@ func restartProcess(p *paths, slug string) (*restartResult, error) {
 	} else if c := portHeldCheck(app, status, p.state); c != nil {
 		res.Problems = append(res.Problems, *c)
 	}
-	for _, c := range restartChecks(app) {
+	for _, c := range restartChecks(app, quote) {
 		if c.Status != statusOK {
 			res.Problems = append(res.Problems, c)
 		}
@@ -492,13 +496,13 @@ func restartProcess(p *paths, slug string) (*restartResult, error) {
 // restartChecks are the checks of an app back from a restart: whether it answers and,
 // once it does, whether it serves its folder's files or lets other websites read it,
 // which a change to its code can do.
-func restartChecks(app App) []Check {
-	checks := withPortChoice(appChecks(app, ""), app)
+func restartChecks(app App, quote func(string) string) []Check {
+	checks := withPortChoice(appChecks(app, "", quote), app)
 	if up := findID(checks, "upstream"); !reached(checks) || up != nil && up.unanswered != "" {
 		return checks
 	}
-	page, body, _ := fetchHome(app, "")
-	for _, c := range []Check{servedFilesCheck(app, "", page, body), corsCheck(app)} {
+	page, body, _ := fetchHome(app, "", quote)
+	for _, c := range []Check{servedFilesCheck(app, "", page, body, quote), corsCheck(app, quote)} {
 		c.App = app.Slug
 		checks = append(checks, c)
 	}
@@ -514,10 +518,13 @@ func cmdRestart(args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: ovenlight restart <slug>")
 	}
-	res, err := restartProcess(p, pos[0])
+	f := newFence(servedNotice)
+	defer f.noticeTo(os.Stderr)
+	res, err := restartProcess(p, pos[0], f.quote)
 	if err != nil {
 		return err
 	}
+	f.sawChecks(res.Problems)
 	fmt.Printf("Restarted %s; its output: ovenlight logs %s\n", res.Restarted, res.Restarted)
 	printChecks(res.Problems, true)
 	if !checksOK(res.Problems) {
@@ -668,17 +675,46 @@ func cmdLogs(args []string) error {
 	}
 	// Fenced as the MCP logs tool's is, since agents read it too, with the notice on stderr.
 	// Under -f the fence opens even before there is output, and stays open as it follows.
-	open, end, notice := fenceOutput()
+	// Control characters are left out, so none reaches the terminal as an escape sequence.
+	f := newFence(outputNotice)
+	out = push.StripControl(out, true)
 	if !*follow {
 		if out != "" {
-			fmt.Fprintln(os.Stderr, notice)
-			fmt.Println(open + out + end)
+			out = f.wrap("\n" + out)
+			f.noticeTo(os.Stderr)
+			fmt.Println(out)
 		}
 		return nil
 	}
-	fmt.Fprintln(os.Stderr, notice+" With -f the fence stays open until the stream ends.")
-	fmt.Print(open + out)
-	return followLog(appLogPath(p.state, pos[0]), os.Stdout, logsEvery, logsDone)
+	fmt.Fprintln(os.Stderr, f.notice+" With -f the fence stays open until the stream ends.")
+	fmt.Print(f.open() + "\n" + out)
+	return followLog(appLogPath(p.state, pos[0]), &controlStripper{w: os.Stdout}, logsEvery, logsDone)
+}
+
+// controlStripper writes to w what is written to it without control characters, as
+// push.StripControl leaves them out, holding back a character split between two writes
+// until the rest of it comes.
+type controlStripper struct {
+	w    io.Writer
+	rest []byte
+}
+
+func (s *controlStripper) Write(b []byte) (int, error) {
+	data := append(s.rest, b...)
+	whole := len(data)
+	for i := len(data) - 1; i >= max(len(data)-utf8.UTFMax, 0); i-- {
+		if utf8.RuneStart(data[i]) {
+			if !utf8.FullRune(data[i:]) {
+				whole = i
+			}
+			break
+		}
+	}
+	s.rest = slices.Clone(data[whole:])
+	if _, err := io.WriteString(s.w, push.StripControl(string(data[:whole]), true)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 // logsEvery is how often ovenlight logs -f looks for more, and logsDone ends it, which

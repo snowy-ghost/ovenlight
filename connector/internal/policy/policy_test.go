@@ -50,10 +50,11 @@ var goldenCases = []struct {
 	{name: "unpublish-app", in: "already-applied-two", devices: untaggedDevices, apps: oneApp, remove: []string{"notes"}},
 	{name: "unpublish-last-app", in: "already-applied", devices: untaggedDevices, remove: []string{"coach"}},
 	// Unpublishing the last app when tagOwners and grants are the last two members, and the
-	// owner's comment inside a grants section that otherwise goes.
+	// owner's comment inside a grants section or tagOwners that otherwise goes.
 	{name: "compact-unpublish-last", devices: untaggedDevices, remove: oneApp},
 	{name: "no-trailing-commas", devices: untaggedDevices, remove: oneApp},
 	{name: "grants-comments", devices: untaggedDevices, remove: oneApp},
+	{name: "tag-owners-comments", devices: untaggedDevices, remove: oneApp},
 	// A new owner gets a rule of their own; the earlier owner's stays theirs, so
 	// unpublishing refuses while it uses a tag that would go.
 	{name: "owner-changed", devices: untaggedDevices, apps: twoApps},
@@ -78,6 +79,8 @@ var goldenCases = []struct {
 	{name: "app-connectors", devices: untaggedDevices, apps: oneApp},
 	{name: "guest-owns-tag", devices: untaggedDevices, apps: oneApp, refuse: true},
 	{name: "remove-with-hazard", devices: untaggedDevices, remove: []string{"coach"}}, // no app left: the hazard is a note
+	// A removal leaves the other rules as they are.
+	{name: "remove-beside-allow-all", devices: with(Device{Name: "build-1", Tags: []string{"tag:server"}}), remove: oneApp},
 	{name: "node-attrs-mixed", devices: untaggedDevices, apps: oneApp, refuse: true},
 	// Other shapes of policy.
 	{name: "groups-ssh", devices: untaggedDevices, apps: oneApp},
@@ -182,7 +185,7 @@ func TestPlanIsIdempotent(t *testing.T) {
 
 // The proposed policy means what the report says, checked on the standardized JSON
 // rather than the text: each shared app has its two tags and one guest rule, no rule
-// lets every device in, one owner rule lets the owner reach every app node on both
+// lets every device in (unless the plan only removes), one owner rule lets the owner reach every app node on both
 // ports (an earlier owner's may stay beside it), and no rule Ovenlight narrowed lets
 // your devices reach guest devices.
 func TestProposedPolicySemantics(t *testing.T) {
@@ -234,7 +237,7 @@ func TestProposedPolicySemantics(t *testing.T) {
 					t.Errorf("%s: guest rule = %s, want %s", c.name, b, want)
 				}
 			}
-			if strings.Contains(string(b), `"src":["*"]`) {
+			if (len(c.apps) > 0 || len(c.remove) == 0) && strings.Contains(string(b), `"src":["*"]`) {
 				t.Errorf("%s: a rule still has \"*\" as its source: %s", c.name, b)
 			}
 			if strings.Contains(string(b), `"src":["autogroup:member"]`) && (strings.Contains(string(b), `"dst":["*"]`) || strings.Contains(string(b), `"dst":["*:*"]`)) {

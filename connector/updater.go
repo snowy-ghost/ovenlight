@@ -189,7 +189,9 @@ func newUpdater(d *daemon) *updater {
 }
 
 // start sets up the record on the first run, and has a version's first run check at once,
-// so a new release's first check comes within its trial.
+// so a new release's first check comes within its trial. That run also forgets which
+// release's uninstall script the folder was given, since another release may have run in
+// between, an installer's with its own script.
 func (u *updater) start() {
 	now := u.now()
 	u.wake = wakeWatch{awake: now, boot: u.boot}
@@ -198,7 +200,7 @@ func (u *updater) start() {
 		u.st.Since, u.st.Minute = now, rand.N(24*60)
 	}
 	if u.st.CheckedBy != u.v {
-		u.st.NextCheck = time.Time{}
+		u.st.NextCheck, u.st.Unpacked, u.st.UnpackTries = time.Time{}, "", 0
 	}
 	u.save()
 }

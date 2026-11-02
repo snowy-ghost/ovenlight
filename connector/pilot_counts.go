@@ -13,7 +13,7 @@ import (
 )
 
 // The counts behind the owner's Pilot Light card: for each app and day, the
-// notifications refused for want of a purchase, those the relay held back past its
+// notifications refused for want of a purchase, those the relay didn't deliver past its
 // push.LinePhones, the claims that waited for this computer,
 // and the times a person's phone had no copy, or an old one, while it couldn't reach it.
 // They stay on this computer in <state>/pilot-counts.json, for as long as they're shown.
@@ -54,7 +54,7 @@ type dayCounts struct {
 type appCounts struct {
 	Slug    string `json:"slug"`
 	Refused int    `json:"refused"`
-	// PhoneLimit is the notifications the relay held back: phones past the push.LinePhones
+	// PhoneLimit is the notifications the relay didn't deliver: phones past the push.LinePhones
 	// a computer may send notifications to in 30 days.
 	PhoneLimit int         `json:"phoneLimit"`
 	Waits      []claimWait `json:"waits"`
@@ -110,7 +110,7 @@ func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
 // refused counts a notification refused for want of a purchase.
 func (c *pilotCounts) refused(slug string) { c.add(slug, func(d *dayCounts) { d.Refused++ }) }
 
-// phoneLimit counts n notifications the relay held back past its push.LinePhones.
+// phoneLimit counts n notifications the relay didn't deliver past its push.LinePhones.
 func (c *pilotCounts) phoneLimit(slug string, n int) {
 	if n > 0 {
 		c.add(slug, func(d *dayCounts) { d.PhoneLimit += n })

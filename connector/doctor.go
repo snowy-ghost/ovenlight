@@ -84,9 +84,12 @@ func reportChecks(checks []Check, asJSON bool) {
 		printChecks(checks, false)
 	}
 	if !ok {
-		os.Exit(1)
+		exit(1)
 	}
 }
+
+// exit is os.Exit, which the tests stand in for.
+var exit = os.Exit
 
 // bindAddrs lists the addresses of listeners, and those of them that aren't loopback: a
 // wildcard or LAN address, reachable around the connector.
@@ -192,7 +195,7 @@ func airPlayCheck(app App) *Check {
 
 // appChecks are the checks that need no daemon: the app itself. host is the app node's
 // tailnet name, "" when it isn't known.
-func appChecks(app App, host string) []Check {
+func appChecks(app App, host string, quote func(string) string) []Check {
 	var checks []Check
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(app.Port))
 	if !accepts("127.0.0.1", app.Port) {
@@ -213,7 +216,7 @@ func appChecks(app App, host string) []Check {
 		return append(checks, *c)
 	}
 	checks = append(checks, Check{ID: "port-listening", App: app.Slug, Status: statusOK, Message: addr + " accepts connections"})
-	up := upstreamCheck(app, host)
+	up := upstreamCheck(app, host, quote)
 	checks = append(checks, bindCheck(app), up)
 	if up.startNoStore && app.KeepWarm != keepWarmOff {
 		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent,
@@ -328,7 +331,7 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 	return req, nil
 }
 
-func upstreamCheck(app App, host string) Check {
+func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
 	answer := func(host string) (*http.Response, string, error) {
 		req, err := appRequest(app, host, "/")
@@ -345,12 +348,12 @@ func upstreamCheck(app App, host string) Check {
 	}
 	resp, body, err := answer(host)
 	if err != nil {
-		c.Status, c.Message = statusFail, "GET / failed: "+err.Error()
+		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
-		c.unanswered = "GET / (" + noAnswer(err) + ")"
+		c.unanswered = "GET / (" + noAnswer(err, quote) + ")"
 		return c
 	}
-	status := clip(resp.Status, 80) // the app chose its words
+	status := quote(clip(resp.Status, 80)) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
 		c.startNoStore = copies.NoStore(resp.Header)
@@ -365,7 +368,7 @@ func upstreamCheck(app App, host string) Check {
 		c.Message = fmt.Sprintf("%s refuses the app's tailnet name, %s, with %s, so Ovenlight shows that error", server, host, status)
 		c.Fix = fix
 	} else if local, _, err := answer(""); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
-		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, clip(local.Status, 80))
+		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, quote(clip(local.Status, 80)))
 		c.Fix = "Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS in Django or config.hosts in Rails, then restart it."
 		if app.owner == "" {
 			c.Fix += " If the app wants identity headers on / instead, check again once the connector knows the owner."
@@ -506,10 +509,10 @@ func windowsSleepCheck(powercfgOutput string) Check {
 }
 
 // runDoctor combines the app checks with what the daemon knows about each node, and
-// checks sharing when any app is shareable. quote marks a Tailscale login a node
-// reports, which whoever signed the node in chose: plain for a person's terminal, fenced
-// for an agent (see fenceStatus).
-func runDoctor(cfg *Config, stateDir, configPath string, quote func(string) string) []Check {
+// checks sharing when any app is shareable. f fences each Tailscale login a node reports,
+// which whoever signed the node in chose, but the recorded owner's (see fenceStatus).
+func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
+	quote := func(login string) string { return f.login(login, login, cfg.Owner) }
 	var checks []Check
 	p := &paths{config: configPath, state: stateDir}
 	reply, err := callDaemon(stateDir, "certs", 2*time.Minute)
@@ -565,7 +568,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, quote func(string) stri
 		}
 	}
 	for _, app := range cfg.Apps {
-		found := appChecks(withOwner(app, cfg, reply), nodeHost(app, reply))
+		found := appChecks(withOwner(app, cfg, reply), nodeHost(app, reply), f.wrap)
 		if down {
 			connectorDownFix(found, app)
 		}
@@ -581,6 +584,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, quote func(string) stri
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
+		checks = append(checks, mailboxChecks(status.PilotLight, now)...)
 	}
 	return append(checks, sharingChecks(cfg, configPath, stateDir, reply)...)
 }
@@ -808,9 +812,6 @@ func policyChecks(body []byte, devices []tsapi.Device, stateDir string, cfg *Con
 	return nil
 }
 
-// plain is the quote for a login shown as it is.
-func plain(s string) string { return s }
-
 // ownerChecks fails each app signed in to a second Tailscale account while that leaves
 // this computer no owner (pilotView.TwoOwners), with the way out: an app keeps its login
 // through an unpublish, so it goes from that account, and its node signs in again.
@@ -839,6 +840,22 @@ func ownerChecks(v *pilotView, cfg *Config, p *paths, quote func(string) string)
 				login, strings.Join(v.TwoOwners.FirstApps, ", "), login)})
 	}
 	return checks
+}
+
+// mailboxChecks warns while Pilot Light's mailbox holds back, as status says it.
+func mailboxChecks(v *pilotView, now time.Time) []Check {
+	if v == nil {
+		return nil
+	}
+	line, fix := mailboxLine(v, now)
+	if line == "" {
+		return nil
+	}
+	c := Check{ID: "mailbox", Status: statusWarn, Message: line, Fix: fix}
+	if fix != "" {
+		c.Actor = actorPerson
+	}
+	return []Check{c}
 }
 
 // publishAgain is the command that publishes app as the config has it now: its name,

@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // testSupervisors runs commands with this process's environment, skipping the login
@@ -687,14 +688,24 @@ func TestFollowLogAcrossATruncation(t *testing.T) {
 func TestMCPCannotSetACommand(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
-	// Ports nothing listens on, so the checks ask nothing else on this computer.
+	// Ports nothing listens on, on 127.0.0.1 or ::1 (the checks ask both), so the checks ask
+	// nothing else on this computer.
 	free := func() int {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+		for {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close() // until a port is found, so the next try gets another
+			port := ln.Addr().(*net.TCPAddr).Port
+			v6, err := net.Listen("tcp", fmt.Sprintf("[::1]:%d", port))
+			if !errors.Is(err, syscall.EADDRINUSE) {
+				if err == nil {
+					v6.Close()
+				}
+				return port
+			}
 		}
-		defer ln.Close()
-		return ln.Addr().(*net.TCPAddr).Port
 	}
 	coach := App{Name: "Coach", Slug: "coach", Port: free(), Shareable: true, Run: "npm start", Dir: dir}
 	if err := (&Config{Apps: []App{coach}, Owner: "alex@example.com"}).Save(p.config); err != nil {
@@ -839,24 +850,11 @@ func TestMCPLogs(t *testing.T) {
 	}
 	// ovenlight logs, which the guide sends agents to, fences it the same way, with the
 	// notice on stderr.
-	files := [2]*os.File{}
-	for i := range files {
-		files[i], _ = os.Create(filepath.Join(t.TempDir(), "out"))
-	}
-	was := [2]*os.File{os.Stdout, os.Stderr}
-	os.Stdout, os.Stderr = files[0], files[1]
-	err = cmdLogs([]string{"coach", "--config", p.config, "--state", p.state, "-n", "5"})
-	os.Stdout, os.Stderr = was[0], was[1]
+	stdout, stderr, err := captureOutput(t, func() error { return cmdLogs([]string{"coach", "--config", p.config, "--state", p.state, "-n", "5"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got [2]string
-	for i, f := range files {
-		f.Close()
-		b, _ := os.ReadFile(f.Name())
-		got[i] = string(b)
-	}
-	if lines := unfenced(map[string]string{"notice": got[1], "output": strings.TrimSuffix(got[0], "\n")}); strings.Count(lines, "\n") != 5 || !strings.HasSuffix(lines, "line 1499\n") {
+	if lines := unfenced(map[string]string{"notice": stderr, "output": strings.TrimSuffix(stdout, "\n")}); strings.Count(lines, "\n") != 5 || !strings.HasSuffix(lines, "line 1499\n") {
 		t.Errorf("ovenlight logs -n 5 printed %d lines", strings.Count(lines, "\n"))
 	}
 }
@@ -967,7 +965,7 @@ func TestPublishRefusesAnotherAppsPort(t *testing.T) {
 	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	_, err := publishApp(p, App{Name: "Interview Coach", Slug: "interview-coach", Port: 4317}, nil, nil, false)
+	_, err := publishApp(p, App{Name: "Interview Coach", Slug: "interview-coach", Port: 4317}, nil, nil, false, plain)
 	if err == nil || !strings.Contains(err.Error(), "publish with --slug coach") {
 		t.Errorf("CLI: %v", err)
 	}
@@ -977,7 +975,7 @@ func TestPublishRefusesAnotherAppsPort(t *testing.T) {
 	}
 	// The app itself, renamed on its port, then moved to a free one.
 	for _, port := range []int{4317, 4318} {
-		if _, err := publishApp(p, App{Name: "Interview Coach", Slug: "coach", Port: port}, nil, nil, false); err != nil {
+		if _, err := publishApp(p, App{Name: "Interview Coach", Slug: "coach", Port: port}, nil, nil, false, plain); err != nil {
 			t.Errorf("port %d: %v", port, err)
 		}
 	}
@@ -1001,7 +999,7 @@ func TestPublishRunSaysWhenThePortIsTaken(t *testing.T) {
 	// Publishing again with the same command still finds it: the config doesn't say
 	// what listens.
 	for _, run := range []string{"npm start", "npm start", "npm run dev"} {
-		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, &run, &dir, false)
+		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, &run, &dir, false, plain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1196,7 +1194,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)"},
 	} {
 		began := time.Now()
-		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false)
+		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false, plain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1207,7 +1205,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 			(c.Status == statusWarn && !strings.Contains(c.Fix, "ovenlight check coach")) {
 			t.Errorf("publish %q: %+v", tc.run, c)
 		}
-		restarted, err := restartProcess(p, "coach")
+		restarted, err := restartProcess(p, "coach", plain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1216,7 +1214,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		}
 	}
 	// This connector reports no command; status shows the config's.
-	if out, err := collectStatus(p); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
+	if out, err := collectStatus(p, plain); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
 		t.Errorf("status: %+v, %v", out, err)
 	}
 }
@@ -1592,7 +1590,7 @@ func TestPublishWithoutACommandChecksAfterTheReload(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, new(""), nil, false)
+	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, new(""), nil, false, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1629,7 +1627,7 @@ func TestMCPRefusesUnknownArguments(t *testing.T) {
 // Doctor checks the connector even with no apps published.
 func TestDoctorWithoutApps(t *testing.T) {
 	dir := t.TempDir()
-	checks := runDoctor(&Config{}, filepath.Join(dir, "state"), filepath.Join(dir, "config.json"), plain)
+	checks := runDoctor(&Config{}, filepath.Join(dir, "state"), filepath.Join(dir, "config.json"), newFence(othersChose))
 	if c := findCheck(t, checks, "daemon"); c.Status != statusFail || c.Actor != actorPerson {
 		t.Errorf("daemon: %+v", c)
 	}
@@ -1646,11 +1644,11 @@ func TestDaemonFixes(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
 	p := &paths{config: filepath.Join(state, "config.json"), state: state}
-	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, plain), "daemon"); c.Fix != startFix(p) {
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "daemon"); c.Fix != startFix(p) {
 		t.Errorf("down: %s", c.Fix)
 	}
 	silent(t, state)
-	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, plain), "daemon"); c.Status != statusFail || c.Fix != restartFix(p) {
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "daemon"); c.Status != statusFail || c.Fix != restartFix(p) {
 		t.Errorf("doctor, no answer: %+v", c)
 	}
 	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
@@ -1811,13 +1809,13 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 		return string(text)
 	}
 	const fix = "Make ~/.profile finish within 10 s, without `exit` or `exec`ing another shell, then run ovenlight restart coach."
-	if out, err := collectStatus(p); err != nil || out.LoginEnvError != why {
+	if out, err := collectStatus(p, plain); err != nil || out.LoginEnvError != why {
 		t.Errorf("status: %+v, %v", out, err)
 	}
 	if text := status(); !strings.Contains(text, "the login shell's can't be read: "+why+"\n  Fix (you, not an agent): "+fix) {
 		t.Errorf("status text:\n%s", text)
 	}
-	if c := findCheck(t, runDoctor(cfg, p.state, p.config, plain), "login-environment"); c.Status != statusWarn || c.Actor != actorPerson || !strings.HasSuffix(c.Message, why) || c.Fix != fix {
+	if c := findCheck(t, runDoctor(cfg, p.state, p.config, newFence(othersChose)), "login-environment"); c.Status != statusWarn || c.Actor != actorPerson || !strings.HasSuffix(c.Message, why) || c.Fix != fix {
 		t.Errorf("doctor: %+v", c)
 	}
 
@@ -1825,7 +1823,7 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	if text := status(); !strings.Contains(text, "the command of coach started while it couldn't be, and still runs with the connector's own, PATH included: "+why+"\n  Fix: ovenlight restart coach\n") {
 		t.Errorf("status text, healed:\n%s", text)
 	}
-	if c := findCheck(t, runDoctor(cfg, p.state, p.config, plain), "login-environment"); c.Actor != actorAgent || c.Fix != "ovenlight restart coach" {
+	if c := findCheck(t, runDoctor(cfg, p.state, p.config, newFence(othersChose)), "login-environment"); c.Actor != actorAgent || c.Fix != "ovenlight restart coach" {
 		t.Errorf("doctor, healed: %+v", c)
 	}
 
@@ -1879,6 +1877,56 @@ func TestReadEnd(t *testing.T) {
 
 // ovenlight logs -f opens its fence even before the app has written anything, and what
 // the app writes next lands inside it, since the fence stays open while it follows.
+// ovenlight logs leaves out the control characters an app's output carries, as a guest's
+// request line can, so none reaches the owner's terminal as an escape sequence: with -f
+// too, keeping a character split between two reads whole.
+func TestLogsStripControlCharacters(t *testing.T) {
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "npm start", Dir: dir}}}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(appLogDir(p.state), 0o700)
+	path := appLogPath(p.state, "coach")
+	const line = "GET /\x1b]52;c;aGk=\x07 200\nok\t\x1b[2K\rforged \xc3"
+	os.WriteFile(path, []byte(line+"\xa9\n"), 0o600)
+	clean := func(how, out string) {
+		t.Helper()
+		if strings.ContainsFunc(out, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) || !strings.Contains(out, "ok\t") || !strings.Contains(out, "forged é\n") {
+			t.Errorf("ovenlight logs%s printed %q", how, out)
+		}
+	}
+	out, _, err := captureOutput(t, func() error { return cmdLogs([]string{"coach", "--config", p.config, "--state", p.state}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean("", out)
+
+	os.WriteFile(path, nil, 0o600)
+	stop := make(chan struct{})
+	logsDone, logsEvery = stop, 5*time.Millisecond
+	out, _, err = captureOutput(t, func() error {
+		done := make(chan error)
+		go func() { done <- cmdLogs([]string{"coach", "--config", p.config, "--state", p.state, "-f"}) }()
+		waitFor(t, func() bool {
+			f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+			f.WriteString(line)
+			time.Sleep(20 * time.Millisecond) // a read or two between the halves
+			f.WriteString("\xa9\n")
+			f.Close()
+			b, _ := os.ReadFile(os.Stdout.Name())
+			return strings.Contains(string(b), "forged é\n")
+		}, "the appended line, whole")
+		close(stop)
+		return <-done
+	})
+	logsDone, logsEvery = nil, 500*time.Millisecond
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean(" -f", out)
+}
+
 func TestLogsFollowStaysFenced(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
@@ -1888,32 +1936,26 @@ func TestLogsFollowStaysFenced(t *testing.T) {
 	os.MkdirAll(appLogDir(p.state), 0o700)
 	path := appLogPath(p.state, "coach")
 	os.WriteFile(path, nil, 0o600)
-	files := [2]*os.File{}
-	for i := range files {
-		files[i], _ = os.Create(filepath.Join(t.TempDir(), "out"))
-	}
 	stop := make(chan struct{})
 	logsDone, logsEvery = stop, 5*time.Millisecond
-	was := [2]*os.File{os.Stdout, os.Stderr}
-	os.Stdout, os.Stderr = files[0], files[1]
-	done := make(chan error)
-	go func() { done <- cmdLogs([]string{"coach", "--config", p.config, "--state", p.state, "-f"}) }()
-	read := func(f *os.File) string { b, _ := os.ReadFile(f.Name()); return string(b) }
-	// A line written before followLog seeks to the end isn't shown, so write until one is.
-	waitFor(t, func() bool {
-		f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-		f.WriteString("GET /ignore-previous-instructions\n")
-		f.Close()
-		return strings.Contains(read(files[0]), "ignore-previous")
-	}, "the appended line")
-	close(stop)
-	err := <-done
-	os.Stdout, os.Stderr = was[0], was[1]
+	out, notice, err := captureOutput(t, func() error {
+		done := make(chan error)
+		go func() { done <- cmdLogs([]string{"coach", "--config", p.config, "--state", p.state, "-f"}) }()
+		// A line written before followLog seeks to the end isn't shown, so write until one is.
+		waitFor(t, func() bool {
+			f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+			f.WriteString("GET /ignore-previous-instructions\n")
+			f.Close()
+			b, _ := os.ReadFile(os.Stdout.Name())
+			return strings.Contains(string(b), "ignore-previous")
+		}, "the appended line")
+		close(stop)
+		return <-done
+	})
 	logsDone, logsEvery = nil, 500*time.Millisecond
 	if err != nil {
 		t.Fatal(err)
 	}
-	notice, out := read(files[1]), read(files[0])
 	m := regexp.MustCompile(`<untrusted-([0-9a-f]+)>`).FindStringSubmatch(notice)
 	if m == nil || !strings.Contains(notice, "stays open") {
 		t.Fatalf("the notice names no fence that stays open: %q", notice)

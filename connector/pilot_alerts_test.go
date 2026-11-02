@@ -223,9 +223,9 @@ func TestSleepsWithLidChecks(t *testing.T) {
 	}
 }
 
-// Quiet hours end where the alert would land: across midnight, and with a change of
-// clocks inside them, a time the change skips moving forward and one it repeats being
-// its first pass.
+// Quiet hours end where the alert would land, or after the first window that begins
+// within a span of it: across midnight, and with a change of clocks inside them, a time
+// the change skips moving forward and one it repeats being its first pass.
 func TestQuietHoursEnd(t *testing.T) {
 	ny, berlin := zone(t, "America/New_York"), zone(t, "Europe/Berlin")
 	at := func(month time.Month, day, hour, min int) time.Time {
@@ -269,9 +269,49 @@ func TestQuietHoursEnd(t *testing.T) {
 		if alert.Location() == time.UTC {
 			alert = alert.In(ny)
 		}
-		if got := c.q.end(alert); !got.Equal(c.want) {
+		if got := c.q.end(alert, 0); !got.Equal(c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
 		}
+	}
+	// Within an hour of the alert, as a late one may land.
+	for _, c := range []struct {
+		name        string
+		q           quietHours
+		alert, want time.Time
+	}{
+		{"one that begins within", night, at(10, 27, 22, 30), at(10, 28, 7, 0)},
+		{"a short one that begins and ends within", quietHours{"22:40", "22:50"}, at(10, 27, 22, 30), at(10, 27, 22, 50)},
+		{"one that begins within, after midnight", quietHours{"00:10", "06:00"}, at(10, 27, 23, 30), at(10, 28, 6, 0)},
+		{"one that begins past within", night, at(10, 27, 21, 30), none},
+	} {
+		if got := c.q.end(c.alert, time.Hour); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
+		}
+	}
+}
+
+// Quiet hours that begin after the alert would land and end before the phones would sound
+// it as late as they do, however short, are its until, so one the relay sends late into
+// them comes quietly.
+func TestShortQuietHoursAheadAreTheAlertsUntil(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ny := zone(t, "America/New_York")
+	d.pilot.loc = ny
+	clock.t = time.Date(2026, 10, 27, 22, 0, 0, 0, ny)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"22:20", "22:50"}}); err != nil {
+		t.Fatal(err)
+	}
+	d.pilot.noteAwake()
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	body := beats[len(beats)-1].Body
+	var msg push.DownMessage
+	openMessage(t, phone, body["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
+	if end := time.Date(2026, 10, 27, 22, 50, 0, 0, ny); body["quietUntil"] != nil || msg.Until != end.Unix() {
+		t.Errorf("quietUntil %v, until %d, want none and %d", body["quietUntil"], msg.Until, end.Unix())
 	}
 }
 
@@ -283,7 +323,7 @@ func TestQuietHoursHoldTheAlert(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	ny := zone(t, "America/New_York")
 	d.pilot.loc = ny
-	clock.t = time.Date(2026, 10, 27, 22, 45, 0, 0, ny)
+	clock.t = time.Date(2026, 10, 27, 22, 0, 0, 0, ny)
 	phone := newDevice(t, "a1")
 	register(d.nodes["coach"], ownerID, phone.body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
@@ -306,9 +346,19 @@ func TestQuietHoursHoldTheAlert(t *testing.T) {
 		return body, msg
 	}
 
-	// 22:45: the alert would land at 22:56, before them.
+	// 22:00: the alert would land at 22:11, and sound until 22:53, all before them.
 	if body, msg := beat(); body["quietUntil"] != nil || msg.Until != 0 {
 		t.Fatalf("quiet hours sent for an alert outside them: %v, until %d", body["quietUntil"], msg.Until)
+	}
+	// 22:45: it would land at 22:56, so the relay doesn't hold it, but sent late it may
+	// land in them, so it comes quietly.
+	for range 8 {
+		clock.add(heartbeatEvery)
+		beat()
+	}
+	clock.add(heartbeatEvery)
+	if body, msg := beat(); body["quietUntil"] != nil || msg.Until != end.Unix() {
+		t.Fatalf("at 22:45: quietUntil %v, until %d, want none and %d", body["quietUntil"], msg.Until, end.Unix())
 	}
 	clock.add(heartbeatEvery)
 	if body, msg := beat(); body["quietUntil"] != float64(end.Unix()) || msg.Until != end.Unix() {
@@ -318,7 +368,7 @@ func TestQuietHoursHoldTheAlert(t *testing.T) {
 	clock.add(end.Add(5 * time.Minute).Sub(clock.now())) // asleep through them
 	d.pilot.noteAwake()
 	d.heartbeat()
-	if n := len(relay.calls("/v1/heartbeat")); n != 3 {
+	if n := len(relay.calls("/v1/heartbeat")); n != 12 {
 		t.Fatalf("no check-in on waking 5 minutes after quiet hours, before the relay's alert at 7:11: %d", n)
 	}
 }

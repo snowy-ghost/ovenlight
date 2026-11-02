@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -662,10 +663,14 @@ func TestValidateFeedback(t *testing.T) {
 		{Note: "x", Screenshot: base64.StdEncoding.EncodeToString(make([]byte, maxScreenshot+10))},
 		{Note: "x", PageURL: strings.Repeat("u", 3000)},
 		{Screenshot: pngBase64(t, 8, 8192)},
-		{Screenshot: pngBase64(t, 801, 100)},
+		{Screenshot: pngBase64(t, 100, 3201)},
 	}
-	if _, _, err := validateFeedback(feedbackRequest{Screenshot: pngBase64(t, 100, 800)}); err != nil {
-		t.Errorf("a screenshot 8 times as tall as it's wide: %v", err)
+	// An Android freeform window's page: as narrow as a window goes on a tall screen, or
+	// as short on a wide one.
+	for _, side := range [][2]int{{220, 3800}, {3840, 100}, {100, 3200}} {
+		if _, _, err := validateFeedback(feedbackRequest{Screenshot: pngBase64(t, side[0], side[1])}); err != nil {
+			t.Errorf("a %d by %d screenshot: %v", side[0], side[1], err)
+		}
 	}
 	for i, req := range bad {
 		if _, _, err := validateFeedback(req); err == nil {
@@ -1025,6 +1030,35 @@ func TestGroupInvitesHaveTheirOwnFile(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, groupsFileName), []byte("{"), 0o600)
 	if _, err := loadSharingState(sharingPath(dir)); err == nil || !strings.Contains(err.Error(), "groups.json is damaged") {
 		t.Errorf("a damaged groups.json: %v", err)
+	}
+}
+
+// Which invites' links carried the signing key is saved in groups.json too, so an older
+// connector's rewrite of sharing.json, which drops what it doesn't know, keeps it.
+func TestAnInviteStaysSignedThroughAnOlderConnectorsRewrite(t *testing.T) {
+	dir := t.TempDir()
+	sh, err := openSharing(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := sentInvite("i1", "Sam", "coach", "k1")
+	signed.Signed = true
+	sh.st.Invites = []Invite{signed, sentInvite("i2", "Lee", "coach", "k2")}
+	if err := sh.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	var old map[string]any
+	if err := json.Unmarshal([]byte(mustRead(t, sharingPath(dir))), &old); err != nil {
+		t.Fatal(err)
+	}
+	for _, inv := range old["invites"].([]any) {
+		delete(inv.(map[string]any), "signed") // 1.1.3's Invite has no such field
+	}
+	data, _ := json.Marshal(old)
+	os.WriteFile(sharingPath(dir), data, 0o600)
+	st, err := loadSharingState(sharingPath(dir))
+	if err != nil || len(st.Invites) != 2 || !st.Invites[0].Signed || st.Invites[1].Signed {
+		t.Fatalf("loaded %+v %v", st.Invites, err)
 	}
 }
 

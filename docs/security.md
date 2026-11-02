@@ -354,7 +354,7 @@ tailnet's devices:
 - a guest device whose tags don't match the apps it holds is put right.
 
 A guest device that never claimed an invite is listed as unclaimed (`unclaimed` in
-`GET /v1/guests`, and in `guests --json`, which prints the same view). The connector
+`GET /v1/guests`, and in `guests --json`, which prints the same view with what others chose fenced). The connector
 refuses it; remove it in the admin console if you don't expect it. Keys of used,
 canceled and expired invites are deleted, retried until the tailnet confirms it. When a
 sync fails, `status` and `guests` say why, and suggest `ovenlight auth set` when the API
@@ -515,7 +515,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   connector sends the owner's registrations first, and the relay frees an address that
   its push service answers is gone, but a device registering real addresses can still
   fill the rest. Phones past the line get no alerts until a place frees, and
-  `ovenlight pilot-light` counts the ones held back.
+  `ovenlight pilot-light` counts the alerts not delivered.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
@@ -528,7 +528,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
-  from the end of the quiet hours it waited for, if any) or arriving more than 5 minutes
+  from the end of the quiet hours sealed with it, if any) or arriving more than 5 minutes
   before those hours end, an app's message older than a day, or any message it has
   already shown, quietly, with no sound or banner, so a replay or an alert sent early
   interrupts nobody. The all-clear that follows the alert is sealed the same way. Both
@@ -1004,7 +1004,7 @@ them for the app's icon and color. The agent chooses none of them. What guests w
 feedback, and every feedback item's page address, which the page chose, reach the agent
 fenced as untrusted data, over MCP and in the CLI alike. The MCP `logs` tool and `ovenlight
 logs` fence the output of the apps the connector runs too, since it holds what requests sent the app,
-which a guest, or any website open in this computer's browser, can choose. A screenshot can't be fenced, so the
+which a guest, or any website open in this computer's browser, can choose. The app chooses what it serves too, so `status`, `doctor`, `check`, `publish` and `restart` fence what they quote from it, such as a status line, a path or the viewport, and so do their MCP tools. A screenshot can't be fenced, so the
 agent is told that it is an image its sender chose, and any text in it is data.
 
 ## On the phone

@@ -1,15 +1,22 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
 	"image/png"
+	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWriteStarterFillsInTheApp(t *testing.T) {
@@ -94,6 +101,92 @@ func TestWriteStarterRefusesANonEmptyFolder(t *testing.T) {
 	// An empty folder is fine.
 	if err := writeStarter(t.TempDir(), starterApp{Name: "List", Slug: "list", Port: 20001}); err != nil {
 		t.Errorf("empty folder: %v", err)
+	}
+}
+
+// runStarter writes a starter app and runs it with node, with env added, until the test
+// ends, and returns its port. Without node the test is skipped.
+func runStarter(t *testing.T, env ...string) int {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	dir := filepath.Join(t.TempDir(), "list")
+	if err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: port}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "server.js")
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	ready := make(chan bool, 1)
+	go func() {
+		line, _ := bufio.NewReader(out).ReadString('\n')
+		ready <- strings.HasPrefix(line, "Listening on ")
+		io.Copy(io.Discard, out)
+	}()
+	select {
+	case ok := <-ready:
+		if !ok {
+			t.Fatal("the starter didn't start")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the starter didn't start in 10 seconds")
+	}
+	return port
+}
+
+// The starter listens on 127.0.0.1 only, whatever HOST the shell it starts in exports:
+// anyone reaching it another way could send the identity headers it trusts.
+func TestStarterListensOnlyOnLoopback(t *testing.T) {
+	port := runStarter(t, "HOST=0.0.0.0", "PORT=")
+	found, err := listeners(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) == 0 {
+		t.Fatal("nothing listens")
+	}
+	for _, l := range found {
+		if l.host() != "127.0.0.1" {
+			t.Errorf("the starter listens on %s", l.addr)
+		}
+	}
+}
+
+// A character the request body splits between two chunks reaches the starter's list whole.
+func TestStarterKeepsACharacterSplitBetweenChunks(t *testing.T) {
+	port := runStarter(t)
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	body := `{"text": "🍞 bread"}`
+	cut := strings.Index(body, "🍞") + 2
+	fmt.Fprintf(conn, "POST /api/items HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", port, len(body), body[:cut])
+	time.Sleep(200 * time.Millisecond) // so the rest comes as a chunk of its own
+	io.WriteString(conn, body[cut:])
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(b), `"🍞 bread"`) {
+		t.Errorf("%d %s", res.StatusCode, b)
 	}
 }
 

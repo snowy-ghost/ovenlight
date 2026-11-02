@@ -50,7 +50,7 @@ type sim struct {
 	rng     *rand.Rand
 	did     []string          // each step, for a failure's report
 	failing map[string][]byte // state files that can't be saved, each with what it held as last saved
-	mode    string            // the relay's failure: "", "down", "cut", "lose" or "full"
+	mode    string            // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
 	back    time.Duration     // how far the clock was set back in all: real time is the clock's plus this
 	lost    map[string]bool   // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
@@ -91,7 +91,7 @@ func (m *sim) step() {
 	case k == 9:
 		m.disk("push.json")
 	case k < 12:
-		m.setRelay([]string{"", "", "down", "cut", "lose", "full"}[m.rng.IntN(6)])
+		m.setRelay([]string{"", "", "down", "cut", "lose", "full", "spent"}[m.rng.IntN(7)])
 	case k == 12:
 		m.restart()
 	case k == 13:
@@ -175,6 +175,32 @@ func (m *sim) remove() {
 			q.gone, q.want = from, mailbox.KindRemoved
 		}
 	}
+	if m.mode != "spent" {
+		return
+	}
+	// With the day's pools spent but for the room kept for revocations, the removal's record
+	// lands and its wake goes within a round, as the hour allows.
+	m.live(time.Minute)
+	rec := m.d.pilot.box.ledger.Read()
+	for _, q := range m.phones {
+		if q.person != p.person || !q.had {
+			continue
+		}
+		if man, ok := m.open(q); !ok || man.Kind != mailbox.KindRemoved {
+			m.fail("with the copies' pools spent, %s's slot holds %q a round after the removal", q.dev.DeviceID, man.Kind)
+		} else if w := rec.Slots[slotOf(m.t, q.device)].Wake; w != nil && m.askedBefore(w.To) < 2 {
+			m.fail("with the copies' pools spent, %s's removal record went in no wake a round after the removal", q.dev.DeviceID)
+		}
+	}
+}
+
+// askedBefore is how many wakes the connector asked for the address in the hour before
+// the last round: at two, it holds a third back (see wake).
+func (m *sim) askedBefore(to push.Address) int {
+	box, now := m.d.pilot.box, m.clock.now()
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	return len(slices.DeleteFunc(slices.Clone(box.asked[to.ID()]), func(at time.Time) bool { return !at.Before(now) || now.Sub(at) >= time.Hour }))
 }
 
 func (m *sim) move() {
@@ -252,7 +278,7 @@ func (m *sim) setRelay(mode string) {
 	m.mode = mode
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
-	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room = nil, nil, false, 0
+	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent = nil, nil, false, 0, nil
 	switch mode {
 	case "down":
 		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
@@ -262,6 +288,8 @@ func (m *sim) setRelay(mode string) {
 		m.relay.lose = true
 	case "full":
 		m.relay.room = 1
+	case "spent":
+		m.relay.spent = func(string) bool { return true }
 	}
 }
 
@@ -308,7 +336,7 @@ func (m *sim) live(d time.Duration) {
 			m.fail("rounds %v apart while failing", m.clock.now().Sub(last))
 		}
 		last = m.clock.now()
-		if m.mode == "" || m.mode == "full" {
+		if m.mode == "" || m.mode == "full" || m.mode == "spent" {
 			m.answered()
 		}
 	}

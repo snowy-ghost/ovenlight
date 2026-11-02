@@ -517,31 +517,33 @@ func (t *trial) restore(loop *daemon) {
 // back starts after. An answer that fails gets stopRetries more.
 var stopRetries, stopRetryAfter = 2, 10 * time.Second
 
-// stopWatch stops the relay's watch for the sleep alert that the state names, since the
+// stopWatch stops the relay's watches for the sleep alert that the state names, since the
 // release put back may have no Pilot Light to check in again or end it, and its alert
 // would go while the computer serves. It reads the state without its lock, which a daemon
 // that hung may hold, and is for a rollback with no heartbeat loop to send the stop.
 func (t *trial) stopWatch() {
-	proof, connector, err := savedWatch(t.dir)
+	proofs, connector, err := savedWatch(t.dir)
 	if err != nil {
 		log.Printf("Pilot Light: reading the watch to stop: %v", err)
 	}
-	if proof == "" {
-		return
-	}
 	relay := &push.Relay{Base: relayURL()}
 	start := time.Now()
-	for try := 0; ; try++ {
-		_, _, err := sendStop(relay, proof, connector, 0)
-		if err == nil {
-			return
+	for _, proof := range proofs {
+		for failed := 0; ; {
+			_, _, err := sendStop(relay, proof, connector, 0)
+			if err == nil {
+				break
+			}
+			var answered *push.Error
+			if errors.As(err, &answered) {
+				failed++
+			}
+			if failed > stopRetries || time.Since(start) >= restartGrace {
+				log.Printf("Pilot Light: %v", err)
+				break
+			}
+			time.Sleep(stopRetryAfter)
 		}
-		var answered *push.Error
-		if errors.As(err, &answered) && try >= stopRetries || time.Since(start) >= restartGrace {
-			log.Printf("Pilot Light: %v", err)
-			return
-		}
-		time.Sleep(stopRetryAfter)
 	}
 }
 

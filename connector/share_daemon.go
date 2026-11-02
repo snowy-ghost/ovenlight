@@ -104,9 +104,10 @@ func newAppKey(ctx context.Context, api controlAPI, slug string, tags []string) 
 }
 
 // dropKey deletes a minted key that will go unused. It is best effort: a failure is
-// only logged, and the key expires on its own after appKeyTTL.
-func dropKey(api controlAPI, slug, id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+// only logged, and the key expires on its own after appKeyTTL. It ends with the stop, as
+// every call made under opMu does, so a shutdown doesn't wait behind it.
+func (d *daemon) dropKey(api controlAPI, slug, id string) {
+	ctx, cancel := d.opContext(15 * time.Second)
 	defer cancel()
 	if err := api.DeleteKey(ctx, id); err != nil && !tsapi.IsNotFound(err) {
 		log.Printf("[%s] couldn't delete the unused auth key %s: %v", slug, id, err)
@@ -147,7 +148,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 		login, err = api.UserLogin(ctx, key.UserID)
 	}
 	if login == "" || !policy.EqualFoldASCII(login, owner) {
-		dropKey(api, slug, key.ID)
+		d.dropKey(api, slug, key.ID)
 		if err != nil {
 			return tsapi.Key{}, fmt.Errorf("couldn't tell whose key it is: %w", err)
 		}
@@ -177,6 +178,9 @@ func (d *daemon) handleSharingControl(req controlRequest, reply controlReply) co
 			return fail(err)
 		}
 		reply.Invite = &inv
+		d.sh.mu.Lock()
+		reply.StillJoined = d.sh.st.activeOn(inv.ID)
+		d.sh.mu.Unlock()
 	case "guests":
 		g := d.guestList()
 		reply.Guests = &g
@@ -1006,7 +1010,10 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	}
 	if old := n.deviceID(); old != "" {
 		if err := api.DeleteDevice(ctx, old); err != nil && !tsapi.IsNotFound(err) {
-			api.DeleteKey(ctx, key.ID)
+			d.dropKey(api, slug, key.ID)
+			if ctx.Err() != nil { // the stop or the bound cut the call off, which may have landed
+				return "", fmt.Errorf("couldn't tell whether the old node left the tailnet: %w; once the connector runs, run `%s` again", err, reshareCommand(slug))
+			}
 			return "", fmt.Errorf("couldn't remove the old node from the tailnet, nothing changed: %w", err)
 		}
 		log.Printf("[%s] deleted the untagged node %s to make it shareable", slug, old)

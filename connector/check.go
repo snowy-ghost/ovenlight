@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"golang.org/x/net/html"
 )
 
@@ -48,17 +49,20 @@ func cmdCheck(args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: ovenlight check <slug> [--json]")
 	}
-	checks, err := checkPublished(p, pos[0])
+	// Both forms fence what the app served, as the MCP tool does, with the notice on stderr.
+	f := newFence(servedNotice)
+	checks, err := checkPublished(p, pos[0], f.wrap)
 	if err != nil {
 		return err
 	}
+	f.noticeTo(os.Stderr)
 	reportChecks(checks, *asJSON)
 	return nil
 }
 
 // checkPublished checks the published app slug, with its tailnet name from the running
 // connector.
-func checkPublished(p *paths, slug string) ([]Check, error) {
+func checkPublished(p *paths, slug string, quote func(string) string) ([]Check, error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return nil, err
@@ -68,7 +72,7 @@ func checkPublished(p *paths, slug string) ([]Check, error) {
 		return nil, err
 	}
 	host, status, problem := tailnetHost(p, app)
-	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host), app)
+	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host, quote), app)
 	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon", p.state); c != nil {
 		checks = append([]Check{*c}, checks...)
 	}
@@ -127,8 +131,8 @@ func tailnetHost(p *paths, app App) (string, *controlReply, *Check) {
 
 // checkApp inspects how app will look and work in Ovenlight. host is the app node's
 // tailnet name, "" when it isn't known.
-func checkApp(app App, host string) []Check {
-	checks := appChecks(app, host)
+func checkApp(app App, host string, quote func(string) string) []Check {
+	checks := appChecks(app, host, quote)
 	if !reached(checks) {
 		return checks
 	}
@@ -137,27 +141,27 @@ func checkApp(app App, host string) []Check {
 	// A wide bind leaves the pages as they are, so their findings come with it.
 	if !slices.ContainsFunc(checks, func(c Check) bool { return c.Status == statusFail && c.ID != "bind-address" }) {
 		var found []Check
-		page, body, found = fetchHome(app, host)
+		page, body, found = fetchHome(app, host, quote)
 		checks = append(checks, found...)
 		if page != nil {
 			viewport, hrefs := parseLayout(body)
 			sheets := readStylesheets(app, host, page, hrefs)
-			checks = append(checks, layoutChecks(viewport, body, sheets)...)
-			for _, c := range []*Check{overscrollCheck(body, sheets), loginCheck(page, body)} {
+			checks = append(checks, layoutChecks(viewport, body, sheets, quote)...)
+			for _, c := range []*Check{overscrollCheck(body, sheets, quote), loginCheck(page, body, quote)} {
 				if c != nil {
 					checks = append(checks, *c)
 				}
 			}
-			checks = append(checks, localURLCheck(body))
+			checks = append(checks, localURLCheck(body, quote))
 		}
-		checks = append(checks, discoveryChecks(app, host)...)
+		checks = append(checks, discoveryChecks(app, host, quote)...)
 	}
 	if up := findID(checks, "upstream"); up != nil && up.unanswered != "" {
 		// Each request would wait as long for nothing.
 		checks = append(checks, unanswered("served-files", servedFilesWhat, up.unanswered), unanswered("cors", corsWhat, up.unanswered),
 			unanswered("debug-mode", debugWhat, up.unanswered))
 	} else {
-		checks = append(checks, servedFilesCheck(app, host, page, body), corsCheck(app), debugCheck(app, host))
+		checks = append(checks, servedFilesCheck(app, host, page, body, quote), corsCheck(app, quote), debugCheck(app, host, quote))
 	}
 	for i := range checks {
 		checks[i].App = app.Slug
@@ -176,7 +180,8 @@ const maxProbeBody = 64 << 10
 type series struct {
 	app   App
 	host  string
-	asked bool // the app has answered a request
+	quote func(string) string // fences what the app served in a finding
+	asked bool                // the app has answered a request
 	// stalled is the request the app didn't answer, such as "GET /.env (no answer in 5s)".
 	stalled string
 	// answers counts the requests the app answered, and refusals those it answered with an
@@ -198,7 +203,7 @@ func (s *series) get(method, path string, header http.Header) (resp *http.Respon
 		}
 		resp, err := appClient.Do(req)
 		if err != nil {
-			s.stalled = method + " " + clip(path, 80) + " (" + noAnswer(err) + ")"
+			s.stalled = method + " " + s.quote(clip(path, 80)) + " (" + noAnswer(err, s.quote) + ")"
 			return nil, nil, false
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProbeBody))
@@ -214,7 +219,7 @@ func (s *series) get(method, path string, header http.Header) (resp *http.Respon
 		if code := resp.StatusCode; code == http.StatusBadRequest || code == http.StatusMisdirectedRequest || code >= 500 {
 			s.refusals++
 			if s.refusal == "" {
-				s.refusal = method + " " + clip(path, 80) + " returned " + clip(resp.Status, 80)
+				s.refusal = method + " " + s.quote(clip(path, 80)) + " returned " + s.quote(clip(resp.Status, 80))
 			}
 		}
 		return resp, body, true
@@ -224,7 +229,7 @@ func (s *series) get(method, path string, header http.Header) (resp *http.Respon
 
 // noAnswer says why a request to the app got no answer, such as "no answer in 5s" or
 // "EOF".
-func noAnswer(err error) string {
+func noAnswer(err error, quote func(string) string) string {
 	var urlErr *url.Error
 	switch {
 	case !errors.As(err, &urlErr):
@@ -233,7 +238,7 @@ func noAnswer(err error) string {
 	default:
 		err = urlErr.Err
 	}
-	return clip(err.Error(), 200)
+	return quote(clip(err.Error(), 200))
 }
 
 // unchecked is the finding of a check whose series can't tell, as the app didn't answer a
@@ -420,14 +425,14 @@ func servedPrefixes(page *url.URL, body []byte) []string {
 // starts as the file does, unless the answer to a path that can't exist starts so too, as
 // a page route that answers every path does when it renders a template from the folder.
 // Without the folder, it asks for /.env and /package.json.
-func servedFilesCheck(app App, host string, page *url.URL, body []byte) Check {
+func servedFilesCheck(app App, host string, page *url.URL, body []byte, quote func(string) string) Check {
 	c := Check{ID: "served-files", Status: statusFail, Actor: actorAgent,
 		Fix: "Serve only a public folder with the pages: build with vite build and serve dist/, or keep the pages in public/ and serve that, " +
 			"such as express.static('public'), or http.FileServer(http.Dir(\"public\")) in Go. Keep data files and the server's code outside it, such as in data/ next to public/. " +
 			"Never serve the app's folder itself, as express.static('.'), http.Dir(\".\") or python -m http.server there do."}
 	const exposed = ", so anyone who opens the app can read its source, secrets and data"
 	files := ownFiles(app.Dir)
-	s := &series{app: app, host: host}
+	s := &series{app: app, host: host, quote: quote}
 	if len(files) == 0 {
 		switch {
 		case servesFile(s, "/.env", envLine.Match):
@@ -472,7 +477,7 @@ func servedFilesCheck(app App, host string, page *url.URL, body []byte) Check {
 	for _, a := range order[:min(len(order), maxServedProbes)] {
 		resp, got, ok := s.get(http.MethodGet, (&url.URL{Path: a.path}).EscapedPath(), nil)
 		if ok && resp.StatusCode == http.StatusOK && a.file.serves(got) && !bytes.HasPrefix(anyPath, a.file.head) {
-			if served = append(served, "GET "+clip(a.path, 80)+" returns "+clip(a.file.rel, 80)); len(served) == 3 {
+			if served = append(served, "GET "+quote(clip(a.path, 80))+" returns "+quote(clip(a.file.rel, 80))); len(served) == 3 {
 				break
 			}
 		}
@@ -516,8 +521,8 @@ var debugPages = []struct {
 // have, which Django answers with its debug page, and for /console, which Werkzeug's
 // debugger serves to 127.0.0.1 (the tailnet name it refuses, but its error pages show
 // the code to anyone).
-func debugCheck(app App, host string) Check {
-	s := &series{app: app, host: host}
+func debugCheck(app App, host string, quote func(string) string) Check {
+	s := &series{app: app, host: host, quote: quote}
 	for _, path := range []string{"/ovenlight-check-missing", "/console"} {
 		if path == "/console" {
 			s.host = ""
@@ -547,11 +552,11 @@ func debugCheck(app App, host string) Check {
 // where an API's CORS middleware often sits, as that page would: at 127.0.0.1, without
 // identity. Other Access-Control-* headers grant nothing without that one, and a
 // framework's CORS middleware sends some by default.
-func corsCheck(app App) Check {
+func corsCheck(app App, quote func(string) string) Check {
 	const other = "https://example.com"
 	var found []string
 	headers := false // the preflight lets the other website send identity headers
-	s := &series{app: app}
+	s := &series{app: app, quote: quote}
 	for _, path := range []string{"/", "/api/ovenlight-check"} {
 		for _, ask := range []struct {
 			method string
@@ -568,7 +573,7 @@ func corsCheck(app App) Check {
 			if allowed != "*" && !strings.EqualFold(allowed, other) {
 				continue
 			}
-			if h := ask.method + " " + path + ": Access-Control-Allow-Origin: " + clip(allowed, 80); !slices.Contains(found, h) {
+			if h := ask.method + " " + path + ": Access-Control-Allow-Origin: " + quote(clip(allowed, 80)); !slices.Contains(found, h) {
 				found = append(found, h)
 			}
 			for _, name := range strings.Split(resp.Header.Get("Access-Control-Allow-Headers"), ",") {
@@ -611,14 +616,15 @@ func origin(u *url.URL) string {
 }
 
 // clip shortens text the app chose, such as a path or a viewport, to at most n runes,
-// on one line, before a check repeats it.
+// on one line and without the characters that reorder text on screen, before a check
+// repeats it.
 func clip(s string, n int) string {
-	s = strings.Map(func(r rune) rune {
+	s = push.StripControl(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, s)
+	}, s), false)
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "..."
 	}
@@ -632,7 +638,7 @@ func isLocalHost(host string) bool {
 // fetchHome reads the home page as the phone does: GET / with the tailnet Host,
 // following redirects that stay on the app. It returns the page's URL and body, nil
 // when there is no page to read, with checks on how it got there.
-func fetchHome(app App, host string) (*url.URL, []byte, []Check) {
+func fetchHome(app App, host string, quote func(string) string) (*url.URL, []byte, []Check) {
 	home := homeURL(app.Port, host)
 	page := home
 	for hops := 0; ; hops++ {
@@ -642,23 +648,23 @@ func fetchHome(app App, host string) (*url.URL, []byte, []Check) {
 		}
 		resp, err := appClient.Do(req)
 		if err != nil {
-			return nil, nil, []Check{{ID: "home-page", Status: statusFail, Message: "GET " + clip(page.RequestURI(), 80) + " failed: " + clip(err.Error(), 200),
+			return nil, nil, []Check{{ID: "home-page", Status: statusFail, Message: "GET " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
 		resp.Body.Close()
 		if err != nil {
-			return nil, nil, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + clip(page.RequestURI(), 80) + " failed: " + clip(err.Error(), 200),
+			return nil, nil, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
 		location := resp.Header.Get("Location")
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 && location != "" {
 			next, err := page.Parse(location)
 			if err != nil {
-				return nil, nil, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %q, which isn't a URL", clip(page.RequestURI(), 80), clip(location, 80)),
+				return nil, nil, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %s, which isn't a URL", quote(clip(page.RequestURI(), 80)), quote(clip(location, 80))),
 					Fix: "Redirect to a relative path, such as /app.", Actor: actorAgent}}
 			}
-			if c := redirectCheck(page, next, home); c != nil {
+			if c := redirectCheck(page, next, home, quote); c != nil {
 				return nil, nil, []Check{*c}
 			}
 			if hops == maxRedirects {
@@ -670,10 +676,10 @@ func fetchHome(app App, host string) (*url.URL, []byte, []Check) {
 		}
 		var checks []Check
 		if page != home {
-			checks = append(checks, Check{ID: "redirect", Status: statusOK, Message: "GET / redirects to " + clip(page.RequestURI(), 80) + ", on the app's own host"})
+			checks = append(checks, Check{ID: "redirect", Status: statusOK, Message: "GET / redirects to " + quote(clip(page.RequestURI(), 80)) + ", on the app's own host"})
 		}
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return nil, nil, append(checks, Check{ID: "home-page", Status: statusFail, Message: "the home page, " + clip(page.RequestURI(), 80) + ", returned " + clip(resp.Status, 80) + withoutOwner(app, host),
+			return nil, nil, append(checks, Check{ID: "home-page", Status: statusFail, Message: "the home page, " + quote(clip(page.RequestURI(), 80)) + ", returned " + quote(clip(resp.Status, 80)) + withoutOwner(app, host),
 				Fix: "Ovenlight opens the app at /, so / must lead to a page.", Actor: actorAgent})
 		}
 		contentType := resp.Header.Get("Content-Type")
@@ -682,7 +688,7 @@ func fetchHome(app App, host string) (*url.URL, []byte, []Check) {
 		}
 		if mediaType, _, _ := mime.ParseMediaType(contentType); mediaType != "text/html" && mediaType != "application/xhtml+xml" {
 			return nil, nil, append(checks, Check{ID: "home-page", Status: statusWarn,
-				Message: fmt.Sprintf("the home page, %s, is %s, not HTML, so its layout wasn't checked", clip(page.RequestURI(), 80), orDash(clip(mediaType, 80))),
+				Message: fmt.Sprintf("the home page, %s, is %s, not HTML, so its layout wasn't checked", quote(clip(page.RequestURI(), 80)), orDash(quote(clip(mediaType, 80)))),
 				Fix:     "Ovenlight opens the app at /, so / should lead to a web page.", Actor: actorAgent})
 		}
 		return page, body, checks
@@ -690,13 +696,13 @@ func fetchHome(app App, host string) (*url.URL, []byte, []Check) {
 }
 
 // redirectCheck fails a redirect from page to next that leaves the app at home.
-func redirectCheck(page, next, home *url.URL) *Check {
+func redirectCheck(page, next, home *url.URL, quote func(string) string) *Check {
 	if origin(next) == origin(home) {
 		return nil
 	}
 	c := &Check{ID: "redirect", Status: statusFail, Actor: actorAgent}
-	target := clip(next.Scheme+"://"+next.Host+next.Path, 80) // without the query, which may carry a sign-in request
-	from := clip(page.RequestURI(), 80)
+	target := quote(clip(next.Scheme+"://"+next.Host+next.Path, 80)) // without the query, which may carry a sign-in request
+	from := quote(clip(page.RequestURI(), 80))
 	switch {
 	case isLocalHost(next.Hostname()):
 		c.Message = fmt.Sprintf("GET %s redirects to %s, which on the phone is the phone itself", from, target)
@@ -794,7 +800,7 @@ func readStylesheets(app App, host string, page *url.URL, hrefs []string) []styl
 // layoutChecks check that the page fits the phone's screen: Ovenlight keeps the top of the
 // screen and runs a page with viewport-fit=cover to the bottom and side edges, adding no
 // insets there, so the page pads itself with env(safe-area-inset-*).
-func layoutChecks(viewport *string, body []byte, sheets []stylesheet) []Check {
+func layoutChecks(viewport *string, body []byte, sheets []stylesheet, quote func(string) string) []Check {
 	c := Check{ID: "viewport", Actor: actorAgent}
 	switch {
 	case viewport == nil:
@@ -803,16 +809,16 @@ func layoutChecks(viewport *string, body []byte, sheets []stylesheet) []Check {
 		return []Check{c}
 	case !coversScreen(*viewport):
 		c.Status = statusWarn
-		c.Message = fmt.Sprintf("the viewport (%s) doesn't set viewport-fit=cover, so the page stays inside the safe areas at the sides and gets no env(safe-area-inset-bottom) to pad a fixed bottom bar by; with viewport-fit=cover it runs to the bottom and side edges and env(safe-area-inset-*) tells it how far to pad", clip(*viewport, 80))
+		c.Message = fmt.Sprintf("the viewport (%s) doesn't set viewport-fit=cover, so the page stays inside the safe areas at the sides and gets no env(safe-area-inset-bottom) to pad a fixed bottom bar by; with viewport-fit=cover it runs to the bottom and side edges and env(safe-area-inset-*) tells it how far to pad", quote(clip(*viewport, 80)))
 		c.Fix = "Add viewport-fit=cover to the viewport meta tag's content, and pad the page's bottom and sides with env(safe-area-inset-bottom), -left and -right."
 		return []Check{c}
 	}
-	c.Status, c.Message, c.Actor = statusOK, "viewport: "+clip(*viewport, 80), ""
-	return []Check{c, safeAreaCheck(body, sheets)}
+	c.Status, c.Message, c.Actor = statusOK, "viewport: "+quote(clip(*viewport, 80)), ""
+	return []Check{c, safeAreaCheck(body, sheets, quote)}
 }
 
 // safeAreaCheck looks for safe-area-inset in the page and the stylesheets it links.
-func safeAreaCheck(body []byte, sheets []stylesheet) Check {
+func safeAreaCheck(body []byte, sheets []stylesheet, quote func(string) string) Check {
 	const marker = "safe-area-inset"
 	c := Check{ID: "safe-area"}
 	if bytes.Contains(body, []byte(marker)) {
@@ -821,15 +827,15 @@ func safeAreaCheck(body []byte, sheets []stylesheet) Check {
 	}
 	for _, sheet := range sheets {
 		if bytes.Contains(sheet.css, []byte(marker)) {
-			c.Status, c.Message = statusOK, clip(sheet.path, 80)+" pads with env(safe-area-inset-*)"
+			c.Status, c.Message = statusOK, quote(clip(sheet.path, 80))+" pads with env(safe-area-inset-*)"
 			return c
 		}
 	}
 	c.Status, c.Actor = statusWarn, actorAgent
 	for _, sheet := range sheets {
 		if sheet.failed != "" {
-			c.Message = fmt.Sprintf("the home page links the stylesheet %s, which didn't load (%s), so the page goes without it and its safe-area padding wasn't checked", clip(sheet.path, 80), clip(sheet.failed, 200))
-			c.Fix = "Serve the stylesheet at " + clip(sheet.path, 80) + ", or link the path the app serves it at."
+			c.Message = fmt.Sprintf("the home page links the stylesheet %s, which didn't load (%s), so the page goes without it and its safe-area padding wasn't checked", quote(clip(sheet.path, 80)), quote(clip(sheet.failed, 200)))
+			c.Fix = "Serve the stylesheet at its path, or link the path the app serves it at."
 			return c
 		}
 	}
@@ -844,14 +850,14 @@ var overscrollNone = regexp.MustCompile(`(?i)(?:(?:^|[\s{}>/,])(?:html|body|:roo
 
 // overscrollCheck warns when the page keeps the page from moving when pulled down at the
 // top, which is how people reach Ovenlight's menu.
-func overscrollCheck(body []byte, sheets []stylesheet) *Check {
+func overscrollCheck(body []byte, sheets []stylesheet, quote func(string) string) *Check {
 	where := ""
 	if overscrollNone.Match(body) {
 		where = "the home page"
 	}
 	for _, sheet := range sheets {
 		if where == "" && overscrollNone.Match(sheet.css) {
-			where = clip(sheet.path, 80)
+			where = quote(clip(sheet.path, 80))
 		}
 	}
 	if where == "" {
@@ -867,12 +873,12 @@ var passwordField = regexp.MustCompile(`(?i)<input\b[^>]*\btype\s*=\s*["']?passw
 
 // loginCheck warns when the home page is a sign-in, by where / redirects or a password
 // field on the page it lands on: Ovenlight says who is calling already.
-func loginCheck(page *url.URL, body []byte) *Check {
+func loginCheck(page *url.URL, body []byte, quote func(string) string) *Check {
 	what := ""
 	if path := strings.ToLower(page.Path); path != "/" && (strings.Contains(path, "login") || strings.Contains(path, "signin") || strings.Contains(path, "sign-in")) {
-		what = "GET / redirects to " + clip(page.Path, 80) + ", a sign-in page"
+		what = "GET / redirects to " + quote(clip(page.Path, 80)) + ", a sign-in page"
 	} else if passwordField.Match(body) {
-		what = "the home page, " + clip(page.Path, 80) + ", asks for a password"
+		what = "the home page, " + quote(clip(page.Path, 80)) + ", asks for a password"
 	} else {
 		return nil
 	}
@@ -886,12 +892,13 @@ func loginCheck(page *url.URL, body []byte) *Check {
 var localURL = regexp.MustCompile(`(?i)\b(?:https?|wss?)://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?[^\s"'<>)\x60]*`)
 
 // localURLCheck names the origins of the localhost URLs the page has, not the whole
-// URLs, which carry whatever the page says.
-func localURLCheck(body []byte) Check {
+// URLs, which carry whatever the page says. A match that userinfo or a longer host name
+// turns into another host, such as http://localhost@elsewhere/, names none.
+func localURLCheck(body []byte, quote func(string) string) Check {
 	var found []string
 	for _, m := range localURL.FindAll(body, -1) {
 		u, err := url.Parse(string(m))
-		if err != nil {
+		if err != nil || u.User != nil || !isLocalHost(u.Hostname()) {
 			continue
 		}
 		if s := strings.ToLower(u.Scheme + "://" + u.Host); !slices.Contains(found, s) && len(found) < 3 {
@@ -902,20 +909,20 @@ func localURLCheck(body []byte) Check {
 		return Check{ID: "local-urls", Status: statusOK, Message: "the home page names no localhost URLs"}
 	}
 	return Check{ID: "local-urls", Status: statusWarn,
-		Message: "the home page names " + strings.Join(found, ", ") + ", which on the phone means the phone itself",
+		Message: "the home page names " + quote(clip(strings.Join(found, ", "), 80)) + ", which on the phone means the phone itself",
 		Fix:     "Use relative URLs, such as /api, or build them from location; the page loads from the app's tailnet name.", Actor: actorAgent}
 }
 
 // discoveryChecks read the app as the connector does to list it in Ovenlight (see
 // fetchSiteManifest), and report on its manifest, icon and theme color.
-func discoveryChecks(app App, host string) []Check {
+func discoveryChecks(app App, host string, quote func(string) string) []Check {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	upstream := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(app.Port))}
 	d, err := discover(ctx, metaClient, upstream)
 	if err != nil {
 		return []Check{{ID: "discovery", Status: statusWarn,
-			Message: "the connector can't read the home page to find the app's icon and color (" + clip(err.Error(), 200) + "), so Ovenlight lists the app by name only",
+			Message: "the connector can't read the home page to find the app's icon and color (" + quote(clip(err.Error(), 200)) + "), so Ovenlight lists the app by name only",
 			Fix:     "The connector reads / from 127.0.0.1 without identity headers, following redirects only on 127.0.0.1: answer it with the page, or redirect to a relative path.", Actor: actorAgent}}
 	}
 	site := buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest)
@@ -926,24 +933,24 @@ func discoveryChecks(app App, host string) []Check {
 		manifest.Status, manifest.Message, manifest.Actor = statusWarn, `the home page links no web manifest (<link rel="manifest">)`, actorAgent
 		manifest.Fix = `Add <link rel="manifest" href="/manifest.webmanifest"> and serve a manifest with theme_color and a 512 px PNG in icons, all with relative URLs.`
 	case d.manifestErr != nil:
-		manifest.Status, manifest.Message, manifest.Actor = statusWarn, "the web manifest isn't used: "+clip(d.manifestErr.Error(), 200), actorAgent
+		manifest.Status, manifest.Message, manifest.Actor = statusWarn, "the web manifest isn't used: "+quote(clip(d.manifestErr.Error(), 200)), actorAgent
 		manifest.Fix = "Link the manifest with a relative URL, such as /manifest.webmanifest, and serve it from the app as JSON."
 	default:
-		manifest.Message = "web manifest at " + clip(d.manifestURL.Path, 80)
+		manifest.Message = "web manifest at " + quote(clip(d.manifestURL.Path, 80))
 	}
-	checks := []Check{manifest, iconCheck(app, host, d, site), themeCheck(site)}
+	checks := []Check{manifest, iconCheck(app, host, d, site, quote), themeCheck(site, quote)}
 	if d.manifest != nil {
 		// Only an unusable one: most apps take no shares, and that's no fault.
 		if _, why := d.manifest.shareTarget(d.manifestURL); why != "" {
 			checks = append(checks, Check{ID: "share-target", Status: statusWarn, Actor: actorAgent,
-				Message: "the web manifest's share_target isn't used, so Ovenlight won't offer the app for shares: " + clip(why, 200),
+				Message: "the web manifest's share_target isn't used, so Ovenlight won't offer the app for shares: " + quote(clip(why, 200)),
 				Fix:     `Declare it as {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}}, with a relative action, method GET or POST, and at least one of those params.`})
 		}
 	}
 	return checks
 }
 
-func iconCheck(app App, host string, d *discovery, site SiteManifest) Check {
+func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func(string) string) Check {
 	c := Check{ID: "icon", Actor: actorAgent}
 	const fix = `List a 512 px PNG in the manifest's icons with a relative src, such as {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}.`
 	if site.Icon == nil {
@@ -952,28 +959,28 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest) Check {
 		case d.manifest != nil && len(d.manifest.Icons) > 0 && d.manifest.bestIcon() == "":
 			reason = "the manifest lists only SVG icons, which Ovenlight can't use"
 		case d.manifest != nil && d.manifest.bestIcon() != "":
-			reason = "the manifest's icon " + clip(d.manifest.bestIcon(), 80) + " isn't a relative URL"
+			reason = "the manifest's icon " + quote(clip(d.manifest.bestIcon(), 80)) + " isn't a relative URL"
 		case d.page.TouchIcon != "":
-			reason = "the apple-touch-icon " + clip(d.page.TouchIcon, 80) + " isn't a relative URL"
+			reason = "the apple-touch-icon " + quote(clip(d.page.TouchIcon, 80)) + " isn't a relative URL"
 		}
 		c.Status, c.Message, c.Fix = statusWarn, "Ovenlight shows the app without an icon: "+reason, fix
 		return c
 	}
 	req, err := appRequest(app, host, *site.Icon)
-	path := clip(*site.Icon, 80)
+	path := quote(clip(*site.Icon, 80))
 	if err != nil {
-		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+clip(err.Error(), 200), fix
+		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+quote(clip(err.Error(), 200)), fix
 		return c
 	}
 	resp, err := appClient.Do(req)
 	if err != nil {
-		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+clip(err.Error(), 200), fix
+		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+quote(clip(err.Error(), 200)), fix
 		return c
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		c.Status, c.Message = statusWarn, "the icon "+path+" can't be read: GET returned "+clip(resp.Status, 80)
-		c.Fix = "Serve the icon at " + path + ", or point the manifest at one the app serves."
+		c.Status, c.Message = statusWarn, "the icon "+path+" can't be read: GET returned "+quote(clip(resp.Status, 80))
+		c.Fix = "Serve the icon at its path, or point the manifest at one the app serves."
 		return c
 	}
 	img, _, err := image.DecodeConfig(io.LimitReader(resp.Body, maxMetaBody))
@@ -998,7 +1005,7 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest) Check {
 // hexColor matches the theme colors Ovenlight reads: #rgb and #rrggbb.
 var hexColor = regexp.MustCompile(`^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
-func themeCheck(site SiteManifest) Check {
+func themeCheck(site SiteManifest, quote func(string) string) Check {
 	const fix = `Add "theme_color": "#rrggbb" to the web manifest, or <meta name="theme-color" content="#rrggbb"> to the home page.`
 	switch {
 	case site.ThemeColor == nil:
@@ -1007,8 +1014,8 @@ func themeCheck(site SiteManifest) Check {
 			Fix:     fix, Actor: actorAgent}
 	case !hexColor.MatchString(strings.TrimSpace(*site.ThemeColor)):
 		return Check{ID: "theme-color", Status: statusWarn,
-			Message: fmt.Sprintf("the theme color %q isn't #rgb or #rrggbb, the forms Ovenlight reads, so it uses its own", clip(*site.ThemeColor, 80)),
+			Message: fmt.Sprintf("the theme color %s isn't #rgb or #rrggbb, the forms Ovenlight reads, so it uses its own", quote(clip(*site.ThemeColor, 80))),
 			Fix:     fix, Actor: actorAgent}
 	}
-	return Check{ID: "theme-color", Status: statusOK, Message: "theme color " + clip(*site.ThemeColor, 80)}
+	return Check{ID: "theme-color", Status: statusOK, Message: "theme color " + quote(clip(*site.ThemeColor, 80))}
 }
