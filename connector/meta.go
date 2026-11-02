@@ -208,7 +208,7 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 		return nil, "it isn't an object with action, method and params"
 	}
 	if raw, ok := declared["params"]; ok && json.Unmarshal(raw, &params) != nil {
-		return nil, "its params isn't an object"
+		return nil, "its params aren't an object"
 	}
 	member := map[string]*string{}
 	for _, key := range []string{"action", "method", "enctype"} {
