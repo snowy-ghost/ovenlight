@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -1029,6 +1030,35 @@ func TestGroupInvitesHaveTheirOwnFile(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, groupsFileName), []byte("{"), 0o600)
 	if _, err := loadSharingState(sharingPath(dir)); err == nil || !strings.Contains(err.Error(), "groups.json is damaged") {
 		t.Errorf("a damaged groups.json: %v", err)
+	}
+}
+
+// Which invites' links carried the signing key is saved in groups.json too, so an older
+// connector's rewrite of sharing.json, which drops what it doesn't know, keeps it.
+func TestAnInviteStaysSignedThroughAnOlderConnectorsRewrite(t *testing.T) {
+	dir := t.TempDir()
+	sh, err := openSharing(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := sentInvite("i1", "Sam", "coach", "k1")
+	signed.Signed = true
+	sh.st.Invites = []Invite{signed, sentInvite("i2", "Lee", "coach", "k2")}
+	if err := sh.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	var old map[string]any
+	if err := json.Unmarshal([]byte(mustRead(t, sharingPath(dir))), &old); err != nil {
+		t.Fatal(err)
+	}
+	for _, inv := range old["invites"].([]any) {
+		delete(inv.(map[string]any), "signed") // 1.1.3's Invite has no such field
+	}
+	data, _ := json.Marshal(old)
+	os.WriteFile(sharingPath(dir), data, 0o600)
+	st, err := loadSharingState(sharingPath(dir))
+	if err != nil || len(st.Invites) != 2 || !st.Invites[0].Signed || st.Invites[1].Signed {
+		t.Fatalf("loaded %+v %v", st.Invites, err)
 	}
 }
 
