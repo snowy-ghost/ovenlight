@@ -29,10 +29,7 @@ import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -361,13 +358,6 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), directory(storeID), seal)
     }
 
-    /** What [warm] reads of `copy.json`, which [commit] checked whole: the dates and the person, none of its entries. */
-    @Serializable
-    private class StampFile(val fetched: String, val manifest: Manifest) {
-        @Serializable
-        class Manifest(val version: Int, val made: String, val whoami: JsonElement? = null)
-    }
-
     /**
      * When the store's copy was made and fetched, if it has one young enough to show: from what
      * [warm] read and what commits and removals since have said, never from disk, since tiles
@@ -431,15 +421,18 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** The store's stamp as its copy file says, or null while the file can't be opened yet, as while the phone is locked. */
     private fun read(storeID: UUID, now: Instant): Known? {
         val opened = opened(storeID) ?: return if (exists(storeID)) null else Known.None
-        val file = runCatching { stampJson.decodeFromString<StampFile>(opened.plain.decodeToString()) }.getOrNull()
-        val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(AdminAPI::parseDate)
-        val fetched = file?.fetched?.let(AdminAPI::parseDate)
+        // What `copy.json`, which [commit] checked whole, says of the dates and the person, read as
+        // [CopyManifest.decode] reads them: none of its entries.
+        val file = runCatching { parseJSON(opened.plain).jsonObject }.getOrNull()
+        val manifest = (file?.get("manifest") as? JsonObject)?.takeIf { it.int("version") == CopyManifest.VERSION.toLong() }
+        val made = manifest?.date("made")
+        val fetched = file?.date("fetched")
         if (made == null || fetched == null) return Known.None
         if (!young(fetched, now)) {
             expire(storeID, opened.sealed)
             return Known.None
         }
-        return Known.Copy(Stamp(made, fetched, (file.manifest.whoami as? JsonObject)?.string("userId")))
+        return Known.Copy(Stamp(made, fetched, (manifest["whoami"] as? JsonObject)?.string("userId")))
     }
 
     /** Whether the store has a copy, readable or not yet. */
@@ -631,7 +624,6 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
         /** What a file is sealed under: its store and its own name, so it opens only in its own place. */
         private fun sealedName(directory: File, name: String) = "${directory.name}/$name"
-        private val stampJson = Json { ignoreUnknownKeys = true }
 
         /** A copy not refreshed for this long is deleted: a guest removed while away loses it even if their phone never hears of it. */
         val maxAge = 30.days
