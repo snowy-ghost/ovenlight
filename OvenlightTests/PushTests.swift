@@ -283,6 +283,8 @@ final class PushMessageTests: XCTestCase {
         delivered.title = "Ovenlight"
         delivered.body = "New notification"
         delivered.sound = .default
+        // A level the relay set is the relay's choice, which a notification shows none of.
+        delivered.interruptionLevel = .timeSensitive
         delivered.userInfo = ["s": vectors.vectors[0].sealed, "aps": ["mutable-content": 1]]
         let now = Date(timeIntervalSince1970: 1_760_300_060)
 
