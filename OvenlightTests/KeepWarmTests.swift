@@ -2710,6 +2710,27 @@ final class KeepWarmSessionTests: XCTestCase {
         session.close()
     }
 
+    /// A copy on screen as it turns 30 days old stays until the page leaves it: coming to the
+    /// front deletes no copy a page is showing.
+    func testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let now = Date.now
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: now.addingTimeInterval(1 - CopyStore.maxAge))
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await session.open(appName: app.name)
+        XCTAssertNotNil(opened)
+        CopyStore.shared.warm(now: now.addingTimeInterval(2))
+        XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
+        session.close()
+        CopyStore.shared.warm(now: now.addingTimeInterval(2))
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the copy outlived its age once the page left it")
+    }
+
     /// As a look finds the computers, at launch or back in front, each app's copy waits for
     /// the page on screen to settle. The app on screen or opening gets no session for it (see
     /// `NodeManager.refreshCopies`), which doesn't count as a try: its page brings its own as
