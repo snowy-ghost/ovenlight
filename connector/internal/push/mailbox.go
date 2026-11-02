@@ -30,8 +30,9 @@ type Device struct {
 }
 
 // Put stores one object in the mailbox: kind is BoxBody, BoxManifest (with its seq) or
-// BoxStarter (with its expiry).
-func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) error {
+// BoxStarter (with its expiry). It returns the day's writes the relay says the purchase
+// has left, or -1 when it doesn't say.
+func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) (int, error) {
 	header := boxHeader("application/octet-stream", proof, connector)
 	switch kind {
 	case BoxManifest:
@@ -39,7 +40,13 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 	case BoxStarter:
 		header.Set("Ovenlight-Expires", strconv.FormatInt(expires.UnixMilli(), 10))
 	}
-	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, nil, maxAnswer)
+	reply := struct {
+		Writes *int `json:"writes"`
+	}{}
+	if err := r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, &reply, maxAnswer); err != nil || reply.Writes == nil {
+		return -1, err
+	}
+	return *reply.Writes, nil
 }
 
 // boxHeader carries the proof and the connector's ID for a PUT or an index, whose body

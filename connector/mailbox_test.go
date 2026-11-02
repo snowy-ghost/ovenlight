@@ -5480,3 +5480,50 @@ func TestMailboxFitCountsOnlyWhatTheIndexNames(t *testing.T) {
 		}
 	}
 }
+
+// A busy day spends the purchase's writes no faster than they last: as the relay says the
+// day's writes run short, the guests' copies thin out rather than stop at its 429, while
+// the owner's keep their pace.
+func TestMailboxPacesCopiesToTheDaysWrites(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 300
+	s.relay.mu.Unlock()
+	// The day's last nine hours: one to settle, then a write every five minutes until the
+	// last quarter hour.
+	end := s.clock.now().UTC().Truncate(24 * time.Hour).Add(48 * time.Hour)
+	s.clock.add(end.Add(-9 * time.Hour).Sub(s.clock.now()))
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	var guests []*phone
+	for i := range 10 {
+		name := fmt.Sprintf("Guest %d", i)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		s.guest("coach", name, dev)
+		guests = append(guests, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+	}
+	s.live(time.Hour)
+	late := 0 // the requests before the day's last two hours
+	for s.clock.now().Before(end.Add(-20 * time.Minute)) {
+		if late == 0 && !s.clock.now().Before(end.Add(-2*time.Hour)) {
+			late = s.requests()
+		}
+		s.write("coach")
+		s.live(5 * time.Minute)
+	}
+	s.live(mailboxPace)
+	s.relay.mu.Lock()
+	wrote := s.relay.wrote[end.Add(-24*time.Hour)]
+	s.relay.mu.Unlock()
+	if puts := s.relay.puts(); puts != wrote {
+		t.Errorf("the relay refused %d of the day's %d writes", puts-wrote, puts)
+	}
+	if !s.current(owner) {
+		t.Errorf("the owner's copy at the day's end: %q", s.start(owner))
+	}
+	puts := s.manifestPuts(late)
+	for _, g := range guests {
+		if !slices.Contains(puts, slotOf(t, g.device)) {
+			t.Errorf("%s took no copy in the day's last two hours", g.name)
+		}
+	}
+}
