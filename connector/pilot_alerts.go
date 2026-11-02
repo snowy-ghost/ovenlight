@@ -59,22 +59,28 @@ func (q quietHours) check() error {
 
 // end is when the window that alert falls in ends, in alert's location, or zero when it
 // falls in none. Its start and end are resolved on the day each falls on (see wallTime).
-func (q quietHours) end(alert time.Time) time.Time {
-	from, _ := clockMinutes(q.From)
-	to, _ := clockMinutes(q.To)
-	y, m, d := alert.Date()
-	// A window under a day that holds alert starts on its day or the one before.
-	for _, day := range []int{d - 1, d} {
+func (q quietHours) end(alert time.Time) time.Time { return q.endBetween(alert, alert) }
+
+// endBetween is when the last window that overlaps from to to ends, in from's location, or
+// zero when none does.
+func (q quietHours) endBetween(from, to time.Time) time.Time {
+	fromMin, _ := clockMinutes(q.From)
+	toMin, _ := clockMinutes(q.To)
+	y, m, d := from.Date()
+	// A window under a day that overlaps them starts on the day before from, or on the day
+	// from or to falls on, which is the next at most.
+	var last time.Time
+	for _, day := range []int{d - 1, d, d + 1} {
 		endDay := day
-		if to < from {
+		if toMin < fromMin {
 			endDay++
 		}
-		start, end := wallTime(alert.Location(), y, m, day, from), wallTime(alert.Location(), y, m, endDay, to)
-		if !alert.Before(start) && alert.Before(end) {
-			return end
+		start, end := wallTime(from.Location(), y, m, day, fromMin), wallTime(from.Location(), y, m, endDay, toMin)
+		if !start.After(to) && end.After(from) {
+			last = end
 		}
 	}
-	return time.Time{}
+	return last
 }
 
 // wallTime is minutes past midnight on y-m-d in loc. A time a change to summer time skips

@@ -275,6 +275,31 @@ func TestQuietHoursEnd(t *testing.T) {
 	}
 }
 
+// Quiet hours that begin after the alert would land and end before the phones would sound
+// it as late as they do, however short, are its until, so one the relay sends late into
+// them comes quietly.
+func TestShortQuietHoursAheadAreTheAlertsUntil(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ny := zone(t, "America/New_York")
+	d.pilot.loc = ny
+	clock.t = time.Date(2026, 10, 27, 22, 0, 0, 0, ny)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"22:20", "22:50"}}); err != nil {
+		t.Fatal(err)
+	}
+	d.pilot.noteAwake()
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	body := beats[len(beats)-1].Body
+	var msg push.DownMessage
+	openMessage(t, phone, body["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
+	if end := time.Date(2026, 10, 27, 22, 50, 0, 0, ny); body["quietUntil"] != nil || msg.Until != end.Unix() {
+		t.Errorf("quietUntil %v, until %d, want none and %d", body["quietUntil"], msg.Until, end.Unix())
+	}
+}
+
 // While the alert would land in quiet hours, two check-ins and a minute on, the check-in
 // sends their end and the alert carries it, with the computer's key, which also goes to
 // the relay as the alert's collapse key. A computer that sleeps through them and wakes 5

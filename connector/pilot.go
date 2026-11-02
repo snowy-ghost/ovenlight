@@ -1322,7 +1322,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	if quiet != nil {
 		quietUntil = quiet.end(relayNow.Add(grace + 2*p.every + time.Minute).In(p.loc))
 		if until = quietUntil; until.IsZero() {
-			until = quiet.end(time.Unix(at, 0).Add(alertNews).In(p.loc))
+			until = quiet.endBetween(time.Unix(at, 0).In(p.loc), time.Unix(at, 0).Add(alertNews).In(p.loc))
 		}
 	}
 	if grace > 0 && quietUntil.Before(relayNow.Add(grace)) {
