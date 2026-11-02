@@ -1527,6 +1527,8 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertFalse(next === coordinator)
         XCTAssertNil(next.pendingShare)
         XCTAssertEqual(next.shareFailureOwed, ShareCopy.cantReach(app))
+        // Long enough for a share that slipped out to reach the server.
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(server.requests(to: "/share"), 0)
         pool.discard(app.id)
         pool.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Bread"))), to: app)

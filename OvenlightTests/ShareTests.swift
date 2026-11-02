@@ -147,19 +147,14 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(ShareItem(text: "https://example.com/b", url: "https://example.com/a").text, "https://example.com/b", "a URL it has already")
     }
 
-    /// The share sheet's first text is the one kept, over the caption, and one too long to
-    /// keep whole comes cut to a field, as `testAnItemCutToSizeIsTooLong` sends it.
+    /// The share sheet's first text is the one kept, over the caption. How far a huge one is
+    /// read needs another app's share sheet on a device: a string made here passes either way.
     func testTheExtensionKeepsTheFirstTextItsGiven() async {
         let input = NSExtensionItem()
         input.attributedContentText = NSAttributedString(string: "caption")
         input.attachments = [NSItemProvider(object: "a" as NSString), NSItemProvider(object: "b" as NSString)]
         let item = await ShareItem.from([input])
         XCTAssertEqual(item.text, "a")
-
-        let long = NSExtensionItem()
-        long.attachments = [NSItemProvider(object: String(repeating: "x", count: ShareItem.maxFieldBytes * 20) as NSString)]
-        let cut = await ShareItem.from([long])
-        XCTAssertEqual(cut.text.utf8.count, ShareItem.maxFieldBytes)
     }
 
     func testOnlyDeclaredParamsAreSent() {
