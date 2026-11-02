@@ -636,11 +636,11 @@ object AdminAPI {
     }
 
     /** Decodes a reply; the decoders read dates with [parseDate]. */
-    fun <T> decode(decoder: DeserializationStrategy<T>, data: ByteArray): T = ovenlightJSON.decodeFromString(decoder, strictUTF8(data))
+    fun <T> decode(decoder: DeserializationStrategy<T>, data: ByteArray): T = decodeJSON(decoder, data)
 
     /** Decodes a list reply one record at a time (see [EachDecoded]). */
     fun <T> decodeEach(decoder: DeserializationStrategy<T>, data: ByteArray): EachDecoded<T> =
-        EachDecoded.decode(ovenlightJSON.parseToJsonElement(strictUTF8(data)), decoder)
+        EachDecoded.decode(parseJSON(data), decoder)
 
     fun url(host: String, path: String): URI? = uri("https://$host:$port$path")
 
@@ -680,7 +680,7 @@ object AdminAPI {
     fun connectorText(text: String): String = text.replace("`", "")
 
     internal fun errorBody(data: ByteArray): ErrorBody? = try {
-        ovenlightJSON.decodeFromString(ErrorBody.serializer(), strictUTF8(data))
+        decodeJSON(ErrorBody.serializer(), data)
     } catch (_: Exception) {
         null
     }

@@ -100,7 +100,7 @@ data class PilotLightStatus(
 
     companion object {
         /** Each field read on its own, and each app and wait too, so one this version can't read is left out, as iOS's EachDecoded does. */
-        fun decode(data: ByteArray): PilotLightStatus = decode(ovenlightJSON.parseToJsonElement(strictUTF8(data)))
+        fun decode(data: ByteArray): PilotLightStatus = decode(parseJSON(data))
 
         fun decode(json: JsonElement): PilotLightStatus {
             val fields = json.jsonObject
@@ -1136,7 +1136,7 @@ object PilotLightTest {
         val request = Request.Builder().url("${relay}v1/test").post(body.toRequestBody("application/json".toMediaType())).build()
         return try {
             val response = session(request)?.takeIf { it.status == 200 } ?: return false
-            val result = ovenlightJSON.parseToJsonElement(strictUTF8(response.body)).jsonObject["result"]?.jsonObject
+            val result = parseJSON(response.body).jsonObject["result"]?.jsonObject
             (result?.get("status") as? JsonPrimitive)?.content == "sent"
         } catch (e: CancellationException) {
             throw e

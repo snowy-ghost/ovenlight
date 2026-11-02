@@ -299,6 +299,18 @@ class KeepWarmTests {
         assertFalse("and deleted", folder.exists())
     }
 
+    /** A version written 1.0 is the same version to the stamp as to the copy, so the copy reads as one after a relaunch too. */
+    @Test
+    fun testTheStampReadsTheVersionAsTheCopyDoes() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        for (answer in recipeBox) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+        store.commit(manifest(recipeBox).decodeToString().replace("\"version\":1,", "\"version\":1.0,").toByteArray(), Instant.now(), id)
+        assertNotNull(store.copy(id))
+        assertNotNull("after a relaunch", CopyStore(store.root, seal).readStamp(id))
+    }
+
     /** The sweep at a later launch keeps the stores still in use. */
     @Test
     fun testSweepKeepsTheStoresStillInUse() {

@@ -429,13 +429,13 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
         fun appIsDown(result: String?): Boolean = flag(result, "down")
 
         private fun flag(result: String?, name: String): Boolean {
-            val fields = result?.let { runCatching { ovenlightJSON.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+            val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() }
             return (fields?.get(name) as? JsonPrimitive)?.booleanOrNull == true
         }
 
         /** The script's answer, a JSON object; anything else is a page that didn't ask to cover the screen. */
         fun decoded(result: String?): PageLook {
-            val fields = result?.let { runCatching { ovenlightJSON.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return PageLook(cover = false)
+            val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return PageLook(cover = false)
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header"), text("background"))
         }

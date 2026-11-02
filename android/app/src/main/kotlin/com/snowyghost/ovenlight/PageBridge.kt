@@ -16,7 +16,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -177,7 +176,7 @@ sealed interface PageMessage {
 
         fun parse(text: String): PageMessage? {
             if (text.length > PageDownloads.HREF_LIMIT + MAX_HEADER) return null
-            val fields = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+            val fields = runCatching { parseJSON(text) as? JsonObject }.getOrNull() ?: return null
             return when (fields.string("t")) {
                 "capture" -> Capture
                 "click" -> Click(fields.string("href")?.takeIf { it.length <= PageDownloads.HREF_LIMIT } ?: return null, fields.string("name") ?: return null)
@@ -191,7 +190,7 @@ sealed interface PageMessage {
             val length = ByteBuffer.wrap(message, 0, 4).int
             if (length !in 2..MAX_HEADER || length > message.size - 4) return null
             val text = message.decodeToString(4, 4 + length)
-            val fields = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+            val fields = runCatching { parseJSON(text) as? JsonObject }.getOrNull() ?: return null
             val href = fields.string("href")?.takeIf { it.startsWith("blob:") } ?: return null
             val bytes = message.copyOfRange(4 + length, message.size)
             if (bytes.size > PageDownloads.BLOB_LIMIT) return null

@@ -260,7 +260,7 @@ object Claim {
     fun interpret(status: Int, header: String? = null, body: ByteArray, group: Boolean = false): Step {
         if (status == 200) {
             val response = try {
-                ovenlightJSON.decodeFromString(ClaimResponse.serializer(), strictUTF8(body))
+                decodeJSON(ClaimResponse.serializer(), body)
             } catch (_: Exception) {
                 return Step.Retry
             }
