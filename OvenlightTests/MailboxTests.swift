@@ -1896,6 +1896,21 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(try status(["utcOffset": 840]).utcOffset, 840)
     }
 
+    /// The row says On only while the relay is watching: the connector's `checkedIn`, which
+    /// it sends only then, as `ovenlight status` reads it.
+    func testTheSleepAlertRowSaysWhenTheRelayIsntWatching() throws {
+        let watched = try status(["alerts": true, "alertsDefault": false, "checkedIn": "2026-11-02T15:04:05.123456789-05:00"])
+        XCTAssertEqual(try XCTUnwrap(watched.checkedIn).timeIntervalSince1970, 1_793_649_845.123, accuracy: 0.001, "Go's nanoseconds")
+        XCTAssertEqual(SleepAlert(watched).row(watched: watched.checkedIn != nil, locale: us), "On")
+        let unwatched = try status(["alerts": true, "alertsDefault": false, "quiet": ["from": "23:00", "to": "07:00"]])
+        XCTAssertNil(unwatched.checkedIn)
+        XCTAssertEqual(SleepAlert(unwatched).row(watched: false, locale: us), "On, not watching yet", "quiet hours or not")
+        XCTAssertEqual(SleepAlert(try status(["alerts": false])).row(watched: false, locale: us), "Off")
+        let elsewhere = try status(["alerts": true, "alertsDefault": false, "sleepWatchedElsewhere": true])
+        XCTAssertTrue(elsewhere.watched, "another purchase's watch covers it")
+        XCTAssertFalse(unwatched.watched)
+    }
+
     func testTheSleepAlertRowShowsTheSetting() throws {
         let quiet = try status(["alerts": true, "alertsDefault": false, "quiet": ["from": "23:00", "to": "07:00"], "utcOffset": -300,
                                 "computer": "Riley’s Mac"])

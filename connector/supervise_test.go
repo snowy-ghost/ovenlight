@@ -1258,6 +1258,10 @@ func TestStartFix(t *testing.T) {
 		strings.Contains(fix, "install script") || strings.Contains(fix, "ovenlight run") {
 		t.Errorf("default paths: %s", fix)
 	}
+	// The log's request lines quote what the sender chose, which is more than the path.
+	if !strings.Contains(fix, "request lines quote methods, paths and names") {
+		t.Errorf("default paths, request lines: %s", fix)
+	}
 	fix = startFix(&paths{config: "/tmp/c.json", state: "/tmp/s"})
 	if strings.Contains(fix, "install script") || !strings.Contains(fix, "--config /tmp/c.json and --state /tmp/s") {
 		t.Errorf("other paths: %s", fix)

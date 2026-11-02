@@ -148,10 +148,11 @@ person, and `name` goes unused, unless the owner took that person off the invite
 they hold it on no device: then the claim is 403 `not_invited`, so a group link never
 brings back someone the owner removed. A device the owner took off the app is refused too,
 as for any invite. A device of no one becomes a new person called `name`, the name its
-user typed. It must be 1 to 64 characters with no control characters and none of the
-characters that change the direction of text (U+202A to U+202E, U+2066 to U+2069), or the
-claim is 400 `bad_request`, and so is a name with `=?`, which apps would read as an
-encoded name; every name the owner types follows the same rules. A name that reads the
+user typed. It must be 1 to 64 characters with no control characters, no line or paragraph
+separator, no character that changes the direction of text (U+061C, U+200E, U+200F, U+202A
+to U+202E or U+2066 to U+2069) and at least one visible character. It also can't contain
+`=?`, which apps would read as an encoded name. A claim with a name that breaks any of these
+is 400 `bad_request`. Every name the owner types follows the same rules. A name that reads the
 same as one a current person goes by, the owner's Tailscale display name (or login,
 without one) or the name invites show for the owner, or a device, invite or person ID
 here is 409 `name_taken`, so the phone asks for another. A device gets 3 of those on a
@@ -162,9 +163,10 @@ joins as them. So a link answers which names are taken at most 30 times (the cou
 kept in memory, so a restart starts them again). Names are compared composed (Unicode
 NFC), without case, without invisible characters (Unicode Cf such as a zero-width space,
 variation selectors and the other default-ignorable code points, such as the Hangul
-fillers), with every run of spaces as one and trimmed; the name is kept as typed. Nothing
-checks names that only look alike, so apps tell the owner by `Ovenlight-Role`, never by
-name ([app-contract.md](app-contract.md#identity-headers)).
+fillers), with every run of spaces as one (U+2800, the blank Braille pattern, counts as a
+space) and trimmed; the name is kept as typed. Nothing checks names that only look alike,
+so apps tell the owner by `Ovenlight-Role`, never by name
+([app-contract.md](app-contract.md#identity-headers)).
 
 Claiming again from the same device is harmless. A review or group invite admits up to
 10 devices, and every other invite one.
@@ -579,7 +581,7 @@ one someone shared, when its host is a `ts.net` name:
   under the app's name and grouped by its host, only when the key that opened it is that
   host's, and a sleep alert or its all-clear only when that key is one of the owner's own
   apps'. So a connector can't make a tap open another owner's app, though the words are
-  its own. A message it can't open keeps Apple's generic text and comes quietly, as do one
+  its own. A message it can't open keeps the relay's generic text and comes quietly, as do one
   it has shown already, an app's older than a day, a sleep alert older than 53 minutes
   (worked out under the sleep alert, below, and counted from `until` when that's later
   than `at`) or one that arrives more than 5 minutes before its `until`, and every

@@ -374,11 +374,11 @@ left, 30 days at most.
   421. This blocks DNS rebinding.
 - **Cross-site requests** get 403, except top-level link navigations
   ([app-contract.md](app-contract.md#cross-site-requests) has the exact rule).
-- **Headers.** Every incoming `Tailscale-*`, `Ovenlight-*`, `X-Ovenlight-*`,
-  `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
-  `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` header
-  is dropped, spelled with any punctuation for a hyphen too, because some frameworks map an underscore or a dot to the same variable. The connector then sets
-  identity and forwarding headers itself.
+- **Headers.** Every incoming identity and forwarding header (app-contract.md lists the
+  [identity](app-contract.md#identity-headers) and [forwarding](app-contract.md#forwarding-headers)
+  ones) is dropped, spelled with any punctuation for a hyphen too, because some frameworks
+  map an underscore or a dot to the same variable. The connector then sets identity and
+  forwarding headers itself.
 - **Upgrades.** Only WebSocket upgrades pass; any other gets 400, since a protocol such as
   h2c would carry requests past these checks.
 - **Bodies.** A request with a body goes to the app with `Connection: close`, so an app
@@ -408,9 +408,10 @@ kept as carefully as the app's own:
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
   such mark. A person's copy, and the paths recorded for it, are deleted when they're
   removed, when the app's setting no longer covers them, when the app is unpublished, and
-  when the connector is uninstalled with a current release's uninstall script (the copy in
-  `~/ovenlight-connector` is refreshed within about a day of an update; an older one
-  leaves the `copies` folder, see [connector.md](connector.md#uninstall)). Even when no
+  when the connector is uninstalled with a current release's uninstall script. After an
+  update passes its trial, the connector usually replaces the script in
+  `~/ovenlight-connector` within a minute. An older script leaves the `copies` folder (see
+  [connector.md](connector.md#uninstall)). Even when no
   phone of theirs asks again, a copy goes once it's 30 days old, and so does a path the
   person hasn't used for 30 days. Both go once the person hasn't opened the app for 30
   days, however often their phone asks.
@@ -493,9 +494,11 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   are the sending owner's own. No
   public key reaches the relay, so it can't seal a message of its own, and only a sealed
   message chooses what a tap opens. On an iPhone, though, the relay can still send an
-  alert in words of its own under Ovenlight's name: one sent without `mutable-content`
-  skips Ovenlight's notification extension, so iOS shows its text as sent. Android drops
-  any message it can't open.
+  alert in words of its own under Ovenlight's name. The extension shows one it can't open
+  quietly. One sent without `mutable-content` skips the extension, so iOS shows it as sent,
+  with its sound and any level short of critical. One marked time sensitive comes through a
+  Focus unless time-sensitive notifications are turned off for Ovenlight or for that Focus.
+  Android drops any message it can't open.
 - **What the relay, Apple and Google see:** device tokens, sizes and times. To Apple, a
   generic alert ("Ovenlight", "New notification") that the iPhone replaces once it opens
   the message. To Google, only the sealed message as data, which the Android phone opens
@@ -556,7 +559,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 - **Who registers.** Only Ovenlight itself: the connector refuses a registration that
   carries `Origin` or `Sec-Fetch-Site`, so no web page, not even the app's own, can send
   someone's notifications to a device of its choosing. A message the phone can't open,
-  which anyone holding its token could send, shows Apple's generic text quietly on an
+  which anyone holding its token could send, shows the relay's generic text quietly on an
   iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, for every device of an unpublished app, and once the

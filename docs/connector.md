@@ -440,7 +440,8 @@ app at its new address, and its tiles for the old ones stop opening, so remove t
 
 With Pilot Light, a subscription you buy in Ovenlight on your phone (Settings, Pilot
 Light), Ovenlight can notify the people who use your apps when this computer asks it to,
-and this computer tells your phone when it can't be reached. Like Keep Warm, it needs connector 1.2.0 or later.
+and this computer tells your phone when it can't be reached. Like Keep Warm, it needs
+connector 1.2.0 or later.
 
 ```sh
 ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --path /tonight
@@ -992,8 +993,8 @@ or [go.dev/dl](https://go.dev/dl/)); the `go` command fetches the version
 and run its install script:
 
 ```sh
-git clone https://github.com/snowy-ghost/ovenlight
-cd ovenlight
+git clone https://github.com/snowy-ghost/ovenlight ~/src/ovenlight
+cd ~/src/ovenlight
 connector/install.sh
 ```
 
@@ -1002,12 +1003,12 @@ won't fetch a newer one: run `GOTOOLCHAIN=auto connector/install.sh` instead.
 
 On Windows, signed in as the account that will own the apps, install Git and Go with
 `winget install Git.Git` and `winget install GoLang.Go`, open a new PowerShell window so
-it finds them, and run `git clone https://github.com/snowy-ghost/ovenlight $HOME\ovenlight`.
+it finds them, and run `git clone https://github.com/snowy-ghost/ovenlight $HOME\src\ovenlight`.
 Then open an administrator PowerShell (right-click it and choose Run as administrator)
 and run:
 
 ```powershell
-cd $HOME\ovenlight
+cd $HOME\src\ovenlight
 powershell -ExecutionPolicy Bypass -File connector\install.ps1
 ```
 
