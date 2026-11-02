@@ -218,7 +218,7 @@ final class InviteLinkTests: XCTestCase {
     func testATypedNameIsOneTheConnectorTakes() {
         XCTAssertEqual(InviteLink.guestName("  Annie B \n"), "Annie B")
         XCTAssertNil(InviteLink.guestName(" \n "))
-        for invisible in ["\u{3164}", "\u{200B}", "\u{2060}\u{2060}", "\u{FE0F}\u{00A0}"] {
+        for invisible in ["\u{3164}", "\u{200B}", "\u{2060}\u{2060}", "\u{FE0F}\u{00A0}", "\u{2800}\u{2800}"] {
             XCTAssertNil(InviteLink.guestName(invisible), "no visible character: \(invisible.unicodeScalars.map { String($0.value, radix: 16) })")
         }
         XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")

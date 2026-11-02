@@ -200,9 +200,11 @@ struct InviteLink: Codable, Equatable, Hashable {
     }
 
     /// What the connector keeps of a name to tell names apart: not a format character, a
-    /// variation selector or another that never shows (U+3164, the Hangul filler), nor a space.
+    /// variation selector or another that never shows (U+3164, the Hangul filler), nor a space
+    /// or the blank braille pattern (U+2800), which it counts as one (`GuestPerson.nameKey`).
     private static func isVisibleInName(_ scalar: Unicode.Scalar) -> Bool {
         !scalar.properties.isDefaultIgnorableCodePoint && scalar.properties.generalCategory != .format && !scalar.properties.isWhitespace
+            && scalar != "\u{2800}"
     }
 
     private static func isRefusedInName(_ scalar: Unicode.Scalar) -> Bool {
