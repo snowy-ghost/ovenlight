@@ -339,6 +339,27 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 	}
 }
 
+// A rate limit, as a purchase's daily cap gives, holds only rounds under the purchase it
+// came under: one handed on in its place has a ledger of its own.
+func TestMailboxRateLimitHoldsOnlyItsPurchase(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	older := d.pilot.st.Proof
+	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour})
+	d.mailboxRound()
+	if v := d.pilotView(); v.MailboxHeldUntil == nil {
+		t.Fatal("the rate limit held nothing")
+	}
+	d.pilot.paid(older, &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	if err := d.pilot.setProof(signedTransaction(monthly, wireT0.Add(60*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	clock.add(time.Minute)
+	if v := d.pilotView(); v.MailboxHeldUntil != nil {
+		t.Fatalf("the purchase handed on is held until %v for %s", v.MailboxHeldUntil, v.MailboxHeldFor)
+	}
+}
+
 // An app's size counts its slots kept as last sent, so pacing can't take it past
 // maxBoxApp.
 func TestMailboxAppSize(t *testing.T) {

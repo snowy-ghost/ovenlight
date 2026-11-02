@@ -103,7 +103,7 @@ type mailboxState struct {
 	mu       sync.Mutex
 	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
 	holdCode string    // the relay's code for the hold (see refusalCode)
-	holdFor  string    // the proof the relay refused, for a hold from a refusal (see holdsLocked)
+	holdFor  string    // the proof the relay paused or refused (see holdsLocked)
 	copyOnly bool      // the hold keeps back only copies and starters (see failed)
 	seen     time.Time // the wall clock as last read (see setBack)
 	tooLarge map[string]bool
@@ -230,11 +230,11 @@ func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code 
 	return time.Time{}, ""
 }
 
-// holdsLocked is whether the hold keeps a round under proof back. One from a refusal
-// holds back only the proof the relay refused, so under a newer one, as an answer or a
-// phone hands on, a round goes at once. b.mu is held.
+// holdsLocked is whether the hold keeps a round under proof back. It holds back only the
+// proof the relay paused or refused, so under a newer one, as an answer or a phone hands
+// on, a round goes at once. b.mu is held.
 func (b *mailboxState) holdsLocked(now time.Time, proof string) bool {
-	return now.Before(b.hold) && (b.holdFor == "" || b.holdFor == proof)
+	return now.Before(b.hold) && b.holdFor == proof
 }
 
 // tooLargeApps is the apps left out of the mailbox for their size.
@@ -1562,9 +1562,9 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 // failed notes a round the relay didn't answer, or answered for this computer rather than
 // for an object. No answer, the relay's own failure, or a refused purchase (under which
 // pilot.hold asks nothing) wait mailboxRetry, as anything undone does. A rate limit holds
-// every round for its Retry-After, but one answered to a copy's upload holds only copies
-// and starters: the relay keeps revocations a budget of their own. Any other refusal holds
-// rounds under this proof for an hour.
+// rounds under this proof for its Retry-After, but one answered to a copy's upload holds
+// only copies and starters: the relay keeps revocations a budget of their own. Any other
+// refusal holds rounds under this proof for an hour.
 func (r *boxRound) failed(what string, err error, copy bool) {
 	log.Printf("Pilot Light: %s: %v", what, err)
 	box := r.d.pilot.box
@@ -1574,7 +1574,7 @@ func (r *boxRound) failed(what string, err error, copy bool) {
 		r.undone = true
 	case e.Status == http.StatusTooManyRequests:
 		box.mu.Lock()
-		box.hold, box.holdCode, box.holdFor, box.copyOnly = r.now.Add(max(e.RetryAfter, time.Minute)), refusalCode(e), "", copy
+		box.hold, box.holdCode, box.holdFor, box.copyOnly = r.now.Add(max(e.RetryAfter, time.Minute)), refusalCode(e), r.proof, copy
 		box.mu.Unlock()
 	default:
 		box.mu.Lock()
