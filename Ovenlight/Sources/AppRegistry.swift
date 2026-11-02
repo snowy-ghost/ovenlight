@@ -327,8 +327,9 @@ final class AppRegistry: ObservableObject {
 
     /// Fetches the app's page and manifest to fill in its name, theme color and icon. A
     /// connector's ovenlight.json comes first when the app has one, and is all it needs: the
-    /// connector already looked in the page for an icon. Saves only a change.
-    func refreshMetadata(for id: UUID) async {
+    /// connector already looked in the page for an icon. Saves only a change. `keepingIcon`
+    /// leaves an icon the app has as it is.
+    func refreshMetadata(for id: UUID, keepingIcon: Bool = false) async {
         guard let app = apps.first(where: { $0.id == id }), let session = session(app) else { return }
         if app.hasConnector, let url = URL(string: "https://\(app.host)\(OvenlightManifest.path)"),
            let data = await Self.body(from: url, in: session), let manifest = OvenlightManifest.parse(data),
@@ -340,7 +341,8 @@ final class AppRegistry: ObservableObject {
             if updated.slug == nil { updated.slug = manifest.slug }
             updated.shareTarget = manifest.shareTarget
             if updated != apps[index] { apps[index] = updated; save() }
-            if let iconURL = DiscoveredApp(host: Discovery.normalizedHost(app.host), manifest: manifest).iconURL {
+            if !(keepingIcon && app.iconFile != nil),
+               let iconURL = DiscoveredApp(host: Discovery.normalizedHost(app.host), manifest: manifest).iconURL {
                 await saveIcon(from: iconURL, for: id)
             }
             return
@@ -371,7 +373,7 @@ final class AppRegistry: ObservableObject {
         if let theme = meta.themeColorHex { updated.themeColorHex = theme }
         if readTarget { updated.shareTarget = meta.shareTarget }
         if updated != apps[index] { apps[index] = updated; save() }
-        if let iconURL = meta.iconURL ?? links.touchIcon {
+        if !(keepingIcon && app.iconFile != nil), let iconURL = meta.iconURL ?? links.touchIcon {
             await saveIcon(from: iconURL, for: id)
         }
     }

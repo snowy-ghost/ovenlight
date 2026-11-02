@@ -143,7 +143,7 @@ struct SharePicker: View {
         while !Task.isCancelled {
             if await ShareReach.reach(app) == .reached {
                 unreachable.remove(app.id)
-                await registry.refreshMetadata(for: app.id)
+                await registry.refreshMetadata(for: app.id, keepingIcon: true)
                 return
             }
             // A node still starting says nothing about the computer, for a while.
