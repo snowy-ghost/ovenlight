@@ -148,10 +148,11 @@ person, and `name` goes unused, unless the owner took that person off the invite
 they hold it on no device: then the claim is 403 `not_invited`, so a group link never
 brings back someone the owner removed. A device the owner took off the app is refused too,
 as for any invite. A device of no one becomes a new person called `name`, the name its
-user typed. It must be 1 to 64 characters with no control characters and none of the
-characters that change the direction of text (U+202A to U+202E, U+2066 to U+2069), or the
-claim is 400 `bad_request`, and so is a name with `=?`, which apps would read as an
-encoded name; every name the owner types follows the same rules. A name that reads the
+user typed. It must be 1 to 64 characters with no control characters, no line or paragraph
+separator, no Unicode direction mark (U+200E, U+200F, U+061C, U+202A to U+202E and
+U+2066 to U+2069 among them) and at least one visible character, or the claim is 400
+`bad_request`, and so is a name with `=?`, which apps would read as an encoded name;
+every name the owner types follows the same rules. A name that reads the
 same as one a current person goes by, the owner's Tailscale display name (or login,
 without one) or the name invites show for the owner, or a device, invite or person ID
 here is 409 `name_taken`, so the phone asks for another. A device gets 3 of those on a
