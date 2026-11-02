@@ -409,6 +409,9 @@ jobs:
           fi
       - run: go vet ./...
       - run: go run .
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - name: site worker tests
         working-directory: .
         run: node --test scripts/siteworker/*.test.js
