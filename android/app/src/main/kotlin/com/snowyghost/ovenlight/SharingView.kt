@@ -1333,7 +1333,7 @@ private fun feedbackMeta(machine: OwnerSharing.Machine, item: AdminFeedback): St
     // A group joiner types their own name: one that reads as the owner's is marked as a guest's.
     val who = when {
         !item.isFromGuest -> you
-        item.from.trim().equals(you, ignoreCase = true) -> stringResource(R.string.feedback_inbox_guest_named_you, item.from)
+        GuestPerson.sameName(item.from, you) -> stringResource(R.string.feedback_inbox_guest_named_you, item.from)
         else -> item.from
     }
     return "$who · $app · ${RelativePhrase.relative(item.at, Instant.now(), ZoneId.systemDefault(), RelativePhrase.allUnits)}"
