@@ -314,7 +314,10 @@ enum PushRendering {
         content.threadIdentifier = shown.thread
         content.userInfo = ["s": sealed]
         if shown.thread == PushPresentation.computers, let key = message.key, !key.isEmpty { content.userInfo["key"] = key }
-        return shown.quiet ? quieted(content) : content
+        if shown.quiet { return quieted(content) }
+        // A sleep alert that sounds is time sensitive, so a Focus lets it through.
+        if message.kind == "down" { content.interruptionLevel = .timeSensitive }
+        return content
     }
 }
 

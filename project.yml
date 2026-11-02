@@ -46,6 +46,8 @@ targets:
           - applinks:ovenlight.app
         # Pilot Light's notifications. Archiving for the App Store turns it to production.
         aps-environment: development
+        # A sleep alert that sounds comes through a Focus (PushRendering.content).
+        com.apple.developer.usernotifications.time-sensitive: true
         # The app's own group stays first, the default for its other Keychain items; the
         # second holds the notification key the extension reads (PushKeys).
         keychain-access-groups:
