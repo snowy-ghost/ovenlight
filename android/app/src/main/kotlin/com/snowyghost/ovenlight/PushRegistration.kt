@@ -84,6 +84,11 @@ class PushRegistration(
         get() = preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(NOTIFIES_KEY, json.encodeToString(value.sorted()))
 
+    /** The hosts whose connector took this phone's registration at least once, so it holds one until it's told to forget it. */
+    private var registered: Set<String>
+        get() = preferences.getString(REGISTERED_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
+        set(value) = preferences.putString(REGISTERED_KEY, json.encodeToString(value.sorted()))
+
     /** This phone's FCM address, once Firebase started and gave one: an installation ID, or on older Play services a registration token. */
     var fcmAddress: String?
         get() = preferences.getString(ADDRESS_KEY)
@@ -186,6 +191,7 @@ class PushRegistration(
                 when (val outcome = post(missed?.let { body(body, it) } ?: body, host, send)) {
                     is Outcome.Registered -> {
                         sent[host] = body
+                        if (host !in registered) registered = registered + host
                         missed?.let { misses.clear(it, host) }
                         replied(host, outcome.push, outcome.notifies)
                     }
@@ -451,7 +457,8 @@ class PushRegistration(
         // The removal names the key, so it's made before the key goes. A device the owner removed is owed none.
         val excused = devicesRemoved.remove(slot(host, through))
         val owed = if (telling && !excused) key?.let { removal(keys.publicKey(it)) } else null
-        if (owed != null) pending = pending + (slot(host, through) to Pending(owed, through, now().toEpochMilli()))
+        if (owed != null) pending = pending + (slot(host, through) to Pending(owed, through, now().toEpochMilli(), registered = host in registered))
+        if (host in registered) registered = registered - host
         withContext(Dispatchers.IO) { keys.delete(host) }
         val sends = if (owed != null) retryPending() else emptyList()
         if (host in wanted) {
@@ -494,14 +501,15 @@ class PushRegistration(
 
     /**
      * Whether a removal's answer is the last: any but the connector's own failure (5xx). Through
-     * the owner's node an answer without Pilot Light isn't either: it may come from a computer
-     * rolled back to 1.1.3, which its next update brings back with this phone's registration. A
-     * guest's node, which stays while one is owed, isn't kept for that.
+     * the owner's node an answer without Pilot Light from a computer that took this phone's
+     * registration isn't either: it may have been rolled back to 1.1.3, which its next update
+     * brings back with the registration. A guest's node, which stays while one is owed, isn't
+     * kept for that.
      */
     private fun removalAnswered(outcome: Outcome?, owed: Pending): Boolean = when (outcome) {
         null -> false
         is Outcome.Refused -> outcome.status < 500
-        Outcome.Unsupported -> owed.membershipID != null
+        Outcome.Unsupported -> owed.membershipID != null || !owed.registered
         is Outcome.Registered -> true
     }
 
@@ -544,9 +552,13 @@ class PushRegistration(
         data class Refused(val status: Int) : Outcome
     }
 
-    /** A removal owed to a removed app's connector, the guest membership whose node reaches it (null for the owner's own), and when, in epoch milliseconds. */
+    /**
+     * A removal owed to a removed app's connector, the guest membership whose node reaches it
+     * (null for the owner's own), when, in epoch milliseconds, and whether that connector took
+     * this phone's registration ([registered]).
+     */
     @Serializable
-    class Pending(val body: String, val membershipID: String? = null, val since: Long)
+    class Pending(val body: String, val membershipID: String? = null, val since: Long, val registered: Boolean = false)
 
     @Serializable
     private class Reply(val push: Boolean = false, val notifies: Boolean = false)
@@ -561,6 +573,7 @@ class PushRegistration(
         const val OFF_KEY = "pilotLight.off"
         const val WANTED_KEY = "pilotLight.push"
         const val NOTIFIES_KEY = "pilotLight.notifies"
+        const val REGISTERED_KEY = "pilotLight.registered"
         const val ADDRESS_KEY = "pilotLight.fcmAddress"
         const val DELETE_OWED_KEY = "pilotLight.fcmDeleteOwed"
         const val ASKED_KEY = "pilotLight.asked"
