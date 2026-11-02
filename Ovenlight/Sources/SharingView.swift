@@ -641,9 +641,9 @@ struct InviteComposer: View {
     @State private var result: AdminShareResult?
     @FocusState private var focused: Bool
 
-    /// Why Create failed, with the form and the words it was for. An edit clears it, so editing
-    /// back doesn't bring it back, and one that answers after an edit or from the other form
-    /// never shows.
+    /// Why Create failed, with the form and the words it was for. An edit on its form clears it,
+    /// so editing back doesn't bring it back, and one that answers after an edit or from the
+    /// other form never shows.
     private struct Failure {
         let message: String
         let group: Bool
@@ -751,7 +751,7 @@ struct InviteComposer: View {
                 .textContentType(.name)
                 .submitLabel(.done)
                 .focused($focused)
-                .onChange(of: name) { failure = nil }
+                .onChange(of: name) { if failure?.group == false { failure = nil } }
                 .onSubmit { Task { await create() } }
         } header: {
             FormHeader { Text("Someone New") }
@@ -774,7 +774,7 @@ struct InviteComposer: View {
                     // A field with a prompt passes neither its title nor a name to VoiceOver.
                     .accessibilityLabel(SharingCopy.groupName)
                     .submitLabel(.done)
-                    .onChange(of: groupName) { failure = nil }
+                    .onChange(of: groupName) { if failure?.group == true { failure = nil } }
                     .onSubmit { Task { await create(group: true) } }
             } footer: {
                 FormFooter {

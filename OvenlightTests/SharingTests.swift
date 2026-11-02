@@ -668,7 +668,7 @@ final class MembershipTests: XCTestCase {
     /// A Create that failed says why under the name until the name changes: then the footer is
     /// the name's again, with any namesake warning that says why Create waits. Editing back to
     /// the name doesn't bring the error back, and a group's failed Create says why on its own
-    /// form only.
+    /// form only, whatever the name's edits.
     @MainActor
     func testAFailedCreatesErrorGoesWithTheNameItWasFor() async throws {
         let owner = NodeManager.shared.owner.state
@@ -751,6 +751,12 @@ final class MembershipTests: XCTestCase {
         let main = try await shows("Sam sees this name")
         XCTAssertTrue(main, "back on the name's form")
         XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "the group's error stays on its form")
+        typed.becomeFirstResponder()
+        typed.insertText("my")
+        typed.resignFirstResponder()
+        XCTAssertTrue(try XCTUnwrap(find(SharingCopy.inviteGroup, in: window)).accessibilityActivate())
+        let kept = try await shows(ConnectionCopy.notConnected)
+        XCTAssertTrue(kept, "editing the name leaves the group's error")
     }
 
     /// The invite counts as sent when the share sheet says a way to send it was used, not when it
