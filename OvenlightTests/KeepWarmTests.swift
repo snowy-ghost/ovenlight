@@ -1256,6 +1256,8 @@ final class PageServer: @unchecked Sendable {
         var noContent = false
         /// Read, then closed with no answer at all.
         var hangUp = false
+        /// Read, then answered as a connector whose app is down answers: a 502 marked unavailable.
+        var appDown = false
     }
 
     private let listener: NWListener
@@ -1293,7 +1295,8 @@ final class PageServer: @unchecked Sendable {
             if page?.hangUp == true { return connection.cancel() }
             let body = Data((page?.body ?? "not found").utf8)
             let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
-            let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" } ?? (page?.noContent == true ? "204 No Content" : "200 OK")
+            let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" }
+                ?? (page?.noContent == true ? "204 No Content" : page?.appDown == true ? "502 Bad Gateway\r\nOvenlight-Error: unavailable" : "200 OK")
             let head = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
             if page?.attachment == true { connection.send(content: head, completion: .idempotent) }
             queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
@@ -1527,25 +1530,31 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(server.requests(to: "/share"), 0)
     }
 
-    /// A share the app read and never answered may be there already: the person is told to look
-    /// in the app, not that nothing was sent, and it isn't sent again.
+    /// A share the app read and never answered may be there already, and so may one its
+    /// connector then says is down, since the app can drop its connection after storing it: the
+    /// person is told to look in the app, not that nothing was sent, and it isn't sent again.
     func testAShareWithNoAnswerSaysToLookInTheApp() async throws {
-        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "", hangUp: true)])
-        defer { server.stop() }
-        let (coordinator, _) = open(server)
-        defer { coordinator.stop() }
-        let done = await loaded(coordinator)
-        XCTAssertTrue(done)
-        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share")))
-        request.httpMethod = "POST"
-        request.httpBody = Data("text=Soup".utf8)
-        request.setValue(ShareTarget.urlencoded, forHTTPHeaderField: "Content-Type")
-        coordinator.share(request)
-        let ended = await within { coordinator.pendingShare == nil }
-        XCTAssertTrue(ended)
-        XCTAssertEqual(server.requests(to: "/share"), 1)
-        XCTAssertEqual(coordinator.shareFailureOwed, ShareCopy.noAnswer(coordinator.app))
-        XCTAssertEqual(ShareCopy.noAnswer(coordinator.app), "Ovenlight couldn’t tell whether Probe got it. Look there before you share it again.")
+        for (why, answer) in [("no answer", PageServer.Page(body: "", hangUp: true)), ("the app down", PageServer.Page(body: "", appDown: true))] {
+            let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": answer])
+            defer { server.stop() }
+            let (coordinator, _) = open(server)
+            defer { coordinator.stop() }
+            let done = await loaded(coordinator)
+            XCTAssertTrue(done, why)
+            var request = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share")))
+            request.httpMethod = "POST"
+            request.httpBody = Data("text=Soup".utf8)
+            request.setValue(ShareTarget.urlencoded, forHTTPHeaderField: "Content-Type")
+            coordinator.share(request)
+            let ended = await within { coordinator.pendingShare == nil }
+            XCTAssertTrue(ended, why)
+            // Long enough for a second try to reach the server.
+            try await Task.sleep(for: .seconds(1))
+            XCTAssertEqual(server.requests(to: "/share"), 1, why)
+            XCTAssertEqual(coordinator.shareFailureOwed, ShareCopy.noAnswer(coordinator.app), why)
+        }
+        let probe = WebApp(name: "Probe", startURL: URL(string: "http://localhost/")!)
+        XCTAssertEqual(ShareCopy.noAnswer(probe), "Ovenlight couldn’t tell whether Probe got it. Look there before you share it again.")
     }
 
     /// A page whose process ends on every load is loaded again twice, then stops at an error

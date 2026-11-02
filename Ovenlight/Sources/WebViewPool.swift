@@ -801,17 +801,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// The share goes no further, and the page carries on as it would have: the live app, its
     /// copy, or Can't Reach.
-    private func failShare(appIsDown: Bool = false) {
-        if let words = dropShare(appIsDown: appIsDown) { sayShareFailed(words) }
+    private func failShare() {
+        if let words = dropShare() { sayShareFailed(words) }
     }
 
-    /// What a dropped share's failure says. Once its request left with no answer, the app may
-    /// have it, unless its connector said the app is down. Nothing tries it again either way.
-    private func dropShare(appIsDown: Bool = false) -> String? {
+    /// What a dropped share's failure says. Once its request left with no answer from the app
+    /// (its connector saying the app is down included), the app may have it. Nothing tries it
+    /// again either way.
+    private func dropShare() -> String? {
         guard pendingShare != nil else { return nil }
         pendingShare = nil
         Self.log.notice("\(self.app.host, privacy: .public): a share wasn't sent")
-        return shareStarted && !appIsDown ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app)
+        return shareStarted ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app)
     }
 
     private func sayShareFailed(_ words: String) {
@@ -1343,9 +1344,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let http = response.response as? HTTPURLResponse
         let down = AppLoadGate.appIsDown(status: http?.statusCode, header: http?.value(forHTTPHeaderField: ConnectorError.header))
         // The app answered a share, in words of its own whatever they are. Its connector saying
-        // it's down is no answer: the share goes no further, and a page already loaded stays.
+        // it's down is no answer, and can come after the app read the share: the share goes no
+        // further, and a page already loaded stays.
         let shareFound = down && pendingShare != nil
-        if down { failShare(appIsDown: true) } else { pendingShare = nil }
+        if down { failShare() } else { pendingShare = nil }
         if down, !hasLoadedOnce || shareFound {
             cancelledAppDown = true
             decisionHandler(.cancel)
