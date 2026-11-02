@@ -247,6 +247,19 @@ class PilotLightTests {
         )
     }
 
+    /** A computer read before Sharing's listing named it gets this phone's purchase as the listing arrives, not at a later look. */
+    @Test
+    fun testAComputerReadBeforeTheListingGetsThePurchaseAsItIsListed() = runTest {
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to off).apply { listing = emptyMap() }
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals("unlisted: no row to hand it to", emptyList<Pair<String, String>>(), computers.puts)
+        computers.listing = mapOf("a.ts.net" to "a.ts.net")
+        store.listed()
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+    }
+
     /**
      * The owner unpublishes the app on a computer's admin host: its node stays in the tailnet,
      * asleep, and the listing names the computer by its other app. The computer shows once, by

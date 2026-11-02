@@ -902,8 +902,14 @@ class PilotLightStore(
         if (turnedOnOne) turnedOn()
     }
 
-    /** Sharing listed the owner's computers: [computerStates] follows its listing. */
-    fun listed() = setComputers(answers)
+    /**
+     * Sharing listed the owner's computers: [computerStates] follows its listing, and one read
+     * before the listing named it gets the purchase now, not at a later look.
+     */
+    suspend fun listed() {
+        setComputers(answers)
+        forward()
+    }
 
     /**
      * Each computer's answers as now known, shown by Sharing's listing (see [computerStates]).
