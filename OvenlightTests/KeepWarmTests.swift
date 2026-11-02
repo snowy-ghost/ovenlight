@@ -2507,7 +2507,7 @@ final class KeepWarmSessionTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in
             pool.discard(app.id)
-            pool.rendererEnds[app.id] = nil
+            pool.kept[app.id] = nil
         }
         var published = 0
         let watch = pool.objectWillChange.sink { published += 1 }
@@ -2518,7 +2518,7 @@ final class KeepWarmSessionTests: XCTestCase {
             var random = SeededGenerator(state: seed)
             var now = ContinuousClock.now
             pool.discard(app.id)
-            pool.rendererEnds[app.id] = RendererEnds(now: { now })
+            pool.kept[app.id] = (RendererEnds(now: { now }), PageDialogs())
             var (webView, coordinator) = pool.webView(for: app)
             let holder = inWindow(webView)
             var starts = NavigationStarts(for: coordinator)
