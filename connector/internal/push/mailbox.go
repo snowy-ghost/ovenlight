@@ -57,9 +57,11 @@ func boxHeader(contentType, proof, connector string) http.Header {
 	return http.Header{"Content-Type": {contentType}, "Authorization": {"Bearer " + proof}, "Ovenlight-Connector": {connector}}
 }
 
-// Index sends the connector's full list of objects, as kind/name. The relay deletes this
-// connector's objects the list leaves out and answers the listed ones it lacks.
-func (r *Relay) Index(ctx context.Context, proof, connector string, names []string) ([]string, error) {
+// Index sends the connector's full list of objects, as kind/name, with seq above every
+// earlier index's. The relay deletes this connector's objects the list leaves out and
+// answers the listed ones it lacks, or refuses it stale, changing nothing, when it applied
+// one with a seq as high.
+func (r *Relay) Index(ctx context.Context, proof, connector string, names []string, seq int64) ([]string, error) {
 	if names == nil {
 		names = []string{}
 	}
@@ -70,7 +72,9 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 	if err != nil {
 		return nil, err
 	}
-	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, boxHeader("application/json", proof, connector), &reply, maxIndexAnswer)
+	header := boxHeader("application/json", proof, connector)
+	header.Set("Ovenlight-Seq", strconv.FormatInt(seq, 10))
+	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, header, &reply, maxIndexAnswer)
 	return reply.Missing, err
 }
 

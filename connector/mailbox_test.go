@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/ed25519"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -4894,6 +4896,9 @@ func TestMailboxLostSeqThenClockBack(t *testing.T) {
 	for _, lost := range []string{"a refresh", "an off"} {
 		t.Run(lost, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
+			// Early in the UTC day, so the refresh's round knows the writes left and sends
+			// every copy, not one alone whose answer is lost.
+			s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			sam := s.guest("coach", "Sam", samDev)
 			tablet := s.phone("coach", samDev, "Sam", "b2", true)
@@ -5830,5 +5835,122 @@ func TestMailboxBudgetKeepsTheRelaysDay(t *testing.T) {
 	s.live(mailboxPace)
 	if !s.current(owner) {
 		t.Errorf("the owner's copy after the relay's midnight: %q", s.start(owner))
+	}
+}
+
+// heldIndex sits in front of the fake relay. Armed, it takes the next index, drops the
+// connection so the connector sees no answer, and keeps the request, as the relay does
+// when it sees an index through after the connector gave up on it (ctx.waitUntil in the
+// relay's index). release then hands it to the relay.
+type heldIndex struct {
+	mu     sync.Mutex
+	armed  bool
+	header http.Header
+	body   []byte
+	to     string
+}
+
+func (h *heldIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	h.mu.Lock()
+	hold := h.armed && r.URL.Path == "/v1/box/index"
+	if hold {
+		h.armed, h.header, h.body = false, r.Header.Clone(), raw
+	}
+	h.mu.Unlock()
+	if hold {
+		panic(http.ErrAbortHandler)
+	}
+	req, _ := http.NewRequest(r.Method, h.to+r.URL.Path, bytes.NewReader(raw))
+	req.Header = r.Header.Clone()
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	defer res.Body.Close()
+	for k, v := range res.Header {
+		w.Header()[k] = v
+	}
+	w.WriteHeader(res.StatusCode)
+	io.Copy(w, res.Body)
+}
+
+func (h *heldIndex) release(t *testing.T) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.body == nil {
+		t.Fatal("no index was held")
+	}
+	req, _ := http.NewRequest(http.MethodPost, h.to+"/v1/box/index", bytes.NewReader(h.body))
+	req.Header = h.header
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+}
+
+// An index refused stale, as after one the relay applied whose seq the connector lost, then
+// a clock set back, goes again a day ahead, and the round's copies go after it.
+func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.indexed = s.clock.now().Add(time.Hour).UnixMilli()
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxPace)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy after a stale index: %q", s.start(owner))
+	}
+}
+
+// An index the relay sees through after the connector gave up on it, once later rounds
+// put new bodies up, takes away nothing a live copy names.
+func TestMailboxLateIndex(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	held := &heldIndex{to: s.relay.URL}
+	proxy := httptest.NewServer(held)
+	t.Cleanup(proxy.Close)
+	s.d.pilot.relay.Base = proxy.URL
+	s.round(0)
+	if !s.current(owner) {
+		t.Fatal("the owner's copy never went")
+	}
+	// Round A: a write, and its index never answered.
+	held.mu.Lock()
+	held.armed = true
+	held.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxPace)
+	if s.current(owner) {
+		t.Fatal("round A's copy went")
+	}
+	// Rounds B and on: another write, and rounds until the relay holds the new copy and
+	// the old bodies are off.
+	s.write("coach")
+	for range 4 {
+		s.round(mailboxPace)
+	}
+	if !s.current(owner) {
+		t.Fatal("the owner's copy didn't go once the relay answered")
+	}
+	held.release(t)
+	missing := func() (names []string) {
+		man := s.manifest(owner)
+		if man.Kind != mailbox.KindCopy {
+			t.Fatalf("the owner's slot holds %q", man.Kind)
+		}
+		for _, e := range man.Entries {
+			if s.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+				names = append(names, e.Path)
+			}
+		}
+		return names
+	}
+	if gone := missing(); len(gone) > 0 {
+		t.Fatalf("after a late index, the owner's copy names bodies the relay doesn't hold: %v", gone)
 	}
 }

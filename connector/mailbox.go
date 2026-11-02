@@ -396,7 +396,7 @@ type boxRound struct {
 	// waits until its app changes (see wait).
 	outcome map[string]int
 	undone  bool // whether the round left something undone (see mailboxRetry)
-	jumped  bool // whether a stale manifest moved the seqs ahead this round (see send)
+	jumped  bool // whether a stale manifest or index moved the seqs ahead this round (see jump)
 }
 
 // How a job fared, each outranking those before it (see fare), so a slot that failed goes
@@ -450,7 +450,19 @@ func (d *daemon) mailboxRound() bool {
 	// While a rate limit pauses copies, only a revocation brings one.
 	if slices.ContainsFunc(r.targets, r.goes) || !r.paused && (!slices.Equal(names, box.indexed) || now.Sub(box.last) >= mailboxBackstop) {
 		var err error
-		if missing, err = p.relay.Index(ctx, r.proof, conn, names); err != nil {
+		missing, err = p.relay.Index(ctx, r.proof, conn, names, box.nextSeq(0, now))
+		if relayCode(err) == push.CodeStale {
+			// Superseded, as a manifest refused stale is (see send): the relay applied an index
+			// with a seq never noted, so this one goes again ahead of it.
+			log.Printf("Pilot Light: the mailbox applied a later index than the connector noted: %v", err)
+			r.jump()
+			missing, err = p.relay.Index(ctx, r.proof, conn, names, box.nextSeq(0, now))
+		}
+		if relayCode(err) == push.CodeStale {
+			r.undone = true // the next round's goes a day further ahead
+			return true
+		}
+		if err != nil {
 			r.failed("sending the mailbox's index", err)
 			if !rateLimited(err) {
 				return true
@@ -1326,9 +1338,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				// The relay holds a seq never noted, sent before a restart that lost it, then the
 				// clock was set back: it goes again a day ahead, a day more each round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds a later seq than the connector noted: %v", t.app, err)
-				if !r.jumped {
-					p.box.seq, r.jumped = max(p.box.seq, r.now.UnixMilli())+(24*time.Hour).Milliseconds(), true
-				}
+				r.jump()
 				t.seq = p.box.nextSeq(t.seq, r.now)
 				err = r.put(ctx, conn, t)
 			}
@@ -1386,6 +1396,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err)
 			r.fare(t.job, jobFailed)
 		}
+	}
+}
+
+// jump moves the seqs a day ahead of the clock, once a round, after the relay refused a
+// manifest or an index stale.
+func (r *boxRound) jump() {
+	if !r.jumped {
+		box := r.d.pilot.box
+		box.seq, r.jumped = max(box.seq, r.now.UnixMilli())+(24*time.Hour).Milliseconds(), true
 	}
 }
 
