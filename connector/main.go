@@ -932,6 +932,7 @@ type statusOut struct {
 	Apps          []appStatus    `json:"apps"`
 	Sharing       sharingSummary `json:"sharing"`
 	PilotLight    *pilotView     `json:"pilotLight,omitempty"` // the running connector's
+	Notice        string         `json:"notice,omitempty"`     // the MCP status's fence's (the CLI's goes to stderr)
 }
 
 func collectStatus(p *paths) (*statusOut, error) {
@@ -1029,13 +1030,11 @@ func cmdStatus(args []string) error {
 		return err
 	}
 	if *asJSON {
-		// Its feedback is fenced as the MCP status's is, since agents read it too, with the
-		// tags as written and the notice on stderr.
-		fence := newID()
-		fenceFeedback(out, fence)
-		if len(out.Sharing.LatestFeedback) > 0 {
-			fmt.Fprintln(os.Stderr, feedbackNotice(fence))
-		}
+		// Fenced as the MCP status is, since agents read it too, with the tags as written and
+		// the notice on stderr. Pilot Light's waits keep who waited, fenced.
+		f := newFence(othersChose)
+		fenceStatus(out, f)
+		f.noticeTo(os.Stderr)
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false)
@@ -1200,12 +1199,12 @@ func cmdDoctor(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Its JSON quotes logins fenced, as the MCP doctor's does, since agents read it too.
-	quote, fence := plain, newID()
-	if *asJSON {
-		quote = func(s string) string { return fenced(s, fence) }
-	}
-	reportChecks(runDoctor(cfg, p.state, p.config, quote), *asJSON)
+	// Both forms quote logins fenced, as the MCP doctor does, since agents read either, with
+	// the notice on stderr.
+	f := newFence(othersChose)
+	checks := runDoctor(cfg, p.state, p.config, f)
+	f.noticeTo(os.Stderr)
+	reportChecks(checks, *asJSON)
 	return nil
 }
 

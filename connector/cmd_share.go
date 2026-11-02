@@ -278,6 +278,10 @@ func cmdGuests(args []string) error {
 	if *asJSON {
 		return writeGuestsJSON(os.Stdout, list)
 	}
+	// Fenced, since agents read it too: a guest's name, which someone joining with a group
+	// invite typed, and each device's, which its phone chose.
+	fence := newFence(othersChose)
+	defer fence.noticeTo(os.Stderr)
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	shown := 0
 	for _, g := range list.Guests {
@@ -292,7 +296,7 @@ func cmdGuests(args []string) error {
 		if !g.Active() {
 			status = "removed: " + g.RemovedWhy
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", g.Name, g.Person, g.App, orDash(g.DeviceName), g.DeviceID, g.ClaimedAt.Local().Format("2 Jan 15:04"),
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", fence.wrap(g.Name), g.Person, g.App, orDash(fence.wrap(g.DeviceName)), g.DeviceID, g.ClaimedAt.Local().Format("2 Jan 15:04"),
 			lastOpened(g, list.OpenedSince), status)
 	}
 	w.Flush()
@@ -334,7 +338,7 @@ func cmdGuests(args []string) error {
 	if len(list.Unclaimed) > 0 {
 		fmt.Println("\nGuest devices in your tailnet that never claimed an invite (the connector refuses them; remove any you don't expect in the Tailscale admin console, Machines):")
 		for _, d := range list.Unclaimed {
-			fmt.Printf("  %s (%s, joined %s, tagged %s)\n", d.Name, d.NodeID, orDash(d.Created), strings.Join(d.Tags, ", "))
+			fmt.Printf("  %s (%s, joined %s, tagged %s)\n", fence.wrap(d.Name), d.NodeID, orDash(d.Created), strings.Join(d.Tags, ", "))
 		}
 	}
 	if list.SyncError != "" {
@@ -440,13 +444,16 @@ func cmdRevoke(args []string) error {
 		return daemonRequired(p, err)
 	}
 	cfg, _ := LoadConfig(p.config)
+	fence := newFence(othersChose) // as guests fences them
+	defer fence.noticeTo(os.Stderr)
 	for _, g := range reply.Revoke.Removed {
-		fmt.Printf("Removed %s from %s (device %s). The connector refuses them from now on.\n", g.Name, g.App, orDash(g.DeviceName))
+		name := fence.wrap(g.Name)
+		fmt.Printf("Removed %s from %s (device %s). The connector refuses them from now on.\n", name, g.App, orDash(fence.wrap(g.DeviceName)))
 		if cfg == nil {
 			continue
 		}
 		if app, ok := cfg.Find(g.App); ok && app.keepsCopiesFor(RoleGuest) {
-			fmt.Println(removedGuestCopyLine(g.Name, app.Name))
+			fmt.Println(removedGuestCopyLine(name, app.Name))
 		}
 	}
 	for _, inv := range reply.Revoke.Canceled {
@@ -482,31 +489,20 @@ func cmdFeedback(args []string) error {
 	}
 	// Both forms are fenced as feedback_list is, since agents read either, with the notice
 	// on stderr so the JSON stays a list. The tags print as written, as the notice names them.
-	fence := newID()
-	if len(items) > 0 {
-		fmt.Fprintln(os.Stderr, feedbackNotice(fence))
-	}
+	fence := newFence(feedbackNotice)
+	defer fence.noticeTo(os.Stderr)
 	if *asJSON {
-		type item struct {
-			feedbackView
-			ScreenshotPath string `json:"screenshotPath,omitempty"`
-		}
-		out := []item{}
-		for _, f := range items {
-			path, _ := screenshotPath(p.state, f)
-			out = append(out, item{fenceGuestText(f.view(), fence), path})
-		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false)
-		return enc.Encode(out)
+		return enc.Encode(fencedFeedback(p.state, items, fence))
 	}
 	if len(items) == 0 {
 		fmt.Println("No feedback yet. People send it from an app's menu in Ovenlight: Send Feedback.")
 		return nil
 	}
 	for _, f := range items {
-		v := fenceGuestText(f.view(), fence)
+		v := fence.guestText(f.view())
 		fmt.Printf("%s  %s  %s (%s)  %s\n", v.At.Local().Format("2 Jan 15:04"), v.App, v.From, v.Role, v.ID)
 		if v.Note != "" {
 			for _, line := range strings.Split(v.Note, "\n") {

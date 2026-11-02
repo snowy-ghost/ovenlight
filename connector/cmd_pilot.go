@@ -187,8 +187,13 @@ func cmdPilotLight(args []string) error {
 		return daemonRequired(p, err)
 	}
 	if *asJSON {
+		// Fenced as status --json is, with the notice on stderr.
+		f := newFence(othersChose)
+		fencePilot(reply.PilotLight, f)
+		f.noticeTo(os.Stderr)
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
 		return enc.Encode(reply.PilotLight)
 	}
 	if v := reply.PilotLight; v != nil && v.TwoOwners != nil {

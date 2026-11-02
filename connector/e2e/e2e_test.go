@@ -481,7 +481,7 @@ func TestSharingEndToEnd(t *testing.T) {
 		}
 		json.Unmarshal([]byte(out), &st)
 		if len(st.Apps) == 1 && st.Apps[0].State == "serving" {
-			nodeUser = st.Apps[0].NodeUser
+			nodeUser = unfence(st.Apps[0].NodeUser) // fenced until an owner is recorded
 			return true, ""
 		}
 		return false, out

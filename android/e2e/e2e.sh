@@ -578,9 +578,10 @@ end_in_background() {
   until_ok 10 sh -c "[ -z \"\$(adb -s $S shell pidof $PKG)\" ]" || fail "Ovenlight's process didn't end"
 }
 
-# The connector's status, and the user app $1's node belongs to.
+# The connector's status, and the user app $1's node belongs to, which status fences
+# until an owner is recorded.
 status_json() { c status --config $D/config.json --state $D/st --json; }
-owner_of() { python3 -c 'import json, sys; print(next(a["nodeUser"] for a in json.load(sys.stdin)["apps"] if a["slug"] == sys.argv[1]))' "$1"; }
+owner_of() { python3 -c 'import json, re, sys; print(re.sub(r"^<(untrusted-[0-9a-f]+)>(.*)</\1>$", r"\2", next(a["nodeUser"] for a in json.load(sys.stdin)["apps"] if a["slug"] == sys.argv[1])))' "$1"; }
 # Names the owner in connector config $1: user $2, called $3. It goes in by hand, as the
 # connector's own e2e test does: publish --shareable records one only after a person types yes.
 set_owner() { python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); c.update(owner=sys.argv[2], ownerLabel=sys.argv[3]); json.dump(c, open(sys.argv[1], "w"))' "$@"; }

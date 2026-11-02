@@ -668,16 +668,17 @@ func cmdLogs(args []string) error {
 	}
 	// Fenced as the MCP logs tool's is, since agents read it too, with the notice on stderr.
 	// Under -f the fence opens even before there is output, and stays open as it follows.
-	open, end, notice := fenceOutput()
+	f := newFence(outputNotice)
 	if !*follow {
 		if out != "" {
-			fmt.Fprintln(os.Stderr, notice)
-			fmt.Println(open + out + end)
+			out = f.wrap("\n" + out)
+			f.noticeTo(os.Stderr)
+			fmt.Println(out)
 		}
 		return nil
 	}
-	fmt.Fprintln(os.Stderr, notice+" With -f the fence stays open until the stream ends.")
-	fmt.Print(open + out)
+	fmt.Fprintln(os.Stderr, f.notice+" With -f the fence stays open until the stream ends.")
+	fmt.Print(f.open() + "\n" + out)
 	return followLog(appLogPath(p.state, pos[0]), os.Stdout, logsEvery, logsDone)
 }
 

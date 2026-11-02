@@ -506,10 +506,10 @@ func windowsSleepCheck(powercfgOutput string) Check {
 }
 
 // runDoctor combines the app checks with what the daemon knows about each node, and
-// checks sharing when any app is shareable. quote marks a Tailscale login a node
-// reports, which whoever signed the node in chose: plain for a person's terminal, fenced
-// for an agent (see fenceStatus).
-func runDoctor(cfg *Config, stateDir, configPath string, quote func(string) string) []Check {
+// checks sharing when any app is shareable. f fences each Tailscale login a node reports,
+// which whoever signed the node in chose, but the recorded owner's (see fenceStatus).
+func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
+	quote := func(login string) string { return f.login(login, login, cfg.Owner) }
 	var checks []Check
 	p := &paths{config: configPath, state: stateDir}
 	reply, err := callDaemon(stateDir, "certs", 2*time.Minute)
@@ -807,9 +807,6 @@ func policyChecks(body []byte, devices []tsapi.Device, stateDir string, cfg *Con
 	}
 	return nil
 }
-
-// plain is the quote for a login shown as it is.
-func plain(s string) string { return s }
 
 // ownerChecks fails each app signed in to a second Tailscale account while that leaves
 // this computer no owner (pilotView.TwoOwners), with the way out: an app keeps its login

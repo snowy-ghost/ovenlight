@@ -40,6 +40,30 @@ func findCheck(t *testing.T, checks []Check, id string) Check {
 	return Check{}
 }
 
+// plain is the quote for a login shown as it is.
+func plain(s string) string { return s }
+
+// captureOutput runs fn with os.Stdout and os.Stderr going to files, and gives what each
+// got. fn can read os.Stdout's file as it goes.
+func captureOutput(t *testing.T, fn func() error) (stdout, stderr string, err error) {
+	t.Helper()
+	files := [2]*os.File{}
+	for i := range files {
+		files[i], _ = os.Create(filepath.Join(t.TempDir(), "out"))
+	}
+	was := [2]*os.File{os.Stdout, os.Stderr}
+	os.Stdout, os.Stderr = files[0], files[1]
+	err = fn()
+	os.Stdout, os.Stderr = was[0], was[1]
+	var got [2]string
+	for i, f := range files {
+		f.Close()
+		b, _ := os.ReadFile(f.Name())
+		got[i] = string(b)
+	}
+	return got[0], got[1], err
+}
+
 func pngIcon(t *testing.T, size int) []byte {
 	t.Helper()
 	var b bytes.Buffer
