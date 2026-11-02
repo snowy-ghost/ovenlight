@@ -580,6 +580,26 @@ class AdminAPITests {
     }
 
     /**
+     * A computer whose listing answers while its people or feedback don't stays listed, saying
+     * why, so Pilot Light gives its answer a row (OwnerComputers.admin).
+     */
+    @Test
+    fun testAComputerWhosePeopleDontAnswerIsStillRead() = runTest {
+        val nodes = connectedOwner { request ->
+            when (request.url.encodedPath) {
+                "/v1/apps" -> FetchResponse(200, """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/","shareable":true},{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]""".toByteArray())
+                else -> FetchResponse(500, """{"error":"couldn't read the guest list"}""".toByteArray())
+            }
+        }
+        val sharing = OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {})
+        sharing.refresh(ownApps)
+        val machine = sharing.machines.value.single()
+        assertEquals(listOf("coach", "notes"), machine.apps.map { it.slug })
+        assertEquals("Couldn't read the guest list", machine.problem)
+        assertEquals(machine.adminHost, OwnerComputers(nodes, sharing).admin("coach.tailabc123.ts.net"))
+    }
+
+    /**
      * A computer Tailscale lists offline, asleep most likely, isn't asked, and keeps its listing
      * as one that couldn't be reached; one that leaves the owner's computers drops out.
      */

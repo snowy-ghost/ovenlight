@@ -983,7 +983,12 @@ class OwnerSharing(
             for (machine in listed) {
                 details[machine.adminHost]?.fold(
                     onSuccess = { (guests, feedback) -> found += machine.copy(guests = guests, feedback = feedback) },
-                    onFailure = { failed(machine.adminHost, it as AdminError) },
+                    onFailure = { error ->
+                        // Its listing answered, so it stays, with its people and feedback as they were, and why.
+                        failed(machine.adminHost, error as AdminError)
+                        val before = mutableMachines.value.firstOrNull { it.adminHost == machine.adminHost }
+                        found += machine.copy(guests = before?.guests ?: machine.guests, feedback = before?.feedback ?: machine.feedback, problem = error.message)
+                    },
                 )
             }
             round = candidates.filter { it !in covered && it !in asked }
