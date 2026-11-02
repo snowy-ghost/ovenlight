@@ -26,8 +26,10 @@ struct FeedbackPayload: Encodable, Equatable {
         guard note.unicodeScalars.count <= maxNote else { throw .noteTooLong }
         if let png, png.count > maxScreenshot { throw .screenshotTooLarge }
         // Without the fragment: a page can keep what its server mustn't see there, such as a share link's key.
+        // Without the query too, which the connector drops, so a long one can't cost the page its address.
         var address = pageURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         address?.fragment = nil
+        address?.query = nil
         let page = address?.string ?? ""
         return FeedbackPayload(note: note, pageUrl: page.count <= maxPageURL ? page : "",
                                screenshotPngBase64: png?.base64EncodedString())
