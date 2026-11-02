@@ -316,7 +316,7 @@ func TestOvenlightATailnetAddressIsDialedOnlyThroughTheNetstack(t *testing.T) {
 	srv := &tsnet.Server{Dir: t.TempDir(), ControlURL: "http://127.0.0.1:1", Ephemeral: true, Logf: func(string, ...any) {}}
 	defer srv.Close()
 	n := &tsnetNode{s: srv}
-	for _, s := range []string{"100.101.102.103:80", "[fd7a:115c:a1e0::9]:443"} {
+	for _, s := range []string{"100.101.102.103:80", "[::ffff:100.101.102.103]:80", "[fd7a:115c:a1e0::9]:443"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		c, err := n.dial(ctx, netip.MustParseAddrPort(s))
 		cancel()
