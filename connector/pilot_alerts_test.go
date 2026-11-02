@@ -283,6 +283,9 @@ func TestQuietHoursEnd(t *testing.T) {
 		{"a short one that begins and ends within", quietHours{"22:40", "22:50"}, at(10, 27, 22, 30), at(10, 27, 22, 50)},
 		{"one that begins within, after midnight", quietHours{"00:10", "06:00"}, at(10, 27, 23, 30), at(10, 28, 6, 0)},
 		{"one that begins past within", night, at(10, 27, 21, 30), none},
+		// The change to summer time skips 02:00, so last night's window ends at 03:00 and
+		// tonight's begins at 03:30, within: the alert waits for the later end.
+		{"two within, across the change to summer time", quietHours{"03:30", "02:00"}, at(3, 8, 1, 50), at(3, 9, 2, 0)},
 	} {
 		if got := c.q.end(c.alert, time.Hour); !got.Equal(c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
