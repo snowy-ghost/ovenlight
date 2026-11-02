@@ -375,13 +375,53 @@ final class MembershipTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
         let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
-        var restarted: Bool?
-        node.sendLogout = { [weak node] _ in
-            await node?.restart()
-            restarted = node?.isRunning
-        }
+        node.sendLogout = { [weak node] _ in await node?.restart() }
         await node.logOutAndForget()
-        XCTAssertEqual(restarted, false, "a restart during the logout started a node")
+        XCTAssertFalse(node.isRunning, "a restart during the logout started a node")
+        XCTAssertFalse(node.forgetting, "a caller can start it again")
+    }
+
+    /// A restart while the node starts only to log out leaves it to send the logout, so the
+    /// device doesn't stay listed on the network.
+    @MainActor
+    func testARestartDuringTheLogoutsOwnStartStillLogsOut() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        var restart: (() -> Void)?
+        let node = MembershipNode(id: id) {
+            // Read as the logout's start begins: the restart comes in while it opens the node.
+            restart?()
+            restart = nil
+            return .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test")
+        }
+        var restarted: Task<Void, Never>?
+        restart = { restarted = Task { await node.restart() } }
+        var sent = false
+        node.sendLogout = { _ in sent = true }
+        await node.logOutAndForget()
+        await restarted?.value
+        XCTAssertTrue(sent, "the logout went")
+        XCTAssertFalse(node.isRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
+    /// Two logouts of one node at once log it out once, and leave it free to start after.
+    @MainActor
+    func testOverlappingLogoutsOfOneNodeLogItOutOnce() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
+        var logouts = 0
+        node.sendLogout = { _ in logouts += 1 }
+        let first = Task { await node.logOutAndForget() }
+        let second = Task { await node.logOutAndForget() }
+        await first.value
+        await second.value
+        XCTAssertEqual(logouts, 1)
         XCTAssertFalse(node.isRunning)
         XCTAssertFalse(node.forgetting, "a caller can start it again")
     }

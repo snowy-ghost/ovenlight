@@ -386,7 +386,7 @@ final class MembershipNode: ObservableObject {
     /// Tries again, after a failure or from Reconnect. One at a time, so a second tap adds
     /// nothing to a restart under way.
     func restart() async {
-        guard !state.isStuck, !restarting else { return }
+        guard !state.isStuck, !restarting, !forgetting else { return }
         restarting = true
         defer { restarting = false }
         await stop()
@@ -410,26 +410,29 @@ final class MembershipNode: ObservableObject {
     func stop(untilClosed: Bool = false) async {
         generation += 1 // a start under way closes the node it opens and returns
         status = nil // so a wait on this node reads the next one's status, not this one's last
-        await inOrder(within: untilClosed ? nil : stepLimit) { [self] in
-            pollTask?.cancel()
-            pollTask = nil
-            // Cancelled, never invalidated: a fetch or probe holding it across an await can
-            // still start a request, which fails with the node gone, where a request on an
-            // invalidated session takes Ovenlight down.
-            cachedSession?.getAllTasks { $0.forEach { $0.cancel() } }
-            cachedSession = nil
-            proxy = nil
-            loopback = nil
-            front.setUpstream(nil)
-            routeStores()
-            send(.stop)
-            guard let node else { return }
-            self.node = nil
-            // close(), not down(): TailscaleKit's down() calls tailscale_up.
-            log.notice("\(self.id, privacy: .public): closing the node")
-            do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
-            log.notice("\(self.id, privacy: .public): node closed")
-        }
+        await inOrder(within: untilClosed ? nil : stepLimit) { [self] in await close() }
+    }
+
+    /// A stop's step: the node closes, however long that takes.
+    private func close() async {
+        pollTask?.cancel()
+        pollTask = nil
+        // Cancelled, never invalidated: a fetch or probe holding it across an await can
+        // still start a request, which fails with the node gone, where a request on an
+        // invalidated session takes Ovenlight down.
+        cachedSession?.getAllTasks { $0.forEach { $0.cancel() } }
+        cachedSession = nil
+        proxy = nil
+        loopback = nil
+        front.setUpstream(nil)
+        routeStores()
+        send(.stop)
+        guard let node else { return }
+        self.node = nil
+        // close(), not down(): TailscaleKit's down() calls tailscale_up.
+        log.notice("\(self.id, privacy: .public): closing the node")
+        do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
+        log.notice("\(self.id, privacy: .public): node closed")
     }
 
     /// Runs a start or stop after the one before. tsnet's close has no time limit, and only a
@@ -462,7 +465,8 @@ final class MembershipNode: ObservableObject {
     }
 
     /// Starts the node. `forLogout` is for one started only to log out: it takes no traffic, so
-    /// it neither routes the front proxy and the web views to itself nor polls and looks.
+    /// it neither routes the front proxy and the web views to itself nor polls and looks, and a
+    /// stop meanwhile, which waits for the logout's step, doesn't close it before the logout.
     private func launch(_ settings: Settings, generation current: Int, forLogout: Bool = false) async {
         do {
             let directory = try NodeManager.makeStateDirectory(for: id)
@@ -472,9 +476,9 @@ final class MembershipNode: ObservableObject {
             // tailscale_start returns once the node is running; login and connection
             // continue in the background and show up in the status polls.
             let node = try await Task.detached { try TailscaleNode(config: config, logger: GoLogSink()) }.value
-            guard current == generation else { try? await node.close(); return }
+            guard forLogout || current == generation else { try? await node.close(); return }
             let loopback = try await node.loopback()
-            guard current == generation else { try? await node.close(); return }
+            guard forLogout || current == generation else { try? await node.close(); return }
             guard let ip = loopback.ip, let port = loopback.port.flatMap({ NWEndpoint.Port(rawValue: UInt16($0)) }) else {
                 throw TailscaleError.invalidProxyAddress
             }
@@ -559,47 +563,57 @@ final class MembershipNode: ObservableObject {
         return TailnetStatus.decode(data)
     }
 
-    /// Set from a `forget` on, so a start queued meanwhile can't bring the node back over the
-    /// state being deleted, or for a membership being removed.
-    private(set) var forgetting = false
+    /// From a `forget` on, or while the node logs out, so a start or restart meanwhile can't
+    /// bring the node back over the state being deleted, or for a membership being removed.
+    var forgetting: Bool { forgotten || loggingOut != nil }
+    /// Set by `forget` until `startAfresh`.
+    private var forgotten = false
+    /// The logout under way, which another joins.
+    private var loggingOut: Task<Void, Never>?
 
     /// Logs out and forgets for good: the node starts again only after `startAfresh`.
     func forget() async {
-        forgetting = true
+        forgotten = true
         await logOutAndForget()
     }
 
     /// Logs the node out of its network, closes it and deletes its state. The web views it
     /// carried go with it. A node that isn't running, but has a saved login, starts from it
     /// first, after any start under way, so the device doesn't stay listed on the network.
-    /// Offline, the logout fails and the state goes anyway. It holds `forgetting` throughout,
-    /// so a restart meanwhile starts no node over the state being deleted.
+    /// Offline, the logout fails and the state goes anyway. It's one step, so a stop or start
+    /// meanwhile waits for it, and it holds `forgetting` throughout.
     func logOutAndForget() async {
-        let forgot = forgetting
-        forgetting = true
-        defer { forgetting = forgot }
-        WebViewPool.shared.discard(attachedTo: self)
-        front.stop()
-        await inOrder(within: nil) { [self] in
-            guard node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() else { return }
-            generation += 1
-            await launch(settings, generation: generation, forLogout: true)
+        if let loggingOut { return await loggingOut.value }
+        let task = Task { [self] in
+            WebViewPool.shared.discard(attachedTo: self)
+            front.stop()
+            await inOrder(within: nil) { [self] in
+                if node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() {
+                    generation += 1
+                    await launch(settings, generation: generation, forLogout: true)
+                }
+                if let request = localAPIRequest("logout", method: "POST", timeout: 5) {
+                    await sendLogout(request)
+                }
+                generation += 1
+                status = nil
+                await close()
+                try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id))
+            }
+            registeredWith = nil
+            UserDefaults.standard.removeObject(forKey: onlineReportedKey)
+            answers = nil
+            discovered = []
+            seenHosts = []
         }
-        if let request = localAPIRequest("logout", method: "POST", timeout: 5) {
-            await sendLogout(request)
-        }
-        await stop(untilClosed: true)
-        try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id))
-        registeredWith = nil
-        UserDefaults.standard.removeObject(forKey: onlineReportedKey)
-        answers = nil
-        discovered = []
-        seenHosts = []
+        loggingOut = task
+        await task.value
+        loggingOut = nil
     }
 
     /// Ends a `forget`: the node may start again, and does now if `starting`.
     func startAfresh(starting: Bool) async {
-        forgetting = false
+        forgotten = false
         if starting { await start() }
     }
 
