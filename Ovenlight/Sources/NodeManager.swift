@@ -1227,16 +1227,16 @@ final class NodeManager: ObservableObject {
 
     func enableOwner() {
         ownerEnabled = true
-        // During a Sign Out only its end saves this, so a force quit till then still finishes it,
-        // and turns it on after (`enableAfterSignOutKey`). Its mark is set before the computers
-        // are told to forget this iPhone, while the node isn't forgetting yet.
-        if owner.forgetting || UserDefaults.standard.bool(forKey: Self.signOutPendingKey) {
-            UserDefaults.standard.set(true, forKey: Self.enableAfterSignOutKey)
-        } else {
+        guard signingOut else {
             UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
-            UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+            Task { await owner.ensureRunning() }
+            return
         }
-        Task { await owner.ensureRunning() }
+        // Only the Sign Out's end saves this and starts the node, so a force quit till then
+        // still finishes it, and turns it on after. One left unfinished (Ovenlight launched
+        // before the first unlock) finishes now, rather than the node starting its old login.
+        UserDefaults.standard.set(true, forKey: Self.enableAfterSignOutKey)
+        if signOut == nil { Task { await finishSignOut() } }
     }
 
     /// The owner's node is forgotten: the apps found on the owner's computers go too (the
@@ -1257,8 +1257,21 @@ final class NodeManager: ObservableObject {
 
     /// Logs the owner's node out and forgets it, then the apps found on the owner's computers,
     /// and lets it start again: now if Use My Own Computers is on by then, since one tapped
-    /// meanwhile couldn't start it during the forget. A later sign-in starts it otherwise.
+    /// meanwhile couldn't start it during the forget. A later sign-in starts it otherwise. A
+    /// call while one runs waits for it.
     private func forgetOwner() async {
+        if signOut == nil {
+            signOut = Task {
+                await forgetOwnerSteps()
+                signOut = nil
+            }
+        }
+        await signOut?.value
+    }
+
+    private var signOut: Task<Void, Never>?
+
+    private func forgetOwnerSteps() async {
         // While the node still reaches the computers, which would otherwise go on notifying
         // this iPhone. A Sign Out finished at launch has no node up to send them.
         await PushRegistration.shared.forgetOwnersApps(in: owner.launcherApps())
@@ -1274,6 +1287,10 @@ final class NodeManager: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         await owner.startAfresh(starting: ownerEnabled)
     }
+
+    /// From a Sign Out's start, before the computers are told to forget this iPhone, until it
+    /// starts the node again, or for one left unfinished.
+    private var signingOut: Bool { UserDefaults.standard.bool(forKey: Self.signOutPendingKey) }
 
     /// Set from the start of a Sign Out to its end. Apps found before an earlier version's
     /// Sign Out, which kept them, have no such mark and stay.
@@ -1472,8 +1489,10 @@ final class NodeManager: ObservableObject {
     func registerForNotifications() {
         PushRegistration.shared.retryPending()
         for app in appsForCopies() where app.hasConnector {
-            // None for the owner's apps during a Sign Out, whose removals have gone.
-            guard let node = node(for: app), node !== owner || ownerEnabled, node.state == .ready,
+            // None for the owner's apps during a Sign Out, whose removals have gone, even with
+            // Use My Own Computers tapped meanwhile: the connector would keep one through this
+            // node, which the next one's removal doesn't forget.
+            guard let node = node(for: app), node !== owner || !signingOut, node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
             PushRegistration.shared.registerIfDue(app, node: node)
         }
