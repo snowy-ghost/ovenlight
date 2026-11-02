@@ -175,7 +175,7 @@ struct InviteLink: Codable, Equatable, Hashable {
 
     /// Finds an invite in pasted text, for example the whole message the owner sent.
     static func parse(text: String, allowLocalHTTP: Bool = isDebugBuild) throws(ParseError) -> InviteLink {
-        let pattern = #"(ovenlight://join\?|https://ovenlight\.app/join(\.html|/)?#)[^\s<>"']+"#
+        let pattern = #"(ovenlight://join\?|https://(open\.)?ovenlight\.app/join(\.html|/)?#)[^\s<>"']+"#
         guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]),
               let url = URL(string: String(text[range])) else { throw .notAnInvite }
         return try parse(url, allowLocalHTTP: allowLocalHTTP)
