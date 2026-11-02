@@ -175,6 +175,8 @@ final class PushRegistration: NSObject, ObservableObject {
         let host = PushKeys.normalized(app.host)
         if on { off.remove(host) } else { off.insert(host) }
         defaults.set(off.sorted(), forKey: Self.offKey)
+        // On its key too, for the extension, should its connector send before it hears.
+        _ = PushKeys.key(for: host, owner: !app.isShared, muted: !on, create: false)
         if let node = NodeManager.shared.node(for: app) { registerIfDue(app, node: node) }
     }
 
@@ -365,7 +367,7 @@ final class PushRegistration: NSObject, ObservableObject {
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
         guard sending[slot] == nil, pending[slot] == nil,
-              let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return nil }
+              let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
         let body = Self.body(key: PushKeys.publicKey(of: key), token: notifies.contains(host) ? token : nil,
                              alerts: !denied && !off.contains(host), sleep: !denied)
         let misses = CopyMisses(defaults: defaults).counts(for: host)

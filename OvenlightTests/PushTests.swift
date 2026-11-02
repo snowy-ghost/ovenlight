@@ -319,6 +319,37 @@ final class PushMessageTests: XCTestCase {
         }
     }
 
+    /// An app muted on this iPhone whose connector sends anyway, or before it hears, never
+    /// alerts. The mute rides on the app's key, which the extension reads.
+    @MainActor
+    func testAnAppTurnedOffInItsMenuNeverAlerts() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        registration.setOn(false, for: app)
+        XCTAssertNotNil(registration.due(app))
+        XCTAssertEqual(PushKeys.all().map(\.muted), [true], "the extension can tell")
+        registration.setOn(true, for: app)
+        XCTAssertEqual(PushKeys.all().map(\.muted), [false])
+        registration.setOn(false, for: app)
+        XCTAssertEqual(PushKeys.all().map(\.muted), [true])
+
+        let vectors = try PushVectors.load()
+        let seen = PushSeen(defaults: defaults)
+        let delivered = UNMutableNotificationContent()
+        delivered.sound = .default
+        delivered.userInfo = ["s": vectors.vectors[0].sealed]
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: try vectors.key(), muted: true)]
+        let shown = PushRendering.content(for: delivered, keys: keys, seen: seen, now: Date(timeIntervalSince1970: 1_760_300_060))
+        XCTAssertEqual(shown.title, "Bins tonight")
+        XCTAssertEqual(shown.interruptionLevel, .passive)
+        XCTAssertNil(shown.sound)
+        XCTAssertEqual(PushRegistration.presentation(of: shown), [.list])
+    }
+
     /// A tap opens only what a key opens: a host and path the relay adds in the clear open
     /// nothing, with or without a sealed message, and the sleep alert opens no app.
     func testATapOpensOnlyWhatAKeyOpens() throws {

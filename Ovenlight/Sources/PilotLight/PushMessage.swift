@@ -314,7 +314,10 @@ enum PushRendering {
         content.threadIdentifier = shown.thread
         content.userInfo = ["s": sealed]
         if shown.thread == PushPresentation.computers, let key = message.key, !key.isEmpty { content.userInfo["key"] = key }
-        return shown.quiet ? quieted(content) : content
+        // An app this iPhone muted, whose connector sent before it heard or sends anyway: iOS
+        // lets the extension hold back no notification, so it comes with no banner or sound.
+        let muted = message.kind == "app" && keys.contains { $0.muted && $0.account == message.host.map(PushKeys.account) }
+        return shown.quiet || muted ? quieted(content) : content
     }
 }
 
