@@ -125,7 +125,10 @@
   .store img { width: 12rem; }
   #ask-play { margin-top: 0.75rem; }
   #ask-play img { width: 15.5rem; }
-  .have { margin-top: 1.75rem; padding-top: 1.5rem; border-top: 1px solid var(--line); color: var(--ink); font-weight: 600; }
+  /* The divider sits on the block, not on Already have Ovenlight?, which join.js hides on
+     open.ovenlight.app. */
+  .choices { margin-top: 1.75rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+  .have { margin-top: 0; color: var(--ink); font-weight: 600; }
   .note { font-size: 0.9375rem; color: var(--ink-soft); margin-top: 1.25rem; }
   footer.site { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 0.875rem; }
   footer.site .wrap {
@@ -164,9 +167,11 @@
 
       <div id="invite" hidden>
         <p class="note">Once Ovenlight is installed, open the invite link again.</p>
-        <p class="have" id="have">Already have Ovenlight?</p>
-        <a class="btn secondary" id="open" href="#">Open in Ovenlight</a>
-        <button class="btn secondary" id="copy" type="button" aria-live="polite" hidden>Copy Invite</button>
+        <div class="choices">
+          <p class="have" id="have">Already have Ovenlight?</p>
+          <a class="btn secondary" id="open" href="#">Open in Ovenlight</a>
+          <button class="btn secondary" id="copy" type="button" aria-live="polite" hidden>Copy Invite</button>
+        </div>
         <p class="note" id="paste" hidden>Then open Ovenlight, choose Join with Invite (under More, if you already use Ovenlight) and tap Paste.</p>
         <p class="note" id="once">The invite works once, on one phone, and expires, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere.</p>
       </div>
