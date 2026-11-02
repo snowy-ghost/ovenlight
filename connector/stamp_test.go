@@ -91,7 +91,12 @@ const (
 // answer that overtook it: the connector asks once more endedWait on by its own clock, so
 // a clock set forward meanwhile, or back by endedWait or more, can ask before a slow send
 // lands, and after an
-// uninstall's stop nothing asks. A failure names its seed: -stamp-seed and
+// uninstall's stop nothing asks. The model leaves out two things: the owner's phones are
+// the two registered at the start, so no run has one come, go or change its token between
+// messages, and (10) is met only by the lapsed-purchase path, since the relay's refusals
+// are 400, 402 and 403 too_many_connectors, never 403 not_yours (another purchase
+// watching), and a phone hands a purchase on only after the stored one lapsed, never
+// beside a live one. TestSleepAlertWatchedElsewhere covers not_yours alone. A failure names its seed: -stamp-seed and
 // -stamp-runs 1 repeat it, and -stamp-runs and -stamp-steps make it a soak.
 func TestAlertStampInvariants(t *testing.T) {
 	seed := *stampSeed
