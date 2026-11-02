@@ -304,6 +304,8 @@ struct TailscaleSheet: View {
     @EnvironmentObject private var router: Router
     /// The sign-in page on screen, once the node has moved on from `signIn` (`page`).
     @State private var latest: URL?
+    /// No clear under way, so the page shows (`SafariData.whenSettled`).
+    @State private var settled = false
 
     /// Sign-in and Machines pages on screen. A page's Safari view never opens meanwhile (`SafariData`).
     static var shown = 0
@@ -314,10 +316,14 @@ struct TailscaleSheet: View {
             // A new page takes the old one's place inside the sheet, which stays up: closing
             // it would clear the sign-in the new page carries on from.
             ZStack {
-                SafariView(url: page, keepsSession: true).id(page)
+                Color.clear
+                if settled { SafariView(url: page, keepsSession: true).id(page) }
             }
             .ignoresSafeArea()
-            .onAppear { Self.shown += 1 }
+            .onAppear {
+                Self.shown += 1
+                SafariData.whenSettled { settled = true }
+            }
             .onDisappear {
                 Self.shown -= 1
                 Self.signInLeft($sheet, state: { [node] in node.state }, router: router, over: over)
@@ -327,9 +333,16 @@ struct TailscaleSheet: View {
                 if state.endsSignIn, case .login = sheet { sheet = nil }
             }
         } else {
-            SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
-                .onAppear { Self.shown += 1 }
-                .onDisappear { Self.shown -= 1 }
+            ZStack {
+                Color.clear
+                if settled { SafariView(url: OwnerApprovalPrompt.machinesPage) }
+            }
+            .ignoresSafeArea()
+            .onAppear {
+                Self.shown += 1
+                SafariData.whenSettled { settled = true }
+            }
+            .onDisappear { Self.shown -= 1 }
         }
     }
 
@@ -414,6 +427,8 @@ enum SafariData {
     /// waiting start no clear (`TailscaleSheet.signInLeft`).
     static var holds = 0 { didSet { settle() } }
     static var timeout: Duration = .seconds(10)
+    /// Tailscale sheets waiting for the clear under way (`whenSettled`).
+    private static var settling: [@MainActor () -> Void] = []
     /// Clears the data and calls back once it's done. A test swaps it to finish when it likes, or never.
     static var clearData: @MainActor (@escaping @MainActor () -> Void) -> Void = { done in
         SFSafariViewController.DataStore.default.clearWebsiteData { Task { @MainActor in done() } }
@@ -429,13 +444,29 @@ enum SafariData {
             clearedAt = max(clearedAt, clear.from)
             if underWay?.id == clear.id { underWay = nil }
             settle()
+            settled()
         }
         Task {
             try? await Task.sleep(for: timeout)
             guard underWay?.id == clear.id else { return }
             underWay = nil
             answer(false)
+            settled()
         }
+    }
+
+    /// `go` once no clear is under way, at once if none is. A Tailscale sheet shows its page
+    /// only then, so a clear a page's Safari view began as it closed takes nothing it signs in.
+    static func whenSettled(_ go: @escaping @MainActor () -> Void) {
+        settling.append(go)
+        settled()
+    }
+
+    private static func settled() {
+        guard underWay == nil else { return }
+        let ready = settling
+        settling = []
+        ready.forEach { $0() }
     }
 
     /// `open` with true once the data is clean, at once if it is already. Starts a clear unless
