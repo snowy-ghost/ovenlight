@@ -127,9 +127,7 @@ final class PilotLightStore: ObservableObject {
     static func originalTransaction(of jws: String) -> String? {
         let parts = jws.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { return nil }
-        var base64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-        guard let payload = Data(base64Encoded: base64),
+        guard let payload = MailboxSeal.decodeBase64URL(String(parts[1])),
               let fields = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
         return fields["originalTransactionId"] as? String
     }
