@@ -5560,17 +5560,54 @@ func TestMailboxPacesCopiesToTheDaysWrites(t *testing.T) {
 	}
 }
 
-// An idle day's writes give every copy slot, the owner's and the guests', a copy a pace,
-// so however many the owner keeps, the guests' copies thin out rather than stop.
-func TestMailboxCopyPaceLeavesGuestsRoomOnAnIdleDay(t *testing.T) {
+// An idle day's writes leave a round room for guests' copies after the owner's 20, at two
+// writes each (a manifest and a page that differs per person), whatever slots there are.
+func TestMailboxBudgetLeavesGuestsRoomOnAnIdleDay(t *testing.T) {
 	now := time.Date(2026, 11, 3, 0, 1, 0, 0, time.UTC)
 	b := &mailboxState{left: 4_999, leftAt: now}
-	rec := mailbox.Record{Slots: map[string]mailbox.Slot{}}
-	for i := range 20 {
-		rec.Slots[fmt.Sprintf("m/owner%d", i)] = mailbox.Slot{Kind: mailbox.KindCopy, As: ownerID.Login}
-		rec.Slots[fmt.Sprintf("m/guest%d", i)] = mailbox.Slot{Kind: mailbox.KindCopy, As: Guest{Person: fmt.Sprintf("g%d", i)}.UserID()}
+	if budget := b.budget(now); budget <= 2*20 {
+		t.Errorf("with 4,999 writes left at 00:01 UTC, a round's budget is %d, which the owner's 20 copies spend", budget)
 	}
-	if every := b.copyPace(now, rec); every >= 30*time.Minute {
-		t.Errorf("with 4,999 writes left at 00:01 UTC, guests' copies go %v apart", every)
+}
+
+// An owner keeping copies of 13 apps leaves guests a copy every round while the day's
+// writes last: a round's budget goes by what rounds spend, not by the slots there are.
+func TestMailboxBudgetGivesGuestsCopiesBesideAnOwnersManyApps(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 1_000
+	s.relay.mu.Unlock()
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	for i := range 12 {
+		slug := fmt.Sprintf("app%d", i)
+		s.addApp(slug)
+		s.keepWarm(slug, keepWarmEveryone)
+		s.phone(slug, ownerID, "Alex", fmt.Sprintf("%04x", 0xa100+i), true)
+	}
+	var guests []*phone
+	for i := range 3 {
+		name := fmt.Sprintf("Guest %d", i)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		s.guest("coach", name, dev)
+		guests = append(guests, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+	}
+	s.live(time.Hour)
+	for round := range 8 {
+		from := s.requests()
+		s.write("coach")
+		s.live(mailboxPace)
+		puts := s.manifestPuts(from)
+		for _, g := range guests {
+			if !slices.Contains(puts, slotOf(t, g.device)) {
+				t.Errorf("%s took no copy of write %d", g.name, round)
+			}
+		}
+	}
+	s.relay.mu.Lock()
+	wrote := s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
+	s.relay.mu.Unlock()
+	if puts := s.relay.puts(); puts != wrote {
+		t.Errorf("the relay refused %d of the day's %d writes", puts-wrote, puts)
 	}
 }
