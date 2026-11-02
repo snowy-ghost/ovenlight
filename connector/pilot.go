@@ -596,9 +596,15 @@ func (p *pilot) standing() (active, refused bool) {
 // its until, or has none yet: the relay asks the store at most hourly too.
 const askRenewalEvery = time.Hour
 
+// recheckEvery is how often askRenewal asks about a purchase the relay hears nothing else
+// about, whatever its until: the relay asks the store weekly too, so a refund or a revoked
+// purchase is heard of.
+const recheckEvery = 7 * 24 * time.Hour
+
 // askRenewal asks the relay about the stored purchase once the until it last answered has
 // passed, or while it has answered none, so a computer with no watch and no mailbox round
-// still hears of a renewal (a later until, or a newer proof) or a lapse (402). Any other
+// still hears of a renewal (a later until, or a newer proof) or a lapse (402). For a
+// refund it asks once as it starts too, and after recheckEvery without an answer. Any other
 // answer about it moves heard on, so it asks only after askRenewalEvery without one: an
 // answer that takes the purchase with its until still past, as while the relay counts it
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
@@ -613,7 +619,7 @@ func (p *pilot) askRenewal(ctx context.Context) {
 	retry := p.heldLocked(proof) && !p.mayHoldLocked(proof, now) && p.recentLocked(proof, now)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.
-	due := proof != "" && (p.ask && since >= time.Minute || (retry || p.unpaid != proof && lapsed) && since >= askRenewalEvery)
+	due := proof != "" && (p.ask && since >= time.Minute || (retry || p.unpaid != proof && lapsed) && since >= askRenewalEvery || p.unpaid != proof && since >= recheckEvery && p.recentLocked(proof, now))
 	if due {
 		p.heard = now
 	}

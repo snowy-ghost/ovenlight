@@ -2763,6 +2763,39 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	}
 }
 
+// A computer that sends the relay nothing still asks about its purchase once as it starts
+// and weekly after, as the relay asks the store, so a refund ends Pilot Light within
+// about two weeks rather than at the purchase's old until.
+func TestAQuietComputerAsksAboutItsPurchaseWeekly(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	until := wireT0.Add(300 * 24 * time.Hour)
+	proof := signedTransaction(monthly, until)
+	relay.mu.Lock()
+	relay.until[proof] = until
+	relay.mu.Unlock()
+	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &until }); err != nil { // as a restart finds it
+		t.Fatal(err)
+	}
+	asks := func() int { return len(relay.calls("/v1/send")) }
+	d.pilot.askRenewal(t.Context())
+	if asks() != 1 {
+		t.Fatalf("%d asks at the start", asks())
+	}
+	for range 7*24*60 - 1 {
+		clock.add(time.Minute)
+		d.pilot.askRenewal(t.Context())
+	}
+	if asks() != 1 {
+		t.Fatalf("%d asks within the week", asks())
+	}
+	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}) // refunded
+	clock.add(time.Minute)
+	d.pilot.askRenewal(t.Context())
+	if v := d.pilotView(); asks() != 2 || v.Active || !v.Refused {
+		t.Fatalf("after a week: %d asks, active %v", asks(), v.Active)
+	}
+}
+
 // emptySends counts the relay requests that ask about a purchase alone.
 func emptySends(relay *fakeRelay) int {
 	count := 0
