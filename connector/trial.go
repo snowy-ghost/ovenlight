@@ -41,7 +41,8 @@ type updateTrial struct {
 	// Starts counts To's starts as the service since the swap or its last clean stop. A
 	// second one within the trial means it crashed, hung or was killed, and puts .prev back.
 	Starts int `json:"starts"`
-	// Started is To's last counted start: a Windows boot after it stands in for a clean stop.
+	// Started is To's last counted start: a Windows boot or sign-in after it stands in for
+	// a clean stop.
 	Started time.Time `json:"started,omitzero"`
 	// Watched is whether the relay's watch for the sleep alert was armed at the swap: To's
 	// heartbeat loop must then try a check-in within the trial.
@@ -139,8 +140,8 @@ func startTrial() {
 // to, and one that isn't a trial record. One that can't be read now stays for the next
 // start, and so does every trial while another connector listens on the state folder's
 // socket: run --service started by hand while the service runs then fails on its lock. A
-// second start with no clean stop or Windows restart since the last counted start rolls
-// back at once, and exit says the connector should then exit.
+// second start with no clean stop, Windows restart or sign-in since the last counted
+// start rolls back at once, and exit says the connector should then exit.
 func beginTrial(dir, v string, now func() time.Time) (t *trial, exit bool) {
 	path := filepath.Join(dir, updateTrialFile)
 	data, err := jsonfile.ReadFile(path)
@@ -172,7 +173,7 @@ func beginTrial(dir, v string, now func() time.Time) (t *trial, exit bool) {
 		return nil, true
 	default:
 		if t.rec.Starts > 0 {
-			log.Printf("updates: Windows restarted during %s's trial, which starts again", v)
+			log.Printf("updates: Windows restarted, shut down or signed out during %s's trial, which starts again", v)
 		}
 		t.rec.Starts, t.rec.Started = 1, now()
 		if err := jsonfile.Save(path, &t.rec); err != nil {
