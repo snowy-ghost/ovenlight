@@ -238,11 +238,11 @@ func (n *Node) Logout() (err error) {
 }
 
 // Close stops the node, keeping its state on disk. It waits for a Start in
-// progress, and ends a WaitUp. Its goroutines' stacks go to logcat as it starts
-// and again if it hangs (see watchClose).
+// progress, and ends a WaitUp. Its goroutines' stacks go to logcat as the first
+// close starts and again if any close hangs (see watchClose).
 func (n *Node) Close() (err error) {
 	defer bindable(&err)
-	defer watchClose()()
+	defer watchClose(n.id, n.closed.Load())()
 	n.closeOnce.Do(func() { close(n.closing) })
 	n.mu.Lock()
 	defer n.mu.Unlock()

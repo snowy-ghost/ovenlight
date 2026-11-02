@@ -136,13 +136,16 @@ class PilotLightScreenTests {
         assertEquals(1, managed)
     }
 
-    /** Held here, but another store's purchase on one of the owner's computers covers: it reads as on, with Manage for the held one. */
+    /**
+     * Held here, but another store's purchase on one of the owner's computers covers: it reads as
+     * on, with the line that the held one needs nothing fixed, and Manage for it.
+     */
     @Test
     fun testAHeldSubscriptionReadsAsOnWhileAnotherStoreCovers() {
-        show(PilotLightScreenState(onHold = true, active = true, boughtOnPlay = true, plans = listOf(yearly, monthly)))
+        show(PilotLightScreenState(onHold = true, active = true, boughtOnPlay = true, notificationsOff = true, plans = listOf(yearly, monthly)))
         inEveryLook {
-            assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.MANAGE)
-            assertLacks(PilotLightCopy.ON_HOLD, "Yearly")
+            assertShows(PilotLightCopy.ON, PilotLightCopy.ON_HOLD_COVERED, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE)
+            assertLacks(PilotLightCopy.ON_HOLD, "Yearly", PilotLightCopy.SUBSCRIBE)
         }
     }
 
