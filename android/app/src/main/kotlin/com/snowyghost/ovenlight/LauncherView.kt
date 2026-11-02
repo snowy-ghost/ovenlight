@@ -183,8 +183,10 @@ fun LauncherView(model: AppModel) {
     val pilotLightDue by model.pilotLight.cardDue.collectAsState()
     val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
     val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
-    val pilotLightCard = remember(ownerEnabled, pilotLightDue, pilotLightPurchase, pilotLightComputers, machines) {
-        if (!ownerEnabled || !pilotLightDue || PilotLightStore.coverage(pilotLightPurchase, pilotLightComputers, Instant.now()) != Coverage.None) return@remember null
+    val pilotLightHeld by model.pilotLight.onHold.collectAsState()
+    // A held or paused subscription covers nothing, so the card shows what was missed and leads to the line to resume it.
+    val pilotLightCard = remember(ownerEnabled, pilotLightDue, pilotLightPurchase, pilotLightComputers, pilotLightHeld, machines) {
+        if (!ownerEnabled || !pilotLightDue || model.pilotLight.coverage() != Coverage.None) return@remember null
         PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
     val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {

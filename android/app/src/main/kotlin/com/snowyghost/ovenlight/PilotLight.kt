@@ -545,8 +545,11 @@ class PilotLightStore(
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
 
-    /** Pilot Light covers the owner, so it's never offered again: nobody pays twice (see [coverage]). */
-    val isActive: Boolean get() = coverage(mutablePurchase.value, mutableComputers.value, clock()) != Coverage.None
+    /** What covers the owner now, with this account's subscription held or paused as Play last said: what every screen reads (see [Companion.coverage]). */
+    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = mutableOnHold.value)
+
+    /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
+    val isActive: Boolean get() = coverage() != Coverage.None
 
     private fun billing(): Billing = billing ?: makeBilling { update -> scope.launch { updated(update) } }.also {
         billing = it
@@ -1018,9 +1021,10 @@ class PilotLightStore(
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
          * that the relay takes, bought through another store. While this account's subscription is
          * on hold or in a pause ([held]), only another store's proof a computer gave this launch counts:
-         * a `play:` one, or a remembered answer, may be the held one.
+         * a `play:` one, or a remembered answer, may be the held one. Screens read the store's own
+         * [PilotLightStore.coverage], which passes [held] itself.
          */
-        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Boolean = false): Coverage = when {
+        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Boolean): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
             computers.values.any { isOn(it) && !lapsed(it, now) && (!held || (it as? PilotLightComputer.Status)?.status?.proof?.startsWith("play:") == false) } -> Coverage.Elsewhere
             else -> Coverage.None

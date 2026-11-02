@@ -144,7 +144,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         model.pilotLightOpened()
         model.pilotLightOpen()
     }
-    val coverage = PilotLightStore.coverage(purchase, computers, Instant.now(), held = onHold)
+    val coverage = store.coverage()
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
