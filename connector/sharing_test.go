@@ -662,10 +662,14 @@ func TestValidateFeedback(t *testing.T) {
 		{Note: "x", Screenshot: base64.StdEncoding.EncodeToString(make([]byte, maxScreenshot+10))},
 		{Note: "x", PageURL: strings.Repeat("u", 3000)},
 		{Screenshot: pngBase64(t, 8, 8192)},
-		{Screenshot: pngBase64(t, 801, 100)},
+		{Screenshot: pngBase64(t, 100, 3201)},
 	}
-	if _, _, err := validateFeedback(feedbackRequest{Screenshot: pngBase64(t, 100, 800)}); err != nil {
-		t.Errorf("a screenshot 8 times as tall as it's wide: %v", err)
+	// An Android freeform window's page: as narrow as a window goes on a tall screen, or
+	// as short on a wide one.
+	for _, side := range [][2]int{{220, 3800}, {3840, 100}, {100, 3200}} {
+		if _, _, err := validateFeedback(feedbackRequest{Screenshot: pngBase64(t, side[0], side[1])}); err != nil {
+			t.Errorf("a %d by %d screenshot: %v", side[0], side[1], err)
+		}
 	}
 	for i, req := range bad {
 		if _, _, err := validateFeedback(req); err == nil {
