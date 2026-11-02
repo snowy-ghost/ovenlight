@@ -386,11 +386,29 @@ final class ShareTests: XCTestCase {
         let router = Router()
         router.shareItem = item
         router.present(.share)
-        XCTAssertTrue(router.mayStillSend(item, handoff: handoff))
-        XCTAssertFalse(router.mayStillSend(ShareItem(text: "Bread"), handoff: handoff))
+        let app = app()
+        XCTAssertNotNil(router.mayStillSend(item, to: app, among: [app], handoff: handoff))
+        XCTAssertNil(router.mayStillSend(ShareItem(text: "Bread"), to: app, among: [app], handoff: handoff))
         router.sheet = nil
         XCTAssertEqual(router.shareItem, item)
-        XCTAssertFalse(router.mayStillSend(item, handoff: handoff))
+        XCTAssertNil(router.mayStillSend(item, to: app, among: [app], handoff: handoff))
+    }
+
+    /// An app that leaves the list while its computer is asked (access ended, the owner
+    /// forgotten) gets nothing: no page, which would make its data store again, and no cover.
+    /// One still listed goes as it's listed now.
+    func testAnAppGoneWhileItsComputerIsAskedGetsNothing() throws {
+        let item = ShareItem(text: "Soup")
+        let handoff = handoff()
+        try handoff.write(item)
+        let router = Router()
+        router.shareItem = item
+        router.present(.share)
+        let asked = app(shareTarget: target())
+        var renamed = asked
+        renamed.name = "Recipes"
+        XCTAssertEqual(router.mayStillSend(item, to: asked, among: [renamed], handoff: handoff), renamed)
+        XCTAssertNil(router.mayStillSend(item, to: asked, among: [app("Notes")], handoff: handoff))
     }
 
     /// A newer share lands while the first's computer is being asked, with Ovenlight in the
@@ -403,7 +421,8 @@ final class ShareTests: XCTestCase {
         router.shareItem = item
         router.present(.share)
         try handoff.write(ShareItem(text: "Bread"))
-        XCTAssertFalse(router.mayStillSend(item, handoff: handoff))
+        let app = app()
+        XCTAssertNil(router.mayStillSend(item, to: app, among: [app], handoff: handoff))
     }
 
     /// An alert and a cover released together both fail to show, so a notice queued under the

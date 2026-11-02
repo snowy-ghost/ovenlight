@@ -113,7 +113,7 @@ struct SharePicker: View {
         let reach = await ShareReach.reach(app)
         sending = nil
         // Closed or replaced meanwhile, nothing goes. Locked, the picker's still there past the lock.
-        guard router.mayStillSend(item), !lock.holdsLinks else { return }
+        guard let app = router.mayStillSend(item, to: app, among: registry.apps), !lock.holdsLinks else { return }
         // A failed one keeps the item until its alert's OK closes the picker, so a return to
         // Ovenlight meanwhile finds the same share and leaves the alert up.
         guard reach == .reached else {
@@ -182,12 +182,13 @@ extension Router {
         presentSharePicker()
     }
 
-    /// The item still has a picker up, and is still the one at rest. `shareItem` alone lasts until
-    /// the picker is off the screen, which Cancel started a moment ago, and until a newer share
-    /// that landed meanwhile is read at the next look, which sending would delete unseen.
-    func mayStillSend(_ item: ShareItem, handoff: ShareHandoff = ShareHandoff()) -> Bool {
-        if case .share = sheet { return shareItem == item && handoff.read() == item }
-        return false
+    /// The app as listed now, while the item still has a picker up and is still the one at rest.
+    /// `shareItem` alone lasts until the picker is off the screen, which Cancel started a moment
+    /// ago, and until a newer share that landed meanwhile is read at the next look, which
+    /// sending would delete unseen. An app removed while its computer was asked gets nothing.
+    func mayStillSend(_ item: ShareItem, to app: WebApp, among apps: [WebApp], handoff: ShareHandoff = ShareHandoff()) -> WebApp? {
+        guard case .share = sheet, shareItem == item, handoff.read() == item else { return nil }
+        return apps.first { $0.id == app.id }
     }
 
     /// The picker has closed: the item goes, sent or not, with the notification that led to it.
