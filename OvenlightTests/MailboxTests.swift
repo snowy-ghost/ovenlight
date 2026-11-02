@@ -1197,6 +1197,8 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": .tooOld], remembered: [:], now: .now), .none)
         // Bought here while a computer holds another subscription: the line says which to cancel.
         XCTAssertEqual(PilotLightStore.offer(.own, looking: false, anotherSubscription: true), .own(anotherSubscription: true))
+        // A covering answer that lands during a purchase leaves the plans up, so the purchase completes on them.
+        XCTAssertEqual(PilotLightStore.offer(.elsewhere, looking: false, anotherSubscription: false, purchasing: true), .plans(looking: false))
         XCTAssertEqual(PilotLightCopy.anotherSubscription, "Your computers already have Pilot Light through another subscription. "
                        + "To pay once, cancel that one where you bought it. This one takes over when it ends.")
     }

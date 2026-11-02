@@ -72,6 +72,9 @@ final class PilotLightStore: ObservableObject {
     /// The Pilot Light screen's read is under way (`look`).
     @Published private(set) var looking = false
     private var looks = 0
+    /// A purchase begun on the Pilot Light screen hasn't completed: the plans stay up through
+    /// a covering answer meanwhile, so the purchase's completion still runs.
+    @Published var purchasing = false
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
     /// holds that the relay takes, bought through another store.
@@ -104,14 +107,15 @@ final class PilotLightStore: ObservableObject {
 
     var offer: Offer {
         Self.offer(shownCoverage, looking: looking,
-                   anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now))
+                   anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now),
+                   purchasing: purchasing)
     }
 
-    static func offer(_ coverage: Coverage, looking: Bool, anotherSubscription: Bool) -> Offer {
+    static func offer(_ coverage: Coverage, looking: Bool, anotherSubscription: Bool, purchasing: Bool = false) -> Offer {
         switch coverage {
         case .own: .own(anotherSubscription: anotherSubscription)
-        case .elsewhere: .status
-        case .none: .plans(looking: looking)
+        case .elsewhere where !purchasing: .status
+        case .elsewhere, .none: .plans(looking: looking)
         }
     }
 
@@ -858,7 +862,9 @@ struct PilotLightView: View {
         .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
         .storeButton(.hidden, for: .cancellation)
+        .onInAppPurchaseStart { _ in store.purchasing = true }
         .onInAppPurchaseCompletion { _, result in
+            defer { store.purchasing = false }
             switch result {
             case .success(.success(.verified(let transaction))):
                 await transaction.finish()
