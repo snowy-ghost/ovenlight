@@ -301,6 +301,17 @@ final class ShareTests: XCTestCase {
         XCTAssertNil(router.sheet)
     }
 
+    /// A share past its time goes as Ovenlight comes back, before the lock: what UIKit posts
+    /// first on a return sweeps the app's own hand-off, and nothing on the way reads the lock.
+    func testADayOldShareGoesAsOvenlightComesBack() throws {
+        let handoff = ShareHandoff()
+        addTeardownBlock { handoff.delete() }
+        try handoff.write(ShareItem(text: "Soup"))
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-25 * 60 * 60)], ofItemAtPath: XCTUnwrap(handoff.file).path)
+        NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: nil)
+        XCTAssertNil(handoff.read())
+    }
+
     func testAShareWaitingOpensThePicker() throws {
         let handoff = handoff()
         try handoff.write(ShareItem(text: "Soup"))

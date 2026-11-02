@@ -587,6 +587,22 @@ class OpenPageTests {
         }
     }
 
+    /** A share past its time goes as Ovenlight comes back, with the lock on and before any unlock. */
+    @Test
+    fun testADayOldShareGoesAsOvenlightComesBack() {
+        try {
+            onMain {
+                model.shareHandoff.write(ShareItem(text = "Soup"))
+                assertTrue(model.shareHandoff.file.setLastModified(System.currentTimeMillis() - 25 * 60 * 60 * 1000))
+            }
+            leaveAndComeBackLocked()
+            assertTrue("locked", onMain { model.lock.isLocked.value })
+            assertNull(onMain { model.shareHandoff.read() })
+        } finally {
+            onMain { model.shareHandoff.delete() }
+        }
+    }
+
     /**
      * WebView's select lists and pickers are windows of their own, which leaving composition
      * doesn't close, and nothing reaches one a closed shadow root holds. Whatever a page left
