@@ -440,15 +440,22 @@ final class MembershipNode: ObservableObject {
     /// hold the login's connection and write over the state, so nothing else opens that
     /// directory. Later steps keep their place behind it, running if it ever ends. Past
     /// `stepLimit` the state says to reopen Ovenlight until the step ends, and past `limit` the
-    /// caller goes on (nil waits however long it takes). Both clocks stop while the phone sleeps.
+    /// caller goes on (nil waits however long it takes). Both clocks stop while the phone sleeps,
+    /// and the step's while iOS suspends Ovenlight.
     private func inOrder(within limit: Duration?, _ work: @escaping @MainActor () async -> Void) async {
         let previous = lifecycle
         let returned = FirstResult<Void>()
         let task = Task { @MainActor in
             await previous?.value
             let watch = Task {
-                try? await Task.sleep(for: stepLimit, clock: .suspending)
-                if !Task.isCancelled { send(.error(ConnectionCopy.stuck)) }
+                // In short sleeps, so a suspension with the phone awake counts as one of them.
+                let tick = min(stepLimit, .milliseconds(500))
+                var waited = Duration.zero
+                while waited < stepLimit {
+                    try await Task.sleep(for: tick, clock: .suspending)
+                    waited += tick
+                }
+                send(.error(ConnectionCopy.stuck))
             }
             await work()
             watch.cancel()
