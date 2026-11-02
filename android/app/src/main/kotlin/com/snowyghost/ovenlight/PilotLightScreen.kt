@@ -190,13 +190,14 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
             if (state.looking && !state.pending && !state.onHold && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
             when {
                 state.pending -> Footer(PilotLightCopy.PENDING)
-                // Off whatever a computer last said: the relay won't count the purchase until it's paid.
-                state.onHold -> Footer(PilotLightCopy.ON_HOLD)
+                // Off unless a computer's purchase, which the relay takes, keeps it on.
+                state.onHold && !state.active -> Footer(PilotLightCopy.ON_HOLD)
                 state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Footer(PilotLightCopy.ON)
+                    if (state.onHold) Footer(PilotLightCopy.ON_HOLD_COVERED)
                     if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
-                    if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
+                    if (!state.boughtHere && !state.onHold) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
                     if (state.notificationsOff) {
                         Column {
                             Warning(PilotLightCopy.NOTIFICATIONS_OFF, Modifier.padding(horizontal = 16.dp))

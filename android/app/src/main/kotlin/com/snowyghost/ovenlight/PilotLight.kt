@@ -1162,6 +1162,8 @@ object PilotLightCopy {
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     /** This account's subscription is on hold (see [PilotLightStore.onHold]). */
     const val ON_HOLD = "Google Play couldn’t take your payment, so Pilot Light is off. Fix the payment in Google Play to turn it back on."
+    /** On hold while a purchase a computer holds keeps Pilot Light on. */
+    const val ON_HOLD_COVERED = "Google Play couldn’t take your payment. Fix the payment in Google Play to keep your subscription there."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
     const val NOT_SOLD = "Google Play doesn’t sell Pilot Light to your account."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"

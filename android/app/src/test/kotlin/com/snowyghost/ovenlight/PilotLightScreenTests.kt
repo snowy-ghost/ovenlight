@@ -125,18 +125,28 @@ class PilotLightScreenTests {
 
     /**
      * This account's subscription on hold: the line to fix the payment in Google Play and Manage
-     * subscription, in place of the plans, and Pilot Light reads as off whatever a computer last said.
+     * subscription, in place of the plans, and Pilot Light reads as off.
      */
     @Test
     fun testAHeldSubscriptionAsksToFixThePaymentInPlaceOfThePlans() {
         var managed = 0
-        show(PilotLightScreenState(onHold = true, active = true, looking = true, plans = listOf(yearly, monthly), manage = { managed++ }))
+        show(PilotLightScreenState(onHold = true, looking = true, plans = listOf(yearly, monthly), manage = { managed++ }))
         inEveryLook {
             assertShows(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGE, PilotLightCopy.RESTORE)
             assertLacks("Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.ON, ConnectionCopy.lookingFor(owner = null))
         }
         composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
         assertEquals(1, managed)
+    }
+
+    /** A held subscription while a computer's purchase keeps Pilot Light on: on, with the line to fix the payment and Manage subscription. */
+    @Test
+    fun testAHeldSubscriptionReadsAsOnWhileAComputersPurchaseKeepsItOn() {
+        show(PilotLightScreenState(onHold = true, active = true, boughtHere = false, notificationsOff = true, plans = listOf(yearly, monthly)))
+        inEveryLook {
+            assertShows(PilotLightCopy.ON, PilotLightCopy.ON_HOLD_COVERED, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE)
+            assertLacks(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGED_ELSEWHERE, "Yearly", PilotLightCopy.SUBSCRIBE)
+        }
     }
 
     /** On through another store's purchase on one of the owner's computers: no offer, and no Manage, which would open Play's page. */
