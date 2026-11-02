@@ -1224,8 +1224,9 @@ final class NodeManager: ObservableObject {
     func enableOwner() {
         ownerEnabled = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
-        // and turns it on after (`enableAfterSignOutKey`).
-        if owner.forgetting {
+        // and turns it on after (`enableAfterSignOutKey`). Its mark is set before the computers
+        // are told to forget this iPhone, while the node isn't forgetting yet.
+        if owner.forgetting || UserDefaults.standard.bool(forKey: Self.signOutPendingKey) {
             UserDefaults.standard.set(true, forKey: Self.enableAfterSignOutKey)
         } else {
             UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
@@ -1281,7 +1282,8 @@ final class NodeManager: ObservableObject {
     /// the apps found on the owner's computers go. Before the first unlock the mark reads as
     /// unset, and the next launch finishes it.
     func finishSignOut() async {
-        guard !ownerEnabled, UserDefaults.standard.bool(forKey: Self.signOutPendingKey) else { return }
+        // Use My Own Computers tapped before this ran waits for its end (`enableOwner`).
+        guard UserDefaults.standard.bool(forKey: Self.signOutPendingKey) else { return }
         // Through the same steps as `disableOwner`: a saved login logs out first, so the device
         // doesn't stay listed.
         await forgetOwner()
