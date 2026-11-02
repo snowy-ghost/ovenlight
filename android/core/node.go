@@ -406,8 +406,9 @@ func (n *Node) isPeer(ctx context.Context, ip netip.Addr) bool {
 // peer. tsnet's dialer sends one missing from the live netmap out the phone's own
 // network, so a peer that left since isPeer's status gets no connection rather than
 // whatever answers there. An internet address, never in Tailscale's ranges, goes out
-// as tsnet dials it.
+// as tsnet dials it. An IPv4-mapped address is its IPv4 address here.
 func (n *Node) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+	addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
 	if internet(addr.Addr()) {
 		return n.srv.Dial(ctx, "tcp", addr.String())
 	}
