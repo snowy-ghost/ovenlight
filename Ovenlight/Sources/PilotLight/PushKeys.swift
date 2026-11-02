@@ -54,7 +54,7 @@ enum PushKeys {
     /// or not (`muted`, nil to leave it).
     static func key(for host: String, owner: Bool, muted: Bool? = nil, create: Bool) -> Curve25519.KeyAgreement.PrivateKey? {
         let account = Self.account(host)
-        if let found = all().first(where: { $0.account == account }) {
+        if let found = find(account) {
             if found.owner != owner || muted.map({ $0 != found.muted }) == true {
                 relabel(account, owner: owner, muted: muted ?? found.muted)
             }
@@ -70,7 +70,7 @@ enum PushKeys {
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess || status == errSecDuplicateItem else { return nil }
         // Whichever key the Keychain holds wins, should two adds race.
-        return all().first(where: { $0.account == account })?.key
+        return find(account)?.key
     }
 
     /// Every app's key, for the extension to try.
@@ -81,12 +81,25 @@ enum PushKeys {
         if let accessGroup { lookup[kSecAttrAccessGroup as String] = accessGroup }
         var items: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &items) == errSecSuccess, let found = items as? [[String: Any]] else { return [] }
-        return found.compactMap { item in
-            guard let account = item[kSecAttrAccount as String] as? String, let data = item[kSecValueData as String] as? Data,
-                  let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data) else { return nil }
-            return AppKey(account: account, owner: item[kSecAttrLabel as String] as? String == ownerLabel, key: key,
-                          muted: item[kSecAttrComment as String] as? String == mutedComment)
-        }
+        return found.compactMap(appKey)
+    }
+
+    /// One app's key, by its account, read alone.
+    private static func find(_ account: String) -> AppKey? {
+        var lookup = query(account)
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        lookup[kSecReturnAttributes as String] = true
+        lookup[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess, let found = item as? [String: Any] else { return nil }
+        return appKey(found)
+    }
+
+    private static func appKey(_ item: [String: Any]) -> AppKey? {
+        guard let account = item[kSecAttrAccount as String] as? String, let data = item[kSecValueData as String] as? Data,
+              let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data) else { return nil }
+        return AppKey(account: account, owner: item[kSecAttrLabel as String] as? String == ownerLabel, key: key,
+                      muted: item[kSecAttrComment as String] as? String == mutedComment)
     }
 
     /// The public key as connectors take it: its raw 32 bytes in base64.
