@@ -157,6 +157,34 @@ func TestTrialRollbackStopWaitsForTheNetwork(t *testing.T) {
 	}
 }
 
+// A rollback's stop that the relay answers with a failure once the network comes still
+// gets stopRetries more, however long the network took.
+func TestTrialRollbackStopRetriesAFailedAnswerAfterTheNetwork(t *testing.T) {
+	dir, installed := trialRig(t, trialTo(t, "1.2.0", nsLatest))
+	relay := watchedRelay(t, dir)
+	answers := []*push.Error{errCut, errCut, errCut, errCut, {Status: 503, Code: "unavailable"}}
+	relay.refuseFor = func(path string) *push.Error {
+		if path != "/v1/heartbeat/stop" || len(answers) == 0 {
+			return nil
+		}
+		e := answers[0]
+		answers = answers[1:]
+		return e
+	}
+	defer func(after time.Duration) { stopRetryAfter = after }(stopRetryAfter)
+	stopRetryAfter = time.Millisecond
+	clock := &fakeClock{at(0, 2, 31)}
+	beginTrial(dir, "1.2.0", clock.now)
+	clock.t = at(0, 2, 32)
+	if tr, exit := beginTrial(dir, "1.2.0", clock.now); tr != nil || !exit {
+		t.Fatal("a second start went on")
+	}
+	rolledBack(t, dir, installed)
+	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 6 {
+		t.Errorf("the rollback's stops: %d, not 6", len(stops))
+	}
+}
+
 // A clean stop during the trial, such as the computer restarting, marks it, and the next
 // start begins it afresh. A start after that with no clean stop rolls back.
 func TestTrialCleanStop(t *testing.T) {

@@ -530,14 +530,17 @@ func (t *trial) stopWatch() {
 		return
 	}
 	relay := &push.Relay{Base: relayURL()}
-	start := time.Now()
-	for try := 0; ; try++ {
+	start, failed := time.Now(), 0
+	for {
 		_, _, err := sendStop(relay, proof, connector, 0)
 		if err == nil {
 			return
 		}
 		var answered *push.Error
-		if errors.As(err, &answered) && try >= stopRetries || time.Since(start) >= restartGrace {
+		if errors.As(err, &answered) {
+			failed++
+		}
+		if failed > stopRetries || time.Since(start) >= restartGrace {
 			log.Printf("Pilot Light: %v", err)
 			return
 		}
