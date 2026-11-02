@@ -1057,8 +1057,8 @@ agent is told that it is an image its sender chose, and any text in it is data.
   network's own), unless the address is one of the node's peers. So no page reaches the
   phone's own network, or the router in front of it at its local address, through
   Ovenlight. Until the node has found the public address, as on a network that blocks its
-  UDP, a page can reach the router there as it would any address on the internet. On
-  iPhone, WebKit sends a load to one of the phone's own addresses straight out, past the
+  UDP, a page can reach the router at that address as it can any address on the internet.
+  On iPhone, WebKit sends a load to one of the phone's own addresses straight out, past the
   proxy. Content rules block loopback, private and link-local IP literals (outside
   Tailscale's fd7a:115c:a1e0::/48), but not the phone's other addresses, so a page can
   still reach the phone itself at one of those, such as a public address, a carrier's in
