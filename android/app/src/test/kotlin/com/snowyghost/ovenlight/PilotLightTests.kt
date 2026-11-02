@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,6 +97,9 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** Holds each purchase handed on, once in [puts], until it completes. */
     var putGate: CompletableDeferred<Unit>? = null
 
+    /** Holds a purchase handed to one computer, once in [puts], until it completes. */
+    val hostGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
@@ -121,6 +125,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
         }
         puts += host to proof
         putGate?.await()
+        hostGates[host]?.await()
         val taken = proof !in refusedProofs
         return PilotLightAnswer.Status(status.copy(active = taken, refused = !taken, proof = proof)).also { statuses[host] = it.status }
     }
@@ -263,6 +268,22 @@ class PilotLightTests {
         computers.listing = mapOf("a.ts.net" to "a.ts.net")
         store.listed()
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+    }
+
+    /** A listing that cancels the one before it keeps what that one did: a computer it turned on still registers this phone again. */
+    @Test
+    fun testAComputerTurnedOnIsRegisteredAgainWhenAnotherListingCancelsTheListing() = runTest {
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to off, "b.ts.net" to off).apply { listing = emptyMap() }
+        val store = store(computers)
+        store.opened(emptyList())
+        computers.listing = mapOf("a.ts.net" to "a.ts.net", "b.ts.net" to "b.ts.net")
+        computers.hostGates["b.ts.net"] = CompletableDeferred()
+        val listing = launch { store.listed() }
+        runCurrent()
+        assertEquals("a took the purchase, b's put is under way", listOf("a.ts.net" to "play:t1", "b.ts.net" to "play:t1"), computers.puts)
+        listing.cancelAndJoin()
+        assertEquals("a's turning on isn't lost", 1, registeredAgain)
     }
 
     /**

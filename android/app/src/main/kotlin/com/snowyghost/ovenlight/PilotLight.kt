@@ -910,24 +910,28 @@ class PilotLightStore(
     internal suspend fun forward() {
         val proof = ownProof ?: handedOn() ?: return
         var turnedOnOne = false
-        for ((host, computer) in mutableComputers.value) {
-            val status = (computer as? PilotLightComputer.Status)?.status ?: continue
-            if (status.active || sent[host]?.let { (handed, at) -> handed == proof && now() - at < HAND_AGAIN_EVERY } == true) continue
-            val asked = alertAnswers.toMap()
-            val answer = computers.pilotLight(host, proof)
-            // The owner forgot their computers meanwhile.
-            if (host !in mutableComputers.value) continue
-            when (answer) {
-                is PilotLightAnswer.Status -> {
-                    sent[host] = proof to now()
-                    setComputers(answers + (host to PilotLightComputer.Status(newer(host, answer.status, asked))))
-                    if (answer.status.active) turnedOnOne = true
+        // Once for every computer turned on, and not lost to a listing that cancels this one meanwhile.
+        try {
+            for ((host, computer) in mutableComputers.value) {
+                val status = (computer as? PilotLightComputer.Status)?.status ?: continue
+                if (status.active || sent[host]?.let { (handed, at) -> handed == proof && now() - at < HAND_AGAIN_EVERY } == true) continue
+                val asked = alertAnswers.toMap()
+                val answer = computers.pilotLight(host, proof)
+                // The owner forgot their computers meanwhile.
+                if (host !in mutableComputers.value) continue
+                when (answer) {
+                    is PilotLightAnswer.Status -> {
+                        sent[host] = proof to now()
+                        setComputers(answers + (host to PilotLightComputer.Status(newer(host, answer.status, asked))))
+                        if (answer.status.active) turnedOnOne = true
+                    }
+                    PilotLightAnswer.TooOld -> setComputers(answers + (host to PilotLightComputer.TooOld))
+                    is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> {}
                 }
-                PilotLightAnswer.TooOld -> setComputers(answers + (host to PilotLightComputer.TooOld))
-                is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> {}
             }
+        } finally {
+            if (turnedOnOne) turnedOn()
         }
-        if (turnedOnOne) turnedOn()
     }
 
     /**
