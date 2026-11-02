@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -403,6 +404,21 @@ class MailboxTests {
         fun refresh(mailbox: Mailbox) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, this, hasPilotLight = { true })
         assertTrue("finished", refresh(mailbox).backgroundWork(10.seconds))
         assertFalse("ended by its time", refresh(hanging).backgroundWork(1.seconds))
+    }
+
+    /** A wake cut short by Firebase's time, before its own limit ends it, still leaves a job for what didn't fit. */
+    @Test
+    fun testAWakeCutShortLeavesTheRestToAJob() = runBlocking {
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley", dataStoreID = storeID)
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        keys.key(host, owner = false, create = true)
+        val hanging = Mailbox(relay, { awaitCancellation() }, store, MailboxLedger(File(root, "hanging.json")), File(root, "hanging"), sealing)
+        fun refresh(mailbox: Mailbox) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, this, hasPilotLight = { true })
+        var jobs = 0
+        withTimeoutOrNull(1.seconds) { refresh(hanging).wake(null) { jobs += 1 } }
+        assertEquals("cut short", 1, jobs)
+        refresh(mailbox).wake(null) { jobs += 1 }
+        assertEquals("finished in its time", 1, jobs)
     }
 
     /**

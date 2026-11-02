@@ -152,9 +152,7 @@ class AppModel(context: Context) {
     private val firebase = FirebasePush(context)
     val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull }, log = { OvenlightLog.i(it) })
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn) { record ->
-        record?.let { mailbox.revoke(it) }
-        // Firebase gives a message about 10 seconds (OvenlightMessagingService): a job finishes what doesn't fit.
-        if (!mailbox.backgroundWork(6.seconds)) BackgroundJobs.fetchCopies(context)
+        mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
     }
 
     /** The line before Android's notification question, while it shows (see [askForNotifications]). */
