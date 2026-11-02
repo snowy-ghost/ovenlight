@@ -1082,10 +1082,16 @@ struct FeedbackInbox: View {
         }
     }
 
+    /// Who sent `item`, as its row says: "You" for the owner. A group joiner types their own
+    /// name, so one that reads as "You" is marked as a guest's.
+    nonisolated static func who(_ item: AdminFeedback) -> String {
+        guard item.isFromGuest else { return "You" }
+        return item.from.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("You") == .orderedSame ? "\(item.from) (guest)" : item.from
+    }
+
     private func meta(_ item: AdminFeedback, on machine: OwnerSharing.Machine) -> String {
         let app = machine.apps.first { $0.slug == item.app }?.name ?? item.app
-        let who = item.isFromGuest ? item.from : "You"
-        return "\(who) · \(app) · \(item.at.formatted(.relative(presentation: .named)))"
+        return "\(Self.who(item)) · \(app) · \(item.at.formatted(.relative(presentation: .named)))"
     }
 }
 

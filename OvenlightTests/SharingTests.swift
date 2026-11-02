@@ -1620,6 +1620,19 @@ final class FeedbackTests: XCTestCase {
         XCTAssertEqual(FeedbackInbox.seenUntil(newest, showing: items, leavingOut: []), newest, "never back")
     }
 
+    /// A group joiner can type any name: one that reads as "You" is marked as a guest's, so it
+    /// never reads as the owner's own feedback.
+    func testAGuestNamedYouDoesntReadAsTheOwner() {
+        let at = Date(timeIntervalSince1970: 1_790_000_000)
+        func item(_ from: String, _ role: String) -> AdminFeedback {
+            AdminFeedback(id: from, at: at, app: "book-club", from: from, role: role, note: "hi")
+        }
+        XCTAssertEqual(FeedbackInbox.who(item("you", "guest")), "you (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("YOU", "guest")), "YOU (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("Dimitri", "owner")), "You")
+        XCTAssertEqual(FeedbackInbox.who(item("Sam", "guest")), "Sam")
+    }
+
     func testAnswers() {
         XCTAssertEqual(FeedbackResult.interpret(status: 200, body: Data(#"{"id":"a1"}"#.utf8)), .sent)
         XCTAssertEqual(FeedbackResult.interpret(status: 429, body: Data()), .failed(ConnectionCopy.feedbackTooMany))
