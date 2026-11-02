@@ -1300,6 +1300,24 @@ class PilotLightTests {
         assertEquals("closed: no look of its own", setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
     }
 
+    /** A change that lands while a look is under way is read once it ends, as that look chose its computers when it began. */
+    @Test
+    fun testAChangeDuringALookIsReadOnceItEnds() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val gate = CompletableDeferred<Unit>()
+        computers.gate = gate
+        val store = store(computers)
+        launch { store.look(emptyList()) }
+        runCurrent()
+        computers.statuses["b.ts.net"] = off
+        launch { store.look(emptyList()) }
+        runCurrent()
+        assertEquals("the look under way is still waiting", emptySet<String>(), store.computerStates.value.keys)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
+    }
+
     /** Opening Pilot Light reads Play on its own, so a purchase it finds leaves the test owed, as a return to the app does. */
     @Test
     fun testOpeningPilotLightDoesntRaiseTheNotificationQuestion() = runTest {
@@ -2050,7 +2068,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                 .distinctUntilChanged().collectLatest { if (it != null) refreshSharing(force = true) }
         }
         background.launch { tiles.map { apps -> apps.map { it.host }.toSet() }.distinctUntilChanged().drop(1).collectLatest { refreshSharing(force = true) } }
-        background.launch { sharing.machines.collect { store.listed() } }
+        background.launch { sharing.machines.collectLatest { store.listed() } }
         nodes.enableOwner()
         shape.script(this)
         repeat(200) { randomStep() }

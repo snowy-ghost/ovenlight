@@ -1,7 +1,11 @@
 // Answers range requests for the site's videos, which Workers static assets serve whole.
 // Safari needs ranges to play a video: its first request asks for bytes 0-1 and expects
-// just those two back. wrangler.jsonc runs this for the videos only, and every other file
-// is served as a plain static asset.
+// just those two back. Every other file is served as a plain static asset.
+//
+// Also keeps open.ovenlight.app to what it is for: the join page's Open in Ovenlight on
+// iPhone and the association file that makes that link open the app. Every other path there
+// goes to the same path on ovenlight.app, so the site has one address and the docs keep
+// their script, whose policy names ovenlight.app. What it keeps is not for search.
 // Passes through bytes start to stop and ends the stream there, so no more of the file is
 // read than the range asks for.
 function slice(start, stop) {
@@ -19,8 +23,18 @@ function slice(start, stop) {
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    const onOpenHost = url.hostname === "open.ovenlight.app";
+    if (onOpenHost && !url.pathname.startsWith("/join") && !url.pathname.startsWith("/.well-known/")) {
+      return Response.redirect(`https://ovenlight.app${url.pathname}${url.search}`, 308);
+    }
     const asset = await env.ASSETS.fetch(request);
-    if (asset.status !== 200) return asset;
+    if (onOpenHost) {
+      const kept = new Response(asset.body, asset);
+      kept.headers.set("X-Robots-Tag", "noindex");
+      return kept;
+    }
+    if (asset.status !== 200 || !url.pathname.endsWith(".mp4")) return asset;
     const headers = new Headers(asset.headers);
     headers.set("Accept-Ranges", "bytes");
     const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("Range") ?? "");
