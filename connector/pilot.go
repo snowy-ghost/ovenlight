@@ -919,7 +919,7 @@ func (e *notifyError) Error() string { return e.msg }
 // notified is where a notify went, as POST /v1/notify and `notify --json` answer it.
 type notified struct {
 	Devices int `json:"devices"` // the phones it went to
-	// PhoneLimit is the phones it's for that the relay held it back from: past its line
+	// PhoneLimit is the phones it's for that the relay didn't deliver it to: past its line
 	// of push.LinePhones for this computer.
 	PhoneLimit int `json:"phoneLimit,omitempty"`
 }
@@ -1034,7 +1034,7 @@ func sealable(regs []push.Registration) []keyed {
 }
 
 // settle drops the registrations whose address their push service no longer takes,
-// counts the alerts the relay's line of push.LinePhones held back, and says where the
+// counts the alerts the relay's line of push.LinePhones didn't deliver, and says where the
 // message went.
 func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
 	var out notified

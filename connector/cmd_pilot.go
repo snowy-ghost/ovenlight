@@ -429,7 +429,7 @@ func countLines(v *pilotView, apps []appStatus) []string {
 			said = append(said, fmt.Sprintf("%s weren't sent, for want of Pilot Light", plural(a.Refused, "notification")))
 		}
 		if a.PhoneLimit > 0 {
-			said = append(said, fmt.Sprintf("Pilot Light's relay didn't deliver %s, past the %d phones a computer may notify", plural(a.PhoneLimit, "notification"), push.LinePhones))
+			said = append(said, fmt.Sprintf("Pilot Light's relay didn't deliver %s to phones past the %d a computer may notify", plural(a.PhoneLimit, "notification"), push.LinePhones))
 		}
 		if len(a.Waits) > 0 {
 			longest := slices.MaxFunc(a.Waits, func(x, y claimWait) int { return cmp.Compare(x.Seconds, y.Seconds) })

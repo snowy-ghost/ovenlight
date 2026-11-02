@@ -515,7 +515,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   connector sends the owner's registrations first, and the relay frees an address that
   its push service answers is gone, but a device registering real addresses can still
   fill the rest. Phones past the line get no alerts until a place frees, and
-  `ovenlight pilot-light` counts the ones not delivered.
+  `ovenlight pilot-light` counts the alerts not delivered.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
