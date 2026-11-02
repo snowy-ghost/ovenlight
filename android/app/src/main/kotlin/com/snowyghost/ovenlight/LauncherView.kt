@@ -181,12 +181,12 @@ fun LauncherView(model: AppModel) {
     // The menus' Share and People follow what the connectors report.
     val machines by model.sharing.machines.collectAsState()
     val pilotLightDue by model.pilotLight.cardDue.collectAsState()
-    val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
     val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
-    val pilotLightHeld by model.pilotLight.onHold.collectAsState()
-    // A held or paused subscription covers nothing, so the card shows what was missed and leads to the line to resume it.
-    val pilotLightCard = remember(ownerEnabled, pilotLightDue, pilotLightPurchase, pilotLightComputers, pilotLightHeld, machines) {
-        if (!ownerEnabled || !pilotLightDue || model.pilotLight.coverage() != Coverage.None) return@remember null
+    // Read in every recomposition, as Settings does, since the grace window moves with the clock.
+    // Reading Play's answers recomposes the launcher when they change. A held or paused
+    // subscription covers nothing, so the card shows what was missed and leads to the line to resume it.
+    for (input in listOf(model.pilotLight.purchase, model.pilotLight.onHold)) input.collectAsState().value
+    val pilotLightCard = if (!ownerEnabled || !pilotLightDue || model.pilotLight.coverage() != Coverage.None) null else {
         PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
     val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {
