@@ -207,7 +207,8 @@ final class PushRegistration: NSObject, ObservableObject {
             Task { [self] in
                 await sending[slot]?.value
                 guard !Task.isCancelled else { return }
-                await sendRemoval(at: slot)?.value
+                // Or the one `retryPending` started first.
+                await (sendRemoval(at: slot) ?? sending[slot])?.value
             }
         }
         let ended = FirstResult<Void>()
