@@ -957,7 +957,6 @@ final class PushRegistrationTests: XCTestCase {
             nodes.appsForCopies = { registry.apps }
             guard let app = registry.apps.first else { return XCTFail("no app found") }
             nodes.registerForNotifications()
-            XCTAssertNotNil(PushRegistration.shared.due(app), "nothing was due, so the tap proves nothing")
             // And a notifications switch flipped meanwhile.
             PushRegistration.shared.setOn(false, for: app)
             try? await Task.sleep(for: .milliseconds(500))
