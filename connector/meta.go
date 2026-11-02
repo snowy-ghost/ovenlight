@@ -239,9 +239,9 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	// The spec's two, each compared whole as the phones do, and files only with POST.
 	switch lower := strings.ToLower(enctype); {
 	case lower == filesEnctype && method != "POST":
-		return nil, "its enctype, " + filesEnctype + ", takes files, which need method POST"
+		return nil, "its enctype is " + filesEnctype + ", which needs method POST"
 	case lower != formEnctype && lower != filesEnctype:
-		return nil, "its enctype is " + strconv.Quote(enctype) + ", and only " + formEnctype + ", or " + filesEnctype + " for files, is allowed"
+		return nil, "its enctype is " + strconv.Quote(enctype) + ", and only " + formEnctype + " and " + filesEnctype + " are allowed"
 	default:
 		enctype = lower
 	}

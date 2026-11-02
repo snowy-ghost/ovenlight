@@ -938,10 +938,10 @@ func discoveryChecks(app App, host string) []Check {
 		case why != "":
 			checks = append(checks, Check{ID: "share-target", Status: statusWarn, Actor: actorAgent,
 				Message: "the web manifest's share_target isn't used, so Ovenlight won't offer the app for shares: " + clip(why, 200),
-				Fix:     `Declare it as {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}}, with a relative action, method GET or POST, and at least one of those params.`})
+				Fix:     `Declare it as {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}}, with a relative action, method GET or POST, enctype left out or application/x-www-form-urlencoded, and at least one of those params.`})
 		case target != nil && target.Enctype != formEnctype:
 			checks = append(checks, Check{ID: "share-target", Status: statusWarn, Actor: actorAgent,
-				Message: "the web manifest's share_target takes files (multipart/form-data), which Ovenlight doesn't send yet, so it won't offer the app for shares",
+				Message: "the web manifest's share_target isn't used, so Ovenlight won't offer the app for shares: it takes files (multipart/form-data), which Ovenlight doesn't send yet",
 				Fix:     `Take shares with "method": "GET" and no enctype, or with "method": "POST" and "enctype": "application/x-www-form-urlencoded".`})
 		}
 	}
