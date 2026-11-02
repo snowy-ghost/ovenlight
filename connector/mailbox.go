@@ -1450,7 +1450,7 @@ func (r *boxRound) hold(t *boxTarget) {
 
 // store puts one object, noting what the relay says is left of the day's writes.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
-	left, err := r.d.pilot.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
+	left, _, err := r.d.pilot.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
 		box := r.d.pilot.box
 		box.mu.Lock()

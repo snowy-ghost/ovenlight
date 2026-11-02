@@ -68,8 +68,8 @@ type fakeRelay struct {
 	spent func(path string) bool
 	// writes, when set, is the purchase's writes a day, by the UTC day of date: each box
 	// PUT spends one, those past it are 429 until the day ends but for the room kept for
-	// revocations, and each answers how many are left, as the relay does. wrote is what
-	// each day spent.
+	// revocations, and each answers how many are left and the day, as the relay does. wrote
+	// is what each day spent.
 	writes int
 	wrote  map[time.Time]int
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
@@ -132,7 +132,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		if f.spent != nil && e == nil && f.spent(r.URL.Path) && !keptFor(r, raw, body) {
 			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
 		}
-		left := -1
+		left, relayDay := -1, int64(0)
 		if f.writes > 0 && e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
 			day := f.date().UTC().Truncate(24 * time.Hour)
 			if f.wrote == nil {
@@ -142,7 +142,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(f.date())}
 			} else {
 				f.wrote[day]++
-				left = max(f.writes-f.wrote[day], 0)
+				left, relayDay = max(f.writes-f.wrote[day], 0), day.Unix()/86_400
 			}
 		}
 		if e == errCut {
@@ -230,7 +230,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				}
 				reply := map[string]any{}
 				if left >= 0 {
-					reply["writes"] = left
+					reply["writes"], reply["day"] = left, relayDay
 				}
 				json.NewEncoder(w).Encode(reply)
 				return
