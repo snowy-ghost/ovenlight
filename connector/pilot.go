@@ -1585,6 +1585,13 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		log.Printf("Pilot Light: checking in with the relay: %v", err)
 		p.dirty.Store(true) // again in a minute
 		p.stopFailed, p.cut = len(down) == 0, len(down) > 0
+		if bad != nil && bad.Status == http.StatusTooManyRequests && len(down) > 0 {
+			// The relay's rate limit comes before it touches any watch, so this check-in
+			// armed nothing. A 5xx may come after, so its phones stay unanswered.
+			if err := p.saveLocked(func(st *pilotState) { st.Unanswered = prior }); err != nil {
+				log.Printf("Pilot Light: %v", err)
+			}
+		}
 		return false
 	}
 	if !reflect.DeepEqual(st, p.st) || st.AlertedAt != p.acked {

@@ -2426,6 +2426,35 @@ func TestAnAlertPastTheLineForEveryPhoneOwesNoAllClear(t *testing.T) {
 	}
 }
 
+// A check-in the relay's rate limit refused armed nothing, so the alert the next one hears
+// of has its all-clear go only to the phones a check-in the relay took had.
+func TestARateLimitedCheckInAddsNoPhoneToTheAllClear(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nIPad"}, tablet.body(true))
+	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "Too many requests."})
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.refuse, relay.alertedAt = nil, clock.now().Unix()
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(t.Context())
+	var to []string
+	for _, c := range relay.calls("/v1/send") {
+		for _, m := range c.Body["messages"].([]any) {
+			to = append(to, tokenOf(m))
+		}
+	}
+	if n := len(relay.calls("/v1/heartbeat")); n != 3 || !slices.Equal(to, []string{phone.token}) {
+		t.Fatalf("%d check-ins, the all-clear to %d phones, the tablet's among them %v", n, len(to), slices.Contains(to, tablet.token))
+	}
+}
+
 // The ask after a watch's end waits endedWait from the answer of the empty check-in that
 // ended it, however long that took to come.
 func TestTheEndedAskWaitsFromTheAnswer(t *testing.T) {
