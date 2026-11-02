@@ -411,11 +411,11 @@ final class MembershipNode: ObservableObject {
         }
     }
 
-    /// `untilClosed` waits however long the close takes, for a caller about to delete its state.
-    func stop(untilClosed: Bool = false) async {
+    /// Stops the node, after any start or stop under way, waiting for it for `stepLimit`.
+    func stop() async {
         generation += 1 // a start under way closes the node it opens and returns
         status = nil // so a wait on this node reads the next one's status, not this one's last
-        await inOrder(within: untilClosed ? nil : stepLimit) { [self] in await close() }
+        await inOrder(within: stepLimit) { [self] in await close() }
     }
 
     /// A stop's step: the node closes, however long that takes.
