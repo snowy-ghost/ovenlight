@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // testSupervisors runs commands with this process's environment, skipping the login
@@ -1872,6 +1873,56 @@ func TestReadEnd(t *testing.T) {
 
 // ovenlight logs -f opens its fence even before the app has written anything, and what
 // the app writes next lands inside it, since the fence stays open while it follows.
+// ovenlight logs leaves out the control characters an app's output carries, as a guest's
+// request line can, so none reaches the owner's terminal as an escape sequence: with -f
+// too, keeping a character split between two reads whole.
+func TestLogsStripControlCharacters(t *testing.T) {
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "npm start", Dir: dir}}}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(appLogDir(p.state), 0o700)
+	path := appLogPath(p.state, "coach")
+	const line = "GET /\x1b]52;c;aGk=\x07 200\nok\t\x1b[2K\rforged \xc3"
+	os.WriteFile(path, []byte(line+"\xa9\n"), 0o600)
+	clean := func(how, out string) {
+		t.Helper()
+		if strings.ContainsFunc(out, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) || !strings.Contains(out, "ok\t") || !strings.Contains(out, "forged é\n") {
+			t.Errorf("ovenlight logs%s printed %q", how, out)
+		}
+	}
+	out, _, err := captureOutput(t, func() error { return cmdLogs([]string{"coach", "--config", p.config, "--state", p.state}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean("", out)
+
+	os.WriteFile(path, nil, 0o600)
+	stop := make(chan struct{})
+	logsDone, logsEvery = stop, 5*time.Millisecond
+	out, _, err = captureOutput(t, func() error {
+		done := make(chan error)
+		go func() { done <- cmdLogs([]string{"coach", "--config", p.config, "--state", p.state, "-f"}) }()
+		waitFor(t, func() bool {
+			f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+			f.WriteString(line)
+			time.Sleep(20 * time.Millisecond) // a read or two between the halves
+			f.WriteString("\xa9\n")
+			f.Close()
+			b, _ := os.ReadFile(os.Stdout.Name())
+			return strings.Contains(string(b), "forged é\n")
+		}, "the appended line, whole")
+		close(stop)
+		return <-done
+	})
+	logsDone, logsEvery = nil, 500*time.Millisecond
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean(" -f", out)
+}
+
 func TestLogsFollowStaysFenced(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
