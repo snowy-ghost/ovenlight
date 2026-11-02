@@ -317,7 +317,7 @@ data class PlayPurchase(
     val acknowledged: Boolean,
     val autoRenewing: Boolean,
 ) {
-    /** [OnHold]: Play suspended it for a payment it couldn't take (account hold), which the relay doesn't count. */
+    /** [OnHold]: Play suspended it for a payment it couldn't take (account hold) or a pause, which the relay doesn't count. */
     enum class State { Purchased, Pending, OnHold, Other }
 }
 
@@ -426,7 +426,7 @@ class PilotLightStore(
 
     private val mutableOnHold = MutableStateFlow(false)
 
-    /** This account's subscription is on hold, as Play last said: Pilot Light is off until the payment is fixed in Google Play. */
+    /** This account's subscription is on hold or in a pause, as Play last said: it covers nothing until it's resumed or the payment is fixed in Google Play. */
     val onHold: StateFlow<Boolean> = mutableOnHold
 
     /** Each computer's last answer, by the host it answered on (see [setComputers]). */
@@ -554,8 +554,11 @@ class PilotLightStore(
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
 
-    /** Pilot Light covers the owner, so it's never offered again: nobody pays twice (see [coverage]). */
-    val isActive: Boolean get() = coverage(mutablePurchase.value, mutableComputers.value, clock()) != Coverage.None
+    /** What covers the owner now, with this account's subscription held or paused as Play last said: what every screen reads (see [Companion.coverage]). */
+    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = mutableOnHold.value)
+
+    /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
+    val isActive: Boolean get() = coverage() != Coverage.None
 
     private fun billing(): Billing = billing ?: makeBilling { update -> scope.launch { updated(update) } }.also {
         billing = it
@@ -1036,10 +1039,16 @@ class PilotLightStore(
         private const val HAND_AGAIN_EVERY = 3_600_000L
         private const val RESTORE_EVERY = 4 * 3_600_000L
 
-        /** What covers the owner: a purchase on this phone's Play account, or one a computer holds that the relay takes, bought through another store. */
-        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Coverage = when {
+        /**
+         * What covers the owner: a purchase on this phone's Play account, or one a computer holds
+         * that the relay takes, bought through another store. While this account's subscription is
+         * on hold or in a pause ([held]), only another store's proof a computer gave this launch counts:
+         * a `play:` one, or a remembered answer, may be the held one. Screens read the store's own
+         * [PilotLightStore.coverage], which passes [held] itself.
+         */
+        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Boolean): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
-            computers.values.any { isOn(it) && !lapsed(it, now) } -> Coverage.Elsewhere
+            computers.values.any { isOn(it) && !lapsed(it, now) && (!held || (it as? PilotLightComputer.Status)?.status?.proof?.startsWith("play:") == false) } -> Coverage.Elsewhere
             else -> Coverage.None
         }
 
@@ -1173,8 +1182,8 @@ object PilotLightCopy {
     const val TWO_SUBSCRIPTIONS = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
-    /** This account's subscription is on hold (see [PilotLightStore.onHold]). */
-    const val ON_HOLD = "Google Play couldn’t take your payment, so Pilot Light is off. Fix the payment in Google Play to turn it back on."
+    /** This account's subscription is on hold or in a pause, and nothing else covers the owner (see [PilotLightStore.onHold]). */
+    const val ON_HOLD = "Your subscription is paused or on hold in Google Play, so Pilot Light is off. Tap Manage subscription to resume it or fix the payment."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
     const val NOT_SOLD = "Google Play doesn’t sell Pilot Light to your account."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
