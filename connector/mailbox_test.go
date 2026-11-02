@@ -5906,6 +5906,37 @@ func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
 	}
 }
 
+// The index's seq keeps rising across a restart, with the ledger kept or lost, so the
+// relay applies the first index after it without a stale refusal.
+func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ledger lost %v", lost), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			s.write("coach")
+			s.round(mailboxPace)
+			if lost {
+				if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			box, err := openMailbox(s.d.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.d.pilot.box = box
+			s.clock.add(time.Second) // a restart takes at least that
+			indexes := len(s.relay.calls("/v1/box/index"))
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 1 || !s.current(owner) {
+				t.Errorf("after the restart: %d indexes, the owner's copy %q", got, s.start(owner))
+			}
+		})
+	}
+}
+
 // An index the relay sees through after the connector gave up on it, once later rounds
 // put new bodies up, takes away nothing a live copy names.
 func TestMailboxLateIndex(t *testing.T) {
