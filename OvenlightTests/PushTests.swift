@@ -48,7 +48,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(more.apps, ["A", "B", "C"])
         XCTAssertEqual(more.more, 2)
         XCTAssertEqual(try XCTUnwrap(PushPresentation.of(more, now: more.at, seenBefore: false)).body,
-                       "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
+                       "It may be asleep or offline, or its apps may need you to sign in again. A, B, C, and 2 more aren’t live until it’s back.")
         let held = try PushSeal.open(vectors.vectors[3].sealed, with: key)
         XCTAssertEqual(held.kind, "down")
         XCTAssertEqual(held.key, "MDEyMzQ1Njc4OTo7PD0-Pw")
@@ -96,13 +96,13 @@ final class PushMessageTests: XCTestCase {
         }
         let one = try alert(["Chores"])
         XCTAssertEqual(one.title, "Riley’s Mac can’t be reached")
-        XCTAssertEqual(one.body, "It may be asleep or offline. Chores isn’t live until it’s back.")
+        XCTAssertEqual(one.body, "It may be asleep or offline, or its apps may need you to sign in again. Chores isn’t live until it’s back.")
         XCTAssertFalse(one.quiet)
-        XCTAssertEqual(try alert(["Chores", "House Guide"]).body, "It may be asleep or offline. Chores and House Guide aren’t live until it’s back.")
-        XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
-        XCTAssertEqual(try alert(["A"], more: 1).body, "It may be asleep or offline. A and 1 more aren’t live until it’s back.")
-        XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren’t live until it’s back.")
-        XCTAssertEqual(try alert(["A"], more: .max).body, "It may be asleep or offline. A and 999 more aren’t live until it’s back.",
+        XCTAssertEqual(try alert(["Chores", "House Guide"]).body, "It may be asleep or offline, or its apps may need you to sign in again. Chores and House Guide aren’t live until it’s back.")
+        XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline, or its apps may need you to sign in again. A, B, C, and 2 more aren’t live until it’s back.")
+        XCTAssertEqual(try alert(["A"], more: 1).body, "It may be asleep or offline, or its apps may need you to sign in again. A and 1 more aren’t live until it’s back.")
+        XCTAssertEqual(try alert([]).body, "It may be asleep or offline, or its apps may need you to sign in again. Your apps on it aren’t live until it’s back.")
+        XCTAssertEqual(try alert(["A"], more: .max).body, "It may be asleep or offline, or its apps may need you to sign in again. A and 999 more aren’t live until it’s back.",
                        "a count that would overflow")
     }
 

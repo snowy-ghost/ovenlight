@@ -333,8 +333,8 @@ enum PushCopy {
     static func unreachableBody(apps: [String], more: Int) -> String {
         let named = Array(apps.prefix(3))
         let others = min(max(more, 0), 999) + apps.count - named.count
-        guard !named.isEmpty else { return "It may be asleep or offline. Your apps on it aren’t live until it’s back." }
+        guard !named.isEmpty else { return "It may be asleep or offline, or its apps may need you to sign in again. Your apps on it aren’t live until it’s back." }
         let list = (others > 0 ? named + ["\(others) more"] : named).formatted(.list(type: .and))
-        return "It may be asleep or offline. \(list) \(named.count + others == 1 ? "isn’t" : "aren’t") live until it’s back."
+        return "It may be asleep or offline, or its apps may need you to sign in again. \(list) \(named.count + others == 1 ? "isn’t" : "aren’t") live until it’s back."
     }
 }
