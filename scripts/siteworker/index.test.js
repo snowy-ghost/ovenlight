@@ -1,4 +1,4 @@
-// Run with: node --test scripts/siteworker/index.test.js
+// Run with: node --test scripts/siteworker/*.test.js
 import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "./index.js";
