@@ -106,6 +106,7 @@
     <string name="feedback_inbox_none_detail">People send it with Send feedback in an open app’s menu.</string>
     <string name="feedback_inbox_screenshot_only">Screenshot only</string>
     <string name="feedback_inbox_you">You</string>
+    <string name="feedback_inbox_guest_named_you">%1$s (guest)</string>
     <string name="feedback_inbox_from">From %1$s</string>
     <string name="feedback_inbox_from_guest">From %1$s (guest)</string>
     <string name="feedback_inbox_screenshot">Screenshot</string>

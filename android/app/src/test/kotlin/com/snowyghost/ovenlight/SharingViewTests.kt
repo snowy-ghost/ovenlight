@@ -198,6 +198,19 @@ class SharingViewTests {
         text("Sam · Book Club · 30 minutes ago").assertIsDisplayed()
     }
 
+    /** A group joiner can type any name: one that reads as "You" is marked as a guest's, so it never reads as the owner's own feedback. */
+    @Test
+    fun testAGuestNamedYouDoesntReadAsTheOwner() {
+        val feedback = listOf(
+            AdminFeedback("f1", now.minusSeconds(1_800), "book-club", "you", "guest", note = "The chapter list stops scrolling."),
+            AdminFeedback("f2", now.minusSeconds(7_200), "book-club", "Dimitri", "owner", note = "The cover is blurry."),
+        )
+        show(state(listOf(machine.copy(feedback = feedback))))
+        composeRule.onNodeWithText("Feedback").performClick()
+        text("you (guest) · Book Club · 30 minutes ago").assertIsDisplayed()
+        text("You · Book Club · 2 hours ago").assertIsDisplayed()
+    }
+
     @Test
     fun testPeopleAndSharingSaysWhyItsEmpty() {
         show(state(emptyList()).copy(isAvailable = false))
