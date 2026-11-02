@@ -796,6 +796,57 @@ final class SafariClearTests: XCTestCase {
         router.sheetDismissed()
         XCTAssertEqual(router.openApp?.id, photos.id)
     }
+
+    private func safari(in controller: UIViewController) -> SafariController? {
+        controller as? SafariController ?? controller.children.lazy.compactMap { self.safari(in: $0) }.first
+    }
+
+    private func tailscaleSheet(_ signIn: URL?) -> UIHostingController<some View> {
+        var sheet: RootSheet? = signIn.map { .login($0) } ?? .approve
+        let binding = Binding<RootSheet?>(get: { sheet }, set: { sheet = $0 })
+        return UIHostingController(rootView: TailscaleSheet(signIn: signIn, sheet: binding).environmentObject(Router()))
+    }
+
+    /// The sheet itself, not only the steps it calls: each page counts itself as up while on
+    /// screen, and the sign-in page closing with no approval to hand on to forgets the sign-in.
+    func testTheSignInSheetCountsItselfAndForgetsTheSignInAsItCloses() async throws {
+        let root = UIViewController()
+        _ = try window(root)
+        for signIn in [URL(string: "https://login.tailscale.com/a/abc123")!, nil] {
+            let before = cleared
+            let sheet = tailscaleSheet(signIn)
+            await present(sheet, on: root)
+            try await until("up: \(String(describing: signIn))") { TailscaleSheet.shown == 1 && safari(in: sheet) != nil }
+            await dismiss(root)
+            try await until("gone: \(String(describing: signIn))") { TailscaleSheet.shown == 0 && cleared == before + 1 }
+        }
+    }
+
+    /// A page's Safari view closed just before the sign-in opens: its clear, still under way,
+    /// would take what the sign-in page signs in, so that page and the Machines page show once it's done.
+    func testTheSignInPageWaitsForAClearUnderWay() async throws {
+        let root = UIViewController()
+        _ = try window(root)
+        var finish: [@MainActor () -> Void] = []
+        SafariData.clearData = { finish.append($0) }
+        for signIn in [URL(string: "https://login.tailscale.com/a/abc123")!, nil] {
+            SafariData.clear()
+            let sheet = tailscaleSheet(signIn)
+            await present(sheet, on: root)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertNil(safari(in: sheet), "shown under the clear: \(String(describing: signIn))")
+            var went = 0
+            SafariData.whenSettled { went += 1 }
+            XCTAssertEqual(went, 0)
+            finish.forEach { $0() }
+            XCTAssertEqual(went, 1, "\(finish.count) clears")
+            finish = []
+            try await until("shown once it's done: \(String(describing: signIn))") { safari(in: sheet) != nil }
+            await dismiss(root)
+            try await until("gone") { TailscaleSheet.shown == 0 }
+        }
+        finish.forEach { $0() }
+    }
 }
 
 /// SplitMix64, for random runs that repeat from a fixed seed.
