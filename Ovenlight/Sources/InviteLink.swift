@@ -90,6 +90,9 @@ struct InviteLink: Codable, Equatable, Hashable {
     /// The page universal links open. With Ovenlight installed iOS hands them to it
     /// (Associated Domains); otherwise the page offers Ovenlight.
     static let joinPage = URL(string: "https://ovenlight.app/join")!
+    /// The join page's hosts. iOS opens the app for a tapped link only to another domain than
+    /// the page's own, so the page's Open in Ovenlight on iPhone links to `open`.
+    private static let universalHosts: Set<String> = ["ovenlight.app", "open.ovenlight.app"]
 
     /// Whether a link is an invite, in any form Ovenlight accepts, before checking its fields.
     static func isInvite(_ url: URL) -> Bool { encodedFields(of: url) != nil }
@@ -102,7 +105,7 @@ struct InviteLink: Codable, Equatable, Hashable {
             guard url.host?.lowercased() == "join" else { return nil }
             return URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? ""
         }
-        guard scheme == "https", url.host?.lowercased() == joinPage.host, url.port == nil,
+        guard scheme == "https", universalHosts.contains(url.host?.lowercased() ?? ""), url.port == nil,
               universalPaths.contains(url.path) else { return nil }
         guard let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
               !fields.isEmpty else { return nil }

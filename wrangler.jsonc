@@ -13,5 +13,7 @@
   // Renders docs/ into site/ before each deploy and wrangler dev, and stops on a broken
   // doc link. Needs Go.
   "build": { "command": "go run .", "cwd": "scripts/sitedocs" },
-  "routes": [{ "pattern": "ovenlight.app", "custom_domain": true }]
+  // open.ovenlight.app serves the same files, for the join page's Open in Ovenlight on iPhone
+  // (site/join.js).
+  "routes": [{ "pattern": "ovenlight.app", "custom_domain": true }, { "pattern": "open.ovenlight.app", "custom_domain": true }]
 }

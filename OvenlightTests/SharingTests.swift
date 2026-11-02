@@ -56,7 +56,8 @@ final class InviteLinkTests: XCTestCase {
     func testReadsTheUniversalLink() throws {
         let link = try parse(connectorLink)
         XCTAssertEqual(try parse(universalLink), link)
-        for variant in ["https://Ovenlight.APP/join#", "https://ovenlight.app/join.html#", "https://ovenlight.app/join/#"] {
+        for variant in ["https://Ovenlight.APP/join#", "https://ovenlight.app/join.html#", "https://ovenlight.app/join/#",
+                        "https://open.ovenlight.app/join#"] {
             let text = universalLink.replacingOccurrences(of: "https://ovenlight.app/join#", with: variant)
             XCTAssertEqual(try parse(text), link, variant)
         }
@@ -66,7 +67,7 @@ final class InviteLinkTests: XCTestCase {
     func testRefusesUniversalLinksFromElsewhere() {
         let fields = String(universalLink.split(separator: "#", maxSplits: 1)[1])
         for text in ["https://evil.example/join#", "https://ovenlight.app.evil.example/join#",
-                     "https://www.ovenlight.app/join#", "http://ovenlight.app/join#", "https://ovenlight.app:8443/join#",
+                     "https://www.ovenlight.app/join#", "https://open.ovenlight.app.evil.example/join#", "http://ovenlight.app/join#", "https://ovenlight.app:8443/join#",
                      "https://ovenlight.app/ovenlight/join#", "https://ovenlight.app/joined#",
                      "https://ovenlight.app/privacy#"] {
             XCTAssertEqual(error(text + fields), .notAnInvite, text)
