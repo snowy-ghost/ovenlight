@@ -5,7 +5,9 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Where an app takes a share: its web manifest's `share_target`, from its connector's
@@ -79,20 +81,26 @@ data class ShareTarget(
 
         /**
          * The manifest's `share_target`, as the connector reads it (`webManifest.shareTarget`):
-         * null for an action off the manifest's origin, a method other than GET or POST, or no
-         * params. A multipart target stays as declared, and [canSend] turns it down for now.
+         * null for a field that's there with another type, or an action off the manifest's
+         * origin. Keys go by their case, and spaces around the action aren't part of it, as a
+         * browser reads it. Which methods and params a phone can send is [canSend]'s to say.
          */
         fun fromManifest(json: JsonObject, manifestURL: URI): ShareTarget? {
-            val declared = json["params"] as? JsonObject
-            val params = Params(declared?.string("title"), declared?.string("text"), declared?.string("url"))
+            val declared = json["params"].takeUnless { it is JsonNull } ?: JsonObject(emptyMap())
+            if (declared !is JsonObject) return null
+            if (!json.allStrings("action", "method", "enctype") || !declared.allStrings("title", "text", "url")) return null
+            val params = Params(declared.string("title"), declared.string("text"), declared.string("url"))
             val method = (json.string("method") ?: "GET").uppercase(Locale.ROOT)
             val enctype = (json.string("enctype") ?: urlencoded).lowercase(Locale.ROOT)
-            val action = json.string("action")?.takeIf { it.isNotEmpty() } ?: return null
+            val action = json.string("action")?.trim { it <= ' ' }?.takeIf { it.isNotEmpty() } ?: return null
             val url = manifestURL.resolving(action)?.takeIf { NavigationPolicy.isAppOrigin(it, manifestURL) } ?: return null
-            if (params.isEmpty || (method != "GET" && method != "POST")) return null
             val path = url.rawPath.orEmpty() + (url.rawQuery?.let { "?$it" } ?: "")
             return ShareTarget(path, method, enctype, params)
         }
+
+        /** Each of [keys] is missing, null or a string. */
+        private fun JsonObject.allStrings(vararg keys: String): Boolean =
+            keys.all { key -> this[key].let { it == null || it is JsonNull || (it is JsonPrimitive && it.isString) } }
 
         /** application/x-www-form-urlencoded, as a browser submits a form. */
         private fun formEncoded(value: String): String = URLEncoder.encode(value, "UTF-8")

@@ -73,14 +73,39 @@ class ShareTests {
         assertNull(ManifestParser.metadata("{}".toByteArray(), manifestURL).shareTarget)
     }
 
+    /** Whether the picker lists an app whose manifest declares [declared], for an item with all three fields. */
+    private fun listed(declared: String): Boolean {
+        val app = app(shareTarget = parsed(declared))
+        return !ShareRows(listOf(app), ShareItem("Soup", "Leek and potato", "https://example.com/soup"), emptySet()).isEmpty
+    }
+
     @Test
     fun testAShareTargetAPhoneCantUseIsNone() {
-        assertNull("off origin", parsed("""{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"""))
-        assertNull("another host as a path", parsed("""{"action": "//elsewhere.example/share", "params": {"url": "url"}}"""))
-        assertNull("no action", parsed("""{"params": {"url": "url"}}"""))
-        assertNull("another method", parsed("""{"action": "/share", "method": "PUT", "params": {"url": "url"}}"""))
-        assertNull("no params", parsed("""{"action": "/share", "params": {}}"""))
-        assertNull("only files", parsed("""{"action": "/share", "params": {"files": []}}"""))
+        assertFalse("off origin", listed("""{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"""))
+        assertFalse("another host as a path", listed("""{"action": "//elsewhere.example/share", "params": {"url": "url"}}"""))
+        assertFalse("no action", listed("""{"params": {"url": "url"}}"""))
+        assertFalse("another method", listed("""{"action": "/share", "method": "PUT", "params": {"url": "url"}}"""))
+        assertFalse("no params", listed("""{"action": "/share", "params": {}}"""))
+        assertFalse("only files", listed("""{"action": "/share", "params": {"files": []}}"""))
+        assertTrue(listed("""{"action": "/share", "params": {"url": "url"}}"""))
+    }
+
+    /**
+     * The connector's reading is the one to agree with: a field that's there with another type
+     * makes the target unusable, an empty method is no method, keys go by their case, and spaces
+     * around the action aren't part of it.
+     */
+    @Test
+    fun testAShareTargetReadsAsTheConnectorReadsIt() {
+        assertFalse("empty method", listed("""{"action": "/share", "method": "", "params": {"url": "url"}}"""))
+        assertFalse("numeric method", listed("""{"action": "/share", "method": 5, "params": {"url": "url"}}"""))
+        assertFalse("numeric enctype", listed("""{"action": "/share", "enctype": 5, "params": {"url": "url"}}"""))
+        assertFalse("numeric param", listed("""{"action": "/share", "params": {"url": 1, "text": "text"}}"""))
+        assertFalse("params not an object", listed("""{"action": "/share", "params": "url"}"""))
+        assertFalse("upper-case keys", listed("""{"ACTION": "/share", "Params": {"URL": "url"}}"""))
+        assertEquals("padded action", "/app/share", parsed("""{"action": " share ", "params": {"url": "url"}}""")?.action)
+        assertTrue("padded action", listed("""{"action": " /share ", "params": {"url": "url"}}"""))
+        assertTrue("a null member is none", listed("""{"action": "/share", "method": null, "params": {"url": "url", "text": null}}"""))
     }
 
     /** Multipart stays as declared, for a later version, and this one sends nothing to it. */
