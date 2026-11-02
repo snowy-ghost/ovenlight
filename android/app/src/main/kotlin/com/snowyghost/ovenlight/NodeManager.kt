@@ -395,14 +395,11 @@ class MembershipNode(
     }
     }
 
-    /**
-     * Closes the node, keeping its state on disk, or with [forget] deleting it before any start
-     * waiting on the stop can run. Finishes even when its caller is canceled (see [start]).
-     */
-    suspend fun stop(forget: Boolean = false) = withContext(NonCancellable) {
+    /** Closes the node, keeping its state on disk. Finishes even when its caller is canceled (see [start]). */
+    suspend fun stop() = withContext(NonCancellable) {
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
-    inOrder(STEP_LIMIT_MILLIS) { close(forget) }
+    inOrder(STEP_LIMIT_MILLIS) { close(forget = false) }
     }
 
     /**
