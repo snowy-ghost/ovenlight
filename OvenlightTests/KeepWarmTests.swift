@@ -113,6 +113,23 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(store.hasBody(sha(Data("left over".utf8)), in: id), "a body no entry names")
     }
 
+    /// A commit leaves the bodies it doesn't name while another fetch is under way, which may
+    /// be about to save a copy that names them, and the next commit takes them.
+    func testACopyKeepsTheBodiesOfAFetchStillUnderWay() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        let other = Data("the other fetch's".utf8)
+        store.fetching(id, true)
+        store.fetching(id, true)
+        try store.writeBody(other, hash: sha(other), in: id)
+        try saveCopy(recipeBox, in: store, id: id)
+        XCTAssertTrue(store.hasBody(sha(other), in: id), "deleted under the other fetch")
+        store.fetching(id, false)
+        try saveCopy(recipeBox, in: store, id: id)
+        XCTAssertFalse(store.hasBody(sha(other), in: id), "kept once only this fetch was under way")
+        store.fetching(id, false)
+    }
+
     func testOldCopiesGo() throws {
         let store = temporaryStore(self)
         let id = try saveCopy(recipeBox, in: store, fetched: Date(timeIntervalSinceNow: -CopyStore.maxAge - 60))
