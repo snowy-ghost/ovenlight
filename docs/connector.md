@@ -439,8 +439,8 @@ app at its new address, and its tiles for the old ones stop opening, so remove t
 ## Notifications
 
 With Pilot Light, a subscription you buy in Ovenlight on your phone (Settings, Pilot
-Light), your apps can notify the people who use them, and this computer tells your
-phone when it can't be reached. Like Keep Warm, it needs connector 1.2.0 or later.
+Light), Ovenlight can notify the people who use your apps when this computer asks it to,
+and this computer tells your phone when it can't be reached. Like Keep Warm, it needs connector 1.2.0 or later.
 
 ```sh
 ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --path /tonight
