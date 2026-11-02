@@ -1046,7 +1046,8 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
 /** One link for a group chat: its label, and what the link does. Back returns to inviting a person. */
 @Composable
 private fun GroupInviteForm(composer: InviteComposer, create: () -> Unit) {
-    val error = composer.error
+    // Or why Create waits for another name.
+    val error = composer.error ?: ConnectionCopy.nameProblem(composer.groupName.text.toString())
     BackHandler(!composer.working) { composer.grouping = false }
     GroupedScreen(
         SharingCopy.inviteGroup, onBack = { if (!composer.working) composer.grouping = false }, scroll = rememberScrollState(),
@@ -1085,7 +1086,8 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
     val app = composer.app
     val trimmed = composer.trimmed
     val namesake = composer.namesake
-    val error = composer.error
+    // Or why Create waits for another name.
+    val error = composer.error ?: ConnectionCopy.nameProblem(composer.name.text.toString())
     val focus = remember { FocusRequester() }
     // Here, in the dialog's own window, so the field is there to take focus.
     LaunchedEffect(Unit) { focus.requestFocus() }

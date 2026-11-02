@@ -511,7 +511,8 @@ private fun MoveDeviceSheet(
                         SharingCopy.someoneNew, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { heading() },
                     )
-                    val problem = error
+                    // Or why Move waits for another name.
+                    val problem = error ?: ConnectionCopy.nameProblem(name.text.toString())
                     OutlinedTextField(
                         name,
                         label = { Text(stringResource(R.string.sharing_their_name)) },

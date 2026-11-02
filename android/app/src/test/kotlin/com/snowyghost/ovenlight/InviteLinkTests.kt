@@ -294,6 +294,20 @@ class InviteLinkTests {
         assertNull("27 characters, but 69 code points", InviteLink.guestName(four.repeat(7) + "a".repeat(20)))
     }
 
+    /**
+     * Join, Create and Move say why they wait for a name the connector refuses, and say
+     * nothing while none is typed or for one it takes.
+     */
+    @Test
+    fun testARefusedNameSaysWhy() {
+        for (refused in listOf("a".repeat(65), "An\u0007nie", "\u200B", "Annie =?utf-8?b?Qm9i?=")) {
+            assertEquals(refused, ConnectionCopy.nameRefused, ConnectionCopy.nameProblem(refused))
+        }
+        for (taken in listOf("", " \n ", "Annie B", "a".repeat(64))) {
+            assertNull(taken, ConnectionCopy.nameProblem(taken))
+        }
+    }
+
     @Test
     fun testParseErrorsHaveNeutralMessages() {
         val errors = listOf(
