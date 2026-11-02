@@ -15,11 +15,13 @@ import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -297,6 +299,59 @@ class PushTests {
 
         nodes.disableOwner()
         assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push ${PushRegistration.removal(keys.publicKey(key))}", "logout"), order)
+        assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
+    }
+
+    /**
+     * A registration still under way when Sign Out comes keeps its removal from going at once, so
+     * the removal goes once the registration is answered, before the node logs out.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutSendsTheRemovalAfterARegistrationUnderWay() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        val key = keys.key(app.host, owner = true, create = true)!!
+        nodes.onOwnerSigningOut = { push.ownerSigningOut(listOf(app)) }
+        val order = mutableListOf<String>()
+        val reached = Channel<Unit>(Channel.UNLIMITED)
+        val answer = CompletableDeferred<Unit>()
+        clients.beforeAnswer = {
+            reached.send(Unit)
+            answer.await()
+        }
+        clients.respond = { request ->
+            order += okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+            FetchResponse(200, "{}".toByteArray())
+        }
+        clients.onLogout = { order += "logout" }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        push.registerIfDue(app, nodes.owner)
+        reached.receive()
+
+        val signOut = launch { nodes.disableOwner() }
+        // The removal is made once the key's file is written off the main thread, so wait for that.
+        while (keys.key(app.host, owner = true, create = false) != null) {
+            runCurrent()
+            Thread.sleep(5)
+        }
+        Thread.sleep(50)
+        runCurrent()
+        assertTrue("waiting for the registration", signOut.isActive)
+        answer.complete(Unit)
+        signOut.join()
+        assertEquals(3, order.size)
+        assertEquals(PushRegistration.removal(keys.publicKey(key)), order[1])
+        assertEquals("logout", order[2])
         assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
     }
 

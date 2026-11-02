@@ -57,6 +57,9 @@ class PushRegistration(
     /** Registrations and removals on their way, by [slot]: through one node to one host, one at a time. */
     private val sending = mutableSetOf<String>()
 
+    /** The send each slot last started, which Sign Out waits for (see [ownerSigningOut]). */
+    private val inFlight = mutableMapOf<String, Job>()
+
     /** Registrations on their way, by [slot], that say something out of date: each is sent again once it's done. */
     private val stale = mutableSetOf<String>()
     private val misses = CopyMisses(preferences)
@@ -179,7 +182,7 @@ class PushRegistration(
         if ((sent.containsKey(host) && misses.counts(host) == null) || slot in sending || slot in pending) return
         val send = session() ?: return
         sending += slot
-        scope.launch {
+        inFlight[slot] = scope.launch {
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
                 val (body, missed) = withContext(Dispatchers.IO) { due(app) } ?: return@launch
@@ -387,13 +390,22 @@ class PushRegistration(
 
     /**
      * Sign Out, before the owner's node logs out: the removals of [gone], the apps found on the
-     * owner's computers, go through it now, waited for up to [TIMEOUT], since nothing sends them
-     * once it has. One that doesn't land stays owed, for a later sign-in to the same tailnet.
+     * owner's computers, go through it now, waited for up to [TIMEOUT] (a registration under way
+     * included), since nothing sends them once it has. One that doesn't land stays owed, for a
+     * later sign-in to the same tailnet.
      */
     suspend fun ownerSigningOut(gone: List<WebApp>) {
         val left = apps() - gone.toSet()
         val sends = gone.flatMap { forget(it, left) }
-        withTimeoutOrNull(TIMEOUT) { sends.joinAll() }
+        withTimeoutOrNull(TIMEOUT) {
+            sends.joinAll()
+            // A send under way on an owed slot kept [retryPending] from sending its removal: once it's done, that goes.
+            val under = pending.filterValues { it.membershipID == null }.keys.mapNotNull { inFlight[it] }
+            if (under.isNotEmpty()) {
+                under.joinAll()
+                retryPending().joinAll()
+            }
+        }
     }
 
     /**
@@ -487,7 +499,7 @@ class PushRegistration(
                     sending -= slot
                 }
                 if (removalAnswered(outcome, owed)) settle(slot)
-            }
+            }.also { inFlight[slot] = it }
         }
         return sends
     }
