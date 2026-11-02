@@ -2577,6 +2577,52 @@ func TestDoctorFencesLogins(t *testing.T) {
 	}
 }
 
+// doctor --json keeps stdout a JSON object, with the notice naming the fence on stderr.
+func TestDoctorJSONNamesItsFenceOnStderr(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	for n, login := range map[*appNode]string{d.nodes["coach"]: ownerID.Login, d.nodes["notes"]: "eve@evil.example"} {
+		n.setOwner("")
+		n.applyStatus(signedInAs(n, login))
+	}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"*.tail1.ts.net"}, NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range d.nodes { // so doctor's certificate check has one to read
+		n.dev.TLSCert = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	}
+	state := serveCLI(t, d)
+	var code int
+	exit = func(c int) { code = c }
+	t.Cleanup(func() { exit = os.Exit })
+	stdout, stderr, err := captureOutput(t, func() error {
+		return cmdDoctor([]string{"--config", d.configPath, "--state", state, "--json"})
+	})
+	var report struct {
+		OK     bool
+		Checks []Check
+	}
+	m := regexp.MustCompile(`<untrusted-([0-9a-f]{8,})>`).FindStringSubmatch(stderr)
+	if err != nil || json.Unmarshal([]byte(stdout), &report) != nil || code != 1 || m == nil {
+		t.Fatalf("doctor --json: %v, exit %d, stdout %q, stderr %q", err, code, stdout, stderr)
+	}
+	if !strings.Contains(findCheck(t, report.Checks, "one-owner").Message, "<untrusted-"+m[1]+">eve@evil.example</untrusted-"+m[1]+">") {
+		t.Errorf("the notice's tag %s isn't the one in the checks: %+v", m[1], report.Checks)
+	}
+}
+
 func TestClearTSNetEnv(t *testing.T) {
 	t.Setenv("TS_AUTHKEY", "tskey-auth-x")
 	t.Setenv("TS_CONTROL_URL", "https://evil.example")

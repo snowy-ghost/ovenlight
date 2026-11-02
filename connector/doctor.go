@@ -84,9 +84,12 @@ func reportChecks(checks []Check, asJSON bool) {
 		printChecks(checks, false)
 	}
 	if !ok {
-		os.Exit(1)
+		exit(1)
 	}
 }
+
+// exit is os.Exit, which the tests stand in for.
+var exit = os.Exit
 
 // bindAddrs lists the addresses of listeners, and those of them that aren't loopback: a
 // wildcard or LAN address, reachable around the connector.
