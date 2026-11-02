@@ -891,8 +891,9 @@ class NodeManager(
 
     fun enableOwner() {
         mutableOwnerEnabled.value = true
-        // During a Sign Out only its end saves this, so a force quit till then still finishes it.
-        if (!preferences.getBoolean(SIGN_OUT_PENDING_KEY)) preferences.putBoolean(OWNER_ENABLED_KEY, true)
+        // During a Sign Out only its end saves this, so a force quit till then still finishes it,
+        // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
+        preferences.putBoolean(if (preferences.getBoolean(SIGN_OUT_PENDING_KEY)) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
         scope.launch { owner.start() }
     }
 
@@ -904,6 +905,7 @@ class NodeManager(
      */
     suspend fun disableOwner() = withContext(NonCancellable) {
         mutableOwnerEnabled.value = false
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         preferences.remove(OWNER_ENABLED_KEY)
         onOwnerSigningOut()
@@ -919,7 +921,10 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
+        // Tapped during a Sign Out a force quit cut short.
+        if (preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY) && !mutableOwnerEnabled.value) enableOwner()
         if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true)
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         preferences.remove(SIGN_OUT_PENDING_KEY)
     }
 
@@ -1095,6 +1100,9 @@ class NodeManager(
 
         /** Set from the start of a Sign Out to its end, as on the iPhone. */
         const val SIGN_OUT_PENDING_KEY = "ownerSignOutPending"
+
+        /** Use My Own Computers tapped during a Sign Out, for a launch that finishes the Sign Out after a force quit. */
+        const val ENABLE_AFTER_SIGN_OUT_KEY = "ownerEnableAfterSignOut"
         const val HOST_NAME_KEY = "tailnetHostName"
         const val CONTROL_URL_KEY = "controlURL"
         const val AUTH_KEY_KEY = "authKey"

@@ -445,6 +445,41 @@ class NodeManagerTests {
         assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
     }
 
+    /**
+     * Use My Own Computers tapped during a Sign Out that a force quit cut short: the launch
+     * that finishes the Sign Out turns it on, so the tap isn't lost.
+     */
+    @Test
+    fun testATapDuringASignOutAForceQuitCutShortIsKept() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        var tapped: Boolean? = null
+        nodes.onOwnerForgotten = {
+            nodes.enableOwner()
+            tapped = preferences.getBoolean(NodeManager.ENABLE_AFTER_SIGN_OUT_KEY)
+        }
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        nodes.finishSignOut()
+        assertEquals("the tap is saved for the launch that finishes the Sign Out", true, tapped)
+        advanceTimeBy(2_500)
+        nodes.onOwnerForgotten = {}
+        nodes.disableOwner()
+
+        // A force quit then, and the launch after it.
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        preferences.putBoolean(NodeManager.ENABLE_AFTER_SIGN_OUT_KEY, true)
+        nodes.finishSignOut()
+        advanceTimeBy(2_500)
+        assertTrue(nodes.ownerEnabled.value)
+        assertTrue("the tap is kept", preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(preferences.getBoolean(NodeManager.ENABLE_AFTER_SIGN_OUT_KEY))
+        assertTrue("its node runs", nodes.owner.isRunning)
+        nodes.disableOwner()
+        assertFalse(nodes.ownerEnabled.value)
+    }
+
     /** A Sign Out after the owner's node closed, as a minute after Ovenlight leaves, logs out its saved login, and offline still forgets it. */
     @Test
     fun testSigningOutWithTheNodeClosedLogsOutItsSavedLogin() = runTest {
