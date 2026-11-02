@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -66,10 +67,10 @@ type fakeRelay struct {
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
 	// keptFor).
 	spent func(path string) bool
-	// writes, when set, is the purchase's writes a day, by the UTC day of date: each box
-	// PUT spends one, those past it are 429 until the day ends but for the room kept for
-	// revocations, and each answers how many are left and the day, as the relay does. wrote
-	// is what each day spent.
+	// writes is the purchase's writes a day, by the UTC day of date, or 100,000 unset: each
+	// box PUT spends one, those past it are 429 until the day ends but for the room kept
+	// for revocations, and each answers how many are left and the day, as the relay does.
+	// wrote is what each day spent.
 	writes int
 	wrote  map[time.Time]int
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
@@ -88,6 +89,8 @@ type fakeRelay struct {
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
 	// none, answers carry no Date, so the connector goes by its own clock.
 	date func() time.Time
+	// now is the computer's clock, which the day of the writes left goes by with no date.
+	now func() time.Time
 }
 
 type relayCall struct {
@@ -133,16 +136,22 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
 		}
 		left, relayDay := -1, int64(0)
-		if f.writes > 0 && e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
-			day := f.date().UTC().Truncate(24 * time.Hour)
+		if e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
+			clock := time.Now
+			if f.date != nil {
+				clock = f.date
+			} else if f.now != nil {
+				clock = f.now
+			}
+			day, writes := clock().UTC().Truncate(24*time.Hour), cmp.Or(f.writes, 100_000)
 			if f.wrote == nil {
 				f.wrote = map[time.Time]int{}
 			}
-			if f.wrote[day] >= f.writes && !keptFor(r, raw, body) {
-				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(f.date())}
+			if f.wrote[day] >= writes && !keptFor(r, raw, body) {
+				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(clock())}
 			} else {
 				f.wrote[day]++
-				left, relayDay = max(f.writes-f.wrote[day], 0), day.Unix()/86_400
+				left, relayDay = max(writes-f.wrote[day], 0), day.Unix()/86_400
 			}
 		}
 		if e == errCut {
@@ -381,6 +390,7 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	relay := newFakeRelay(t)
 	clock := &testClock{t: wireT0, boot: time.Hour}
 	d.pilot.relay.Base, d.pilot.now, d.pilot.wake.boot = relay.URL, clock.now, clock.sinceBoot
+	relay.now = clock.now
 	return d, relay, clock
 }
 
