@@ -1067,7 +1067,7 @@ enum PilotLightCopy {
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     static let offInSettings = "Off in Settings"
     static let testTitle = isOn
-    static let testBody = "Notifications from your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
+    static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
@@ -1153,7 +1153,7 @@ enum PilotLightCopy {
     }
 
     static func guestPrompt(owner: String, app: String) -> String {
-        "\(owner)’s \(app) sent you a notification. To see new ones as they arrive, allow notifications when asked."
+        "You have a notification about \(owner)’s \(app). To see new ones as they arrive, allow notifications when asked."
     }
 }
 
@@ -1171,7 +1171,7 @@ struct PilotLightPitch: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label("While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.", systemImage: "moon.zzz")
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
-                Label("Your apps can notify you and the people you share them with.", systemImage: "app.badge")
+                Label("Ovenlight can notify you and the people you share an app with when your computer asks it to.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
                 Label("Keeps Ovenlight open source.", systemImage: "heart")
             }

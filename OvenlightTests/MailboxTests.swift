@@ -1082,7 +1082,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(message.kind, "test")
         let shown = try XCTUnwrap(PushPresentation.of(message, now: now, seenBefore: false))
         XCTAssertEqual(shown.title, PilotLightCopy.testTitle)
-        XCTAssertEqual(shown.body, "Notifications from your apps arrive like this, and so does an alert when a computer you leave on can’t be reached.")
+        XCTAssertEqual(shown.body, "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached.")
         XCTAssertFalse(shown.quiet)
         let byApp = try PilotLightTest.seal(PilotLightTest.message(now: now), to: app.publicKey)
         XCTAssertNil(PushRendering.open(byApp, keys: [PushKeys.AppKey(account: PushKeys.account(host), owner: true, key: app)]), "a test sealed to an app's key")
