@@ -215,8 +215,8 @@ class PilotLightScreenTests {
     private val mac = "riley-mac.tail1.ts.net"
     private val computer = PilotLightCopy.computer(null, listOf("Recipes"))
 
-    private fun alerting(alert: SleepAlert?, name: String? = null) =
-        mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name)))
+    private fun alerting(alert: SleepAlert?, name: String? = null, checkedIn: java.time.Instant? = java.time.Instant.EPOCH) =
+        mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name, checkedIn = checkedIn)))
 
     private fun openSheet() = composeRule.onNodeWithText(PilotLightCopy.SLEEP_ALERT).performScrollTo().performClick()
 
@@ -240,9 +240,10 @@ class PilotLightScreenTests {
     @Test
     fun testTheSleepAlertRowShowsTheSetting() {
         val view = PilotLightStatus.decode(
-            """{"active": true, "alerts": true, "alertsDefault": false, "quiet": {"from": "23:00", "to": "07:00"}, "utcOffset": -300, "computer": "riley-mini", "apps": []}""".toByteArray(),
+            """{"active": true, "alerts": true, "alertsDefault": false, "quiet": {"from": "23:00", "to": "07:00"}, "utcOffset": -300, "computer": "riley-mini", "checkedIn": "2026-11-02T15:04:05.123456789-05:00", "apps": []}""".toByteArray(),
         )
         assertEquals(SleepAlert(on = true, byDefault = false, quiet = QuietHours.NIGHT, utcOffset = -300), view.sleepAlert)
+        assertEquals(java.time.Instant.parse("2026-11-02T20:04:05.123456789Z"), view.checkedIn)
         assertEquals("riley-mini", view.computer)
         assertEquals("a quiet window of no length is none", null, PilotLightStatus.decode("""{"alerts": true, "quiet": {"from": "07:00", "to": "07:00"}}""".toByteArray()).sleepAlert?.quiet)
         assertEquals("a view without alerts has none", null, PilotLightStatus.decode("""{"active": true}""".toByteArray()).sleepAlert)
@@ -270,6 +271,11 @@ class PilotLightScreenTests {
         assertShows("Quiet 10:30 PM to 6 AM")
         state = state.copy(computers = alerting(null))
         assertLacks(PilotLightCopy.SLEEP_ALERT)
+        // On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it.
+        state = state.copy(computers = alerting(SleepAlert(on = true, quiet = QuietHours.NIGHT), checkedIn = null))
+        assertShows(PilotLightCopy.ALERT_NOT_WATCHED)
+        state = state.copy(computers = alerting(SleepAlert(on = false), checkedIn = null))
+        assertShows(PilotLightCopy.ALERT_OFF)
         state = state.copy(computers = alerting(SleepAlert(on = true)), active = false)
         assertLacks(PilotLightCopy.SLEEP_ALERT)
     }

@@ -54,6 +54,8 @@ data class PilotLightStatus(
     val sleepAlert: SleepAlert? = null,
     /** The computer's name, as its sleep alert names it. */
     val computer: String? = null,
+    /** When the relay last took a check-in that watches the computer for the sleep alert: none while it isn't watching, as `ovenlight status` says. */
+    val checkedIn: Instant? = null,
     /** When it answered, which an answer with no expiry lapses from: stamped as it arrives. */
     val answered: Instant? = null,
 ) {
@@ -101,6 +103,7 @@ data class PilotLightStatus(
                     )
                 },
                 computer = fields.string("computer")?.takeIf { it.isNotBlank() },
+                checkedIn = runCatching { fields.date("checkedIn") }.getOrNull(),
             )
         }
 
@@ -1221,6 +1224,7 @@ object PilotLightCopy {
     const val SLEEP_ALERT = "Sleep alert"
     const val ALERT_ON = "On"
     const val ALERT_OFF = "Off"
+    const val ALERT_NOT_WATCHED = "On, not watching yet"
     const val QUIET_HOURS = "Quiet hours"
     const val FROM = "From"
     const val TO = "To"
@@ -1247,9 +1251,10 @@ object PilotLightCopy {
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
 
-    /** The Sleep alert row's value. */
-    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean): String = when {
+    /** The Sleep alert row's value: while it's on and the relay isn't [watched], that it isn't yet. */
+    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean, watched: Boolean): String = when {
         !alert.on -> ALERT_OFF
+        !watched -> ALERT_NOT_WATCHED
         alert.quiet != null -> "Quiet ${time(alert.quiet.from, is24Hour)} to ${time(alert.quiet.to, is24Hour)}"
         else -> ALERT_ON
     }
