@@ -299,13 +299,15 @@ class AppRegistry(
 
     /**
      * Fetches the app's page and manifest to fill in its name, theme color and icon. A
-     * connector's ovenlight.json comes first when the app has one; with [manifestOnly], an app
-     * whose ovenlight.json answers stops there, as the connector looked in the page and its
-     * manifest for the icon when it last read them.
+     * connector's ovenlight.json comes first when the app has one, and once it answers it alone
+     * fills in the app, its share target too: the page is read only for an icon it lacks, and
+     * with [manifestOnly] not even that, as the connector looked in the page and its manifest
+     * for the icon when it last read them.
      */
     suspend fun refreshMetadata(id: UUID, manifestOnly: Boolean = false) {
         val app = apps.firstOrNull { it.id == id } ?: return
         val fetch = session(app) ?: return
+        var connectorAnswered = false
         if (app.hasConnector) {
             val manifest = uri("https://${app.host}${OvenlightManifest.path}")
                 ?.let { body(fetch, it) }
@@ -323,6 +325,7 @@ class AppRegistry(
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL
                 if (iconURL != null) return saveIcon(iconURL, id)
                 if (manifestOnly) return
+                connectorAnswered = true
             }
         }
         val page = body(fetch, app.startURL) ?: return
@@ -343,7 +346,7 @@ class AppRegistry(
             readTarget = true
         }
         if (apps.none { it.id == id }) return
-        update(id) {
+        if (!connectorAnswered) update(id) {
             // Keep a name the user typed; only replace the placeholder host name.
             val name = InviteLink.label(meta.name)
             it.copy(
