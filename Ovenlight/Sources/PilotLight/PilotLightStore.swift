@@ -1257,6 +1257,8 @@ struct SleepAlertSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        // The computer now answers on another host, or the owner signed out: it closes, as on Android.
+        .onChange(of: status == nil) { _, gone in if gone { dismiss() } }
     }
 
     private func form(_ status: PilotLightStatus) -> some View {
