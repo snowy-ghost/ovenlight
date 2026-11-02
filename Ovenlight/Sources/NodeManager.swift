@@ -310,6 +310,11 @@ final class MembershipNode: ObservableObject {
     var sendLogout: (URLRequest) async -> Void = { _ = try? await URLSession.shared.data(for: $0) }
     /// Closes a node; tests replace it.
     var closeNode: (TailscaleNode) async throws -> Void = { try await $0.close() }
+    /// Brings a node up (`waitUntilUp`); tests replace it.
+    var bringUp: (TailscaleNode) async throws -> Void = { try await $0.up() }
+    /// The node's `up()` under way, which every wait for it shares: each call holds a thread
+    /// until the node runs, the key is refused or the node closes.
+    private var pendingUp: (node: TailscaleNode, task: Task<Void, Error>)?
     private var restarting = false
     /// How long a start or stop holds up its caller, and goes on before the state says it's stuck.
     var stepLimit: Duration = .seconds(20)
@@ -524,9 +529,21 @@ final class MembershipNode: ObservableObject {
         }
         // tailscale_up returns once the node runs, the control server refuses the key, or the
         // node is closed.
-        Task.detached {
+        let up: Task<Void, Error>
+        if let pending = pendingUp, pending.node === node {
+            up = pending.task
+        } else {
+            let bringUp = bringUp
+            up = Task { try await bringUp(node) }
+            pendingUp = (node, up)
+            Task { [weak self] in
+                _ = await up.result
+                if self?.pendingUp?.task == up { self?.pendingUp = nil }
+            }
+        }
+        Task {
             do {
-                try await node.up()
+                try await up.value
                 await settle(.success(()))
             } catch {
                 await settle(.failure(JoinError(upError: error)))

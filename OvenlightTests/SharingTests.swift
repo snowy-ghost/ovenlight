@@ -424,6 +424,25 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(logouts, 1)
         XCTAssertFalse(node.isRunning)
         XCTAssertFalse(node.forgetting, "a caller can start it again")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
+    /// Waits for Up on a node that stays open share its one `up()`, which holds a thread
+    /// until the node runs, refuses the key or closes.
+    @MainActor
+    func testWaitsForUpOnANodeThatStaysOpenShareOneUp() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        var ups = 0
+        node.bringUp = { ups += 1; try await $0.up() }
+        await node.start()
+        for _ in 0..<2 {
+            guard case .failure(.network) = await node.waitUntilUp(timeout: .milliseconds(500)) else { return XCTFail("not a timeout") }
+        }
+        XCTAssertEqual(ups, 1)
+        await node.stop()
     }
 
     /// A close that never returns holds up no caller and says so. No second node opens over the
