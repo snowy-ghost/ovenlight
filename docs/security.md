@@ -494,9 +494,11 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   are the sending owner's own. No
   public key reaches the relay, so it can't seal a message of its own, and only a sealed
   message chooses what a tap opens. On an iPhone, though, the relay can still send an
-  alert in words of its own under Ovenlight's name: one sent without `mutable-content`
-  skips Ovenlight's notification extension, so iOS shows its text as sent. Android drops
-  any message it can't open.
+  alert in words of its own under Ovenlight's name. The extension shows one it can't open
+  quietly. One sent without `mutable-content` skips the extension, so iOS shows it as sent,
+  with its sound and any level short of critical. One marked time sensitive comes through a
+  Focus unless time-sensitive notifications are turned off for Ovenlight or for that Focus.
+  Android drops any message it can't open.
 - **What the relay, Apple and Google see:** device tokens, sizes and times. To Apple, a
   generic alert ("Ovenlight", "New notification") that the iPhone replaces once it opens
   the message. To Google, only the sealed message as data, which the Android phone opens
@@ -557,7 +559,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 - **Who registers.** Only Ovenlight itself: the connector refuses a registration that
   carries `Origin` or `Sec-Fetch-Site`, so no web page, not even the app's own, can send
   someone's notifications to a device of its choosing. A message the phone can't open,
-  which anyone holding its token could send, shows Apple's generic text quietly on an
+  which anyone holding its token could send, shows the relay's generic text quietly on an
   iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, for every device of an unpublished app, and once the
