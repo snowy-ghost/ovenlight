@@ -75,6 +75,8 @@ final class PushRegistration: NSObject, ObservableObject {
     private var sent: [String: Data] = [:]
     /// Each slot's registration or removal on its way.
     private var sending: [String: Task<Void, Never>] = [:]
+    /// The slots whose send on its way is a removal.
+    private var removing: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
     init(defaults: UserDefaults = .standard) {
@@ -193,8 +195,8 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// Sign Out: tells the computers of the apps found on them to forget this iPhone while the
     /// owner's node still reaches them, since a logged-out node sends nothing. Each removal
-    /// owed through that node gets one try, after the send on its way at its slot if there is
-    /// one, all at once and all within `removalsWait`. One still owed then stays owed for a
+    /// owed through that node gets one try, after the registration on its way at its slot if
+    /// there is one, or is the removal on its way there, all at once and all within `removalsWait`. One still owed then stays owed for a
     /// later sign-in to the same tailnet.
     func forgetOwnersApps(in apps: [WebApp]) async {
         // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).
@@ -204,9 +206,11 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         let owed = pending.filter { $0.value.membershipID == nil }.map(\.key)
         let tries = owed.map { slot in
-            Task { [self] in
+            // A removal already on its way is the slot's one try.
+            let tried = removing.contains(slot)
+            return Task { [self] in
                 await sending[slot]?.value
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !tried else { return }
                 // Or the one `retryPending` started first.
                 await (sendRemoval(at: slot) ?? sending[slot])?.value
             }
@@ -314,9 +318,11 @@ final class PushRegistration: NSObject, ObservableObject {
             let outcome = await Self.post(owed.body, to: String(slot.prefix { $0 != " " }), session: session)
             session.finishTasksAndInvalidate()
             sending[slot] = nil
+            removing.remove(slot)
             removalAnswered(outcome, at: slot)
         }
         sending[slot] = task
+        removing.insert(slot)
         return task
     }
 

@@ -881,6 +881,15 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNotNil(out.owed[Self.coach], "the removal isn't owed")
     }
 
+    /// A removal on its way as Sign Out starts is its one try: Sign Out waits for it, and one
+    /// its computer failed isn't sent again.
+    func testSigningOutCountsARemovalUnderWayAsItsTry() async throws {
+        let out = try await signOut(answering: 503, removing: [Self.coach], cap: .seconds(5))
+        XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]], "the removal was sent again")
+        XCTAssertNotNil(out.owed[Self.coach], "the removal isn't owed")
+        XCTAssertGreaterThan(out.took, .milliseconds(200), "Sign Out didn't wait for the removal on its way")
+    }
+
     /// A registration on its way as Sign Out starts ends first, and then its removal goes.
     func testSigningOutSendsTheRemovalAfterARegistrationUnderWay() async throws {
         let out = try await signOut(answering: 200, registering: [Self.coach], cap: .seconds(5))
@@ -974,13 +983,13 @@ final class PushRegistrationTests: XCTestCase {
 
     /// Signs out with an app found on the owner's computer at each of `hosts`, whose connectors
     /// answer with `status`, but never for `asleep`, with a registration on its way to each of
-    /// `registering`, and the removals given `cap`, with a look every 50 ms if `looking`.
+    /// `registering` and a removal to each of `removing`, and the removals given `cap`, with a look every 50 ms if `looking`.
     /// `meanwhile` runs once the node is forgotten.
     /// What was posted to each host, its removal, what's still owed, how long it took, and the
     /// host of each request in the order they went.
     @MainActor
     private func signOut(answering status: Int, hosts: [String] = [PushRegistrationTests.coach], registering: Set<String> = [],
-                         asleep: Set<String> = [], cap: Duration = .seconds(20), looking: Bool = false,
+                         removing: Set<String> = [], asleep: Set<String> = [], cap: Duration = .seconds(20), looking: Bool = false,
                          meanwhile: @escaping @MainActor (AppRegistry) async -> Void = { _ in })
         async throws -> (posted: [String: [Data?]], removals: [String: Data], owed: [String: PushRegistration.Pending], took: Duration,
                          order: [String]) {
@@ -1017,7 +1026,7 @@ final class PushRegistrationTests: XCTestCase {
         StubProtocol.seen = []
         StubProtocol.answers = ["/__ovenlight/push": (status, [:], Data("{}".utf8))]
         StubProtocol.asleep = asleep
-        StubProtocol.delay = registering.isEmpty ? 0 : 0.3
+        StubProtocol.delay = registering.isEmpty && removing.isEmpty ? 0 : 0.3
         defer {
             StubProtocol.answers = [:]
             StubProtocol.seen = []
@@ -1035,6 +1044,7 @@ final class PushRegistrationTests: XCTestCase {
         }
         registration.cameToFront()
         for app in registry.apps where registering.contains(app.host) { registration.registerIfDue(app, node: nodes.owner) }
+        for app in registry.apps where removing.contains(app.host) { registration.forget(app) }
         // As each look does first (`NodeManager.registerForNotifications`).
         let looks = Task {
             while looking, !Task.isCancelled {
