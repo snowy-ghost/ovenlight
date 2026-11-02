@@ -193,7 +193,7 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 			if kw.Name == app.Name && kw.Port == app.Port {
 				app.KeepWarm = kw.KeepWarm
 			} else {
-				log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for another app", keepWarmPath(path), app.Slug)
+				log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for an app with another name or port", keepWarmPath(path), app.Slug)
 			}
 		}
 		if err := app.Validate(); err != nil {
