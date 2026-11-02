@@ -187,17 +187,27 @@ final class CopyStoreTests: XCTestCase {
 
     /// A copy nested thousands deep, or the few hundred Foundation's own limit lets through,
     /// would run the thread that opens it out of stack: it is refused as it comes, and one on
-    /// disk is refused as it opens.
+    /// disk is refused as it opens, tile and all. One as deep as a commit takes opens.
     func testACopyNestedDeepIsRefusedAtCommitAndAtOpen() throws {
         let store = temporaryStore(self)
+        func manifest(nesting depth: Int) -> Data {
+            let deep = String(repeating: #"{"a":"#, count: depth - 2) + "1" + String(repeating: "}", count: depth - 2)
+            return Data(#"{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","x":\#(deep)},"entries":[]}"#.utf8)
+        }
+        let deepest = try saveCopy(recipeBox, in: store)
+        try store.commit(manifest: manifest(nesting: Data.maxJSONDepth), fetched: .now, for: deepest)
+        XCTAssertNotNil(store.copy(for: deepest))
+        XCTAssertNotNil(CopyStore(root: store.root).readStamp(for: deepest))
         for depth in [500, 5_000] {
-            let deep = String(repeating: #"{"a":"#, count: depth) + "1" + String(repeating: "}", count: depth)
-            let raw = Data(#"{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","x":\#(deep)},"entries":[]}"#.utf8)
+            let raw = manifest(nesting: depth)
             let id = try saveCopy(recipeBox, in: store)
             onSmallStack { XCTAssertNil(try? store.commit(manifest: raw, fetched: .now, for: id), "\(depth) deep") }
             try (Data(#"{"fetched":"\#(ISO8601DateFormatter().string(from: .now))","manifest":"#.utf8) + raw + Data("}".utf8))
                 .write(to: store.directory(for: id).appendingPathComponent("copy.json"))
-            onSmallStack { XCTAssertNil(store.copy(for: id), "\(depth) deep") }
+            onSmallStack {
+                XCTAssertNil(store.copy(for: id), "\(depth) deep")
+                XCTAssertNil(CopyStore(root: store.root).readStamp(for: id), "\(depth) deep")
+            }
         }
     }
 

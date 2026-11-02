@@ -149,6 +149,9 @@ struct CopyStore: Sendable {
         directory(for: storeID).appendingPathComponent("copy.json")
     }
 
+    /// How deep `copy.json` may nest: it holds the manifest `commit` took one level down.
+    private static let fileDepth = Data.maxJSONDepth + 1
+
     private func madeFile(_ storeID: UUID) -> URL {
         directory(for: storeID).appendingPathComponent("made")
     }
@@ -168,7 +171,7 @@ struct CopyStore: Sendable {
     /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
         guard let data = try? Data(contentsOf: copyFile(storeID)),
-              let file = try? JSONSerialization.jsonObject(with: data.shallowJSON()) as? [String: Any],
+              let file = try? JSONSerialization.jsonObject(with: data.shallowJSON(limit: Self.fileDepth)) as? [String: Any],
               let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
               let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
               let manifest = CopyManifest.decode(manifestData), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
@@ -263,7 +266,7 @@ struct CopyStore: Sendable {
     private func read(_ storeID: UUID, now: Date) -> Known? {
         guard FileManager.default.fileExists(atPath: copyFile(storeID).path) else { return Known.none }
         guard let data = try? Data(contentsOf: copyFile(storeID)) else { return nil }
-        guard let file = try? AdminAPI.decoder.decode(StampFile.self, from: data), file.manifest.version == CopyManifest.version else {
+        guard let file = try? AdminAPI.decoder.decode(StampFile.self, from: data.shallowJSON(limit: Self.fileDepth)), file.manifest.version == CopyManifest.version else {
             return Known.none
         }
         guard Self.young(file.fetched, now: now) else {

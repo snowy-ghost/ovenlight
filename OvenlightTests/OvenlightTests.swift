@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import LocalAuthentication
 import SafariServices
 import SwiftUI
@@ -2643,6 +2644,58 @@ final class JSONDepthTests: XCTestCase {
         }
         XCTAssertNoThrow(try Data(#"{"a":"\"\#(String(repeating: "[", count: 100))"}"#.utf8).shallowJSON())
         XCTAssertThrowsError(try XCTUnwrap(#"{"a":1}"#.data(using: .utf16LittleEndian)).shallowJSON())
+        XCTAssertThrowsError(try Data(#"{"a":[["#.utf8).shallowJSON(), "left open")
+    }
+
+    /// Each decode of bytes from outside the app goes through the check: JSON 100 deep, which
+    /// Foundation would take, reads as malformed there, as each reads the same JSON with a
+    /// plain value in its place.
+    @MainActor
+    func testEveryOutsideDecodeRefusesJSONNestedPast64() async throws {
+        let host = "recipes.tailabc123.ts.net"
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        struct Answer: Decodable { var a: Int }
+        let reads: [(String, (String) async throws -> Bool)] = [
+            ("web manifest", { x in
+                ManifestParser.metadata(fromManifest: Data(#"{"name":"Recipes","x":\#(x)}"#.utf8),
+                                        manifestURL: URL(string: "https://\(host)/manifest.json")!).name != nil
+            }),
+            ("ovenlight.json", { x in OvenlightManifest.parse(Data(#"{"version":1,"name":"Recipes","x":\#(x)}"#.utf8)) != nil }),
+            ("admin answer", { x in
+                StubProtocol.answers = ["/v1/x": (200, [:], Data(#"{"a":1,"x":\#(x)}"#.utf8))]
+                return (try? await AdminClient(host: host, session: StubProtocol.session()).send("GET", "/v1/x", as: Answer.self)) != nil
+            }),
+            ("admin error", { x in AdminAPI.errorMessage(Data(#"{"error":"no","x":\#(x)}"#.utf8)) != nil }),
+            ("connector error", { x in ConnectorError(header: nil, body: Data(#"{"code":"not_found","x":\#(x)}"#.utf8)) != nil }),
+            ("claim", { x in Claim.interpret(status: 200, body: Data(#"{"app":"recipes","x":\#(x)}"#.utf8)) != .retry }),
+            ("whoami", { x in GuestProbe.said(Data(#"{"role":"guest","user":"Sam","userId":"guest:p-sam","x":\#(x)}"#.utf8)).userID != nil }),
+            ("mailbox", { x in
+                MailboxManifest.decode(Data(#"{"version":1,"kind":"off","host":"\#(host)","seq":1,"made":"2026-10-11T14:02:07Z","entries":[],"x":\#(x)}"#.utf8)) != nil
+            }),
+            ("purchase proof", { x in
+                let payload = Data(#"{"originalTransactionId":"7","x":\#(x)}"#.utf8).base64EncodedString()
+                    .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+                return PilotLightStore.originalTransaction(of: "e30.\(payload).c2ln") != nil
+            }),
+            ("relay test", { x in PilotLightTest.reached(Data(#"{"result":{"status":"sent"},"x":\#(x)}"#.utf8), status: 200) }),
+            ("push registration", { x in
+                StubProtocol.answers = ["/__ovenlight/push": (200, [:], Data(#"{"notifies":true,"x":\#(x)}"#.utf8))]
+                return await PushRegistration.post(Data("{}".utf8), to: host, session: StubProtocol.session()) == .registered(notifies: true)
+            }),
+            ("push", { x in
+                var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushSeal.suite, info: PushSeal.info)
+                let sealed = sender.encapsulatedKey + (try sender.seal(Data(#"{"v":1,"kind":"app","id":"1","at":1,"x":\#(x)}"#.utf8)))
+                return (try? PushSeal.open(sealed.base64EncodedString(), with: key)) != nil
+            }),
+            ("tailnet status", { x in TailnetStatus.decode(Data(#"{"BackendState":"Running","x":\#(x)}"#.utf8)) != nil }),
+        ]
+        let deep = String(repeating: "[", count: 100) + String(repeating: "]", count: 100)
+        for (name, read) in reads {
+            let plain = try await read("1")
+            XCTAssertTrue(plain, name)
+            let nested = try await read(deep)
+            XCTAssertFalse(nested, name)
+        }
     }
 }
 

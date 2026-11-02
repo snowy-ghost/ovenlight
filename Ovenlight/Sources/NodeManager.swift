@@ -215,7 +215,7 @@ struct TailnetStatus: Decodable, Equatable {
     }
 
     static func decode(_ data: Data) -> TailnetStatus? {
-        try? JSONDecoder().decode(TailnetStatus.self, from: data)
+        try? JSONDecoder().decode(TailnetStatus.self, from: data.shallowJSON())
     }
 
     /// The signed-in account, for Settings.

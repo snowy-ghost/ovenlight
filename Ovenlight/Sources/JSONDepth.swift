@@ -7,11 +7,11 @@ extension Data {
     static let maxJSONDepth = 64
 
     /// These bytes, for a decoder to read as JSON that came from outside the app: past
-    /// `maxJSONDepth`, or with brackets that don't balance, they are malformed, as a decoder
-    /// says. A count of brackets outside strings, which also refuses a NUL, as UTF-16 or
-    /// UTF-32 JSON holds and the count would misread.
-    func shallowJSON() throws -> Data {
-        let malformed = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "JSON nested past \(Self.maxJSONDepth)"))
+    /// `limit`, or with brackets that don't balance, they are malformed, as a decoder says. A
+    /// count of brackets outside strings, which also refuses a NUL, as UTF-16 or UTF-32 JSON
+    /// holds and the count would misread.
+    func shallowJSON(limit: Int = maxJSONDepth) throws -> Data {
+        let malformed = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "JSON nested past \(limit)"))
         try withUnsafeBytes { bytes in
             var depth = 0
             var inString = false
@@ -34,8 +34,9 @@ extension Data {
                 case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
                 default: continue
                 }
-                guard (0...Self.maxJSONDepth).contains(depth) else { throw malformed }
+                guard (0...limit).contains(depth) else { throw malformed }
             }
+            guard depth == 0 else { throw malformed }
         }
         return self
     }
