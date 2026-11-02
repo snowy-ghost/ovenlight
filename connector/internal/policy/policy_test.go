@@ -50,10 +50,11 @@ var goldenCases = []struct {
 	{name: "unpublish-app", in: "already-applied-two", devices: untaggedDevices, apps: oneApp, remove: []string{"notes"}},
 	{name: "unpublish-last-app", in: "already-applied", devices: untaggedDevices, remove: []string{"coach"}},
 	// Unpublishing the last app when tagOwners and grants are the last two members, and the
-	// owner's comment inside a grants section that otherwise goes.
+	// owner's comment inside a grants section or tagOwners that otherwise goes.
 	{name: "compact-unpublish-last", devices: untaggedDevices, remove: oneApp},
 	{name: "no-trailing-commas", devices: untaggedDevices, remove: oneApp},
 	{name: "grants-comments", devices: untaggedDevices, remove: oneApp},
+	{name: "tag-owners-comments", devices: untaggedDevices, remove: oneApp},
 	// A new owner gets a rule of their own; the earlier owner's stays theirs, so
 	// unpublishing refuses while it uses a tag that would go.
 	{name: "owner-changed", devices: untaggedDevices, apps: twoApps},

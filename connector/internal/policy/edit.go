@@ -378,14 +378,24 @@ func memberIndex(root, v *hujson.Value) int {
 	})
 }
 
-// onlyOvenlightComments reports whether the only comments between an array's elements
-// are the "// Ovenlight:" lines Ovenlight wrote.
+// onlyOvenlightComments reports whether the only comments between an array's elements,
+// or an object's members, are the "// Ovenlight:" lines Ovenlight wrote.
 func onlyOvenlightComments(src []byte, v *hujson.Value) bool {
 	var between []byte
 	at := v.StartOffset + 1
-	for _, el := range v.Value.(*hujson.Array).Elements {
-		between = append(between, src[at:el.StartOffset]...)
-		at = el.EndOffset
+	skip := func(start, end int) {
+		between = append(between, src[at:start]...)
+		at = end
+	}
+	switch c := v.Value.(type) {
+	case *hujson.Array:
+		for _, el := range c.Elements {
+			skip(el.StartOffset, el.EndOffset)
+		}
+	case *hujson.Object:
+		for _, m := range c.Members {
+			skip(m.Name.StartOffset, m.Value.EndOffset)
+		}
 	}
 	between = append(between, src[at:v.EndOffset-1]...)
 	for _, line := range strings.Split(string(between), "\n") {

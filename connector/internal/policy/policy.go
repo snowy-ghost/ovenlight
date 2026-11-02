@@ -803,8 +803,9 @@ func (d *doc) planRemovals(cfg Config) ([]byte, []string, error) {
 				idx[i] = true
 			}
 		}
-		if len(idx) > 0 && len(idx) == len(members) {
-			// Nothing but Ovenlight's tags: the whole tagOwners goes.
+		if len(idx) > 0 && len(idx) == len(members) && onlyOvenlightComments(d.src, d.tagOwners) {
+			// Nothing but Ovenlight's tags: the whole tagOwners goes, unless the owner's
+			// comments are inside.
 			rootDel[memberIndex(d.root, d.tagOwners)] = true
 		} else {
 			edits = append(edits, l.deleteElements(d.tagOwners, idx)...)
