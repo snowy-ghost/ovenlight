@@ -924,10 +924,11 @@ class NodeManager(
     }
 
     /**
-     * Finishes a Sign Out the process died during, at launch, as [disableOwner] does: a saved
-     * login logs out first, so the device doesn't stay listed, then the owner's node state and
-     * the apps found on the owner's computers go. Only after a Sign Out that set
-     * [SIGN_OUT_PENDING_KEY], which its end clears.
+     * Finishes a Sign Out the process died during, at launch: a saved login logs out first, so
+     * the device doesn't stay listed, then the owner's node state and the apps found on the
+     * owner's computers go. No node is up to tell those computers to forget this phone, so
+     * their removals stay owed for a later sign-in to the same tailnet. Only after a Sign Out
+     * that set [SIGN_OUT_PENDING_KEY], which its end clears.
      */
     suspend fun finishSignOut() = withContext(NonCancellable) {
         if (mutableOwnerEnabled.value || !preferences.getBoolean(SIGN_OUT_PENDING_KEY)) return@withContext
