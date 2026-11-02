@@ -101,10 +101,9 @@ type mailboxState struct {
 	indexed []string         // the names it last indexed: a round is due when they change
 
 	mu       sync.Mutex
-	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
+	hold     time.Time // no round before this, or for a pause no copies or starters (see failed)
 	holdCode string    // the relay's code for the hold (see refusalCode)
 	holdFor  string    // the proof the relay refused, for a hold from a refusal (see holdsLocked)
-	copyOnly bool      // the hold keeps back only copies and starters (see failed)
 	seen     time.Time // the wall clock as last read (see setBack)
 	tooLarge map[string]bool
 	gen      uint64                 // counts writes and pokes, so a round knows which came after it began
@@ -368,6 +367,7 @@ type boxRound struct {
 	owner   oneOwner // whom the owner's slots are for (see plan)
 	now     time.Time
 	gen     uint64 // the writes and pokes before it began (see stamp)
+	paused  bool   // a rate limit holds copies and starters back (see failed)
 	proof   string
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
@@ -438,13 +438,25 @@ func (d *daemon) mailboxRound() bool {
 	// leave the index to the backstop: a page that posts without changing what anyone's
 	// copy holds would otherwise bring one every round.
 	var missing []string
-	if !slices.Equal(names, box.indexed) || now.Sub(box.last) >= mailboxBackstop || slices.ContainsFunc(r.targets, r.goes) {
+	// While a rate limit pauses copies, only a revocation brings one.
+	if slices.ContainsFunc(r.targets, r.goes) || !r.paused && (!slices.Equal(names, box.indexed) || now.Sub(box.last) >= mailboxBackstop) {
+		// One for a round that sends no copy or starter, as a revocation's, says so, and the
+		// relay lets it in on the room it keeps for revocations.
+		revoking := !slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() })
 		var err error
-		if missing, err = p.relay.Index(ctx, r.proof, conn, names); err != nil {
-			r.failed("sending the mailbox's index", err, false)
-			return true
+		if missing, err = p.relay.Index(ctx, r.proof, conn, names, revoking); err != nil {
+			r.failed("sending the mailbox's index", err)
+			if !rateLimited(err) {
+				return true
+			}
+			// A revocation needs no index first: it names no body, and the next index names its
+			// slot. Copies and starters go after one, and so do deletions.
+			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() })
+			clear(r.drop)
+			clear(r.unname)
+		} else {
+			box.last, box.indexed = now, names
 		}
-		box.last, box.indexed = now, names
 	}
 	lost := r.lost(set(missing))
 	r.send(ctx, conn, set(missing), lost)
@@ -462,19 +474,19 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 	p, box := d.pilot, d.pilot.box
 	proof, refused := p.current()
 	box.mu.Lock()
-	held, copyOnly, gen := box.holdsLocked(now, proof), box.copyOnly, box.gen
+	held, paused, gen := box.holdsLocked(now, proof), box.holdFor == "", box.gen
 	box.mu.Unlock()
 	d.mu.Lock()
 	cfg, loaded, owner := d.cfg, d.loaded, d.oneOwnerLocked()
 	d.mu.Unlock()
-	if held && !copyOnly || refused || proof == "" || !loaded {
+	if held && !paused || refused || proof == "" || !loaded {
 		return nil
 	}
 	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
-	if held {
-		r.jobs = nil // a copy's rate limit holds back only copies and starters (see failed)
+	if r.paused = held; held {
+		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
 	}
 	// A revocation's wait ends with what it owed, so the slot's next one is a first try.
 	maps.DeleteFunc(box.waits, func(key string, _ wait) bool {
@@ -714,8 +726,9 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
 
 // due is whether the round has anything to do: a revocation to send, a slot to drop, a
 // recipient to save, a job to build, names to take off the relay, a wake owed that the
-// hour allows, or the backstop. After a round that left something undone, only a poke
-// brings one before mailboxRetry.
+// hour allows, or the backstop. Slots to drop, names and the backstop, which need an
+// index, wait out a rate limit's pause. After a round that left something undone, only a
+// poke brings one before mailboxRetry.
 func (r *boxRound) due() bool {
 	box := r.d.pilot.box
 	box.mu.Lock()
@@ -724,7 +737,8 @@ func (r *boxRound) due() bool {
 		return slot.Wake != nil && r.asked(box.asked[slot.Wake.To.ID()]) < 2
 	})
 	jobs := slices.ContainsFunc(slices.Concat(slices.Collect(maps.Values(r.jobs))...), func(j *job) bool { return !j.refresh })
-	if len(r.targets) == 0 && len(r.drop) == 0 && len(r.fresh) == 0 && !jobs && !owed && slices.Equal(r.names(), box.indexed) && r.now.Sub(box.last) < mailboxBackstop {
+	indexed := len(r.drop) == 0 && slices.Equal(r.names(), box.indexed) && r.now.Sub(box.last) < mailboxBackstop
+	if len(r.targets) == 0 && len(r.fresh) == 0 && !jobs && !owed && (r.paused || indexed) {
 		return false
 	}
 	return r.now.Sub(box.undone.at) >= mailboxRetry || box.poked > box.undone.gen
@@ -1281,7 +1295,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			return
 		case !object:
 			// The relay's own failure, or its refusal of this computer.
-			r.failed("uploading to the mailbox", err, !t.revocation())
+			r.failed("uploading to the mailbox", err)
 			for _, t := range queue[i:] {
 				r.fare(t.job, jobFailed)
 			}
@@ -1452,7 +1466,9 @@ func (r *boxRound) settle(lost map[string]bool) {
 // record so a phone with no network can act on it, and those whose copy changed and still
 // reach the app, so they fetch it. A phone is asked at most once a round, revocations
 // first, since any wake has it look at its whole mailbox, and twice an hour, past which
-// the relay would hold the wake back while counting it against the day's. A copy's wakes
+// the relay would hold the wake back while counting it against the day's. Revocations'
+// wakes go in a request of their own, ahead of the copies', since the relay lets one whose
+// every device carries a record in on the room it keeps for revocations. A copy's wakes
 // go twice an hour to its tailnet device too, whatever keys, addresses or apps it
 // registers, so one that keeps changing them can't spend the purchase's wakes. A copy's
 // wake the relay doesn't send is lost: the phone looks at its next opening. A
@@ -1503,7 +1519,16 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 	if len(devices) == 0 {
 		return
 	}
-	results, err := p.relay.Wake(ctx, r.proof, conn, devices)
+	k := slices.Index(owed, "") // the owed come first
+	if k < 0 {
+		k = len(devices)
+	}
+	results, err := p.relay.Wake(ctx, r.proof, conn, devices[:k])
+	if err == nil && k < len(devices) {
+		var copies []push.Result
+		copies, err = p.relay.Wake(ctx, r.proof, conn, devices[k:])
+		results = append(results, copies...)
+	}
 	var gone []push.Address
 	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
@@ -1561,11 +1586,12 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 
 // failed notes a round the relay didn't answer, or answered for this computer rather than
 // for an object. No answer, the relay's own failure, or a refused purchase (under which
-// pilot.hold asks nothing) wait mailboxRetry, as anything undone does. A rate limit holds
-// every round for its Retry-After, but one answered to a copy's upload holds only copies
-// and starters: the relay keeps revocations a budget of their own. Any other refusal holds
-// rounds under this proof for an hour.
-func (r *boxRound) failed(what string, err error, copy bool) {
+// pilot.hold asks nothing) wait mailboxRetry, as anything undone does. A rate limit,
+// whatever it answered, pauses copies and starters for its Retry-After, and the index
+// but for a revocation's round: revocations go on, since the relay keeps them room in
+// each daily pool they spend. Any other refusal holds every round under this proof for an
+// hour.
+func (r *boxRound) failed(what string, err error) {
 	log.Printf("Pilot Light: %s: %v", what, err)
 	box := r.d.pilot.box
 	var e *push.Error
@@ -1574,13 +1600,19 @@ func (r *boxRound) failed(what string, err error, copy bool) {
 		r.undone = true
 	case e.Status == http.StatusTooManyRequests:
 		box.mu.Lock()
-		box.hold, box.holdCode, box.holdFor, box.copyOnly = r.now.Add(max(e.RetryAfter, time.Minute)), refusalCode(e), "", copy
+		box.hold, box.holdCode, box.holdFor = r.now.Add(max(e.RetryAfter, time.Minute)), refusalCode(e), ""
 		box.mu.Unlock()
 	default:
 		box.mu.Lock()
-		box.hold, box.holdCode, box.holdFor, box.copyOnly = r.now.Add(time.Hour), refusalCode(e), r.proof, false
+		box.hold, box.holdCode, box.holdFor = r.now.Add(time.Hour), refusalCode(e), r.proof
 		box.mu.Unlock()
 	}
+}
+
+// rateLimited is whether the relay answered err as a 429.
+func rateLimited(err error) bool {
+	var e *push.Error
+	return errors.As(err, &e) && e.Status == http.StatusTooManyRequests
 }
 
 // build makes the job's copy, each build within buildWait. A starter is built as the

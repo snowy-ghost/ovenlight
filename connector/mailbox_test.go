@@ -1174,8 +1174,8 @@ func TestMailboxScenarios(t *testing.T) {
 	cases = append(cases, []scenario{
 		{"3 a copy's daily cap", func(t *testing.T, s *scene) {
 			// The relay's daily cap on writes, answered to a copy, holds copies and starters
-			// for its Retry-After. A revocation still goes: the relay keeps it a budget of its
-			// own, and only one refused holds the whole mailbox.
+			// for its Retry-After. A revocation still goes: the relay keeps it room in each
+			// daily pool it spends.
 			s.keepWarm("coach", keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			sam := s.guest("coach", "Sam", samDev)
@@ -1194,6 +1194,44 @@ func TestMailboxScenarios(t *testing.T) {
 			tablet.want = mailbox.KindRemoved
 			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
 				t.Fatalf("Sam's slot within the hold: %+v", got)
+			}
+			s.refuseFor(nil)
+			s.round(time.Hour)
+			if s.current(owner) {
+				t.Fatal("the owner's copy went within the hold")
+			}
+			s.round(9 * time.Hour)
+			if !s.current(owner) {
+				t.Error("the owner's copy didn't go after the hold")
+			}
+		}},
+		{"3 the day's indexes spent", func(t *testing.T, s *scene) {
+			// An index refused for the day holds copies and starters, as any 429 does, and
+			// a removal still goes, with its record's wake: it needs no index first.
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/box/index" {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			from := s.requests()
+			s.remove(sam)
+			s.round(time.Minute)
+			tablet.want = mailbox.KindRemoved
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+				t.Fatalf("Sam's slot with the day's indexes spent: %+v", got)
+			}
+			if wakes := s.wakesOf(tablet, from); len(wakes) != 1 {
+				t.Fatalf("Sam's wakes with the day's indexes spent: %q", wakes)
+			} else {
+				s.isRecord(tablet, wakes[0])
 			}
 			s.refuseFor(nil)
 			s.round(time.Hour)
@@ -1331,6 +1369,39 @@ func TestMailboxScenarios(t *testing.T) {
 				s.write("coach")
 			}
 			s.refuseFor(nil)
+		}},
+		{"7 a removal's wake with the day's wakes spent", func(t *testing.T, s *scene) {
+			// The wake owed for a removal goes in a request of its own, ahead of the copies',
+			// so it goes on the room the relay keeps for revocations' wakes.
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.relay.mu.Lock()
+			s.relay.spent = func(path string) bool { return path == "/v1/wake" }
+			s.relay.mu.Unlock()
+			// Its first try fails, so it's still owed as the owner's new copy lands.
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/wake" {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+				}
+				return nil
+			})
+			s.remove(sam)
+			s.round(time.Minute)
+			s.refuseFor(nil)
+			tablet.want = mailbox.KindRemoved
+			// An hour on, as the tablet was woken twice in the last.
+			from := s.requests()
+			s.write("coach")
+			s.round(time.Hour)
+			if !s.current(owner) || len(s.wakesOf(owner, from)) != 1 {
+				t.Fatalf("the owner's copy: current %v, wakes asked %d", s.current(owner), len(s.wakesOf(owner, from)))
+			}
+			if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; slot.Kind != mailbox.KindRemoved || slot.Wake != nil {
+				t.Fatalf("Sam's removal with the day's wakes spent: %+v", slot)
+			}
 		}},
 		{"7 a round cut off wakes what landed", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
