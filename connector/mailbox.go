@@ -1690,10 +1690,10 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 // failed notes a round the relay didn't answer, or answered for this computer rather than
 // for an object. No answer, the relay's own failure, or a refused purchase (under which
 // pilot.hold asks nothing) wait mailboxRetry, as anything undone does. A rate limit,
-// whatever it answered, pauses copies and starters under this proof for its Retry-After,
-// and the index but for a revocation's round: revocations go on, since the relay keeps
-// them room in each daily pool they spend. Any other refusal holds every round under this
-// proof for an hour.
+// whatever it answered, pauses copies and starters under this proof for its Retry-After.
+// After a copy's 429 revocations go on, and after a revocation's they wait too, until its
+// Retry-After (see send). Any other refusal holds every round under this proof for an
+// hour.
 func (r *boxRound) failed(what string, err error) {
 	log.Printf("Pilot Light: %s: %v", what, err)
 	box := r.d.pilot.box
