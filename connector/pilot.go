@@ -638,7 +638,7 @@ const recheckEvery = 7 * 24 * time.Hour
 // asks, so a relay fault that's fixed lifts the hold within the hour.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
-	proof, now := p.st.Proof, p.now()
+	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
 	since := now.Sub(p.heard)
 	retry := p.heldLocked(proof) && !p.mayHoldLocked(proof, now) && p.recentLocked(proof, now)
@@ -697,7 +697,7 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	if sent != p.st.Proof {
 		return
 	}
-	p.heard, p.ask = p.now(), false
+	p.heard, p.ask = p.now().Round(0), false
 	st := p.st
 	if newer != "" && push.CheckProof(newer) == nil {
 		st.Proof = newer

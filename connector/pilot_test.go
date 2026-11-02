@@ -745,6 +745,29 @@ func TestRegistrationPokes(t *testing.T) {
 	}
 }
 
+// The time the relay was last asked or heard about the purchase is wall time, not a
+// monotonic reading that stands still while the computer sleeps, so the weekly recheck
+// counts days.
+func TestPurchaseHeardIsWallTime(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	d.pilot.now = time.Now
+	d.pilot.setProof("play:a")
+	d.pilot.askRenewal(t.Context())
+	d.pilot.mu.Lock()
+	asked := d.pilot.heard
+	d.pilot.mu.Unlock()
+	if asked.IsZero() || asked != asked.Round(0) {
+		t.Errorf("asked at %v", asked)
+	}
+	d.pilot.answered("play:a", "", time.Time{})
+	d.pilot.mu.Lock()
+	heard := d.pilot.heard
+	d.pilot.mu.Unlock()
+	if heard.IsZero() || heard != heard.Round(0) {
+		t.Errorf("heard at %v", heard)
+	}
+}
+
 func TestPilotLightAdminRoutes(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	n := d.nodes["coach"]

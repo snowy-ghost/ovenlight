@@ -160,11 +160,12 @@ func Seal(key []byte, msg any) (string, error) {
 
 var errTooLong = errors.New("the message is too long to send")
 
-// StripControl takes control characters out of s, which a terminal would act on, but for
-// newlines and tabs when multiline.
+// StripControl takes control characters out of s, which a terminal would act on, and the
+// characters that change the direction of text (U+202A to U+202E, U+2066 to U+2069),
+// which reorder a line on screen, but for newlines and tabs when multiline.
 func StripControl(s string, multiline bool) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && !(multiline && (r == '\n' || r == '\t')) {
+		if unicode.IsControl(r) && !(multiline && (r == '\n' || r == '\t')) || r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' {
 			return -1
 		}
 		return r
