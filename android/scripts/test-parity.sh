@@ -111,7 +111,6 @@ testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordin
 testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
 testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's NSItemProvider reading. Android reads its share Intent's one EXTRA_TEXT
 testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
-testAShareInAViewThatGoesSaysNothingWasSent      # Android's twin and fix come after the 1.1.0 code freeze, before the second check.sh full; remove this line with them
 EOF
 }
 

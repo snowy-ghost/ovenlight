@@ -204,6 +204,33 @@ class WebViewPoolTests {
         assertEquals("the start page loaded first", 0, starts.get())
     }
 
+    /**
+     * A share waiting for its gate in a page the pool drops (a route change, a logout, a trim)
+     * never goes, and the person is told nothing was sent. The app's next page has no share.
+     */
+    @Test
+    fun testAShareInAViewThatGoesSaysNothingWasSent() {
+        val app = recipes()
+        val shares = AtomicInteger()
+        val answer: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+            if (request.url.path == "/share") thanks().also { shares.incrementAndGet() } else live()
+        }
+        var waiting: ShareRequest? = null
+        val page = open(app, then = {
+            share(shareTo(app))
+            waiting = pendingShare
+            pool.discard(app.id)
+        }, answers = answer)
+        assertNotNull("waiting for the gate", waiting)
+        assertNull(onMain { page.pendingShare })
+        assertEquals(ShareCopy.cantReach(app), pool.shareFailure.value)
+        val next = open(app, answers = answer)
+        assertNotSame(page, next)
+        assertNull(onMain { next.pendingShare })
+        waitFor("the next page") { onMain { next.hasLoadedOnce.value } }
+        assertEquals(0, shares.get())
+    }
+
     /** A share the computer can't answer isn't tried again, and the page already on screen stays. */
     @Test
     fun testAShareThatFailsOverALivePageIsNotTriedAgain() {
