@@ -107,10 +107,14 @@ class PageDownloads(
     private val started = mutableMapOf<String, Started>()
     private val clicks = mutableMapOf<String, Clicked>()
     private val reads = mutableMapOf<String, Read>()
-    private val jobs = mutableSetOf<Job>()
+    /** Each download under way, with its name for a failure (see [track]). */
+    private val jobs = mutableMapOf<Job, () -> String?>()
 
     /** The refetches under way, which [cancel] ends at once: a blocked read never sees its job end. */
     private val calls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
+
+    /** The names of downloads Ovenlight's leaving ended, for the page's return (see [left]). */
+    private val endedAway = mutableListOf<String?>()
 
     /** A blob message is being taken apart; another meanwhile is dropped. */
     private var parsing = false
@@ -185,13 +189,29 @@ class PageDownloads(
         }
     }
 
-    /** The page is going, or the person stopped it: its downloads stop, and their partial files go. */
-    fun cancel() {
-        jobs.toList().forEach { it.cancel() }
+    /**
+     * The page is going, or the person stopped it: its downloads stop, and their partial files go.
+     * One the person is still waiting on as the page goes says so ([saying]).
+     */
+    fun cancel(saying: Boolean = false) {
+        if (saying) jobs.values.forEach { failed(it()) }
+        jobs.keys.toList().forEach { it.cancel() }
         calls.forEach { it.cancel() }
         started.clear()
         clicks.clear()
         reads.clear()
+    }
+
+    /** Ovenlight left: its downloads stop as [cancel] stops them, and each says so once its page is back on screen ([returned]). */
+    fun left() {
+        endedAway += jobs.values.map { it() }
+        cancel()
+    }
+
+    /** The page is on screen again: each download Ovenlight's leaving ended says so. */
+    fun returned() {
+        endedAway.forEach(failed)
+        endedAway.clear()
     }
 
     private fun match(url: String) {
@@ -310,11 +330,11 @@ class PageDownloads(
                 if (isActive && mayStart()) failed(name())
             }
         }
-        jobs += job
+        jobs[job] = name
         busy(true)
         job.invokeOnCompletion {
             scope.launch {
-                jobs -= job
+                jobs.remove(job)
                 busy(jobs.isNotEmpty())
             }
         }

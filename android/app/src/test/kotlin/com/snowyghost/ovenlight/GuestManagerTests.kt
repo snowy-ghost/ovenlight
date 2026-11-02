@@ -408,6 +408,44 @@ class GuestManagerTests {
         assertEquals("Annie B", s.guests.knownName(groupInvite))
     }
 
+    /**
+     * A taken name is saved with its claim, so after a relaunch the join still waits for
+     * another name and says why, rather than sending the taken one again.
+     */
+    @Test
+    fun testATakenNameStillWaitsForAnotherAfterARelaunch() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val sent = mutableListOf<String?>()
+        s.clients.respond = { request ->
+            if (request.url.toString() != claimURL) {
+                null
+            } else {
+                val name = (ovenlightJSON.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()) as JsonObject)["name"]
+                    ?.let { (it as JsonPrimitive).content }
+                sent += name
+                if (name == "Annie") {
+                    answer(409, """{"error":"someone here is already called \"annie\"; join under another name","code":"name_taken"}""")
+                } else {
+                    answer(200, """{"name":"$name","app":"echo-board","appName":"Echo Board","owner":"Riley"}""")
+                }
+            }
+        }
+        s.guests.accept(groupInvite, name = "Annie")
+
+        // A new process: what was saved, and nothing else.
+        val again = setup(FakeClients().apply { anyStatus = guestRunning; respond = s.clients.respond })
+        again.guests.resumePending()
+        advanceTimeBy(5_000)
+        assertEquals("the taken name went again", listOf<String?>("Annie"), sent)
+        assertEquals(JoinPhase.NameTaken("Annie"), again.guests.phases.value[groupInvite.invite])
+
+        again.guests.rename(groupInvite.invite, "Annie B")
+        advanceTimeBy(5_000)
+        assertEquals(listOf<String?>("Annie", "Annie B"), sent)
+        assertEquals(JoinPhase.Joined(again.registry.apps.single().id), again.guests.phases.value[groupInvite.invite])
+    }
+
     /** The name goes with the pending join, saved, so a join resumed after Ovenlight was closed still sends it. */
     @Test
     fun testATypedNameRidesWithAJoinThatResumes() = runTest {
@@ -853,6 +891,47 @@ class GuestManagerTests {
         assertEquals("the invite still waits", membership, s.guests.membershipID(notesInvite.invite))
         assertTrue("the removed device logs out", s.clients.nodes.first().loggedOut)
         assertEquals("registers again with the waiting invite's key", notesInvite.key, s.clients.nodes.last().authKey)
+    }
+
+    /**
+     * A removed device's app goes even when an invite for it waits, without a word, since its
+     * data is the removed device's and the claim adds it afresh.
+     */
+    @Test
+    fun testARemovedDevicesAppGoesEvenWhenAnInviteForItWaits() = runTest {
+        lostLoginWithAnInviteWaiting(starter = false)
+    }
+
+    /** A waiting invite's starter copy outlives the lost login, for its claim to land on. */
+    @Test
+    fun testAWaitingInvitesStarterCopyOutlivesALostLogin() = runTest {
+        lostLoginWithAnInviteWaiting(starter = true)
+    }
+
+    /** Echo Board joined, then a second invite for it waits, with the app here as itself or as the invite's [starter] copy, when the owner removes the device. */
+    private suspend fun TestScope.lostLoginWithAnInviteWaiting(starter: Boolean) {
+        val s = setup()
+        s.clients.anyStatus = status("Running", peers = echoPeer, suffix = "taildef456.ts.net")
+        var answering = 200
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(answering, "{}") else null }
+        s.guests.accept(echoInvite)
+        val membership = s.nodes.memberships.memberships.single().id
+        val again = echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal")
+        answering = 503
+        s.guests.accept(again)
+        assertEquals("the claim waits", membership, s.guests.membershipID(again.invite))
+        val app = if (!starter) {
+            s.registry.apps.single()
+        } else {
+            s.registry.remove(s.registry.apps.single().id)
+            s.registry.addShared("Echo Board", echoInvite.host, "echo-board", membership, "Riley", starterExpires = Instant.now().plusSeconds(3600), starterInvite = again.invite)!!
+        }
+
+        s.clients.anyStatus = status("NeedsLogin", suffix = "")
+        advanceTimeBy(30_000)
+        assertEquals(starter, s.registry.apps.any { it.id == app.id })
+        assertNull("without a word", s.guests.notice.value)
+        assertEquals("the invite still waits", membership, s.guests.membershipID(again.invite))
     }
 
     /** Sam's phone, joined for House Guide. Echo Board's invite names "Sam Lee", so the node can't reach Echo Board yet. */

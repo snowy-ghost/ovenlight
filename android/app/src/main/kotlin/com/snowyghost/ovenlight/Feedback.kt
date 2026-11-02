@@ -42,7 +42,8 @@ data class FeedbackPayload(
             if (trimmed.codePointCount(0, trimmed.length) > maxNote) throw Problem.NoteTooLong
             if (png != null && png.size > maxScreenshot) throw Problem.ScreenshotTooLarge
             // Without its fragment, which can hold what the page keeps from its server, such as a share link's key.
-            val page = pageURL?.toString()?.substringBefore('#') ?: ""
+            // Without the query too, which the connector drops, so a long one can't cost the page its address.
+            val page = pageURL?.toString()?.substringBefore('#')?.substringBefore('?') ?: ""
             // The connector counts the URL's bytes. iOS counts characters, the same for the
             // ASCII URLs a web view reports.
             return FeedbackPayload(

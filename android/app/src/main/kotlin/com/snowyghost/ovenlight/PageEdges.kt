@@ -185,13 +185,19 @@ class PageEdges(
     val chrome: WebChromeClient = Chrome()
 
     /**
-     * The page is on screen, unlocked, and Ovenlight is in front: the person can see it. Its
-     * script keeps running while Ovenlight is away (in a picker, its own Custom Tab or another
-     * app), and the lock settles only on the return. Only then does its renderer's end count
-     * ([RendererEnds]).
+     * The person can see the page: on screen, unlocked, and Ovenlight visible, in front or
+     * paused under another app's dialog. Only then does its renderer's end count ([RendererEnds]).
+     */
+    val visible: Boolean
+        get() = isShown() && !isLocked.value && context.componentActivity()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+
+    /**
+     * The page is [visible] and Ovenlight is in front. Its script keeps running while Ovenlight
+     * is away (in a picker, its own Custom Tab or another app), and the lock settles only on the
+     * return.
      */
     val mayAct: Boolean
-        get() = isShown() && !isLocked.value && context.componentActivity()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+        get() = visible && context.componentActivity()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
 
     /**
      * What the page itself starts (a dialog, a tab, another app, a file pick, full screen) needs

@@ -128,7 +128,7 @@ class AppModel(context: Context) {
     )
     // No page before WebView is ready: the update screen holds every one back.
     val router = Router(
-        isLocked = { lock.holdsLinks }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
+        isLocked = { lock.holdsLinks }, webViewReady = { WebViewSetup.state.value == WebViewSetup.State.Ready }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
         openPage = { app, url -> if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(app).open(url) },
         holdsScreen = { composer.value?.holdsLinks == true || openFeedback?.value?.holdsLinks == true },
     )
@@ -151,10 +151,8 @@ class AppModel(context: Context) {
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
     val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull }, log = { OvenlightLog.i(it) })
-    private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences)) { record ->
-        record?.let { mailbox.revoke(it) }
-        // Firebase gives a message about 10 seconds (OvenlightMessagingService): a job finishes what doesn't fit.
-        if (!mailbox.backgroundWork(6.seconds)) BackgroundJobs.fetchCopies(context)
+    private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn) { record ->
+        mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
     }
 
     /** The line before Android's notification question, while it shows (see [askForNotifications]). */
@@ -334,6 +332,13 @@ class AppModel(context: Context) {
         scope.launch { pilotLight.opened(registry.apps) }
     }
 
+    /** While Pilot Light is open: it looks again as the owner's node comes up, and as their computers come online or their apps are found. */
+    suspend fun pilotLightOpen() = pilotLight.lookAgainWhileOpen(
+        combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status, nodes.owner.discovered) { _, _, _, discovered ->
+            (if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else null) to discovered.map { it.host }.toSet()
+        },
+    ) { registry.apps }
+
     /** A change to a computer's sleep alert, from the Pilot Light screen. */
     fun changeSleepAlert(host: String, wanted: SleepAlert) {
         scope.launch { pilotLight.changeAlert(host, wanted) }
@@ -341,7 +346,7 @@ class AppModel(context: Context) {
 
     /** Restore purchases. */
     fun pilotLightRestore() {
-        scope.launch { pilotLight.restore() }
+        scope.launch { pilotLight.restore(asking = true) }
     }
 
     /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */
@@ -422,6 +427,8 @@ class AppModel(context: Context) {
                 .distinctUntilChangedBy { it.second }.drop(1)
                 .collectLatest { (apps) -> withContext(Dispatchers.IO) { HomeShortcuts.update(context, apps) { IconDecoder.load(registry.iconFile(it)) } } }
         }
+        // Each of their computers forgets this phone, while the owner's node can still tell it.
+        nodes.onOwnerSigningOut = { push.ownerSigningOut(registry.discoveredApps) }
         nodes.onOwnerForgotten = {
             // As access ending closes a guest's app: one open as it goes closes first.
             router.openApp.value?.let { if (it.discovered && !it.isShared) router.openApp.value = null }
@@ -474,6 +481,11 @@ class AppModel(context: Context) {
         scope.launch(Dispatchers.IO) { shareHandoff.sweep() }
         // An app a link asked for while locked opens once Ovenlight unlocks.
         scope.launch { lock.isLocked.drop(1).collect { locked -> if (!locked) router.appsChanged(registry.apps) } }
+        // And once WebView is ready, so a notification's page opens in it.
+        scope.launch {
+            WebViewSetup.state.first { it == WebViewSetup.State.Ready }
+            router.appsChanged(registry.apps)
+        }
         scope.launch {
             // Leftovers from apps removed while their web view was still closing.
             delay(5.seconds)
@@ -548,6 +560,8 @@ class AppModel(context: Context) {
  */
 class Router(
     private val isLocked: () -> Boolean = { false },
+    /** Until WebView is ready, a link waits as it does under the lock: no page can be made for it yet. */
+    private val webViewReady: () -> Boolean = { true },
     /** Makes the app's page, so it loads while a screen closes before it opens. */
     private val prepare: (WebApp) -> Unit = {},
     /** Opens a page of the app's, as a notification's tap asks (see [openNotification]). */
@@ -744,7 +758,7 @@ class Router(
 
     /** Also called on unlock, for an app a link asked for while locked. */
     fun appsChanged(apps: List<WebApp>) {
-        if (isLocked()) return
+        if (isLocked() || !webViewReady()) return
         val wanted = pending ?: return
         val since = waitingSince ?: now().also { waitingSince = it }
         if (now() - since > LINK_WAIT_MILLIS) {

@@ -153,6 +153,25 @@ class KeepWarmTests {
     }
 
     /**
+     * A commit leaves the bodies it doesn't name while another fetch is under way, which may
+     * be about to save a copy that names them, and the next commit takes them.
+     */
+    @Test
+    fun testACopyKeepsTheBodiesOfAFetchStillUnderWay() = runBlocking {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        store.fetching(id) {
+            store.fetching(id) {
+                store.writeBody("the other fetch's".toByteArray(), sha("the other fetch's"), id)
+                saveCopy(recipeBox, store, id)
+                assertTrue("deleted under the other fetch", store.hasBody(sha("the other fetch's"), id))
+            }
+            saveCopy(recipeBox, store, id)
+            assertFalse("kept once only this fetch was under way", store.hasBody(sha("the other fetch's"), id))
+        }
+    }
+
+    /**
      * A commit from the mailbox never puts a copy made earlier in place of the one here, which may
      * have come from the computer or the mailbox: after a computer's clock ran ahead and was set
      * right, the copy made while it was ahead stays until a later one comes.
@@ -298,15 +317,28 @@ class KeepWarmTests {
         assertEquals("whom its computer took the phone for went with the copy", "guest:p-sam", store.person(kept))
     }
 
+    /** Each look asks whom a copy's computer takes the phone for on the main thread, so it reads no file once warm has. */
+    @Test
+    fun testALookReadsNoRecordOnceWarmHasReadIt() {
+        val seal = KeySeal.random()
+        val made = temporaryStore(seal)
+        val id = saveCopy(recipeBox, made)
+        val launched = CopyStore(made.root, seal).apply { warm() }
+        File(made.root.parentFile, "people/${id.toString().uppercase()}").delete()
+        assertEquals("held since warm read it", "guest:p-sam", launched.person(id))
+    }
+
     /**
      * The first copy's create-only write isn't atomic: a phone killed right after it can come back
      * with an empty record, which is none, not a person no copy is built for.
      */
     @Test
     fun testAnEmptyRecordCountsAsNone() {
-        val store = temporaryStore()
-        val id = saveCopy(recipeBox, store)
-        File(store.root.parentFile, "people/${id.toString().uppercase()}").writeBytes(ByteArray(0))
+        val seal = KeySeal.random()
+        val killed = temporaryStore(seal)
+        val id = saveCopy(recipeBox, killed)
+        File(killed.root.parentFile, "people/${id.toString().uppercase()}").writeBytes(ByteArray(0))
+        val store = CopyStore(killed.root, seal)
         assertNull(store.person(id))
         assertNotNull("the copy opens", store.copy(id))
         val later = "2026-10-11T15:00:00Z"
@@ -916,6 +948,24 @@ class KeepWarmTests {
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
         assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
         replacement.close()
+    }
+
+    /**
+     * A copy on screen as it turns 30 days old stays until the page leaves it: coming to the
+     * front deletes no copy a page is showing.
+     */
+    @Test
+    fun testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() = runTest {
+        val app = sessionApp
+        val now = Instant.now()
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = now - CopyStore.maxAge.toJavaDuration() + java.time.Duration.ofMinutes(1))
+        val session = KeepWarmSession(app, { null }, this)
+        assertNotNull(session.open(app.name))
+        shared.warm(now + java.time.Duration.ofMinutes(2))
+        assertTrue("the copy on screen went for its age", shared.exists(app.dataStoreID))
+        session.close()
+        shared.warm(now + java.time.Duration.ofMinutes(2))
+        assertFalse("the copy outlived its age once the page left it", shared.exists(app.dataStoreID))
     }
 
     /** A wake's revocation that comes while the copy opens waits for the open to end, and then has the store to itself. */

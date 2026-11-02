@@ -125,11 +125,11 @@ class GuestManager(
                     // An invite accepted since, as after the owner invited this phone again: the
                     // node registers again with its key (Membership.joinKey), and only the apps go.
                     store.update(id) { it.copy(joined = false) }
+                    accessEnded(apps, deviceRemoved = true)
                     scope.launch {
                         node.logOutAndForget()
                         node.start()
                         resume(waiting.invite.invite, id)
-                        accessEnded(apps.filter { !isClaiming(it) })
                     }
                 }
             }
@@ -159,8 +159,12 @@ class GuestManager(
         if (inviteID in inFlight) return false
         val phase = mutablePhases.value[inviteID]
         if (phase is JoinPhase.Failed && !phase.error.isRetryable) return false
-        // A taken name is sent again only once another is typed (rename).
-        if (phase is JoinPhase.NameTaken) return false
+        // A taken name is sent again only once another is typed (rename), and says so again after a relaunch.
+        val claim = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }
+        if (claim?.nameTaken == true) {
+            setPhase(inviteID, JoinPhase.NameTaken(claim.name.orEmpty()))
+            return false
+        }
         scope.launch { run(inviteID, membershipID) }
         return true
     }
@@ -398,6 +402,7 @@ class GuestManager(
             Claim.Step.NameTaken -> {
                 val taken = pending?.name.orEmpty()
                 log("invite $inviteID: the name is taken")
+                store.update(membershipID) { it.nameTaken(inviteID) }
                 setPhase(inviteID, JoinPhase.NameTaken(taken))
                 Notice.nameTaken(taken, invite, screenShown = router.showsInvite(inviteID))?.let { notice ->
                     router.afterClear { this@GuestManager.notice.value = notice }
@@ -520,21 +525,32 @@ class GuestManager(
         return onScreen
     }
 
-    /** Takes apps away whose owner stopped sharing them: closes them, wipes their data, and says so once. */
-    fun accessEnded(apps: List<WebApp>) {
+    /**
+     * Takes apps away whose owner stopped sharing them: closes them, wipes their data, and says so
+     * once. [deviceRemoved], as a lost login with an invite waiting: an app a waiting invite names
+     * goes too, without a word, since its data is the removed device's and the claim adds it
+     * afresh. Only a waiting invite's starter copy stays.
+     */
+    fun accessEnded(apps: List<WebApp>, deviceRemoved: Boolean = false) {
         // Until its claim lands, an invite's computer says this phone isn't invited: the claim goes on instead.
-        for (app in apps) claimFor(app)?.let { resume(it.invite.invite, app.membershipID ?: return@let) }
-        val ending = apps.filter { !isClaiming(it) }
-        val notice = Notice.accessEnded(ending, registry.apps) ?: return
-        val ended = ending.filter { app -> registry.apps.any { it.id == app.id } }
+        if (!deviceRemoved) for (app in apps) claimFor(app)?.let { resume(it.invite.invite, app.membershipID ?: return@let) }
+        val ended = apps.filter { app -> (if (deviceRemoved) !isWaitingStarter(app) else !isClaiming(app)) && registry.apps.any { it.id == app.id } }
+        if (ended.isEmpty()) return
+        val notice = Notice.accessEnded(ended.filter { !isClaiming(it) }, registry.apps)
         log("access ended for ${ended.joinToString(", ") { it.host }}")
         closePages(ended)
         scope.launch {
             for (app in ended) registry.remove(app.id)
             collectOrphans()
             // The notice waits for the app and any sheet to close.
-            router.afterClear { this@GuestManager.notice.value = notice }
+            if (notice != null) router.afterClear { this@GuestManager.notice.value = notice }
         }
+    }
+
+    /** An app added from the starter copy of an invite still waiting in its membership. */
+    private fun isWaitingStarter(app: WebApp): Boolean {
+        val invite = app.starterInvite ?: return false
+        return store[app.membershipID ?: return false]?.pendingClaims?.any { it.invite.invite == invite } == true
     }
 
     /**

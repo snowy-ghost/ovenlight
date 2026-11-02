@@ -27,11 +27,16 @@ class FeedbackTests {
         assertEquals("no screenshot key at all", strings("note" to "hi", "pageUrl" to ""), json(noteOnly))
     }
 
-    /** A fragment can hold what the page keeps from its server, such as a share link's key. */
+    /**
+     * A fragment can hold what the page keeps from its server, such as a share link's key. The
+     * query goes too, as the connector drops it, so a long one doesn't lose the page.
+     */
     @Test
     fun testTheAddressGoesWithoutItsFragment() {
         val payload = FeedbackPayload.make(note = "hi", pageURL = URI("https://e.ts.net/p?a=1#key=secret"), png = null)
-        assertEquals("https://e.ts.net/p?a=1", payload.pageUrl)
+        assertEquals("https://e.ts.net/p", payload.pageUrl)
+        val long = FeedbackPayload.make(note = "hi", pageURL = URI("https://e.ts.net/p?" + "q".repeat(2100)), png = null)
+        assertEquals("https://e.ts.net/p", long.pageUrl)
     }
 
     @Test

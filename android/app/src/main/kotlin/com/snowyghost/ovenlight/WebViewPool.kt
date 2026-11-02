@@ -120,11 +120,11 @@ class WebViewPool(
         set(value) {
             if (field == value) return
             field = value
-            // Leaving also ends every download, and every check that a page's computer is still
-            // there: none runs on while the person is elsewhere.
+            // Leaving also ends every download, said on the page's return, and every check that a
+            // page's computer is still there: none runs on while the person is elsewhere.
             if (value) {
                 pages.values.forEach {
-                    it.downloads.cancel()
+                    it.downloads.left()
                     it.endLiveCheck()
                 }
             }
@@ -377,8 +377,8 @@ object DownloadPolicy {
 
 /**
  * The renderer-end rule, held per app so that no replacement page loses it:
- * - An end counts only while the person can see the page ([PageEdges.mayAct]): on screen, with
- *   Ovenlight unlocked and in front.
+ * - An end counts only while the person can see the page ([PageEdges.visible]): on screen, with
+ *   Ovenlight unlocked and visible, in front or paused under another app's dialog.
  * - An end more than 60 seconds after the previous counted end starts the count over.
  * - The third end, each within 60 seconds of the one before, stops the page with failRenderer's
  *   error and no further replacement.
