@@ -928,10 +928,12 @@ class NodeManager(
      * the device doesn't stay listed, then the owner's node state and the apps found on the
      * owner's computers go. No node is up to tell those computers to forget this phone, so
      * their removals stay owed for a later sign-in to the same tailnet. Only after a Sign Out
-     * that set [SIGN_OUT_PENDING_KEY], which its end clears.
+     * that set [SIGN_OUT_PENDING_KEY], which its end clears, or one that left the owner's node
+     * state behind, as 1.0.0's did: it never set the key.
      */
     suspend fun finishSignOut() = withContext(NonCancellable) {
-        if (mutableOwnerEnabled.value || !preferences.getBoolean(SIGN_OUT_PENDING_KEY)) return@withContext
+        if (mutableOwnerEnabled.value) return@withContext
+        if (!preferences.getBoolean(SIGN_OUT_PENDING_KEY) && !stateDirectory(Membership.ownerID).exists()) return@withContext
         forgetOwner()
     }
 

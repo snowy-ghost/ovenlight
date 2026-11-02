@@ -322,7 +322,7 @@ class NodeManagerTests {
     /**
      * As on the iPhone: a Sign Out marks itself pending until its end, and the next launch
      * finishes one the process died during, logging out the saved login first so the device
-     * doesn't stay listed on the owner's tailnet. Without the mark, a launch leaves everything.
+     * doesn't stay listed on the owner's tailnet. Without the mark or a saved login, a launch leaves everything.
      */
     @Test
     fun testASignOutCutShortFinishesAtLaunch() = runTest {
@@ -339,15 +339,13 @@ class NodeManagerTests {
         )
         registry.mergeDiscovered(found)
         registry.remove(registry.apps.single { it.name == "Notes" }.id)
+        nodes.finishSignOut()
+        assertEquals("without the mark or a saved login, nothing goes", 1, registry.apps.size)
+        assertTrue(clients.nodes.isEmpty())
+
         val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
         File(state, "tailscaled.state").writeText(savedLogin)
         clients.status[Membership.ownerID] = status("Running")
-
-        nodes.finishSignOut()
-        assertEquals("without the mark, nothing goes", 1, registry.apps.size)
-        assertTrue(state.exists())
-        assertTrue(clients.nodes.isEmpty())
-
         preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
         nodes.finishSignOut()
         val made = clients.nodes.single()
@@ -363,6 +361,30 @@ class NodeManagerTests {
         preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
         nodes.finishSignOut()
         assertEquals("with owner mode on, nothing goes", 2, registry.apps.size)
+    }
+
+    /**
+     * Android only: 1.0.0 never wrote the mark, so owner mode off with the node's saved login
+     * still on disk is a Sign Out it died during, which the update finishes as 1.0.0's next launch would have.
+     */
+    @Test
+    fun testASignOutCutShortUnder100FinishesAfterTheUpgrade() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        val registry = offlineRegistry(File(folder, "apps"))
+        nodes.onOwnerForgotten = registry::removeDiscovered
+        registry.mergeDiscovered(listOf(DiscoveredApp("recipe-box.tailabc123.ts.net", OvenlightManifest(name = "Recipe Box", version = 1))))
+        preferences.putString(NodeManager.OWNER_SUFFIX_KEY, "tailabc123.ts.net")
+        val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
+        File(state, "tailscaled.state").writeText(savedLogin)
+        clients.status[Membership.ownerID] = status("Running")
+
+        nodes.finishSignOut()
+        assertTrue("the saved login logs out", clients.nodes.single().loggedOut)
+        assertFalse("its login doesn't come back", state.exists())
+        assertEquals(emptyList<WebApp>(), registry.apps)
+        assertNull("the owner's tailnet is forgotten", preferences.getString(NodeManager.OWNER_SUFFIX_KEY))
     }
 
     /**
