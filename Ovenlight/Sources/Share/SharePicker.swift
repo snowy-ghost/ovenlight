@@ -110,13 +110,14 @@ struct SharePicker: View {
 
     /// Only with its computer answering this moment: the item goes before the app opens, and
     /// the share is the page's to load, which a copy never takes (see `WebCoordinator.share`).
+    /// The request is the app's as listed once its computer answers, not as it was tapped.
     private func send(to app: WebApp) async {
-        guard let target = app.shareTarget, case .request(let request) = target.send(item, to: app) else { return }
         sending = app.id
         let reach = await ShareReach.reach(app)
         sending = nil
         // Closed or replaced meanwhile, nothing goes. Locked, the picker's still there past the lock.
-        guard let app = router.mayStillSend(item, to: app, among: registry.apps), !lock.holdsLinks else { return }
+        guard let app = router.mayStillSend(item, to: app, among: registry.apps), !lock.holdsLinks,
+              let target = app.shareTarget, case .request(let request) = target.send(item, to: app) else { return }
         // A failed one keeps the item until its alert's OK closes the picker, so a return to
         // Ovenlight meanwhile finds the same share and leaves the alert up.
         guard reach == .reached else {
