@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -1136,7 +1137,8 @@ class PilotLightTests {
      * a read this opening started is out. Each seed scripts every shape's opening, then 200 steps
      * at random: computers sleep, wake, change their answers and miss probes, the node signs in,
      * out and fails, the phone goes offline, and Play's answer changes. Each computer has one
-     * read out at a time, nothing shows after Sign Out, and `lastLook` moves only with a read.
+     * read out at a time, nothing shows after Sign Out, `lastLook` moves only with a read, and a
+     * covering computer is read within half a minute of the open screen having cause to look.
      */
     @Test
     fun testTheOfferKeepsItsRuleThroughAnyOrderOfEvents() {
@@ -1966,6 +1968,15 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
     private var openedAt = 0L
     private var read = false
 
+    /**
+     * For each computer, what the phone can see of it (the opening, the node, its wake and its
+     * probes) and everything else, each with when it last changed, and when a read of it last
+     * ended: a read that never happens shows as a covering computer the open screen never reads.
+     */
+    private val seen = mutableMapOf<String, Pair<List<Any?>, Long>>()
+    private val steady = mutableMapOf<String, Pair<List<Any?>, Long>>()
+    private val readEnded = mutableMapOf<String, Long>()
+
     /** Each kind of violation: where it first showed, and how often. */
     private val violations = linkedMapOf<String, Pair<String, Int>>()
     private var steps = 0
@@ -2035,11 +2046,26 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         store.computersAnswered(tiles.value)
     }
 
+    /** PilotLightScreen's opening effect, which closing the screen cancels. */
     fun open() {
         if (open) return
         open = true
         openedAt = now
-        scope.backgroundScope.launch { store.opened(tiles.value) }
+        screen = scope.backgroundScope.launch {
+            store.opened(tiles.value)
+            store.lookAgainWhileOpen(
+                combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status, nodes.owner.discovered) { _, _, _, discovered ->
+                    (if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else null) to discovered.map { it.host }.toSet()
+                },
+            ) { tiles.value }
+        }
+    }
+
+    private var screen: Job? = null
+
+    fun close() {
+        open = false
+        screen?.cancel()
     }
 
     fun launcher() {
@@ -2120,7 +2146,10 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
             }
             return response
         } finally {
-            read?.let { out -= it }
+            read?.let {
+                out -= it
+                if (it.get && it.signedIn && it.epoch == epoch) readEnded[computer.name] = now
+            }
         }
     }
 
@@ -2154,6 +2183,12 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         val looked = store.lastLook
         action()
         publish()
+        for (computer in computers) {
+            val visible = listOf(open, openedAt, signedIn, backend, computer.online, computer.missesProbe.toSet(), computer.hosts.toList())
+            val all = visible + listOf(network, computer.says, computer.proof, computer.expires, computer.delay)
+            if (seen[computer.name]?.first != visible) seen[computer.name] = visible to now
+            if (steady[computer.name]?.first != all) steady[computer.name] = all to now
+        }
         scope.advanceTimeBy(wait)
         scope.runCurrent()
         fun violation(kind: String, detail: String) {
@@ -2177,6 +2212,12 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                 violation("one computer shows more than once after its listing", "${copies.map { it.name }} in ${store.computerStates.value.keys}")
             }
         if (!signedIn && forgotten && store.computerStates.value.isNotEmpty()) violation("computers show after Sign Out", "${store.computerStates.value}")
+        // Half a minute of the same world after the phone had cause to look is time enough for any read.
+        if (open && signedIn && backend == "Running" && network) {
+            computers.filter { it.connector && it.online && it.missesProbe.isEmpty() && it.says == OfferSays.Covered && it.expires.isAfter(wall) }
+                .filter { now - steady.getValue(it.name).second >= 30_000 && (readEnded[it.name] ?: -1) < seen.getValue(it.name).second && heard[it.name]?.active != true }
+                .takeIf { it.isNotEmpty() }?.let { unread -> violation("a covering computer the open screen never reads", unread.joinToString { it.name }) }
+        }
         // Sign Out clears it, so a sign-in straight after reads at once.
         if (store.lastLook != looked && !(store.lastLook == null && forgotten) && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
     }
@@ -2187,7 +2228,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         when (random.nextInt(100)) {
             in 0..34 -> step("time", 1_000 + random.nextLong(14_000))
             in 35..44 -> step("open", short) { open() }
-            in 45..49 -> step("close", short) { open = false }
+            in 45..49 -> step("close", short) { close() }
             in 50..57 -> step("launcher", short) { launcher() }
             in 58..63 -> {
                 val next = listOf("Running", "Running", "Running", "NeedsLogin", "NeedsMachineAuth", "Stopped", "Starting").random(random)
