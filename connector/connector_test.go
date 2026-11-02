@@ -639,7 +639,7 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 		t.Errorf("keep-warm.json with no setting: %v", err)
 	}
 	// A bad setting in a file beside the config is reported as that file's.
-	os.WriteFile(keepWarmPath(path), []byte(`{"coach": "sometimes"}`), 0o600)
+	os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"keepWarm": "sometimes", "name": "Coach", "port": 4317}}`), 0o600)
 	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), keepWarmPath(path)+": coach: ") {
 		t.Errorf("a bad Keep Warm setting: %v", err)
 	}
@@ -651,6 +651,48 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	// Another config gets its own.
 	if got := commandsPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.commands.json") {
 		t.Errorf("commandsPath = %s", got)
+	}
+}
+
+// A Keep Warm setting belongs to the app it was set for: after a rollback to a connector
+// without Keep Warm, another app can be published under the same slug, and the returning
+// release must not apply the old app's setting to it.
+func TestKeepWarmSettingStaysWithItsApp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	coach := App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmEveryone}
+	if err := (&Config{Apps: []App{coach}}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != keepWarmEveryone || logs.Len() > 0 {
+		t.Fatalf("the same app: %+v, %v, %q", cfg, err, logs.String())
+	}
+	for name, other := range map[string]App{
+		"another name": {Name: "Notes", Slug: "coach", Port: 4317},
+		"another port": {Name: "Coach", Slug: "coach", Port: 4318},
+	} {
+		logs.Reset()
+		data, _ := json.Marshal(Config{Apps: []App{other}})
+		os.WriteFile(path, data, 0o600)
+		cfg, err := LoadConfig(path)
+		if err != nil || cfg.Apps[0].KeepWarm != "" || !strings.Contains(logs.String(), "ignoring the Keep Warm setting") {
+			t.Errorf("%s: %+v, %v, %q", name, cfg, err, logs.String())
+			continue
+		}
+		if err := cfg.Save(path); err != nil || exists(keepWarmPath(path)) {
+			t.Errorf("%s: the stale setting survived a save: %v", name, err)
+		}
+		(&Config{Apps: []App{coach}}).Save(path)
+	}
+	// The file as the release candidates wrote it holds no settings, and doesn't stop the
+	// connector.
+	logs.Reset()
+	os.WriteFile(keepWarmPath(path), []byte(`{"coach": "everyone"}`), 0o600)
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != "" || !strings.Contains(logs.String(), "ignoring the Keep Warm setting") {
+		t.Errorf("the old shape: %+v, %v, %q", cfg, err, logs.String())
 	}
 }
 

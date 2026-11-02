@@ -86,6 +86,26 @@ func commandsPath(configPath string) string { return besideConfig(configPath, "c
 // does: keep-warm.json beside config.json.
 func keepWarmPath(configPath string) string { return besideConfig(configPath, "keep-warm.json") }
 
+// keepWarmEntry is an app's Keep Warm setting, as the Keep Warm file keeps it by slug,
+// with the name and port of the app it was set for. A connector rolled back to 1.1.3
+// leaves the file alone while apps are unpublished and others published under their slug,
+// so a setting applies only to the app it was set for.
+type keepWarmEntry struct {
+	KeepWarm string `json:"keepWarm"`
+	Name     string `json:"name"`
+	Port     int    `json:"port"`
+}
+
+// UnmarshalJSON reads an entry in the old shape, a bare setting, as no entry, which
+// matches no app.
+func (e *keepWarmEntry) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || data[0] != '{' {
+		return nil
+	}
+	type plain keepWarmEntry
+	return json.Unmarshal(data, (*plain)(e))
+}
+
 func besideConfig(configPath, file string) string {
 	name := strings.TrimSuffix(filepath.Base(configPath), ".json")
 	if name == "config" {
@@ -151,7 +171,7 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 	if err := json.Unmarshal(data, c); err != nil {
 		return nil, true, fmt.Errorf("%s: %w", path, err)
 	}
-	commands, keepWarm := map[string]appCommand{}, map[string]string{}
+	commands, keepWarm := map[string]appCommand{}, map[string]keepWarmEntry{}
 	if err := readBeside(commandsPath(path), &commands); err != nil {
 		return nil, true, err
 	}
@@ -169,7 +189,13 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 		if err := app.Validate(); err != nil {
 			return nil, true, fmt.Errorf("%s: %w", commandsPath(path), err)
 		}
-		app.KeepWarm = keepWarm[app.Slug]
+		if kw, ok := keepWarm[app.Slug]; ok {
+			if kw.Name == app.Name && kw.Port == app.Port {
+				app.KeepWarm = kw.KeepWarm
+			} else {
+				log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for another app", keepWarmPath(path), app.Slug)
+			}
+		}
 		if err := app.Validate(); err != nil {
 			return nil, true, fmt.Errorf("%s: %s: %w", keepWarmPath(path), app.Slug, err)
 		}
@@ -209,13 +235,13 @@ func (c *Config) Save(path string) error {
 	if c.Apps == nil {
 		c.Apps = []App{}
 	}
-	commands, keepWarm := map[string]appCommand{}, map[string]string{}
+	commands, keepWarm := map[string]appCommand{}, map[string]keepWarmEntry{}
 	for _, app := range c.Apps {
 		if app.Run != "" {
 			commands[app.Slug] = appCommand{app.Run, app.Dir}
 		}
 		if app.KeepWarm != "" {
-			keepWarm[app.Slug] = app.KeepWarm
+			keepWarm[app.Slug] = keepWarmEntry{app.KeepWarm, app.Name, app.Port}
 		}
 	}
 	if err := saveBeside(commandsPath(path), commands); err != nil {

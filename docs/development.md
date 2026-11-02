@@ -31,7 +31,8 @@ in `connector/go.mod`.
   with state in `nodes/<slug>/` in the state directory (connector.md's
   [table](connector.md#what-it-installs) has it for each system). The commands the
   connector runs for apps are in `commands.json` beside the app list, and their Keep Warm
-  settings in `keep-warm.json`. `publish` edits them all and reloads the running connector
+  settings in `keep-warm.json`, each kept with the name and port of the app it was set for, so an app
+  published under a slug another app left never inherits that app's setting. `publish` edits them all and reloads the running connector
   over its control socket, as does `kill -HUP` on macOS and Linux.
 - **Per-system code** sits in files named for it: `lock_*.go` (flock, or LockFileEx on
   Windows), `listen_*.go` (what listens on an app's port, for `doctor`),
