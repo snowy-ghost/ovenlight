@@ -1718,6 +1718,47 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertTrue(running)
     }
 
+    /// Use My Own Computers tapped during a Sign Out that a force quit cut short: the launch
+    /// that finishes the Sign Out turns it on, so the tap isn't lost.
+    func testATapDuringASignOutAForceQuitCutShortIsKept() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var tapped: Bool?
+        nodes.onOwnerForgotten = {
+            nodes.enableOwner()
+            tapped = defaults.bool(forKey: NodeManager.enableAfterSignOutKey)
+        }
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        await nodes.finishSignOut()
+        XCTAssertEqual(tapped, true, "the tap is saved for the launch that finishes the Sign Out")
+
+        // A force quit then, and the launch after it.
+        nodes.onOwnerForgotten = {}
+        nodes.pretend(ownerEnabled: false)
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        defaults.set(true, forKey: NodeManager.enableAfterSignOutKey)
+        await nodes.finishSignOut()
+        XCTAssertTrue(nodes.ownerEnabled)
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"), "the tap is kept")
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.enableAfterSignOutKey))
+        await nodes.disableOwner()
+        XCTAssertFalse(nodes.ownerEnabled)
+    }
+
     func testAMissingFileIsEmptyAndSaves() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

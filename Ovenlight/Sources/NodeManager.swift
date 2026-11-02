@@ -1219,8 +1219,11 @@ final class NodeManager: ObservableObject {
 
     func enableOwner() {
         ownerEnabled = true
-        // During a Sign Out only its end saves this, so a force quit till then still finishes it.
-        if !owner.forgetting {
+        // During a Sign Out only its end saves this, so a force quit till then still finishes it,
+        // and turns it on after (`enableAfterSignOutKey`).
+        if owner.forgetting {
+            UserDefaults.standard.set(true, forKey: Self.enableAfterSignOutKey)
+        } else {
             UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
             UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         }
@@ -1237,6 +1240,7 @@ final class NodeManager: ObservableObject {
     /// else is saved. Guest nodes are untouched.
     func disableOwner() async {
         ownerEnabled = false
+        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
         await forgetOwner()
@@ -1252,7 +1256,9 @@ final class NodeManager: ObservableObject {
         // The next sign-in, on this tailnet or another, shows up under a new name.
         UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
         await onOwnerForgotten()
+        if UserDefaults.standard.bool(forKey: Self.enableAfterSignOutKey) { ownerEnabled = true }
         if ownerEnabled { UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey) }
+        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         await owner.startAfresh(starting: ownerEnabled)
     }
@@ -1260,6 +1266,9 @@ final class NodeManager: ObservableObject {
     /// Set from the start of a Sign Out to its end. Apps found before an earlier version's
     /// Sign Out, which kept them, have no such mark and stay.
     static let signOutPendingKey = "ownerSignOutPending"
+    /// Use My Own Computers tapped during a Sign Out, for a launch that finishes the Sign Out
+    /// after a force quit.
+    static let enableAfterSignOutKey = "ownerEnableAfterSignOut"
 
     /// Finishes a Sign Out that Ovenlight quit during, at launch: the owner's node state and
     /// the apps found on the owner's computers go. Before the first unlock the mark reads as
