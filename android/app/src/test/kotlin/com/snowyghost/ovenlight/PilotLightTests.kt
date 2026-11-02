@@ -571,6 +571,21 @@ class PilotLightTests {
         assertEquals("a remembered Play one", Coverage.None, play.coverage())
     }
 
+    /** A hold or pause lifted in Google Play while Ovenlight was away is found on the next return, so Settings and the launcher read Pilot Light as on. */
+    @Test
+    fun testAHoldLiftedOutsideOvenlightIsFoundOnReturn() = runTest {
+        val store = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = wall.plus(Duration.ofDays(30)))))
+        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
+        store.opened(emptyList())
+        store.restore(asking = true)
+        assertTrue(store.onHold.value)
+        owned = listOf(purchase("t1", acknowledged = true))
+        store.cameToFront()
+        runCurrent()
+        assertFalse(store.onHold.value)
+        assertEquals(Coverage.Own, store.coverage())
+    }
+
     /** A Play subscription in its grace period, which Billing still returns as purchased, covers the owner whatever the computers say. */
     @Test
     fun testAPurchaseInGraceIsStillOwn() = runTest {

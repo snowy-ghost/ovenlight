@@ -745,7 +745,8 @@ class PilotLightStore(
      */
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
-        if (!settled && (token != null || holdsOne || buying)) restore(asking = false)
+        // One held or paused may have been resumed or paid in Google Play meanwhile.
+        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value)) restore(asking = false)
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
         // A test the relay couldn't get to this phone goes again, once a return.
