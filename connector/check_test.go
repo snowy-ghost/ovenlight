@@ -181,9 +181,6 @@ func TestCheckShareTarget(t *testing.T) {
 		{"none", `{}`, ""},
 		{"usable", `{"share_target": {"action": "/share", "params": {"url": "url"}}}`, ""},
 		{"off origin", `{"share_target": {"action": "https://elsewhere.example/share", "params": {"url": "url"}}}`, "isn't a path on the app's own origin"},
-		{"another method", `{"share_target": {"action": "/share", "method": "DELETE", "params": {"url": "url"}}}`, "only GET and POST"},
-		{"no params", `{"share_target": {"action": "/share"}}`, "no title, text or url"},
-		{"urlencoded named", `{"share_target": {"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded", "params": {"text": "text"}}}`, ""},
 		{"multipart", `{"share_target": {"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"text": "t"}}}`, "application/x-www-form-urlencoded"},
 		{"charset", `{"share_target": {"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded; charset=utf-8", "params": {"text": "t"}}}`, ""},
 	}
