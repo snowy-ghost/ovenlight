@@ -24,8 +24,13 @@ var signedIn = sessionLogon
 // sign-out with no signal to mark a clean stop, so a boot or sign-in after that start
 // stands in for one. A Fast Startup shutdown keeps Windows' boot time but signs every
 // session out, so for the task that runs while you're signed in, the sign-in catches it.
+// A sign-in later than now, from a clock pulled back since, doesn't count.
 func restartedSince(at, now time.Time) bool {
-	return now.Add(-sinceBoot()).After(at) || signedIn().After(at)
+	if now.Add(-sinceBoot()).After(at) {
+		return true
+	}
+	in := signedIn()
+	return in.After(at) && !in.After(now)
 }
 
 var procWTSQuerySessionInformation = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSQuerySessionInformationW")
