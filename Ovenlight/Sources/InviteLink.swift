@@ -90,6 +90,9 @@ struct InviteLink: Codable, Equatable, Hashable {
     /// The page universal links open. With Ovenlight installed iOS hands them to it
     /// (Associated Domains); otherwise the page offers Ovenlight.
     static let joinPage = URL(string: "https://ovenlight.app/join")!
+    /// The join page's hosts. iOS opens the app for a tapped link only to another domain than
+    /// the page's own, so the page's Open in Ovenlight on iPhone links to `open`.
+    private static let universalHosts: Set<String> = ["ovenlight.app", "open.ovenlight.app"]
 
     /// Whether a link is an invite, in any form Ovenlight accepts, before checking its fields.
     static func isInvite(_ url: URL) -> Bool { encodedFields(of: url) != nil }
@@ -102,7 +105,7 @@ struct InviteLink: Codable, Equatable, Hashable {
             guard url.host?.lowercased() == "join" else { return nil }
             return URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? ""
         }
-        guard scheme == "https", url.host?.lowercased() == joinPage.host, url.port == nil,
+        guard scheme == "https", universalHosts.contains(url.host?.lowercased() ?? ""), url.port == nil,
               universalPaths.contains(url.path) else { return nil }
         guard let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
               !fields.isEmpty else { return nil }
@@ -200,9 +203,11 @@ struct InviteLink: Codable, Equatable, Hashable {
     }
 
     /// What the connector keeps of a name to tell names apart: not a format character, a
-    /// variation selector or another that never shows (U+3164, the Hangul filler), nor a space.
+    /// variation selector or another that never shows (U+3164, the Hangul filler), nor a space
+    /// or the blank braille pattern (U+2800), which it counts as one (`GuestPerson.nameKey`).
     private static func isVisibleInName(_ scalar: Unicode.Scalar) -> Bool {
         !scalar.properties.isDefaultIgnorableCodePoint && scalar.properties.generalCategory != .format && !scalar.properties.isWhitespace
+            && scalar != "\u{2800}"
     }
 
     private static func isRefusedInName(_ scalar: Unicode.Scalar) -> Bool {

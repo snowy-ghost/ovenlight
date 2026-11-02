@@ -158,6 +158,8 @@ data class PendingClaim(
     val registeredNode: Boolean? = null,
     /** The name typed for a group invite, which its claim sends. */
     val name: String? = null,
+    /** The connector refused [name] as taken: the claim waits for another, after a relaunch too (GuestManager.rename). */
+    val nameTaken: Boolean? = null,
 )
 
 /**

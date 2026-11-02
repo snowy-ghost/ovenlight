@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -932,6 +933,42 @@ class WebViewPoolTests {
         val third = onMain { pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id } }
         waitFor("the live app") { onMain { third.copyMade.value == null && third.hasLoadedOnce.value } }
         assertEquals("where the copy took over", soup, onMain { third.view.url })
+    }
+
+    /**
+     * Android only: a copy giving way to its computer loses its renderer off screen, with a
+     * download under way, before the empty page in its place has finished. Its page loads
+     * nothing more, the copy's page included, until the page that replaces it shows.
+     */
+    @Test
+    fun testARendererEndDuringTheCopysLeavingLoadsNothingUnseen() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val ended = AtomicBoolean(false)
+        val loadsAfter = AtomicInteger(0)
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { request ->
+            if (ended.get() && request.isForMainFrame) loadsAfter.incrementAndGet()
+            if (copyMade.value != null) null else live()
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val holding = HoldingFinish(onMain { page.view.webViewClient }) { page.copyMade.value != null }
+        onMain { page.view.webViewClient = holding }
+        holding.armed = true
+        reachable.set(true)
+        // Try again, so the look starts now.
+        onMain { page.reload() }
+        waitFor("the copy giving way") { onMain { page.copyMade.value != null && !page.hasLoadedOnce.value } }
+        onMain {
+            pool.onScreen = null
+            page.isDownloading = true
+            ended.set(true)
+            assertTrue(page.view.webViewRenderProcess!!.terminate())
+        }
+        waitFor("the renderer gone") { onMain { page.rendererGone } }
+        Thread.sleep((AppPage.CLEARING_WAIT + 2.seconds).inWholeMilliseconds)
+        assertEquals("pages loaded unseen", 0, loadsAfter.get())
     }
 
     /**

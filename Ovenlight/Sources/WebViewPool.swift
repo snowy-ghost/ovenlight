@@ -30,11 +30,9 @@ final class WebViewPool: ObservableObject {
         }
     }
 
-    /// Each app's renderer ends, kept as its view is dropped and made again (`RendererEnds`).
-    var rendererEnds: [UUID: RendererEnds] = [:]
-    /// Each app's page dialogs, kept likewise, so the dialogs the person stopped stay stopped
-    /// (see `WebCoordinator.opened`).
-    var dialogs: [UUID: PageDialogs] = [:]
+    /// Each app's renderer ends (`RendererEnds`) and page dialogs, kept as its view is dropped
+    /// and made again, so the dialogs the person stopped stay stopped (see `WebCoordinator.opened`).
+    var kept: [UUID: (rendererEnds: RendererEnds, dialogs: PageDialogs)] = [:]
 
     /// Drops the app's waiting files and deletes them, when the app goes or its data does.
     func dropWaitingDownloads(of id: UUID) {
@@ -326,8 +324,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The page's process ending on screen, counted by `RendererEnds`' rule. The pool's, so a
     /// new coordinator for the app keeps it. Settable for tests.
     var rendererEnds: RendererEnds {
-        get { WebViewPool.shared.rendererEnds[app.id] ?? RendererEnds() }
-        set { WebViewPool.shared.rendererEnds[app.id] = newValue }
+        get { WebViewPool.shared.kept[app.id]?.rendererEnds ?? RendererEnds() }
+        set { WebViewPool.shared.kept[app.id, default: (RendererEnds(), PageDialogs())].rendererEnds = newValue }
     }
     /// The page's process ended while the person couldn't see it, and the page loads again
     /// once it shows (see `webViewWebContentProcessDidTerminate`).
@@ -1482,12 +1480,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // Nothing looks for the computer or checks on the page meanwhile (see `start`).
             gateTask?.cancel()
             liveCheck?.cancel()
-            looking?.cancel()
-            lookingForLive = false
             guard seen || rendererEnds.stopped else {
+                // Try Again's look goes on back in front while it still says it's looking
+                // (see `pageAppeared`).
                 endedUnseen = true
                 return
             }
+            looking?.cancel()
+            lookingForLive = false
             return fail(ConnectionCopy.pageFailed, "page process ended")
         }
         loadAfterEnd()
@@ -1730,8 +1730,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The page's dialogs in a row, and whether the person stopped them. The pool's, so a new
     /// coordinator for the app keeps the stop.
     var dialogs: PageDialogs {
-        get { WebViewPool.shared.dialogs[app.id] ?? PageDialogs() }
-        set { WebViewPool.shared.dialogs[app.id] = newValue }
+        get { WebViewPool.shared.kept[app.id]?.dialogs ?? PageDialogs() }
+        set { WebViewPool.shared.kept[app.id, default: (RendererEnds(), PageDialogs())].dialogs = newValue }
     }
 
     /// An answer that also marks when the dialog closed, for the run of dialogs.

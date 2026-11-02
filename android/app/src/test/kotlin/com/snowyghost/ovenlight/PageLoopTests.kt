@@ -533,17 +533,21 @@ class PageLoopTests {
     }
 
     /**
-     * The person can see the page only on screen, with Ovenlight unlocked and in front: only then
-     * does its renderer's end count toward stopping it ([RendererEnds]).
+     * The person can see the page only on screen, with Ovenlight unlocked and visible, in front
+     * or paused under another app's dialog: only then does its renderer's end count toward
+     * stopping it ([RendererEnds]).
      */
     @Test
     fun testOnlyAPageThePersonCanSeeCountsItsRenderersEnd() {
-        assertTrue(edges.mayAct)
+        assertTrue(edges.visible)
         activityController.pause()
-        assertFalse("away in a picker or another app", edges.mayAct)
-        activityController.resume()
+        assertTrue("paused but visible", edges.visible)
+        assertFalse("nothing the page starts goes through meanwhile", edges.mayAct)
+        activityController.stop()
+        assertFalse("away in a picker or another app", edges.visible)
+        activityController.start().resume()
         locked.value = true
-        assertFalse("locked", edges.mayAct)
+        assertFalse("locked", edges.visible)
     }
 
     /**

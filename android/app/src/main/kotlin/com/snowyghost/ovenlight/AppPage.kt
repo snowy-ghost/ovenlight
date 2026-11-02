@@ -145,7 +145,7 @@ class AppPage(
     /** Downloads are under way (set by [downloads]); the pool keeps such pages. */
     var isDownloading = false
 
-    /** Its renderer went while it was downloading off screen; it goes once they finish. */
+    /** Its renderer went while it was downloading off screen; it goes once they finish, and shows no copy meanwhile (see [showCopy]). */
     var rendererGone = false
         private set
 
@@ -165,6 +165,8 @@ class AppPage(
         freeBytes = { DownloadShelf.freeBytes(this.context.applicationContext) },
         busy = { busy ->
             isDownloading = busy
+            // A screen that times out mid-download would end it as leaving Ovenlight does.
+            view.keepScreenOn = busy
             if (!busy && rendererGone) pool.replace(this, copyWhenGone)
         },
         failed = { name ->
@@ -338,9 +340,10 @@ class AppPage(
      * copy when it's due, and checks that its computer is still there. A copy that doesn't look
      * by itself looks only as the app opens and at Try Again, as the error screen it stands in
      * for did: back from another app, one whose pages won't load with the app up would only
-     * fail again.
+     * fail again. A download that leaving Ovenlight ended says so now.
      */
     internal fun appeared(cameToFront: Boolean = false) {
+        downloads.returned()
         if (copyMade.value != null) {
             if (copyLooksForLive || !cameToFront) watchForLive()
         } else if (loaded.value) {
@@ -843,7 +846,8 @@ class AppPage(
     private suspend fun showCopy(lookingForLive: Boolean = true, landing: String? = null): Boolean {
         failShare()
         val keepWarm = keepWarm ?: return false
-        if (destroyed) return false
+        // Unseen, the page that replaces it shows the copy (see [copyWhenGone]).
+        if (destroyed || rendererGone) return false
         if (copyMade.value == null) {
             // One open for every call meanwhile, such as a Reload that cancels the gate opening
             // it: each goes on once the copy shows. A call cancelled meanwhile doesn't end it,
@@ -1302,11 +1306,13 @@ class AppPage(
             // A copy's page starts over in its copy.
             val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
             // Off screen, locked or away it starts over at the next open, so only an end the person saw counts.
-            pool.rendererEnds.ended(app.id, seen = edges.mayAct)
+            pool.rendererEnds.ended(app.id, seen = edges.visible)
             if (isDownloading && !shown) {
                 rendererGone = true
                 copyWhenGone = copy
             } else {
+                // The new view can't carry on what this one fetches, so the person hears it stopped.
+                downloads.cancel(saying = true)
                 pool.replace(this@AppPage, copy)
             }
             return true

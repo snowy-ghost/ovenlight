@@ -320,16 +320,20 @@ private struct JoinInviteView: View {
     }
 
     private var nameField: some View {
-        TextField(ConnectionCopy.yourName, text: $name)
-            // Once a name is typed, VoiceOver would read only the name.
-            .accessibilityLabel(ConnectionCopy.yourName)
-            .textContentType(.name)
-            .submitLabel(.join)
-            .onSubmit(join)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color.groupedRow, in: Capsule())
-            .padding(.top, 10)
+        VStack(spacing: 8) {
+            TextField(ConnectionCopy.yourName, text: $name)
+                // Once a name is typed, VoiceOver would read only the name.
+                .accessibilityLabel(ConnectionCopy.yourName)
+                .textContentType(.name)
+                .submitLabel(.join)
+                .onSubmit(join)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.groupedRow, in: Capsule())
+            // Why Join waits.
+            if let problem = ConnectionCopy.nameProblem(name) { ProblemLabel(problem).font(.footnote) }
+        }
+        .padding(.top, 10)
     }
 
     private func title(_ text: String) -> some View {

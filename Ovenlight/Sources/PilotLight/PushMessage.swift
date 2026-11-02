@@ -314,7 +314,10 @@ enum PushRendering {
         content.threadIdentifier = shown.thread
         content.userInfo = ["s": sealed]
         if shown.thread == PushPresentation.computers, let key = message.key, !key.isEmpty { content.userInfo["key"] = key }
-        if shown.quiet { return quieted(content) }
+        // An app this iPhone muted, whose connector sent before it heard or sends anyway: iOS
+        // lets the extension hold back no notification, so it comes with no banner or sound.
+        let muted = message.kind == "app" && keys.contains { $0.muted && $0.account == message.host.map(PushKeys.account) }
+        if shown.quiet || muted { return quieted(content) }
         // A sleep alert that sounds is time sensitive, so a Focus lets it through. The level is
         // set either way, since the relay chooses none of it.
         content.interruptionLevel = message.kind == "down" ? .timeSensitive : .active

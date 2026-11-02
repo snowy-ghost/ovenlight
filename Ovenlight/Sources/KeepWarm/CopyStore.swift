@@ -291,7 +291,9 @@ struct CopyStore: Sendable {
     /// build, and replaces the one here; one from the mailbox mustn't be older than it
     /// (`holdsNewer`). With none yet, it names them unless `names` is false, as for a starter:
     /// its claim may settle to the person this iPhone already is, which the first whoami says.
-    /// Bodies it doesn't name then go.
+    /// Bodies it doesn't name then go, once no other fetch is under way: one may have written or
+    /// counted on a body for a copy it hasn't saved yet. Each caller commits from its own
+    /// `fetching`, and a later commit takes what this one leaves.
     func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true, names: Bool = true) throws {
         let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
@@ -310,9 +312,13 @@ struct CopyStore: Sendable {
         if names, person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            where name != "copy.json" && name != "made" && !named.contains(name) {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        // Under the lock, so no fetch starts partway through.
+        fetches.withLock { fetches in
+            guard fetches[storeID] ?? 0 <= 1 else { return }
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                where name != "copy.json" && name != "made" && !named.contains(name) {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
         }
     }
 

@@ -44,6 +44,9 @@ targets:
       properties:
         com.apple.developer.associated-domains:
           - applinks:ovenlight.app
+          # The join page's Open in Ovenlight on iPhone: iOS opens the app for a link to
+          # another domain than the page's own.
+          - applinks:open.ovenlight.app
         # Pilot Light's notifications. Archiving for the App Store turns it to production.
         aps-environment: development
         # A sleep alert that sounds comes through a Focus (PushRendering.content).

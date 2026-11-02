@@ -321,6 +321,37 @@ final class PushMessageTests: XCTestCase {
         }
     }
 
+    /// An app muted on this iPhone whose connector sends anyway, or before it hears, never
+    /// alerts. The mute rides on the app's key, which the extension reads.
+    @MainActor
+    func testAnAppTurnedOffInItsMenuNeverAlerts() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        registration.setOn(false, for: app)
+        XCTAssertNotNil(registration.due(app))
+        XCTAssertEqual(PushKeys.all().map(\.muted), [true], "the extension can tell")
+        registration.setOn(true, for: app)
+        XCTAssertEqual(PushKeys.all().map(\.muted), [false])
+        registration.setOn(false, for: app)
+        XCTAssertEqual(PushKeys.all().map(\.muted), [true])
+
+        let vectors = try PushVectors.load()
+        let seen = PushSeen(defaults: defaults)
+        let delivered = UNMutableNotificationContent()
+        delivered.sound = .default
+        delivered.userInfo = ["s": vectors.vectors[0].sealed]
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: try vectors.key(), muted: true)]
+        let shown = PushRendering.content(for: delivered, keys: keys, seen: seen, now: Date(timeIntervalSince1970: 1_760_300_060))
+        XCTAssertEqual(shown.title, "Bins tonight")
+        XCTAssertEqual(shown.interruptionLevel, .passive)
+        XCTAssertNil(shown.sound)
+        XCTAssertEqual(PushRegistration.presentation(of: shown), [.list])
+    }
+
     /// A tap opens only what a key opens: a host and path the relay adds in the clear open
     /// nothing, with or without a sealed message, and the sleep alert opens no app.
     func testATapOpensOnlyWhatAKeyOpens() throws {
@@ -503,10 +534,11 @@ final class PushMessageTests: XCTestCase {
 @MainActor
 final class PushRegistrationTests: XCTestCase {
     /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
-    /// which manages the subscription.
+    /// which manages the subscription. A remote push with its marker opens nothing.
     func testTheTrialRemindersTapOpensPilotLight() {
-        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, keys: []), .pilotLight)
-        XCTAssertNil(PushRegistration.tap(of: [:], keys: []))
+        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: false, keys: []), .pilotLight)
+        XCTAssertNil(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: true, keys: []), "a remote push chose the tap")
+        XCTAssertNil(PushRegistration.tap(of: [:], remote: false, keys: []))
     }
 
     /// The reminder's tap waits, like an app's, while an unsent invite link or a feedback
@@ -812,6 +844,94 @@ final class PushRegistrationTests: XCTestCase {
         PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
         XCTAssertNil(misses.counts(for: "gone.example.ts.net"), "a host with no key left")
         XCTAssertEqual(misses.counts(for: kept.host), CopyMisses.Counts(none: 1))
+    }
+
+    /// A removal through the owner's node stays owed when a computer answers without Pilot
+    /// Light, as one rolled back to 1.1.3 does, until an update brings Pilot Light back there.
+    func testARemovalAnsweredWithoutPilotLightStaysOwed() throws {
+        let defaults = UserDefaults.standard, registration = PushRegistration.shared
+        let saved = defaults.data(forKey: PushRegistration.pendingKey)
+        defer { defaults.set(saved, forKey: PushRegistration.pendingKey) }
+        let slot = PushRegistration.slot("coach.tailabc123.ts.net", through: nil)
+        let owed = [slot: PushRegistration.Pending(body: Data("{}".utf8), membershipID: nil, since: .now)]
+        defaults.set(try JSONEncoder().encode(owed), forKey: PushRegistration.pendingKey)
+        func pending() -> [String: PushRegistration.Pending] {
+            defaults.data(forKey: PushRegistration.pendingKey).flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
+        }
+        registration.removalAnswered(.unsupported, at: slot)
+        XCTAssertNotNil(pending()[slot], "a rolled-back computer's answer dropped the removal")
+        registration.removalAnswered(.registered(notifies: false), at: slot)
+        XCTAssertNil(pending()[slot])
+    }
+
+    /// Sign Out tells the computers of the apps found on them to forget this iPhone before the
+    /// owner's node logs out, since a node logged out sends nothing.
+    func testSigningOutTellsTheConnectors() async throws {
+        let (posted, removal, owed) = try await signOut(answering: 200)
+        XCTAssertEqual(posted, [removal], "the computer wasn't told")
+        XCTAssertNil(owed, "the removal is still owed")
+    }
+
+    /// A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in.
+    func testSigningOutTriesAFailingRemovalOnce() async throws {
+        let (posted, removal, owed) = try await signOut(answering: 503)
+        XCTAssertEqual(posted, [removal], "the removal was tried again")
+        XCTAssertNotNil(owed, "the removal isn't owed")
+    }
+
+    /// Signs out with one app found on the owner's computer, whose connector answers its
+    /// removal with `status`. What was posted to it, the removal, and what's still owed there.
+    private func signOut(answering status: Int) async throws -> (posted: [Data?], removal: Data, owed: PushRegistration.Pending?) {
+        let nodes = NodeManager.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = UserDefaults.standard
+        let keys = [PushRegistration.pendingKey, "ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey,
+                    NodeManager.hostNameKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        defaults.removeObject(forKey: PushRegistration.pendingKey)
+        // Signing out deletes the owner's node state: the test host's own waits aside.
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let hook = nodes.onOwnerForgotten, apps = nodes.owner.launcherApps
+        nodes.onOwnerForgotten = { await registry.removeDiscovered() }
+        nodes.owner.launcherApps = { registry.apps }
+        defer {
+            nodes.onOwnerForgotten = hook
+            nodes.owner.launcherApps = apps
+        }
+        StubProtocol.seen = []
+        StubProtocol.answers = ["/__ovenlight/push": (status, [:], Data("{}".utf8))]
+        defer {
+            StubProtocol.answers = [:]
+            StubProtocol.seen = []
+        }
+        nodes.owner.pretend(sessionsThrough: [StubProtocol.self])
+        defer { nodes.owner.pretend(sessionsThrough: nil) }
+        nodes.owner.pretend(readyWith: StubProtocol.session())
+
+        let host = "coach.tailabc123.ts.net"
+        await registry.mergeDiscovered([DiscoveredApp(host: host, manifest: OvenlightManifest(name: "Coach", version: 1))])
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: true, create: true))
+        await nodes.disableOwner()
+        func body(of request: URLRequest) -> Data? {
+            guard let stream = request.httpBodyStream else { return request.httpBody }
+            stream.open()
+            defer { stream.close() }
+            var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
+            return data
+        }
+        let posted = StubProtocol.seen.filter { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" }.map(body)
+        let owed = defaults.data(forKey: PushRegistration.pendingKey)
+            .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
+        return (posted, PushRegistration.removal(key: PushKeys.publicKey(of: key)), owed[host])
     }
 
     /// Leaving tells the app's connector to forget this iPhone even with its computer

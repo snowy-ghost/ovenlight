@@ -158,6 +158,7 @@ class KeepWarmSession(
         abandoned = false
         val id = app.dataStoreID
         showing[id] = (showing[id] ?: 0) + 1
+        CopyStore.shared.fetching(id, true)
         val task = scope.async(start = CoroutineStart.LAZY) { start(appName, refused, clear) }
         opening = task
         try {
@@ -264,7 +265,8 @@ class KeepWarmSession(
 
         /**
          * How many sessions show or open each store's copy, which no new copy may replace under
-         * them. A view the pool drops and the one that replaces it can both count.
+         * them, and which doesn't go for its age meanwhile (counted as a fetch, see
+         * [CopyStore.fetching]). A view the pool drops and the one that replaces it can both count.
          */
         private val showing = mutableMapOf<UUID, Int>()
 
@@ -304,6 +306,7 @@ class KeepWarmSession(
 
         private fun stopShowing(id: UUID) {
             val count = showing[id] ?: return
+            CopyStore.shared.fetching(id, false)
             if (count > 1) {
                 showing[id] = count - 1
             } else {

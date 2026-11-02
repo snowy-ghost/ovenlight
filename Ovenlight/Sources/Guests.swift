@@ -411,8 +411,12 @@ final class GuestManager: ObservableObject {
     private func resume(_ inviteID: String, in membershipID: String) -> Bool {
         guard !inFlight.contains(inviteID) else { return false }
         if case .failed(let error) = phases[inviteID], !error.isRetryable { return false }
-        // A taken name is sent again only once another is typed (`rename`).
-        if case .nameTaken = phases[inviteID] { return false }
+        // A taken name is sent again only once another is typed (`rename`), and says so again
+        // after a relaunch.
+        if let claim = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID }), claim.nameTaken == true {
+            phases[inviteID] = .nameTaken(claim.name ?? "")
+            return false
+        }
         Task { await run(inviteID, in: membershipID) }
         return true
     }
@@ -506,6 +510,7 @@ final class GuestManager: ObservableObject {
         store.update(id) { membership in
             if let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
                 membership.pendingClaims[index].name = name
+                membership.pendingClaims[index].nameTaken = nil
             }
         }
         phases[inviteID] = nil
@@ -696,6 +701,11 @@ final class GuestManager: ObservableObject {
         case .nameTaken:
             let taken = pending?.name ?? ""
             log.notice("invite \(inviteID, privacy: .public): the name is taken")
+            store.update(membershipID) { membership in
+                if let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
+                    membership.pendingClaims[index].nameTaken = true
+                }
+            }
             phases[inviteID] = .nameTaken(taken)
             if let notice = GuestNotice.nameTaken(taken, invite: invite, screenShown: shownJoins.contains(inviteID)) {
                 router?.afterClear { self.notice = notice }

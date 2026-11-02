@@ -3,8 +3,11 @@
 // ovenlight://join?..., and never sends it anywhere: no requests, no storage, no analytics
 // (the page's Content-Security-Policy blocks them too). Reaching this page means the link
 // didn't open Ovenlight, so it offers the way to get the app and, for one who has it, Open in
-// Ovenlight on Android, or on iPhone Copy Invite to paste into Ovenlight (any app can claim
-// the ovenlight: scheme, so on iPhone the key never goes into a link of that kind).
+// Ovenlight, and on iPhone Copy Invite to paste into Ovenlight too. On iPhone, Open in
+// Ovenlight links to the same page on open.ovenlight.app: iOS opens the app for a tapped link
+// only to another domain than the page's, and only an app the domain names, so the key never
+// goes into an ovenlight: link, which any app can claim. Reached there, the link didn't open
+// Ovenlight either, so the page offers the rest.
 (function () {
   "use strict";
 
@@ -12,6 +15,7 @@
   var onIPhone = /iPhone|iPad/.test(navigator.userAgent) ||
     (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   var onAndroid = /Android/.test(navigator.userAgent);
+  var opensOnIPhone = onIPhone && location.hostname !== "open.ovenlight.app";
 
   // A display label, as Ovenlight shows it: no control or format characters (Swift's
   // controlCharacters, so no bidi overrides) except the joiners emoji and scripts such as
@@ -70,9 +74,10 @@
       // as pasted and which still opens Ovenlight from a message.
       var fields = params.toString();
       if (onAndroid) document.getElementById("open").href = "intent://join#" + fields + "#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end";
+      if (opensOnIPhone) document.getElementById("open").href = "https://open.ovenlight.app/join#" + fields;
       inviteLink = "https://ovenlight.app/join" + location.hash;
     }
-    document.getElementById("open").hidden = !onAndroid;
+    document.getElementById("open").hidden = !onAndroid && !opensOnIPhone;
     document.getElementById("copy").hidden = !onIPhone;
     document.getElementById("copy").textContent = "Copy Invite";
     document.getElementById("paste").hidden = !onIPhone;

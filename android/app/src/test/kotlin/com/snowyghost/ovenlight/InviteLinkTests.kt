@@ -65,7 +65,10 @@ class InviteLinkTests {
     fun testReadsTheUniversalLink() {
         val link = parse(connectorLink)
         assertEquals(link, parse(universalLink))
-        for (variant in listOf("https://Ovenlight.APP/join#", "https://ovenlight.app/join.html#", "https://ovenlight.app/join/#")) {
+        for (variant in listOf(
+            "https://Ovenlight.APP/join#", "https://ovenlight.app/join.html#", "https://ovenlight.app/join/#",
+            "https://open.ovenlight.app/join#",
+        )) {
             val text = universalLink.replace("https://ovenlight.app/join#", variant)
             assertEquals(variant, link, parse(text))
         }
@@ -90,7 +93,7 @@ class InviteLinkTests {
         val fields = universalLink.split("#", limit = 2)[1]
         for (text in listOf(
             "https://evil.example/join#", "https://ovenlight.app.evil.example/join#",
-            "https://www.ovenlight.app/join#", "http://ovenlight.app/join#", "https://ovenlight.app:8443/join#",
+            "https://www.ovenlight.app/join#", "https://open.ovenlight.app.evil.example/join#", "http://ovenlight.app/join#", "https://ovenlight.app:8443/join#",
             "https://ovenlight.app/ovenlight/join#", "https://ovenlight.app/joined#",
             "https://ovenlight.app/privacy#",
         )) {
@@ -277,7 +280,7 @@ class InviteLinkTests {
         assertNull(InviteLink.guestName(" \n "))
         assertNull("a control character", InviteLink.guestName("An\u0007nie"))
         assertNull("read by apps as an encoded name", InviteLink.guestName("Annie =?utf-8?b?Qm9i?="))
-        for (invisible in listOf("\u3164", "\u200B", "\u2060\u2060", "\uFE0F\u00A0\u3000")) {
+        for (invisible in listOf("\u3164", "\u200B", "\u2060\u2060", "\uFE0F\u00A0\u3000", "\u2800\u2800")) {
             assertNull("no visible character", InviteLink.guestName(invisible))
         }
         assertEquals("a joiner beside a visible one stays", "Ki\u200Bm", InviteLink.guestName("Ki\u200Bm"))
@@ -289,6 +292,20 @@ class InviteLinkTests {
         assertEquals("emoji joiners stay, and count as the connector counts", 63, name.codePointCount(0, name.length))
         val four = family + "\u200D\uD83D\uDC66"
         assertNull("27 characters, but 69 code points", InviteLink.guestName(four.repeat(7) + "a".repeat(20)))
+    }
+
+    /**
+     * Join, Create and Move say why they wait for a name the connector refuses, and say
+     * nothing while none is typed or for one it takes.
+     */
+    @Test
+    fun testARefusedNameSaysWhy() {
+        for (refused in listOf("a".repeat(65), "An\u0007nie", "\u200B", "Annie =?utf-8?b?Qm9i?=")) {
+            assertEquals(refused, ConnectionCopy.nameRefused, ConnectionCopy.nameProblem(refused))
+        }
+        for (taken in listOf("", " \n ", "Annie B", "a".repeat(64))) {
+            assertNull(taken, ConnectionCopy.nameProblem(taken))
+        }
     }
 
     @Test

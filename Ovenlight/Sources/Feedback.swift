@@ -26,8 +26,10 @@ struct FeedbackPayload: Encodable, Equatable {
         guard note.unicodeScalars.count <= maxNote else { throw .noteTooLong }
         if let png, png.count > maxScreenshot { throw .screenshotTooLarge }
         // Without the fragment: a page can keep what its server mustn't see there, such as a share link's key.
+        // Without the query too, which the connector drops, so a long one can't cost the page its address.
         var address = pageURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         address?.fragment = nil
+        address?.query = nil
         let page = address?.string ?? ""
         return FeedbackPayload(note: note, pageUrl: page.count <= maxPageURL ? page : "",
                                screenshotPngBase64: png?.base64EncodedString())
@@ -224,10 +226,29 @@ struct FeedbackSheet: View {
         result = nil
         let outcome = await FeedbackSender.send(payload, about: app)
         sending = false
+        // Listening starts before the result lands, so the announcement it triggers can't be missed.
+        let spoken = outcome == .sent && UIAccessibility.isVoiceOverRunning ? Self.announcementEnds() : nil
         withAnimation { result = outcome }
         if outcome == .sent {
-            try? await Task.sleep(for: .seconds(1.4))
+            if let spoken { await spoken.value } else { try? await Task.sleep(for: .seconds(1.4)) }
             dismiss()
+        }
+    }
+
+    /// Done once VoiceOver finishes an announcement, or after `cap`. It listens from the call,
+    /// so the sheet doesn't close on the words it's saying.
+    static func announcementEnds(cap: Duration = .seconds(10)) -> Task<Void, Never> {
+        let (ended, end) = AsyncStream<Void>.makeStream()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.announcementDidFinishNotification, object: nil, queue: .main) { _ in end.yield() }
+        return Task {
+            defer { NotificationCenter.default.removeObserver(observer) }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { for await _ in ended { return } }
+                group.addTask { try? await Task.sleep(for: cap) }
+                await group.next()
+                group.cancelAll()
+            }
         }
     }
 }

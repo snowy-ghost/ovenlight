@@ -408,12 +408,11 @@ struct SharingPersonView: View {
         switch removing {
         case .app(let app):
             SharingCopy.removal(name, from: app.name, copies: app.guestsKeepCopies)
+                + SharingCopy.invitesCanceled(machine?.guests, person: personID, app: app.slug)
         case .device(let id):
             SharingCopy.removal(deviceOf: name, copies: keepsCopies(person?.guests.filter { $0.deviceId == id }))
         case .everything, nil:
-            SharingCopy.removal(name, copies: keepsCopies(person?.guests))
-                + (machine?.guests.hasOpenInvites(personID) == true
-                   ? SharingCopy.invitesCanceled(review: machine?.guests.hasOpenInvites(personID, review: true) == true) : "")
+            SharingCopy.removal(name, copies: keepsCopies(person?.guests)) + SharingCopy.invitesCanceled(machine?.guests, person: personID)
         }
     }
 
@@ -540,7 +539,7 @@ struct MoveDeviceSheet: View {
                     FormHeader { Text(SharingCopy.someoneNew) }
                 } footer: {
                     FormFooter {
-                        if let error {
+                        if let error = error ?? ConnectionCopy.nameProblem(name) {
                             ProblemLabel(error)
                         } else if let namesakeWarning {
                             Label(namesakeWarning, systemImage: "person.2.fill")

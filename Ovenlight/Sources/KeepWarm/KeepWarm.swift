@@ -114,7 +114,8 @@ final class KeepWarmSession {
     /// Whether Ovenlight is in the background, where no fetch waits (see `setAway`).
     private static var away = false
     /// How many sessions show or open each store's copy, which no new copy may replace
-    /// under them. A view the pool drops and the one that replaces it can both count.
+    /// under them, and which doesn't go for its age meanwhile (counted as a fetch, see
+    /// `CopyStore.fetching`). A view the pool drops and the one that replaces it can both count.
     private(set) static var showing: [UUID: Int] = [:]
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
@@ -137,6 +138,7 @@ final class KeepWarmSession {
         // under way ends first.
         abandoned = false
         Self.showing[app.dataStoreID, default: 0] += 1
+        CopyStore.shared.fetching(app.dataStoreID, true)
         let task = Task { await start(appName: appName, refused: refused) }
         opening = task
         defer { opening = nil }
@@ -188,6 +190,7 @@ final class KeepWarmSession {
 
     private static func stopShowing(_ id: UUID) {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
+        CopyStore.shared.fetching(id, false)
     }
 
     /// Whether this iPhone has a copy of the app to show. One Ovenlight hasn't read yet this

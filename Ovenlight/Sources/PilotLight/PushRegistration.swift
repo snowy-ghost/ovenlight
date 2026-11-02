@@ -41,8 +41,10 @@ final class PushRegistration: NSObject, ObservableObject {
         case pilotLight
     }
 
-    nonisolated static func tap(of userInfo: [AnyHashable: Any], keys: [PushKeys.AppKey]) -> Tap? {
-        if userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
+    /// Only Ovenlight's own reminder, never a remote push, carries the trial's marker: a remote
+    /// one opens only what an app's key opens, as every other push.
+    nonisolated static func tap(of userInfo: [AnyHashable: Any], remote: Bool, keys: [PushKeys.AppKey]) -> Tap? {
+        if !remote, userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
         return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path) }
     }
 
@@ -71,7 +73,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// them, gets them, and its answer says whether Pilot Light started or lapsed there; a
     /// connector doesn't rewrite one that hasn't changed.
     private var sent: [String: Data] = [:]
-    private var sending: Set<String> = []
+    /// Each slot's registration or removal on its way.
+    private var sending: [String: Task<Void, Never>] = [:]
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
     init(defaults: UserDefaults = .standard) {
@@ -172,6 +175,8 @@ final class PushRegistration: NSObject, ObservableObject {
         let host = PushKeys.normalized(app.host)
         if on { off.remove(host) } else { off.insert(host) }
         defaults.set(off.sorted(), forKey: Self.offKey)
+        // On its key too, for the extension, should its connector send before it hears.
+        _ = PushKeys.key(for: host, owner: !app.isShared, muted: !on, create: false)
         if let node = NodeManager.shared.node(for: app) { registerIfDue(app, node: node) }
     }
 
@@ -183,6 +188,23 @@ final class PushRegistration: NSObject, ObservableObject {
     func forget(_ app: WebApp) {
         let registered = app.hasConnector && PushKeys.key(for: app.host, owner: !app.isShared, create: false) != nil
         forget(host: app.host, telling: registered, through: app.membershipID)
+    }
+
+    /// Sign Out: tells the computers of the apps found on them to forget this iPhone while the
+    /// owner's node still reaches them, since a logged-out node sends nothing. Each removal
+    /// waits for its slot's send on its way, then gets one try, and one that fails stays owed
+    /// for a later sign-in to the same tailnet.
+    func forgetOwnersApps(in apps: [WebApp]) async {
+        // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).
+        let staying = Set(apps.filter { !$0.discovered || $0.isShared }.map { PushKeys.normalized($0.host) })
+        let before = Set(sending.keys)
+        for app in apps where app.discovered && !app.isShared && !staying.contains(PushKeys.normalized(app.host)) { forget(app) }
+        let owed = pending.filter { $0.value.membershipID == nil }.map(\.key)
+        // The removals these forgets sent have had their try.
+        let tried = Set(owed.filter { sending[$0] != nil && !before.contains($0) })
+        for slot in owed { await sending[slot]?.value }
+        retryPending(except: tried)
+        for slot in owed where !tried.contains(slot) { await sending[slot]?.value }
     }
 
     /// Forgets, as `forget` does, each key whose app is gone without it (Ovenlight quit partway
@@ -241,34 +263,39 @@ final class PushRegistration: NSObject, ObservableObject {
         membershipID.map { "\(host) \($0)" } ?? host
     }
 
-    /// Sends each removal still owed, through the node that reaches its computer. One is
-    /// done once the connector answers, but for its own failure (5xx), and given up on
-    /// after 30 days, or once its guest node is gone. A guest's node stays until then, even
+    /// Sends each removal still owed but those in `tried`, through the node that reaches its
+    /// computer. One is done once the connector answers, but for its own failure (5xx) and
+    /// others the owner's node waits past (`removalAnswered`), and given up on after 30 days,
+    /// or once its guest node is gone. A guest's node stays until then, even
     /// after Leave (see `GuestManager.collectOrphans`), but not once the owner removed this
     /// iPhone (`settle`).
-    func retryPending() {
+    func retryPending(except tried: Set<String> = []) {
         let nodes = NodeManager.shared
-        for (slot, owed) in pending where !sending.contains(slot) {
+        for (slot, owed) in pending where sending[slot] == nil && !tried.contains(slot) {
             let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
             guard let node, Date.now.timeIntervalSince(owed.since) < Self.pendingFor else {
                 drop(slot)
                 continue
             }
             guard node.state == .ready, let session = node.makeSession(timeout: 20) else { continue }
-            sending.insert(slot)
-            Task {
+            sending[slot] = Task {
                 let outcome = await Self.post(owed.body, to: String(slot.prefix { $0 != " " }), session: session)
                 session.finishTasksAndInvalidate()
-                sending.remove(slot)
+                sending[slot] = nil
                 removalAnswered(outcome, at: slot)
             }
         }
     }
 
-    /// Takes a removal's answer: any but the connector's own failure (5xx) is the last.
+    /// Takes a removal's answer: any but the connector's own failure (5xx) is the last. Through
+    /// the owner's node an answer without Pilot Light isn't either: it may come from a computer
+    /// rolled back to 1.1.3, which its next update brings back with this iPhone's registration.
+    /// A guest's node, which stays while one is owed, isn't kept for that.
     func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
         case nil, .refused(500...):
+            break
+        case .unsupported where pending[slot]?.membershipID == nil:
             break
         default:
             drop(slot)
@@ -299,11 +326,10 @@ final class PushRegistration: NSObject, ObservableObject {
     func registerIfDue(_ app: WebApp, node: MembershipNode) {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
         guard let (body, misses) = due(app), let session = node.makeSession(timeout: 20) else { return }
-        sending.insert(slot)
-        Task {
+        sending[slot] = Task {
             let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
             session.finishTasksAndInvalidate()
-            sending.remove(slot)
+            sending[slot] = nil
             answered(outcome, for: host, body: body, misses: misses)
             // A switch flipped while this was on its way goes now, and so does the token
             // once an answer says Pilot Light started, or its going once one says it lapsed.
@@ -343,8 +369,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// to the front and again whenever it changes, as when iOS gives a token. Nil while none is due.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
-        guard !sending.contains(slot), pending[slot] == nil,
-              let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return nil }
+        guard sending[slot] == nil, pending[slot] == nil,
+              let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
         let body = Self.body(key: PushKeys.publicKey(of: key), token: notifies.contains(host) ? token : nil,
                              alerts: !denied && !off.contains(host), sleep: !denied)
         let misses = CopyMisses(defaults: defaults).counts(for: host)
@@ -497,7 +523,8 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let tap = Self.tap(of: response.notification.request.content.userInfo, keys: PushKeys.all()) else { return }
+              let tap = Self.tap(of: response.notification.request.content.userInfo,
+                                 remote: response.notification.request.trigger is UNPushNotificationTrigger, keys: PushKeys.all()) else { return }
         await MainActor.run {
             guard let router else { return pendingTap = tap }
             open(tap, with: router)

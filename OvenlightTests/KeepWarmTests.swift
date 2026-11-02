@@ -113,6 +113,23 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(store.hasBody(sha(Data("left over".utf8)), in: id), "a body no entry names")
     }
 
+    /// A commit leaves the bodies it doesn't name while another fetch is under way, which may
+    /// be about to save a copy that names them, and the next commit takes them.
+    func testACopyKeepsTheBodiesOfAFetchStillUnderWay() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        let other = Data("the other fetch's".utf8)
+        store.fetching(id, true)
+        store.fetching(id, true)
+        try store.writeBody(other, hash: sha(other), in: id)
+        try saveCopy(recipeBox, in: store, id: id)
+        XCTAssertTrue(store.hasBody(sha(other), in: id), "deleted under the other fetch")
+        store.fetching(id, false)
+        try saveCopy(recipeBox, in: store, id: id)
+        XCTAssertFalse(store.hasBody(sha(other), in: id), "kept once only this fetch was under way")
+        store.fetching(id, false)
+    }
+
     func testOldCopiesGo() throws {
         let store = temporaryStore(self)
         let id = try saveCopy(recipeBox, in: store, fetched: Date(timeIntervalSinceNow: -CopyStore.maxAge - 60))
@@ -2507,7 +2524,7 @@ final class KeepWarmSessionTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in
             pool.discard(app.id)
-            pool.rendererEnds[app.id] = nil
+            pool.kept[app.id] = nil
         }
         var published = 0
         let watch = pool.objectWillChange.sink { published += 1 }
@@ -2518,7 +2535,7 @@ final class KeepWarmSessionTests: XCTestCase {
             var random = SeededGenerator(state: seed)
             var now = ContinuousClock.now
             pool.discard(app.id)
-            pool.rendererEnds[app.id] = RendererEnds(now: { now })
+            pool.kept[app.id] = (RendererEnds(now: { now }), PageDialogs())
             var (webView, coordinator) = pool.webView(for: app)
             let holder = inWindow(webView)
             var starts = NavigationStarts(for: coordinator)
@@ -2691,6 +2708,27 @@ final class KeepWarmSessionTests: XCTestCase {
         let opened = await first.value
         XCTAssertNotNil(opened)
         session.close()
+    }
+
+    /// A copy on screen as it turns 30 days old stays until the page leaves it: coming to the
+    /// front deletes no copy a page is showing.
+    func testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let now = Date.now
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: now.addingTimeInterval(1 - CopyStore.maxAge))
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await session.open(appName: app.name)
+        XCTAssertNotNil(opened)
+        CopyStore.shared.warm(now: now.addingTimeInterval(2))
+        XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
+        session.close()
+        CopyStore.shared.warm(now: now.addingTimeInterval(2))
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the copy outlived its age once the page left it")
     }
 
     /// As a look finds the computers, at launch or back in front, each app's copy waits for
@@ -3328,18 +3366,22 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
     }
 
-    /// An end the person can't see stops Try Again's look over a copy, and the copy's label
-    /// stops saying it's looking.
-    func testAnUnseenEndStopsTryAgainsLook() async throws {
+    /// An end the person can't see, in the app switcher, leaves Try Again's look over a copy
+    /// to go on back in front, as it does with no end.
+    func testTryAgainsLookGoesOnPastAnUnseenEnd() async throws {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         defer { overlay.update(isLocked: false, isActive: true) }
         let (copy, webView, _) = try await downAppsCopy()
         // Try Again looks for 15 seconds, and finds no computer.
         copy.reload()
         XCTAssertTrue(copy.lookingForLive, "Try Again doesn't look")
-        overlay.update(isLocked: true, isActive: true)
+        overlay.update(isLocked: false, isActive: false)
         copy.webViewWebContentProcessDidTerminate(webView)
-        XCTAssertFalse(copy.lookingForLive, "the copy still says it's looking")
+        let stopped = copy.gateTask
+        overlay.update(isLocked: false, isActive: true)
+        copy.pageAppeared(cameToFront: true)
+        XCTAssertTrue(copy.lookingForLive, "the copy stopped saying it's looking")
+        XCTAssertNotEqual(copy.gateTask, stopped, "back in front, the look didn't go on")
     }
 
     /// A live page back on screen whose computer is gone gives way to its copy, unless the

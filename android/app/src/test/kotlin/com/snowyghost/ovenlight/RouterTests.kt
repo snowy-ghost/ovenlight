@@ -185,4 +185,19 @@ class RouterTests {
         assertEquals(app.id, router.openApp.value?.id)
         assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
     }
+
+    /** Android only: a notification tapped while WebView is still starting opens its app at its page once WebView is ready. */
+    @Test
+    fun testANotificationTappedBeforeWebViewIsReadyOpensItsPageOnceItIs() {
+        var ready = false
+        val opened = mutableListOf<Pair<String, String>>()
+        val router = Router(webViewReady = { ready }, openPage = { app, url -> opened += app.name to url })
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        router.openNotification("chores.example.ts.net", "/today", listOf(app))
+        assertNull(router.openApp.value)
+        ready = true
+        router.appsChanged(listOf(app))
+        assertEquals(app.id, router.openApp.value?.id)
+        assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
+    }
 }

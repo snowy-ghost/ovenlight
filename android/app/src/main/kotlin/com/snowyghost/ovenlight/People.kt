@@ -225,7 +225,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
     if (removing.isNotEmpty()) {
         val refs = removing
         val who = if (refs.size == 1) name(refs[0]) else stringResource(R.string.people_they)
-        fun invited(review: Boolean) = refs.any { ref -> machines.any { it.id == ref.machineID && it.guests.hasOpenInvites(ref.person, review) } }
+        fun invited(review: Boolean) = refs.any { ref -> machines.any { it.id == ref.machineID && it.guests.hasOpenInvites(ref.person, review = review) } }
         val copies = machines.any { machine ->
             SharingCopy.keepsCopies(machine.guests.guests.filter { guest -> guest.isActive && refs.any { it.machineID == machine.id && it.person == guest.person } }, machine.apps)
         }
@@ -380,10 +380,11 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
             Removal.Everything -> stringResource(R.string.remove_title, name)
         }
         val message = when (removal) {
-            is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name)
+            is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name) +
+                SharingCopy.invitesCanceled(machine?.guests, page.personID, removal.app.slug)
             is Removal.Device -> stringResource(SharingCopy.removalOfDevice(SharingCopy.keepsCopies(person.guests.filter { it.deviceId == removal.id }, machine?.apps.orEmpty())), name)
             Removal.Everything -> stringResource(SharingCopy.removal(SharingCopy.keepsCopies(person.guests, machine?.apps.orEmpty())), name) +
-                if (machine?.guests?.hasOpenInvites(page.personID) == true) SharingCopy.invitesCanceled(review = machine.guests.hasOpenInvites(page.personID, review = true)) else ""
+                SharingCopy.invitesCanceled(machine?.guests, page.personID)
         }
         RemoveConfirmation(title, message, openGroups(removal).size, onDismiss = { removing = null }) { stopping -> remove(removal, stopping) }
     }
@@ -397,7 +398,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
     )
     val move = moving
     if (move != null) {
-        MoveDeviceSheet(state, move.machine, move.person, move, scope) {
+        MoveDeviceSheet(state, move.machine, move.person, move, scope, onMoved = { moving = move.copy(movedWith = it) }) {
             moving = null
             // A person whose only device moved is gone from the list: back to it.
             if (person(state.machines.value) == null && error == null) back()
@@ -408,32 +409,36 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
 /**
  * A device "This is someone else" moves, with the machine and person as they were when the sheet
  * opened (the move can take the person off the list), and when it joined when they have several.
+ * [movedWith]: moved, with what didn't go as it should, which the sheet then shows with Done.
  */
-internal data class Moving(val machine: OwnerSharing.Machine, val person: GuestPerson, val deviceID: String, val joined: Instant? = null)
+internal data class Moving(val machine: OwnerSharing.Machine, val person: GuestPerson, val deviceID: String, val joined: Instant? = null, val movedWith: String? = null)
 
 /**
  * "This is someone else": a guest device, with every app it has, goes to someone the owner
  * shares with or someone new, as when an invite meant for one person was opened by another.
- * [machine] and [person] are as they were when it opened.
+ * [machine] and [person] are as they were when it opened. A move that went with errors goes to
+ * [onMoved], for the screen's place to keep through the lock.
  */
 @Composable
-private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, person: GuestPerson, moving: Moving, scope: CoroutineScope, onDismiss: () -> Unit) {
+private fun MoveDeviceSheet(
+    state: SharingState, machine: OwnerSharing.Machine, person: GuestPerson, moving: Moving, scope: CoroutineScope, onMoved: (String) -> Unit, onDismiss: () -> Unit,
+) {
     val name = remember { TextFieldState() }
     // Gone with the keyboard up, say at the lock, its stale back callback would swallow the next Back.
     val keyboard = LocalSoftwareKeyboardController.current
     DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
     var chosen by remember { mutableStateOf<GuestPerson?>(null) }
     var working by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // Moved, with what didn't go as it should shown in error.
-    var done by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    val done = moving.movedWith != null
+    // Once moved, what didn't go as it should stays.
+    val error = moving.movedWith ?: failed
     val typed = InviteLink.guestName(name.text.toString())
-    // Typing a name is choosing someone new. An error says why Move failed for the person it was for; once moved, it
-    // says what didn't go as it should, and stays.
+    // Typing a name is choosing someone new. An error says why Move failed for the person it was for.
     LaunchedEffect(name) {
         snapshotFlow { name.text.toString() }.collect {
             if (it.isNotEmpty()) chosen = null
-            if (!done) error = null
+            failed = null
         }
     }
     val choices = remember(machine) { GuestPerson.invitable(machine.guests).filter { it.id != person.id } }
@@ -444,7 +449,7 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
     fun move() {
         val to = target ?: return
         if (working || done) return
-        error = null
+        failed = null
         // From the first tap, so a second one during the screen lock can't move it twice.
         working = true
         scope.launch {
@@ -452,9 +457,12 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                 var moved = false
                 val problem = state.send(machine) { client -> client.moveDevice(moving.deviceID, to).also { moved = true }.errors }
                 if (moved) state.refresh()
-                // Moved, but the connector says what didn't go as it should, as a removal does.
-                if (problem == null) onDismiss() else done = moved
-                error = problem
+                when {
+                    problem == null -> onDismiss()
+                    // Moved, but the connector says what didn't go as it should, as a removal does.
+                    moved -> onMoved(problem)
+                    else -> failed = problem
+                }
             }
             working = false
         }
@@ -491,7 +499,7 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                                     onClick = {
                                         chosen = choice
                                         name.clearText()
-                                        if (!done) error = null
+                                        failed = null
                                     },
                                 )
                             }
@@ -503,7 +511,8 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                         SharingCopy.someoneNew, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { heading() },
                     )
-                    val problem = error
+                    // Or why Move waits for another name.
+                    val problem = error ?: ConnectionCopy.nameProblem(name.text.toString())
                     OutlinedTextField(
                         name,
                         label = { Text(stringResource(R.string.sharing_their_name)) },

@@ -602,12 +602,13 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 ### Guests
 
 - **Joining.** An invite tapped in Messages or scanned with the Camera opens Ovenlight
-  directly: Associated Domains lists `applinks:ovenlight.app`, and the site's
+  directly: Associated Domains lists `applinks:ovenlight.app` (and `open.ovenlight.app`,
+  where the join page's Open in Ovenlight on iPhone links), and the site's
   `apple-app-site-association`, at
   `https://ovenlight.app/.well-known/apple-app-site-association`, lists this app for
   `/join`, `/join/` and `/join.html` only. Without Ovenlight, the link opens the join page, `ovenlight.app/join`,
   served from this repo's `site/` directory, which reads the fragment in the browser,
-  sends nothing, and offers a way to get the app, Open in Ovenlight on Android and Copy Invite on iPhone. Ovenlight also takes invite links pasted or typed under More, Join with
+  sends nothing, and offers a way to get the app, Open in Ovenlight, and Copy Invite on iPhone. Ovenlight also takes invite links pasted or typed under More, Join with
   Invite, or scanned there as a QR code (VisionKit, on devices with a camera). The join
   flow itself is in [protocol.md](protocol.md#joining-on-the-phone). The app then appears
   on the launcher labeled "from \<owner>". An invite for an app already here offers Join
@@ -727,7 +728,8 @@ the connector's only with `OVENLIGHT_DEV=1`, for development.
 
 Invite links point at `https://ovenlight.app/join`, set in
 `connector/invite.go` and `Ovenlight/Sources/InviteLink.swift`, and the app claims that
-domain with Associated Domains in `project.yml`. iOS opens a universal link only in the
+domain and `open.ovenlight.app`, where `site/join.js` sends Open in Ovenlight on iPhone, with
+Associated Domains in `project.yml`. iOS opens a universal link only in the
 app the site lists, so in a fork's build, or one without the entitlement, an invite tapped
 in Messages or scanned with the Camera opens the join page, whose Copy Invite copies the
 link, which Join with Invite takes pasted. Pasted or scanned there, an invite opens in

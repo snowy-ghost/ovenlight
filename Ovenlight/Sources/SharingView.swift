@@ -130,6 +130,12 @@ enum SharingCopy {
     static func invitesCanceled(review: Bool) -> String {
         " Their unused invites are canceled too." + (review ? " " + cancelReview : "")
     }
+
+    /// The same, when removing the person from `app`, or from every app, cancels an open invite.
+    static func invitesCanceled(_ guests: AdminGuestList?, person: String, app: String? = nil) -> String {
+        guard let guests, guests.hasOpenInvites(person, app: app) else { return "" }
+        return invitesCanceled(review: guests.hasOpenInvites(person, app: app, review: true))
+    }
     static let cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
     static let thisIsSomeoneElse = "This Is Someone Else…"
     static let someoneElse = "Someone Else"
@@ -563,7 +569,8 @@ struct SharingAppView: View {
                 Button(SharingCopy.removeAndStop(links), role: .destructive) { Task { await remove(person, stopping: true) } }
             }
         } message: { person in
-            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true))
+            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
+                 + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug))
         }
         .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil }, set: { if !$0 { cancelingReview = nil } }),
                presenting: cancelingReview) { invite in
@@ -630,9 +637,23 @@ struct InviteComposer: View {
     @State private var name = ""
     @State private var groupName = ""
     @State private var working = false
-    @State private var error: String?
+    @State private var failure: Failure?
     @State private var result: AdminShareResult?
     @FocusState private var focused: Bool
+
+    /// Why Create failed, with the form and the words it was for. An edit clears it, so editing
+    /// back doesn't bring it back, and one that answers after an edit or from the other form
+    /// never shows.
+    private struct Failure {
+        let message: String
+        let group: Bool
+        let typed: String
+    }
+
+    private func error(group: Bool = false) -> String? {
+        guard let failure, failure.group == group, failure.typed == (group ? groupName : name) else { return nil }
+        return failure.message
+    }
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var groupLabel: String { groupName.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -644,7 +665,7 @@ struct InviteComposer: View {
 
     /// Why Create waits, under the name, while an error isn't showing there instead.
     private var namesakeWarning: String? {
-        guard let namesake, error == nil else { return nil }
+        guard let namesake, error() == nil else { return nil }
         return SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "below")
     }
 
@@ -696,7 +717,7 @@ struct InviteComposer: View {
                 }
                 .ovenlightGroupedBackground()
                 .navigationTitle("Share \(app.name)")
-                .announcing(error)
+                .announcing(error() ?? error(group: true))
                 .announcing(namesakeWarning)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -718,7 +739,7 @@ struct InviteComposer: View {
             // A swipe meanwhile would lose the link, which shows once.
             .interactiveDismissDisabled(working)
             // From the first tap, and while a Create that failed says why.
-            .holdingLinks(working || error != nil)
+            .holdingLinks(working || failure != nil)
         }
     }
 
@@ -730,8 +751,7 @@ struct InviteComposer: View {
                 .textContentType(.name)
                 .submitLabel(.done)
                 .focused($focused)
-                // An error says why Create failed for the name it was for.
-                .onChange(of: name) { error = nil }
+                .onChange(of: name) { failure = nil }
                 .onSubmit { Task { await create() } }
         } header: {
             FormHeader { Text("Someone New") }
@@ -754,11 +774,11 @@ struct InviteComposer: View {
                     // A field with a prompt passes neither its title nor a name to VoiceOver.
                     .accessibilityLabel(SharingCopy.groupName)
                     .submitLabel(.done)
-                    .onChange(of: groupName) { error = nil }
+                    .onChange(of: groupName) { failure = nil }
                     .onSubmit { Task { await create(group: true) } }
             } footer: {
                 FormFooter {
-                    footer(SharingCopy.groupFooter)
+                    footer(SharingCopy.groupFooter, group: true)
                 }
             }
             .ovenlightRows()
@@ -777,8 +797,9 @@ struct InviteComposer: View {
         }
     }
 
-    @ViewBuilder private func footer(_ text: String) -> some View {
-        if let error {
+    /// The error, or why Create waits for another name.
+    @ViewBuilder private func footer(_ text: String, group: Bool = false) -> some View {
+        if let error = error(group: group) ?? ConnectionCopy.nameProblem(group ? groupName : name) {
             ProblemLabel(error)
         } else {
             Text(text)
@@ -788,13 +809,15 @@ struct InviteComposer: View {
     /// Invites someone new by name, or, given a person, someone already shared with, or a
     /// group by its label.
     private func create(_ person: GuestPerson? = nil, group: Bool = false) async {
-        error = nil
+        failure = nil
+        let typed = group ? groupName : name
+        func fail(_ message: String) { failure = Failure(message: message, group: group, typed: typed) }
         let who = group ? groupLabel : person?.name ?? trimmed
         guard person != nil || InviteLink.guestName(who) != nil, group || person != nil || namesake == nil, !working else { return }
         // Not even Face ID while the phone's own connection is down: nothing could reach the
         // computer. One that is up, retrying the computers that didn't answer, may reach it.
         guard NodeManager.shared.owner.state == .ready || NodeManager.shared.owner.state.isRetrying else {
-            error = ConnectionCopy.notConnected
+            fail(ConnectionCopy.notConnected)
             return
         }
         // From the first tap, so a second one during Face ID can't make a second invite.
@@ -802,7 +825,7 @@ struct InviteComposer: View {
         defer { working = false }
         guard await OwnerAuth.confirm("Share \(app.name) with \(who)") else { return }
         guard let client = OwnerSharing.shared.client(for: machine) else {
-            error = AdminError.unreachable.message
+            fail(AdminError.unreachable.message)
             return
         }
         defer { client.session.finishTasksAndInvalidate() }
@@ -817,7 +840,7 @@ struct InviteComposer: View {
             withAnimation { result = shared }
             Task { await OwnerSharing.shared.refresh(apps: registry.apps) }
         } catch {
-            self.error = AdminError.message(for: error)
+            fail(AdminError.message(for: error))
         }
     }
 }
@@ -1067,10 +1090,16 @@ struct FeedbackInbox: View {
         }
     }
 
+    /// Who sent `item`, as its row says: "You" for the owner. A group joiner types their own
+    /// name, so one that reads as "You" is marked as a guest's.
+    nonisolated static func who(_ item: AdminFeedback) -> String {
+        guard item.isFromGuest else { return "You" }
+        return item.from.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("You") == .orderedSame ? "\(item.from) (guest)" : item.from
+    }
+
     private func meta(_ item: AdminFeedback, on machine: OwnerSharing.Machine) -> String {
         let app = machine.apps.first { $0.slug == item.app }?.name ?? item.app
-        let who = item.isFromGuest ? item.from : "You"
-        return "\(who) · \(app) · \(item.at.formatted(.relative(presentation: .named)))"
+        return "\(Self.who(item)) · \(app) · \(item.at.formatted(.relative(presentation: .named)))"
     }
 }
 

@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -260,6 +261,43 @@ class AppRegistryTests {
         fetched.clear()
         registry.refreshMetadata(registry.apps.single().id)
         assertEquals(listOf(OvenlightManifest.path, "/"), fetched)
+    }
+
+    /**
+     * Android only: a connector's app takes its share target from its ovenlight.json alone. Its
+     * page, read for an icon the connector didn't name, gives no share target, theme color or name.
+     */
+    @Test
+    fun testAConnectorAppsShareTargetComesOnlyFromItsOvenlightJSON() = runTest {
+        val url = URI("https://coach.tailabc123.ts.net/")
+        File(dir, "apps.json").writeText(ovenlightJSON.encodeToString(ListSerializer(WebApp.serializer()), listOf(WebApp(name = "Coach", startURL = url, discovered = true))))
+        val registry = AppRegistry(
+            dir,
+            session = {
+                { url ->
+                    val body = when (url.path) {
+                        OvenlightManifest.path -> """{"name":"Coach","version":1}"""
+                        "/manifest.json" -> """{"name":"Other","theme_color":"#e05a00","share_target":{"action":"/share","params":{"url":"link"}}}"""
+                        "/icon.png" -> "icon"
+                        else -> """<title>Other</title><link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" href="/icon.png">"""
+                    }
+                    FetchResponse(200, body.toByteArray())
+                }
+            },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) {}
+                override suspend fun delete(store: UUID) {}
+                override suspend fun stores() = emptyList<UUID>()
+            },
+            iconPNG = { it }, scope = backgroundScope,
+        )
+        registry.refreshMetadata(registry.apps.single().id)
+        val app = registry.apps.single()
+        assertNull(app.shareTarget)
+        assertNull(app.themeColorHex)
+        assertEquals("Coach", app.name)
+        assertNotNull("the page's icon", app.iconFile)
     }
 
     /**

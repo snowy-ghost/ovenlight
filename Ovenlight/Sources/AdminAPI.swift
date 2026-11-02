@@ -354,8 +354,9 @@ struct AdminGuestList: Decodable, Equatable {
         return groupInvites.filter { $0.state == AdminInvite.sent && used.contains($0.id) }.map { .init(id: $0.id, label: $0.to) }
     }
 
-    func hasOpenInvites(_ person: String, review: Bool = false) -> Bool {
-        invites.contains { $0.person == person && $0.state == AdminInvite.sent && (!review || $0.review == true) }
+    /// Whether the person has an open invite, for `app` or any: removing them cancels those.
+    func hasOpenInvites(_ person: String, app: String? = nil, review: Bool = false) -> Bool {
+        invites.contains { $0.person == person && $0.state == AdminInvite.sent && (app == nil || $0.app == app) && (!review || $0.review == true) }
     }
 }
 
@@ -847,10 +848,16 @@ final class OwnerSharing: ObservableObject {
                 case .success(let (guests, feedback)):
                     machine.guests = guests
                     machine.feedback = feedback
-                    found.append(machine)
-                case .failure(let error): failed(machine.adminHost, error)
+                case .failure(let error):
+                    // Its listing answered, so it stays, with its people and feedback as they were, and why.
+                    failed(machine.adminHost, error)
+                    if let before = machines.first(where: { $0.adminHost == machine.adminHost }) {
+                        (machine.guests, machine.feedback) = (before.guests, before.feedback)
+                    }
+                    machine.problem = error.message
                 case nil: break
                 }
+                found.append(machine)
             }
             round = candidates.filter { !covered.contains($0) && !asked.contains($0) }
         }

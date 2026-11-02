@@ -56,7 +56,8 @@ final class InviteLinkTests: XCTestCase {
     func testReadsTheUniversalLink() throws {
         let link = try parse(connectorLink)
         XCTAssertEqual(try parse(universalLink), link)
-        for variant in ["https://Ovenlight.APP/join#", "https://ovenlight.app/join.html#", "https://ovenlight.app/join/#"] {
+        for variant in ["https://Ovenlight.APP/join#", "https://ovenlight.app/join.html#", "https://ovenlight.app/join/#",
+                        "https://open.ovenlight.app/join#"] {
             let text = universalLink.replacingOccurrences(of: "https://ovenlight.app/join#", with: variant)
             XCTAssertEqual(try parse(text), link, variant)
         }
@@ -66,7 +67,7 @@ final class InviteLinkTests: XCTestCase {
     func testRefusesUniversalLinksFromElsewhere() {
         let fields = String(universalLink.split(separator: "#", maxSplits: 1)[1])
         for text in ["https://evil.example/join#", "https://ovenlight.app.evil.example/join#",
-                     "https://www.ovenlight.app/join#", "http://ovenlight.app/join#", "https://ovenlight.app:8443/join#",
+                     "https://www.ovenlight.app/join#", "https://open.ovenlight.app.evil.example/join#", "http://ovenlight.app/join#", "https://ovenlight.app:8443/join#",
                      "https://ovenlight.app/ovenlight/join#", "https://ovenlight.app/joined#",
                      "https://ovenlight.app/privacy#"] {
             XCTAssertEqual(error(text + fields), .notAnInvite, text)
@@ -218,7 +219,7 @@ final class InviteLinkTests: XCTestCase {
     func testATypedNameIsOneTheConnectorTakes() {
         XCTAssertEqual(InviteLink.guestName("  Annie B \n"), "Annie B")
         XCTAssertNil(InviteLink.guestName(" \n "))
-        for invisible in ["\u{3164}", "\u{200B}", "\u{2060}\u{2060}", "\u{FE0F}\u{00A0}"] {
+        for invisible in ["\u{3164}", "\u{200B}", "\u{2060}\u{2060}", "\u{FE0F}\u{00A0}", "\u{2800}\u{2800}"] {
             XCTAssertNil(InviteLink.guestName(invisible), "no visible character: \(invisible.unicodeScalars.map { String($0.value, radix: 16) })")
         }
         XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")
@@ -232,6 +233,17 @@ final class InviteLinkTests: XCTestCase {
         let four = family + "\u{200D}\u{1F466}"
         XCTAssertNil(InviteLink.guestName(String(repeating: four, count: 7) + String(repeating: "a", count: 20)),
                      "27 characters, but 69 scalars")
+    }
+
+    /// Join, Create and Move say why they wait for a name the connector refuses, and say
+    /// nothing while none is typed or for one it takes.
+    func testARefusedNameSaysWhy() {
+        for refused in [String(repeating: "a", count: 65), "An\u{7}nie", "\u{200B}", "Annie =?utf-8?b?Qm9i?="] {
+            XCTAssertEqual(ConnectionCopy.nameProblem(refused), ConnectionCopy.nameRefused, refused)
+        }
+        for taken in ["", " \n ", "Annie B", String(repeating: "a", count: 64)] {
+            XCTAssertNil(ConnectionCopy.nameProblem(taken), taken)
+        }
     }
 
     func testParseErrorsHaveNeutralMessages() {
@@ -375,15 +387,74 @@ final class MembershipTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
         let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
-        var restarted: Bool?
-        node.sendLogout = { [weak node] _ in
-            await node?.restart()
-            restarted = node?.isRunning
-        }
+        node.sendLogout = { [weak node] _ in await node?.restart() }
         await node.logOutAndForget()
-        XCTAssertEqual(restarted, false, "a restart during the logout started a node")
+        XCTAssertFalse(node.isRunning, "a restart during the logout started a node")
+        XCTAssertFalse(node.forgetting, "a caller can start it again")
+    }
+
+    /// A restart while the node starts only to log out leaves it to send the logout, so the
+    /// device doesn't stay listed on the network.
+    @MainActor
+    func testARestartDuringTheLogoutsOwnStartStillLogsOut() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        var restart: (() -> Void)?
+        let node = MembershipNode(id: id) {
+            // Read as the logout's start begins: the restart comes in while it opens the node.
+            restart?()
+            restart = nil
+            return .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test")
+        }
+        var restarted: Task<Void, Never>?
+        restart = { restarted = Task { await node.restart() } }
+        var sent = false
+        node.sendLogout = { _ in sent = true }
+        await node.logOutAndForget()
+        await restarted?.value
+        XCTAssertTrue(sent, "the logout went")
+        XCTAssertFalse(node.isRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
+    /// Two logouts of one node at once log it out once, and leave it free to start after.
+    @MainActor
+    func testOverlappingLogoutsOfOneNodeLogItOutOnce() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
+        var logouts = 0
+        node.sendLogout = { _ in logouts += 1 }
+        let first = Task { await node.logOutAndForget() }
+        let second = Task { await node.logOutAndForget() }
+        await first.value
+        await second.value
+        XCTAssertEqual(logouts, 1)
         XCTAssertFalse(node.isRunning)
         XCTAssertFalse(node.forgetting, "a caller can start it again")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
+    /// Waits for Up on a node that stays open share its one `up()`, which holds a thread
+    /// until the node runs, refuses the key or closes.
+    @MainActor
+    func testWaitsForUpOnANodeThatStaysOpenShareOneUp() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        var ups = 0
+        node.bringUp = { ups += 1; try await $0.up() }
+        await node.start()
+        for _ in 0..<2 {
+            guard case .failure(.network) = await node.waitUntilUp(timeout: .milliseconds(500)) else { return XCTFail("not a timeout") }
+        }
+        XCTAssertEqual(ups, 1)
+        await node.stop()
     }
 
     /// A close that never returns holds up no caller and says so. No second node opens over the
@@ -592,8 +663,29 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes once the close ends")
     }
 
+    /// A Sign Out's one step, the logout and a close that takes longer than a step but within
+    /// its own, never says it's stuck.
+    @MainActor
+    func testALogoutWhoseCloseTakesAStepIsntStuck() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        node.stepLimit = .seconds(1)
+        node.closeNode = { try await Task.sleep(for: .milliseconds(1500)); try await $0.close() }
+        var stuck = false
+        let watch = node.$state.sink { if $0.isStuck { stuck = true } }
+        defer { watch.cancel() }
+        await node.logOutAndForget()
+        XCTAssertFalse(stuck, "the logout said it was stuck")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
     /// A Create that failed says why under the name until the name changes: then the footer is
-    /// the name's again, with any namesake warning that says why Create waits.
+    /// the name's again, with any namesake warning that says why Create waits. Editing back to
+    /// the name doesn't bring the error back, and a group's failed Create says why on its own
+    /// form only.
     @MainActor
     func testAFailedCreatesErrorGoesWithTheNameItWasFor() async throws {
         let owner = NodeManager.shared.owner.state
@@ -601,7 +693,8 @@ final class MembershipTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = AdminApp(slug: "notes", name: "Notes", url: "https://notes.t.ts.net/", online: true, shareable: true, guests: 0)
-        let host = UIHostingController(rootView: InviteComposer(machine: OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [app]), app: app)
+        let machine = OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [app], guests: AdminGuestList(can: ["group"]))
+        let host = UIHostingController(rootView: InviteComposer(machine: machine, app: app)
             .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
             .environmentObject(Router()))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -640,7 +733,41 @@ final class MembershipTests: XCTestCase {
         let renamed = try await shows("Sammy sees this name")
         XCTAssertTrue(renamed, "the footer is the new name's")
         XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "the error went with the name it was for")
+        typed.deleteBackward()
+        typed.deleteBackward()
+        let back = try await shows("Sam sees this name")
+        XCTAssertTrue(back, "the footer is the name's")
+        XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "editing back doesn't bring the error back")
         typed.resignFirstResponder()
+
+        func find(_ label: String, in object: NSObject) -> NSObject? {
+            if object.isAccessibilityElement, object.accessibilityLabel == label { return object }
+            for element in object.accessibilityElements ?? [] {
+                if let element = element as? NSObject, let found = find(label, in: element) { return found }
+            }
+            return ((object as? UIView)?.subviews ?? []).lazy.compactMap { find(label, in: $0) }.first
+        }
+        func fields(in view: UIView) -> [UITextField] { (view as? UITextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+        XCTAssertTrue(try XCTUnwrap(find(SharingCopy.inviteGroup, in: window)).accessibilityActivate())
+        var group: UITextField?
+        for _ in 0..<40 where group == nil {
+            group = fields(in: window).first { $0 !== typed }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let label = try XCTUnwrap(group)
+        label.becomeFirstResponder()
+        label.insertText("Book club")
+        label.insertText("\n")
+        let groupFailed = try await shows(ConnectionCopy.notConnected)
+        XCTAssertTrue(groupFailed, "the group's failed Create says why")
+        label.resignFirstResponder()
+        func navigation(_ controller: UIViewController) -> UINavigationController? {
+            controller as? UINavigationController ?? controller.children.lazy.compactMap(navigation).first
+        }
+        try XCTUnwrap(navigation(host)).popViewController(animated: false)
+        let main = try await shows("Sam sees this name")
+        XCTAssertTrue(main, "back on the name's form")
+        XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "the group's error stays on its form")
     }
 
     /// The invite counts as sent when the share sheet says a way to send it was used, not when it
@@ -1017,6 +1144,29 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A taken name is saved with its claim, so after a relaunch the join still waits for
+    /// another name and says why, rather than sending the taken one again.
+    @MainActor
+    func testATakenNameStillWaitsForAnotherAfterARelaunch() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared, store = NodeManager.shared.memberships
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        // As the connector's refusal left it, before Ovenlight was closed.
+        store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
+        await guests.resumePending()
+        XCTAssertEqual(guests.phases[invite.invite], .nameTaken("Annie"), "the taken name went again")
+        await guests.rename(invite.invite, to: "Annie B")
+        let claim = try XCTUnwrap(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite })
+        XCTAssertEqual(claim.name, "Annie B")
+        XCTAssertNil(claim.nameTaken, "the new name waits as taken")
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
     func testAFullGroupSaysSo() {
         let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
@@ -1376,14 +1526,17 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(NodeActionOverlay.action(for: .awaitingApproval, app: own, ownerEnabled: true), .ownerApproval)
     }
 
-    /// Over a copy, sign-in and approval still get their screen, since no looking for the
-    /// computer gets past them, but a failed node doesn't: the copy's Try Again restarts it.
+    /// Over a copy, sign-in, approval and a stuck node still get their screen, since no looking
+    /// for the computer gets past them, but another failed node doesn't: the copy's Try Again
+    /// restarts it.
     func testSignInAndApprovalShowOverACopy() {
         let own = app("coach.tailabc123.ts.net", in: nil)
         let login = NodeState.needsLogin(URL(string: "https://login.example/a")!)
         XCTAssertEqual(NodeActionOverlay.action(for: login, app: own, ownerEnabled: true, overCopy: true), .signIn)
         XCTAssertEqual(NodeActionOverlay.action(for: .awaitingApproval, app: own, ownerEnabled: true, overCopy: true), .ownerApproval)
         XCTAssertNil(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true, overCopy: true))
+        XCTAssertEqual(NodeActionOverlay.action(for: .failed(ConnectionCopy.stuck), app: own, ownerEnabled: true, overCopy: true),
+                       .failed(ConnectionCopy.stuck))
         XCTAssertEqual(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true),
                        .failed("Ovenlight lost its connection."))
     }
@@ -1427,10 +1580,13 @@ final class FeedbackTests: XCTestCase {
         XCTAssertEqual(keys, ["note": "hi", "pageUrl": ""], "no screenshot key at all")
     }
 
-    /// A fragment can hold what the page keeps from its server, such as a share link's key.
+    /// A fragment can hold what the page keeps from its server, such as a share link's key. The
+    /// query goes too, as the connector drops it, so a long one doesn't lose the page.
     func testTheAddressGoesWithoutItsFragment() throws {
         let payload = try FeedbackPayload.make(note: "hi", pageURL: URL(string: "https://e.ts.net/p?a=1#key=secret"), png: nil)
-        XCTAssertEqual(payload.pageUrl, "https://e.ts.net/p?a=1")
+        XCTAssertEqual(payload.pageUrl, "https://e.ts.net/p")
+        let long = try FeedbackPayload.make(note: "hi", pageURL: URL(string: "https://e.ts.net/p?" + String(repeating: "q", count: 2100)), png: nil)
+        XCTAssertEqual(long.pageUrl, "https://e.ts.net/p")
     }
 
     func testRefusesWhatTheConnectorWould() {
@@ -1458,6 +1614,22 @@ final class FeedbackTests: XCTestCase {
         let full = try XCTUnwrap(FeedbackPayload.png(from: image, limit: .max))
         let limited = try XCTUnwrap(FeedbackPayload.png(from: image, limit: full.count - 1))
         XCTAssertLessThan(limited.count, full.count)
+    }
+
+    /// Sent closes the sheet after VoiceOver has said it, not on a timer that cuts it off.
+    @MainActor
+    func testTheSentSheetWaitsForVoiceOverToFinishSpeaking() async throws {
+        let wait = FeedbackSheet.announcementEnds()
+        var closed = false
+        Task { await wait.value; closed = true }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(closed, "still being said")
+        NotificationCenter.default.post(name: UIAccessibility.announcementDidFinishNotification, object: nil)
+        await wait.value
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(closed)
+        let capped = FeedbackSheet.announcementEnds(cap: .milliseconds(100))
+        await capped.value
     }
 
     func testScreenshotsAreDecodedSmall() throws {
@@ -1493,6 +1665,19 @@ final class FeedbackTests: XCTestCase {
         let later = AdminFeedback(id: "l", at: t0.addingTimeInterval(180), app: "notes", from: "Kim", role: "guest", note: "again")
         XCTAssertEqual(FeedbackInbox.seenUntil(0, showing: items, leavingOut: [later]), newest, "Notes' newer one stays counted")
         XCTAssertEqual(FeedbackInbox.seenUntil(newest, showing: items, leavingOut: []), newest, "never back")
+    }
+
+    /// A group joiner can type any name: one that reads as "You" is marked as a guest's, so it
+    /// never reads as the owner's own feedback.
+    func testAGuestNamedYouDoesntReadAsTheOwner() {
+        let at = Date(timeIntervalSince1970: 1_790_000_000)
+        func item(_ from: String, _ role: String) -> AdminFeedback {
+            AdminFeedback(id: from, at: at, app: "book-club", from: from, role: role, note: "hi")
+        }
+        XCTAssertEqual(FeedbackInbox.who(item("you", "guest")), "you (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("YOU", "guest")), "YOU (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("Dimitri", "owner")), "You")
+        XCTAssertEqual(FeedbackInbox.who(item("Sam", "guest")), "Sam")
     }
 
     func testAnswers() {
@@ -2493,6 +2678,15 @@ final class AppMenuPlanTests: XCTestCase {
     func testRemovingAReviewerSaysTheReviewNeedsTheInvite() {
         XCTAssertEqual(SharingCopy.invitesCanceled(review: false), " Their unused invites are canceled too.")
         XCTAssertTrue(SharingCopy.invitesCanceled(review: true).hasSuffix(" " + SharingCopy.cancelReview))
+        // Removing someone from one app cancels their open invites for it, as from every app.
+        let expires = Date(timeIntervalSince1970: 1_790_000_000)
+        var review = AdminInvite(id: "r", to: "App Review", person: "p", app: "coach", state: AdminInvite.sent, expires: expires)
+        review.review = true
+        let list = AdminGuestList(invites: [review])
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "coach"), SharingCopy.invitesCanceled(review: true))
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p"), SharingCopy.invitesCanceled(review: true))
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "notes"), "", "no invite for Notes")
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "q"), "")
         // While choosing people to remove, the one that invite protects says why it can't be chosen.
         XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: false, reviewed: true), "2 devices")
         XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: true, reviewed: false), "2 devices")

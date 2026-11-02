@@ -238,9 +238,11 @@ func (n *Node) Logout() (err error) {
 }
 
 // Close stops the node, keeping its state on disk. It waits for a Start in
-// progress, and ends a WaitUp.
+// progress, and ends a WaitUp. Its goroutines' stacks go to logcat as it starts
+// and again if it hangs (see watchClose).
 func (n *Node) Close() (err error) {
 	defer bindable(&err)
+	defer watchClose()()
 	n.closeOnce.Do(func() { close(n.closing) })
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -406,8 +408,9 @@ func (n *Node) isPeer(ctx context.Context, ip netip.Addr) bool {
 // peer. tsnet's dialer sends one missing from the live netmap out the phone's own
 // network, so a peer that left since isPeer's status gets no connection rather than
 // whatever answers there. An internet address, never in Tailscale's ranges, goes out
-// as tsnet dials it.
+// as tsnet dials it. An IPv4-mapped address is its IPv4 address here.
 func (n *Node) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+	addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
 	if internet(addr.Addr()) {
 		return n.srv.Dial(ctx, "tcp", addr.String())
 	}

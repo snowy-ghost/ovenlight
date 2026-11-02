@@ -301,6 +301,8 @@ class PushDelivery(
     private val sealing: Sealing,
     private val notices: Notices,
     private val seen: PushSeen,
+    /** The app's notifications aren't turned off in its menu (PushRegistration.isOn). */
+    private val isOn: (host: String) -> Boolean,
     private val wake: suspend (record: ByteArray?) -> Unit,
 ) {
     suspend fun receive(data: Map<String, String>, now: Instant = Instant.now()) {
@@ -312,7 +314,8 @@ class PushDelivery(
         // Keystore opens each key, off the main thread.
         val message = withContext(Dispatchers.IO) { PushRendering.open(sealed, keys(), sealing) } ?: return
         val channel = when (message.kind) {
-            "app" -> PushChannels.app(message.host ?: return)
+            // Turned off in its menu: nothing shows, though its connector may not have heard yet.
+            "app" -> PushChannels.app(message.host?.takeIf(isOn) ?: return)
             "down", "up" -> PushChannels.COMPUTERS
             "test" -> PushChannels.PILOT_LIGHT
             else -> return

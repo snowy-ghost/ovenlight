@@ -158,7 +158,7 @@ object ConnectionCopy {
     const val couldNotStart = "Ovenlight couldn’t connect."
 
     /** A start or stop that never ended: only a new process gets past it (see [MembershipNode]). */
-    const val stuck = "Ovenlight is stuck. Close it and open it again."
+    const val stuck = "Ovenlight is stuck. Swipe it away in your recent apps, then open it again."
 
     fun connecting(to: String) = "Connecting to $to…"
     fun cantReach(app: String) = "Can’t reach $app"
@@ -205,6 +205,13 @@ object ConnectionCopy {
     fun groupJoinDetail(owner: String, app: String) =
         "$owner shared $app with a group. Type your name so $owner knows who joined. $app runs on $owner’s computer. You don’t need an account."
     const val yourName = "Your name"
+    /**
+     * Why a name typed for a person, a group or a group's guest can't go: the connector
+     * refuses it ([InviteLink.guestName]). Null for one it takes, or while nothing is typed.
+     */
+    fun nameProblem(typed: String): String? =
+        if (typed.trimmingWhitespaceAndNewlines().isEmpty() || InviteLink.guestName(typed) != null) null else nameRefused
+    const val nameRefused = "Try a shorter name, or one without hidden characters or “=?”."
     const val nameTakenTitle = "Choose another name"
     fun nameTaken(name: String) = "Someone already joined as $name. Try another name, like adding a last initial."
     const val chooseName = "Choose a name"

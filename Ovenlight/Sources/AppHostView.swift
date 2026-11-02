@@ -251,8 +251,8 @@ private struct AppPage: View {
         .accessibilityAction(.escape, onClose)
     }
 
-    /// The node's own screen, before the page has loaded, and over the app's copy for sign-in
-    /// and owner approval, which no looking for the computer gets past.
+    /// The node's own screen, before the page has loaded, and over the app's copy for sign-in,
+    /// owner approval and a stuck node, which no looking for the computer gets past.
     private var nodeAction: (node: MembershipNode, action: NodeActionOverlay.Action)? {
         guard coordinator.loadError == nil, let appNode = coordinator.node,
               !coordinator.hasLoadedOnce || coordinator.copyMade != nil,
@@ -282,7 +282,11 @@ private struct AppPage: View {
         if let error = coordinator.loadError { return "\(ConnectionCopy.cantOpen(app.name)). \(error)" }
         // The node's screen coming up over a copy, where VoiceOver was on the page.
         if coordinator.hasLoadedOnce, let nodeAction {
-            return nodeAction.action == .signIn ? ConnectionCopy.signIn(toOpen: app.name) : ConnectionCopy.approveDevice
+            switch nodeAction.action {
+            case .signIn: return ConnectionCopy.signIn(toOpen: app.name)
+            case .ownerApproval: return ConnectionCopy.approveDevice
+            case .failed(let message): return message
+            }
         }
         guard !coordinator.hasLoadedOnce, let failure = gateFailure else { return nil }
         return "\(failure.title). \(failure.message)"
@@ -393,10 +397,10 @@ struct NodeActionOverlay: View {
     /// The way home while the app hasn't loaded and its bar is tucked away.
     let close: () -> Void
 
-    /// Over a copy, only sign-in and owner approval: a failed node starts again from the
-    /// copy's Try Again (see `WebCoordinator.lookAgain`).
+    /// Over a copy, only sign-in, owner approval and a stuck node, which no Try Again restarts:
+    /// another failed node starts again from the copy's Try Again (see `WebCoordinator.lookAgain`).
     static func action(for state: NodeState, app: WebApp, ownerEnabled: Bool, overCopy: Bool = false) -> Action? {
-        if overCopy, case .failed = state { return nil }
+        if overCopy, case .failed = state, !state.isStuck { return nil }
         if app.isShared {
             switch state {
             case .failed(let message): return .failed(message)

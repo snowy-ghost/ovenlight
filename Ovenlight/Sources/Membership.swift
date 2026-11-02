@@ -81,6 +81,9 @@ struct PendingClaim: Codable, Equatable {
     var registeredNode: Bool?
     /// The name typed for a group invite, which its claim sends.
     var name: String?
+    /// The connector refused `name` as taken: the claim waits for another, after a relaunch
+    /// too (`GuestManager.rename`).
+    var nameTaken: Bool?
 }
 
 /// The guest memberships, saved as JSON in Application Support, protected until the first

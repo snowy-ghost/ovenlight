@@ -134,7 +134,7 @@ enum ConnectionCopy {
     static let stopped = "Ovenlight lost its connection."
     static let couldNotStart = "Ovenlight couldn’t connect."
     /// A start or stop that never ended: only a new process gets past it (see `MembershipNode.inOrder`).
-    static let stuck = "Ovenlight is stuck. Close it and open it again."
+    static let stuck = "Ovenlight is stuck. Swipe up on it in the App Switcher, then open it again."
     /// Ovenlight's own connection never came up: the phone's network, not the computer.
     static let notConnected = "Ovenlight couldn’t connect. Check that you’re online, then try again."
 
@@ -174,6 +174,12 @@ enum ConnectionCopy {
         "\(owner) shared \(app) with a group. Type your name so \(owner) knows who joined. \(app) runs on \(owner)’s computer. You don’t need an account."
     }
     static let yourName = "Your name"
+    /// Why a name typed for a person, a group or a group's guest can't go: the connector
+    /// refuses it (`InviteLink.guestName`). Nil for one it takes, or while nothing is typed.
+    static func nameProblem(_ typed: String) -> String? {
+        typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || InviteLink.guestName(typed) != nil ? nil : nameRefused
+    }
+    static let nameRefused = "Try a shorter name, or one without hidden characters or “=?”."
     static let nameTakenTitle = "Choose Another Name"
     static func nameTaken(_ name: String) -> String {
         "Someone already joined as \(name). Try another name, like adding a last initial."

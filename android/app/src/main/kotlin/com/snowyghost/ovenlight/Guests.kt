@@ -375,7 +375,11 @@ fun Membership.awaiting(invite: InviteLink, accepted: Instant = savedNow(), name
 
 /** The membership with [inviteID]'s claim sending [name] next, after the one typed was taken. */
 fun Membership.renaming(inviteID: String, name: String): Membership =
-    copy(pendingClaims = pendingClaims.map { if (it.invite.invite == inviteID) it.copy(name = name) else it })
+    copy(pendingClaims = pendingClaims.map { if (it.invite.invite == inviteID) it.copy(name = name, nameTaken = null) else it })
+
+/** The membership once the connector refused [inviteID]'s name as taken (see [PendingClaim.nameTaken]). */
+fun Membership.nameTaken(inviteID: String): Membership =
+    copy(pendingClaims = pendingClaims.map { if (it.invite.invite == inviteID) it.copy(nameTaken = true) else it })
 
 /** The membership once [inviteID]'s key registered its node, when it did (see [PendingClaim.registeredNode]). */
 fun Membership.registered(inviteID: String, registered: Boolean): Membership =

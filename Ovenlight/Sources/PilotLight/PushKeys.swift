@@ -17,6 +17,9 @@ enum PushKeys {
     static let service = "com.snowyghost.ovenlight.push"
     /// The label of an owner's app's key: its connector's sleep alert opens with it.
     static let ownerLabel = "owner"
+    /// The comment on the key of an app whose notifications this iPhone turned off
+    /// (`PushRegistration.off`): the extension shows what its connector still sends quietly.
+    static let mutedComment = "off"
     /// The key of this iPhone's own, which only the test after a purchase is sealed to. No
     /// app's host has a single label.
     static let selfHost = "self"
@@ -26,6 +29,7 @@ enum PushKeys {
         var account: String
         var owner: Bool
         var key: Curve25519.KeyAgreement.PrivateKey
+        var muted = false
     }
 
     /// The group the app and its notification extension share: the team's prefix, which
@@ -46,11 +50,14 @@ enum PushKeys {
         SHA256.hash(data: Data(normalized(host).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The app's key, which the app makes and keeps on first use (`create`).
-    static func key(for host: String, owner: Bool, create: Bool) -> Curve25519.KeyAgreement.PrivateKey? {
+    /// The app's key, which the app makes and keeps on first use (`create`), marked as muted
+    /// or not (`muted`, nil to leave it).
+    static func key(for host: String, owner: Bool, muted: Bool? = nil, create: Bool) -> Curve25519.KeyAgreement.PrivateKey? {
         let account = Self.account(host)
-        if let found = all().first(where: { $0.account == account }) {
-            if found.owner != owner { relabel(account, owner: owner) }
+        if let found = find(account) {
+            if found.owner != owner || muted.map({ $0 != found.muted }) == true {
+                relabel(account, owner: owner, muted: muted ?? found.muted)
+            }
             return found.key
         }
         guard create else { return nil }
@@ -58,11 +65,12 @@ enum PushKeys {
         var item = query(account)
         item[kSecValueData as String] = key.rawRepresentation
         item[kSecAttrLabel as String] = owner ? ownerLabel : ""
+        item[kSecAttrComment as String] = muted == true ? mutedComment : ""
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess || status == errSecDuplicateItem else { return nil }
         // Whichever key the Keychain holds wins, should two adds race.
-        return all().first(where: { $0.account == account })?.key
+        return find(account)?.key
     }
 
     /// Every app's key, for the extension to try.
@@ -73,11 +81,25 @@ enum PushKeys {
         if let accessGroup { lookup[kSecAttrAccessGroup as String] = accessGroup }
         var items: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &items) == errSecSuccess, let found = items as? [[String: Any]] else { return [] }
-        return found.compactMap { item in
-            guard let account = item[kSecAttrAccount as String] as? String, let data = item[kSecValueData as String] as? Data,
-                  let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data) else { return nil }
-            return AppKey(account: account, owner: item[kSecAttrLabel as String] as? String == ownerLabel, key: key)
-        }
+        return found.compactMap(appKey)
+    }
+
+    /// One app's key, by its account, read alone.
+    private static func find(_ account: String) -> AppKey? {
+        var lookup = query(account)
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        lookup[kSecReturnAttributes as String] = true
+        lookup[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess, let found = item as? [String: Any] else { return nil }
+        return appKey(found)
+    }
+
+    private static func appKey(_ item: [String: Any]) -> AppKey? {
+        guard let account = item[kSecAttrAccount as String] as? String, let data = item[kSecValueData as String] as? Data,
+              let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data) else { return nil }
+        return AppKey(account: account, owner: item[kSecAttrLabel as String] as? String == ownerLabel, key: key,
+                      muted: item[kSecAttrComment as String] as? String == mutedComment)
     }
 
     /// The public key as connectors take it: its raw 32 bytes in base64.
@@ -100,8 +122,9 @@ enum PushKeys {
     }
     #endif
 
-    private static func relabel(_ account: String, owner: Bool) {
-        SecItemUpdate(query(account) as CFDictionary, [kSecAttrLabel as String: owner ? ownerLabel : ""] as CFDictionary)
+    private static func relabel(_ account: String, owner: Bool, muted: Bool) {
+        SecItemUpdate(query(account) as CFDictionary, [kSecAttrLabel as String: owner ? ownerLabel : "",
+                                                       kSecAttrComment as String: muted ? mutedComment : ""] as CFDictionary)
     }
 
     private static func query(_ account: String) -> [String: Any] {

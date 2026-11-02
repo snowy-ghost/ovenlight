@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -92,6 +93,9 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     var gate: CompletableDeferred<Unit>? = null
     val puts = mutableListOf<Pair<String, String>>()
 
+    /** Holds each purchase handed on, once in [puts], until it completes. */
+    var putGate: CompletableDeferred<Unit>? = null
+
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
@@ -116,6 +120,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
             return PilotLightAnswer.Status(status)
         }
         puts += host to proof
+        putGate?.await()
         val taken = proof !in refusedProofs
         return PilotLightAnswer.Status(status.copy(active = taken, refused = !taken, proof = proof)).also { statuses[host] = it.status }
     }
@@ -190,7 +195,11 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated, { plansProblem }).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testHeld?.await(); testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { proof ->
+            // As sendIfDue: once the relay takes it, it doesn't go again.
+            preferences.getString(PilotLightTest.SENT_KEY) == proof ||
+                run { tests += proof; testHeld?.await(); testsGo }.also { if (it) preferences.putString(PilotLightTest.SENT_KEY, proof) }
+        }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -241,6 +250,19 @@ class PilotLightTests {
             mapOf("a.ts.net" to PilotLightComputer.Status(off), "b.ts.net" to PilotLightComputer.Status(on), "c.ts.net" to PilotLightComputer.Status(off)),
             store.computerStates.value,
         )
+    }
+
+    /** A computer read before Sharing's listing named it gets this phone's purchase as the listing arrives, not at a later look. */
+    @Test
+    fun testAComputerReadBeforeTheListingGetsThePurchaseAsItIsListed() = runTest {
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to off).apply { listing = emptyMap() }
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals("unlisted: no row to hand it to", emptyList<Pair<String, String>>(), computers.puts)
+        computers.listing = mapOf("a.ts.net" to "a.ts.net")
+        store.listed()
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
     }
 
     /**
@@ -484,10 +506,9 @@ class PilotLightTests {
     }
 
     /**
-     * On account hold, Play's queryPurchasesAsync leaves the subscription out, so it reads as
-     * none and the plans show, but buying again finds it owned. Manage subscription still shows
-     * for a phone that bought here, and an owned answer with no purchase opens Play's page,
-     * where the payment is fixed.
+     * On account hold, Play returns the subscription as suspended: Pilot Light reads as off, and
+     * the screen asks to fix the payment in Google Play. Buying again finds it owned, and an
+     * owned answer with no purchase that counts opens Play's page, where the payment is fixed.
      */
     @Test
     fun testAHeldSubscriptionCanBeFixedFromTheApp() = runTest {
@@ -496,9 +517,10 @@ class PilotLightTests {
         assertFalse(store.boughtOnPlayHere)
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
-        // On hold: Play returns nothing.
-        owned = emptyList()
-        store.restore()
+        assertFalse(store.onHold.value)
+        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
+        store.restore(asking = true)
+        assertTrue(store.onHold.value)
         assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall))
         assertTrue("Manage still shows", store.boughtOnPlayHere)
         assertTrue(store(FakeComputers()).boughtOnPlayHere)
@@ -515,6 +537,7 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Owned)
         runCurrent()
         assertEquals("not once Play shows it again", 1, managesOpened)
+        assertFalse(store.onHold.value)
         assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall))
     }
 
@@ -607,7 +630,7 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
         owned = listOf(purchase("t1"))
-        val restore = async { store.restore() }
+        val restore = async { store.restore(asking = true) }
         runCurrent()
         gate.complete(Unit)
         restore.await()
@@ -674,7 +697,7 @@ class PilotLightTests {
 
         billing!!.acknowledges = false
         owned = listOf(purchase("t2"))
-        store.restore()
+        store.restore(asking = true)
         owned = emptyList()
         assertFalse(store.settle())
         assertTrue(store.settle())
@@ -689,7 +712,7 @@ class PilotLightTests {
         val store = store(computers)
         store.computersAnswered(emptyList())
         owned = listOf(purchase("t1", acknowledged = true))
-        store.restore()
+        store.restore(asking = true)
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
         // The test goes once a purchase, however it was found (testTheTestOpensOnlyWithTheSelfKey).
@@ -697,13 +720,13 @@ class PilotLightTests {
         assertEquals("a restore asks for the test", listOf("play:t1"), tests)
         // Play has none any more: the saved token goes, and nothing is handed on.
         owned = emptyList()
-        store.restore()
+        store.restore(asking = true)
         assertNull(store.ownProof)
         // Play couldn't be reached: what was saved stays.
         owned = listOf(purchase("t2", acknowledged = true))
-        store.restore()
+        store.restore(asking = true)
         owned = null
-        store.restore()
+        store.restore(asking = true)
         assertEquals("play:t2", store.ownProof)
         // Already owned: the sheet's answer restores.
         owned = listOf(purchase("t3", acknowledged = true))
@@ -746,17 +769,17 @@ class PilotLightTests {
         repeat(2) { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
         runCurrent()
         owned = listOf(purchase("t1"))
-        store.restore()
+        store.restore(asking = true)
         assertEquals(listOf("t1" to true), billing!!.acknowledged)
         // Each update and restore asks for the test, which goes once a purchase (testTheTestOpensOnlyWithTheSelfKey).
         runCurrent()
-        assertEquals(listOf("play:t1", "play:t1", "play:t1"), tests)
+        assertEquals(listOf("play:t1"), tests)
         val again = store(FakeComputers("a.ts.net" to off))
-        again.restore()
+        again.restore(asking = true)
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
         // A new purchase, a resubscribe say, is acknowledged too.
         owned = listOf(purchase("t2"))
-        again.restore()
+        again.restore(asking = true)
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
     }
 
@@ -834,7 +857,7 @@ class PilotLightTests {
         owned = listOf(purchase("t1", acknowledged = true))
         held.refusedProofs -= "play:t1"
         clock += 600_000
-        launch.restore()
+        launch.restore(asking = true)
         assertEquals("handed again at once", 2, held.puts.size)
         assertTrue((launch.computerStates.value.getValue("a.ts.net") as PilotLightComputer.Status).status.active)
     }
@@ -1074,6 +1097,20 @@ class PilotLightTests {
         computers.gate!!.complete(Unit)
     }
 
+    /** The plans say it's looking while the look's read is out, not through the hand-off after it. */
+    @Test
+    fun testLookingEndsWithTheReadNotTheHandOff() = runTest {
+        val computers = FakeComputers("mac.ts.net" to PilotLightStatus(active = true, proof = "play:tokenA"), "pi.ts.net" to off)
+        val handOff = CompletableDeferred<Unit>().also { computers.putGate = it }
+        val store = store(computers)
+        val opening = launch { store.opened(emptyList()) }
+        runCurrent()
+        assertEquals("the Pi's hand-off is out", listOf("pi.ts.net" to "play:tokenA"), computers.puts)
+        assertFalse(store.looking.value)
+        handOff.complete(Unit)
+        opening.join()
+    }
+
     /**
      * With the owner's node on its way up, nothing is read and the plans show. Once it's up, a
      * look reads the computers and a covering answer replaces them, and a later launch remembers it.
@@ -1118,7 +1155,8 @@ class PilotLightTests {
      * a read this opening started is out. Each seed scripts every shape's opening, then 200 steps
      * at random: computers sleep, wake, change their answers and miss probes, the node signs in,
      * out and fails, the phone goes offline, and Play's answer changes. Each computer has one
-     * read out at a time, nothing shows after Sign Out, and `lastLook` moves only with a read.
+     * read out at a time, nothing shows after Sign Out, `lastLook` moves only with a read, and a
+     * covering computer is read within half a minute of the open screen having cause to look.
      */
     @Test
     fun testTheOfferKeepsItsRuleThroughAnyOrderOfEvents() {
@@ -1183,13 +1221,13 @@ class PilotLightTests {
         preferences.putString(PilotLightTest.SENT_KEY, "play:t3")
         owned = listOf(purchase("t3", acknowledged = true))
         val relaunched = store(FakeComputers("a.ts.net" to off))
-        relaunched.restore()
+        relaunched.restore(asking = true)
         runCurrent()
         assertNull("the test went", relaunched.notificationQuestion.value)
         allowed = true
         testHeld = CompletableDeferred()
         owned = listOf(purchase("t4", acknowledged = true))
-        val restoring = async { relaunched.restore() }
+        val restoring = async { relaunched.restore(asking = true) }
         runCurrent()
         assertTrue("the restore didn't wait for the test", restoring.isCompleted)
         assertEquals("play:t4", tests.last())
@@ -1237,9 +1275,60 @@ class PilotLightTests {
         allowed = false
         val restoring = store(FakeComputers("a.ts.net" to off))
         preferences.remove(PilotLightTest.SENT_KEY)
-        restoring.restore()
+        restoring.restore(asking = true)
         runCurrent()
         assertEquals("a restore they started asks", "play:t1", restoring.notificationQuestion.value)
+    }
+
+    /** While the screen is open it looks again as the owner's computers change, with no minute to wait since its last read, and stops as it closes. */
+    @Test
+    fun testTheScreenLooksAgainWhileOpenAsTheComputersChange() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        val changes = MutableStateFlow<Set<String>?>(setOf("a.ts.net"))
+        val open = launch { store.lookAgainWhileOpen(changes) { emptyList() } }
+        runCurrent()
+        computers.statuses["b.ts.net"] = off
+        changes.value = setOf("a.ts.net", "b.ts.net")
+        runCurrent()
+        assertEquals(setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
+        open.cancel()
+        computers.statuses["c.ts.net"] = off
+        changes.value = setOf("a.ts.net", "b.ts.net", "c.ts.net")
+        runCurrent()
+        assertEquals("closed: no look of its own", setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
+    }
+
+    /** Opening Pilot Light reads Play on its own, so a purchase it finds leaves the test owed, as a return to the app does. */
+    @Test
+    fun testOpeningPilotLightDoesntRaiseTheNotificationQuestion() = runTest {
+        allowed = false
+        owned = listOf(purchase("t1", acknowledged = true))
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        runCurrent()
+        assertNull(store.notificationQuestion.value)
+        allowed = true
+        store.cameToFront()
+        runCurrent()
+        assertEquals("the owed test goes once allowed", listOf("play:t1"), tests)
+    }
+
+    /** A question Ovenlight ended before it was answered comes again at the next purchase or restore they start. */
+    @Test
+    fun testAnUnansweredNotificationQuestionIsAskedAgain() = runTest {
+        allowed = false
+        val first = store(FakeComputers("a.ts.net" to off))
+        first.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", first.notificationQuestion.value)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val relaunched = store(FakeComputers("a.ts.net" to off))
+        relaunched.restore(asking = true)
+        runCurrent()
+        assertEquals("play:t1", relaunched.notificationQuestion.value)
     }
 
     /** Two things asking for the same owed test at once send it once: the second finds it sent. */
@@ -1256,8 +1345,6 @@ class PilotLightTests {
         val arrived = async { store.addressArrived() }
         val front = async { store.cameToFront() }
         runCurrent()
-        // The relay took it: sendIfDue records that before it returns.
-        preferences.putString(PilotLightTest.SENT_KEY, "play:t1")
         testHeld?.complete(Unit)
         runCurrent()
         arrived.await()
@@ -1442,7 +1529,7 @@ class PilotLightTests {
         )
         // It shows on Pilot Light's own channel, and goes once a purchase.
         val notices = FakeNotices()
-        PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) {}.receive(mapOf("s" to sealed), now)
+        PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) {}.receive(mapOf("s" to sealed), now)
         assertEquals(listOf(PushChannels.PILOT_LIGHT), notices.posted.map { it.channel })
         val posted = mutableListOf<String>()
         suspend fun send(address: String?) = PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences, shows = { true }) { posted += it; true }
@@ -1471,7 +1558,7 @@ class PilotLightTests {
         store.cameToFront()
         assertEquals("while it holds one", listOf("chores.example.ts.net", PushKeys.SELF_HOST), keys.all().map { it.host }.sorted())
         // It lapsed, and a restore found none.
-        store.restore()
+        store.restore(asking = true)
         store.cameToFront()
         assertEquals(listOf("chores.example.ts.net"), keys.all().map { it.host })
     }
@@ -1899,6 +1986,15 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
     private var openedAt = 0L
     private var read = false
 
+    /**
+     * For each computer, what the phone can see of it (the opening, the node, its wake and its
+     * probes) and everything else, each with when it last changed, and when a read of it last
+     * ended: a read that never happens shows as a covering computer the open screen never reads.
+     */
+    private val seen = mutableMapOf<String, Pair<List<Any?>, Long>>()
+    private val steady = mutableMapOf<String, Pair<List<Any?>, Long>>()
+    private val readEnded = mutableMapOf<String, Long>()
+
     /** Each kind of violation: where it first showed, and how often. */
     private val violations = linkedMapOf<String, Pair<String, Int>>()
     private var steps = 0
@@ -1968,11 +2064,26 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         store.computersAnswered(tiles.value)
     }
 
+    /** PilotLightScreen's opening effect, which closing the screen cancels. */
     fun open() {
         if (open) return
         open = true
         openedAt = now
-        scope.backgroundScope.launch { store.opened(tiles.value) }
+        screen = scope.backgroundScope.launch {
+            store.opened(tiles.value)
+            store.lookAgainWhileOpen(
+                combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status, nodes.owner.discovered) { _, _, _, discovered ->
+                    (if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else null) to discovered.map { it.host }.toSet()
+                },
+            ) { tiles.value }
+        }
+    }
+
+    private var screen: Job? = null
+
+    fun close() {
+        open = false
+        screen?.cancel()
     }
 
     fun launcher() {
@@ -2053,7 +2164,10 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
             }
             return response
         } finally {
-            read?.let { out -= it }
+            read?.let {
+                out -= it
+                if (it.get && it.signedIn && it.epoch == epoch) readEnded[computer.name] = now
+            }
         }
     }
 
@@ -2087,6 +2201,12 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         val looked = store.lastLook
         action()
         publish()
+        for (computer in computers) {
+            val visible = listOf(open, openedAt, signedIn, backend, computer.online, computer.missesProbe.toSet(), computer.hosts.toList())
+            val all = visible + listOf(network, computer.says, computer.proof, computer.expires, computer.delay)
+            if (seen[computer.name]?.first != visible) seen[computer.name] = visible to now
+            if (steady[computer.name]?.first != all) steady[computer.name] = all to now
+        }
         scope.advanceTimeBy(wait)
         scope.runCurrent()
         fun violation(kind: String, detail: String) {
@@ -2110,6 +2230,12 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                 violation("one computer shows more than once after its listing", "${copies.map { it.name }} in ${store.computerStates.value.keys}")
             }
         if (!signedIn && forgotten && store.computerStates.value.isNotEmpty()) violation("computers show after Sign Out", "${store.computerStates.value}")
+        // Half a minute of the same world after the phone had cause to look is time enough for any read.
+        if (open && signedIn && backend == "Running" && network) {
+            computers.filter { it.connector && it.online && it.missesProbe.isEmpty() && it.says == OfferSays.Covered && it.expires.isAfter(wall) }
+                .filter { now - steady.getValue(it.name).second >= 30_000 && (readEnded[it.name] ?: -1) < seen.getValue(it.name).second && heard[it.name]?.active != true }
+                .takeIf { it.isNotEmpty() }?.let { unread -> violation("a covering computer the open screen never reads", unread.joinToString { it.name }) }
+        }
         // Sign Out clears it, so a sign-in straight after reads at once.
         if (store.lastLook != looked && !(store.lastLook == null && forgotten) && !read) violation("lastLook moved on a step that read nothing", "from $looked to ${store.lastLook}")
     }
@@ -2120,7 +2246,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         when (random.nextInt(100)) {
             in 0..34 -> step("time", 1_000 + random.nextLong(14_000))
             in 35..44 -> step("open", short) { open() }
-            in 45..49 -> step("close", short) { open = false }
+            in 45..49 -> step("close", short) { close() }
             in 50..57 -> step("launcher", short) { launcher() }
             in 58..63 -> {
                 val next = listOf("Running", "Running", "Running", "NeedsLogin", "NeedsMachineAuth", "Stopped", "Starting").random(random)

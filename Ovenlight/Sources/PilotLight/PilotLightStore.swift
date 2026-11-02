@@ -72,6 +72,9 @@ final class PilotLightStore: ObservableObject {
     /// The Pilot Light screen's read is under way (`look`).
     @Published private(set) var looking = false
     private var looks = 0
+    /// A purchase begun on the Pilot Light screen hasn't completed: the plans stay up through
+    /// a covering answer meanwhile, so the purchase's completion still runs.
+    @Published var purchasing = false
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
     /// holds that the relay takes, bought through another store.
@@ -98,16 +101,21 @@ final class PilotLightStore: ObservableObject {
         case plans(looking: Bool)
     }
 
+    /// Coverage as the Pilot Light screen shows it: a subscription in billing retry is still the
+    /// iPhone's own, so Manage Subscription stays and no offer shows over it.
+    var shownCoverage: Coverage { isLapsing ? .own : coverage }
+
     var offer: Offer {
-        Self.offer(isLapsing ? .own : coverage, looking: looking,
-                   anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now))
+        Self.offer(shownCoverage, looking: looking,
+                   anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now),
+                   purchasing: purchasing)
     }
 
-    static func offer(_ coverage: Coverage, looking: Bool, anotherSubscription: Bool) -> Offer {
+    static func offer(_ coverage: Coverage, looking: Bool, anotherSubscription: Bool, purchasing: Bool = false) -> Offer {
         switch coverage {
         case .own: .own(anotherSubscription: anotherSubscription)
-        case .elsewhere: .status
-        case .none: .plans(looking: looking)
+        case .elsewhere where !purchasing: .status
+        case .elsewhere, .none: .plans(looking: looking)
         }
     }
 
@@ -127,9 +135,7 @@ final class PilotLightStore: ObservableObject {
     static func originalTransaction(of jws: String) -> String? {
         let parts = jws.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { return nil }
-        var base64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-        guard let payload = Data(base64Encoded: base64),
+        guard let payload = MailboxSeal.decodeBase64URL(String(parts[1])),
               let fields = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
         return fields["originalTransactionId"] as? String
     }
@@ -149,11 +155,13 @@ final class PilotLightStore: ObservableObject {
 
     /// The computers to keep: each answer replaces its computer's, on with its expiry or the
     /// time it answered, and dropped when off or too old for Pilot Light. One past its time and
-    /// the relay's grace, and one no longer among the owner's (`owners`, when the owner's
-    /// network is known), drop out.
-    static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>, now: Date) -> [String: Date] {
+    /// the relay's grace, one no longer among the owner's (`owners`, when the owner's network
+    /// is known), and one whose computer has answered on another host (`superseded`) drop out.
+    static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>,
+                            superseded: Set<String> = [], now: Date) -> [String: Date] {
         var kept = remembered.filter { host, until in
-            now <= until + grace && (owners.isEmpty || owners.contains(Discovery.normalizedHost(host)))
+            let host = Discovery.normalizedHost(host)
+            return now <= until + grace && (owners.isEmpty || owners.contains(host)) && !superseded.contains(host)
         }
         for (host, computer) in computers {
             if case .status(let status) = computer, status.active { kept[host] = status.expires ?? status.answered } else { kept[host] = nil }
@@ -161,10 +169,19 @@ final class PilotLightStore: ObservableObject {
         return kept
     }
 
+    /// The hosts each listed computer names beside the admin host it answered on this launch:
+    /// what's remembered of one of them is that computer's older answer.
+    static func superseded(_ machines: [OwnerSharing.Machine], computers: [String: Computer]) -> Set<String> {
+        Set(machines.filter { computers[$0.adminHost] != nil }.flatMap { machine in
+            machine.apps.compactMap(\.host).filter { $0 != machine.adminHost }
+        })
+    }
+
     /// Into what's saved, as just read, so a launch that read nothing doesn't write over it.
     func remember() {
         let saved = Self.saved()
-        let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts, now: .now)
+        let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts,
+                                    superseded: Self.superseded(OwnerSharing.shared.machines, computers: computers), now: .now)
         if kept != remembered { remembered = kept }
         if kept != saved { UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey) }
     }
@@ -291,32 +308,39 @@ final class PilotLightStore: ObservableObject {
         return false
     }
 
-    /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
-    /// whether its connector is too old for Pilot Light. Each answer counts as it lands. Then
-    /// hands each what it lacks.
+    /// Reads each of the owner's computers' Pilot Light, then hands each what it lacks.
     func loadComputers(apps: [WebApp]) async {
-        let forgotten = forgotten, asked = alertAnswers
-        let sharing = OwnerSharing.shared
-        await sharing.refreshIfStale(apps: apps)
-        guard forgotten == self.forgotten, let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
-        defer { session.finishTasksAndInvalidate() }
-        let hosts = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts, last: computers).hosts
-        for read in hosts.map({ read($0, session: session, asked: asked) }) { await read.value }
-        guard forgotten == self.forgotten else { return }
-        // One no longer among the owner's computers drops out, and one asleep keeps its last answer.
-        let machines = Set(sharing.machines.map(\.adminHost))
-        let kept = computers.filter { machines.contains($0.key) }
-        if kept != computers { computers = kept } else { remember() }
-        await forward()
+        if await readComputers(apps: apps, fresh: false) { await forward() }
     }
 
-    /// The Pilot Light screen's look: `looking` while its read is under way.
+    /// The Pilot Light screen's look: `looking` while its read is under way, not its hand-off.
+    /// It lists the computers afresh, so one found since the last listing is read too.
     func look(apps: [WebApp]) async {
         looks += 1
         let look = looks
         looking = true
-        await loadComputers(apps: apps)
+        let read = await readComputers(apps: apps, fresh: true)
         if look == looks { looking = false }
+        if read { await forward() }
+    }
+
+    /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
+    /// whether its connector is too old for Pilot Light. Each answer counts as it lands. False
+    /// when nothing could be asked or a Sign Out came meanwhile.
+    private func readComputers(apps: [WebApp], fresh: Bool) async -> Bool {
+        let forgotten = forgotten, asked = alertAnswers
+        let sharing = OwnerSharing.shared
+        if fresh { await sharing.refresh(apps: apps) } else { await sharing.refreshIfStale(apps: apps) }
+        guard forgotten == self.forgotten, let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return false }
+        defer { session.finishTasksAndInvalidate() }
+        let hosts = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts)
+        for read in hosts.map({ read($0, session: session, asked: asked) }) { await read.value }
+        guard forgotten == self.forgotten else { return false }
+        // One no longer among the owner's computers drops out, and one asleep keeps its last answer.
+        let machines = Set(sharing.machines.map(\.adminHost))
+        let kept = computers.filter { machines.contains($0.key) }
+        if kept != computers { computers = kept } else { remember() }
+        return true
     }
 
     private func read(_ host: String, session: URLSession, asked: [String: Int]) -> Task<Void, Never> {
@@ -341,12 +365,11 @@ final class PilotLightStore: ObservableObject {
         return read
     }
 
-    /// Of the owner's computers, those to ask, the ones listed online, and the last answers
-    /// of the rest. One listed offline (asleep) is asked nothing, as `OwnerSharing.load` asks
-    /// it nothing, so the screen never waits out its timeout.
-    static func asking(_ hosts: [String], online: Set<String>, last: [String: Computer]) -> (hosts: [String], kept: [String: Computer]) {
-        let asleep = Set(hosts).subtracting(online)
-        return (hosts.filter(online.contains), last.filter { asleep.contains($0.key) })
+    /// Of the owner's computers, those to ask: the ones listed online. One listed offline
+    /// (asleep) is asked nothing, as `OwnerSharing.load` asks it nothing, so the screen never
+    /// waits out its timeout, and it keeps its last answer.
+    static func asking(_ hosts: [String], online: Set<String>) -> [String] {
+        hosts.filter(online.contains)
     }
 
     /// The owner's computers answered, or Ovenlight came to the front: they're read again, at
@@ -357,13 +380,15 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Changes a computer's sleep alert by a body `SleepAlert.change` made. The connector
-    /// answers with its view, which shows from then on.
+    /// answers with its view, which shows from then on, unless a Sign Out came meanwhile.
     func changeAlerts(_ body: Data, on host: String, session given: URLSession? = nil) async throws {
         guard let session = given ?? NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
         defer { session.finishTasksAndInvalidate() }
         defer { alertAnswers[host, default: 0] += 1 }
-        computers[host] = .status(try await AdminClient(host: host, session: session)
-            .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
+        let forgotten = forgotten
+        let answer = try await AdminClient(host: host, session: session)
+            .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self)
+        if forgotten == self.forgotten { computers[host] = .status(answer) }
     }
 
     /// `computer` as a read sent when the counts were `asked` answered it, with the sleep alert
@@ -743,10 +768,6 @@ struct PilotLightView: View {
     /// each interpolation into a placeholder, and the links would carry that instead.
     static let policies = "[Terms of Use](\(terms.absoluteString)) and [Privacy Policy](\(AppLinks.privacyPolicy.absoluteString))"
 
-    /// A subscription in billing retry is still the iPhone's own for the screen: Manage
-    /// Subscription stays, and no offer shows over it.
-    private var coverage: PilotLightStore.Coverage { store.isLapsing ? .own : store.coverage }
-
     var body: some View {
         Group {
             if store.offer == .status {
@@ -821,7 +842,7 @@ struct PilotLightView: View {
                     EmptyView()
                 }
                 // The store has no control of its own for changing or cancelling a subscription.
-                if coverage == .own {
+                if store.shownCoverage == .own {
                     Button(PilotLightCopy.manage) { managing = true }
                         .buttonStyle(.bordered)
                     notificationsOff
@@ -832,7 +853,7 @@ struct PilotLightView: View {
                         .buttonStyle(.bordered)
                 }
                 PilotLightPitch()
-                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: coverage != .none)
+                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.shownCoverage != .none)
                 // Terms and Privacy, as App Review asks of a subscription, where the store would
                 // show its own. Those push Safari under this page's Back, a second way out whose
                 // Close shuts the whole sheet. These open in a sheet, as Settings opens the
@@ -852,7 +873,9 @@ struct PilotLightView: View {
         .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
         .storeButton(.hidden, for: .cancellation)
+        .onInAppPurchaseStart { _ in store.purchasing = true }
         .onInAppPurchaseCompletion { _, result in
+            defer { store.purchasing = false }
             switch result {
             case .success(.success(.verified(let transaction))):
                 await transaction.finish()
@@ -1011,7 +1034,14 @@ struct PilotLightAppRow: View {
                         .minimumHitArea()
                 }
                 .font(.footnote)
+                .accessibilityLabel(copied ? "Copied" : "Copy a Line for Your Agent About \(name)")
                 .sensoryFeedback(.success, trigger: copied)
+                // Back to the button after two seconds, as the site's Copy does.
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -1239,6 +1269,8 @@ struct SleepAlertSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        // The computer now answers on another host, or the owner signed out: it closes, as on Android.
+        .onChange(of: status == nil) { _, gone in if gone { dismiss() } }
     }
 
     private func form(_ status: PilotLightStatus) -> some View {

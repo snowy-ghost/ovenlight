@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -89,6 +90,9 @@ class FeedbackDraft(val screenshot: Bitmap?, val pageURL: URI?) {
     var includeScreenshot by mutableStateOf(true)
     var sending by mutableStateOf(false)
     var result by mutableStateOf<FeedbackResult?>(null)
+
+    /** On the note: an edit that changes it takes a failure away, since the failure was about the note before it. */
+    val clearsFailure = InputTransformation { if (!asCharSequence().contentEquals(originalText) && result is FeedbackResult.Failed) result = null }
 
     /** A send under way, or a note closing would ask about: a link or a tapped notification waits for the sheet to close (see [AppModel.handleLink]). */
     val holdsLinks: Boolean get() = sending || (note.text.isNotBlank() && result != FeedbackResult.Sent)
@@ -189,7 +193,7 @@ fun FeedbackSheet(
             },
         ) { bars ->
             Box(Modifier.fillMaxSize().padding(bars).consumeWindowInsets(bars)) {
-                FeedbackForm(app, screenshot, note, includeScreenshot, { draft.includeScreenshot = it }, result)
+                FeedbackForm(app, screenshot, note, draft.clearsFailure, includeScreenshot, { draft.includeScreenshot = it }, result)
                 AnimatedVisibility(result == FeedbackResult.Sent, enter = fadeIn(), exit = fadeOut()) { FeedbackSent(app) }
             }
         }
@@ -207,6 +211,7 @@ private fun FeedbackForm(
     app: WebApp,
     screenshot: Bitmap?,
     note: TextFieldState,
+    clearsFailure: InputTransformation,
     includeScreenshot: Boolean,
     setIncludeScreenshot: (Boolean) -> Unit,
     result: FeedbackResult?,
@@ -224,6 +229,7 @@ private fun FeedbackForm(
         val failure = (result as? FeedbackResult.Failed)?.message
         OutlinedTextField(
             note,
+            inputTransformation = clearsFailure,
             label = { Text(stringResource(R.string.feedback_note)) },
             lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4, maxHeightInLines = 10),
             isError = failure != null,
