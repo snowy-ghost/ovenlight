@@ -293,32 +293,39 @@ final class PilotLightStore: ObservableObject {
         return false
     }
 
-    /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
-    /// whether its connector is too old for Pilot Light. Each answer counts as it lands. Then
-    /// hands each what it lacks.
+    /// Reads each of the owner's computers' Pilot Light, then hands each what it lacks.
     func loadComputers(apps: [WebApp]) async {
-        let forgotten = forgotten, asked = alertAnswers
-        let sharing = OwnerSharing.shared
-        await sharing.refreshIfStale(apps: apps)
-        guard forgotten == self.forgotten, let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
-        defer { session.finishTasksAndInvalidate() }
-        let hosts = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts)
-        for read in hosts.map({ read($0, session: session, asked: asked) }) { await read.value }
-        guard forgotten == self.forgotten else { return }
-        // One no longer among the owner's computers drops out, and one asleep keeps its last answer.
-        let machines = Set(sharing.machines.map(\.adminHost))
-        let kept = computers.filter { machines.contains($0.key) }
-        if kept != computers { computers = kept } else { remember() }
-        await forward()
+        if await readComputers(apps: apps, fresh: false) { await forward() }
     }
 
-    /// The Pilot Light screen's look: `looking` while its read is under way.
+    /// The Pilot Light screen's look: `looking` while its read is under way, not its hand-off.
+    /// It lists the computers afresh, so one found since the last listing is read too.
     func look(apps: [WebApp]) async {
         looks += 1
         let look = looks
         looking = true
-        await loadComputers(apps: apps)
+        let read = await readComputers(apps: apps, fresh: true)
         if look == looks { looking = false }
+        if read { await forward() }
+    }
+
+    /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
+    /// whether its connector is too old for Pilot Light. Each answer counts as it lands. False
+    /// when nothing could be asked or a Sign Out came meanwhile.
+    private func readComputers(apps: [WebApp], fresh: Bool) async -> Bool {
+        let forgotten = forgotten, asked = alertAnswers
+        let sharing = OwnerSharing.shared
+        if fresh { await sharing.refresh(apps: apps) } else { await sharing.refreshIfStale(apps: apps) }
+        guard forgotten == self.forgotten, let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return false }
+        defer { session.finishTasksAndInvalidate() }
+        let hosts = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts)
+        for read in hosts.map({ read($0, session: session, asked: asked) }) { await read.value }
+        guard forgotten == self.forgotten else { return false }
+        // One no longer among the owner's computers drops out, and one asleep keeps its last answer.
+        let machines = Set(sharing.machines.map(\.adminHost))
+        let kept = computers.filter { machines.contains($0.key) }
+        if kept != computers { computers = kept } else { remember() }
+        return true
     }
 
     private func read(_ host: String, session: URLSession, asked: [String: Int]) -> Task<Void, Never> {

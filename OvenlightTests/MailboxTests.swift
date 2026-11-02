@@ -1427,6 +1427,59 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNotNil(sharing.machines.first?.problem)
     }
 
+    /// The plans say it's looking while the look's read is out, not through the hand-off after it.
+    @MainActor
+    func testLookingEndsWithTheReadNotTheHandOff() async throws {
+        let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        addTeardownBlock { @MainActor in
+            ComputersProtocol.reset()
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: enabled)
+            store.ownerForgotten()
+            sharing.forget()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        let mac = "mac.tailabc123.ts.net", pi = "pi.tailabc123.ts.net"
+        store.ownerForgotten()
+        sharing.forget()
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(sessionsThrough: [ComputersProtocol.self])
+        let peers = [mac, pi].enumerated().map { i, host in
+            #""p\#(i)":{"DNSName":"\#(host).","OS":"linux","Online":true,"UserID":1,"Tags":["tag:ovenlight-app-chores"]}"#
+        }
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{\#(peers.joined(separator: ","))}}"#.utf8)))
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        ComputersProtocol.set(mac, .covered(proof: "play:tokenA"))
+        ComputersProtocol.set(pi, .notCovered)
+        ComputersProtocol.set(pi, slow: true)
+        let look = Task { await store.look(apps: []) }
+        // The Pi answers the read, and holds the Google Play purchase handed on to it.
+        for _ in 0..<500 {
+            let held = ComputersProtocol.progress()
+            if held.holding > 0 && held.reads == 0 { break }
+            if held.reads > 0 { ComputersProtocol.land(at: 0) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(store.offer, .status)
+
+        // The Mac now answers off, so the plans show while the hand-off is still out.
+        ComputersProtocol.set(mac, .notCovered)
+        let pass = Task { await store.loadComputers(apps: []) }
+        for _ in 0..<500 where store.coverage != .none { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(store.offer, .plans(looking: false))
+        ComputersProtocol.set(pi, slow: false)
+        while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
+        await look.value
+        await pass.value
+    }
+
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {
@@ -1563,7 +1616,8 @@ final class PilotLightActivationTests: XCTestCase {
             var purchase = 0, renews = true
             var answered: [String: ComputersProtocol.Read] = [:], remembered: Set<String> = []
             var opening: Opening?, lastID: [Set<String>?]?
-            var readThisStep = false
+            var readThisStep = false, lookedThisStep = false
+            var slow: Set<String> = [], readHosts: Set<String> = []
             var trail: [String] = []
             var failed: Set<Int> = []
             func fail(_ check: Int, _ why: String) {
@@ -1635,7 +1689,9 @@ final class PilotLightActivationTests: XCTestCase {
                     if step.hasSuffix("Wakes") { online.insert(host) } else { online.remove(host) }
                     if node.status != nil { node.pretend(status: status(online: online, tagged: tagged)) }
                 case let step where step.hasSuffix("Slow") || step.hasSuffix("Quick"):
-                    ComputersProtocol.set(hosts.first { step.hasPrefix($0.prefix(2)) }!, slow: step.hasSuffix("Slow"))
+                    let host = hosts.first { step.hasPrefix($0.prefix(2)) }!
+                    ComputersProtocol.set(host, slow: step.hasSuffix("Slow"))
+                    if step.hasSuffix("Slow") { slow.insert(host) } else { slow.remove(host) }
                 case "lands": ComputersProtocol.land(at: Int.random(in: 0..<max(1, ComputersProtocol.progress().holding), using: &generator))
                 case "noPurchase", "purchase", "lapsing":
                     purchase = ["noPurchase", "purchase", "lapsing"].firstIndex(of: step)!
@@ -1703,6 +1759,8 @@ final class PilotLightActivationTests: XCTestCase {
             for index in 0..<(shape.steps.count + 200) {
                 let lookBefore = store.lastLook
                 readThisStep = false
+                lookedThisStep = false
+                readHosts = []
                 guard let step = index < shape.steps.count ? shape.steps[index] : randomStep() else { continue }
                 await act(step)
                 // The screen reads again as it opens, as the owner's node comes up, and as their
@@ -1712,6 +1770,7 @@ final class PilotLightActivationTests: XCTestCase {
                     if id != lastID {
                         lastID = id
                         look(opening)
+                        lookedThisStep = true
                     }
                 }
                 if !(await settle()) { fail(7, "a pass that never ends") }
@@ -1719,7 +1778,10 @@ final class PilotLightActivationTests: XCTestCase {
                     guard let read = served.read else { continue }
                     answered[served.host] = read
                     if case .status(true, _) = read {} else { remembered.remove(served.host) }
-                    if served.get { readThisStep = true }
+                    if served.get {
+                        readThisStep = true
+                        readHosts.insert(served.host)
+                    }
                 }
 
                 if store.lastLook != lookBefore, !readThisStep { fail(5, "lastLook moved with nothing read") }
@@ -1734,8 +1796,24 @@ final class PilotLightActivationTests: XCTestCase {
                 case .waiting: fail(2, "a wait, not the plans")
                 default: fail(1, "\(shown) with purchase \(purchase), answers \(answered), remembered \(remembered.sorted())")
                 }
-                if case .plans(let looking) = shown, looking == opening.done {
-                    fail(3, looking ? "looking with the read done" : "the read under way, not looking")
+                if case .plans(let looking) = shown {
+                    // Under way, the look waits on what's held: reads, or the hand-off's PUTs after them.
+                    let held = ComputersProtocol.progress()
+                    if looking && opening.done { fail(3, "looking with the read done") }
+                    if !opening.done && held.holding > 0 && !looking && held.reads == held.holding { fail(3, "the read under way, not looking") }
+                    if !opening.done && held.holding > 0 && looking && held.reads == 0 { fail(3, "looking through the hand-off") }
+                }
+                // A look begun and ended this step read every computer it could: each one online,
+                // found or tagged as a connector's, that lists its apps and answers at once.
+                if lookedThisStep, opening.done, nodes.ownerIsConnected {
+                    let unread = hosts.filter { host in
+                        guard nodes.ownersOnlineHosts.contains(host), found.contains(host) || tagged.contains(host), !slow.contains(host) else { return false }
+                        switch ComputersProtocol.says(host) {
+                        case .covered, .coveredWithoutPeople, .notCovered, .tooOld: return !readHosts.contains(host)
+                        default: return false
+                        }
+                    }
+                    if !unread.isEmpty { fail(8, "\(unread) never read") }
                 }
                 if case .own(let line) = shown {
                     let another = purchase == 1 && renews && store.computers.keys.contains { host in
@@ -2168,8 +2246,10 @@ private final class ComputersProtocol: URLProtocol {
             return served
         }
     }
-    /// Requests begun and answered so far, and those held.
-    static func progress() -> (events: Int, holding: Int) { lock.withLock { (events, held.count) } }
+    /// Requests begun and answered so far, those held, and how many of those are reads.
+    static func progress() -> (events: Int, holding: Int, reads: Int) {
+        lock.withLock { (events, held.count, held.count { $0.request.httpMethod != "PUT" }) }
+    }
     /// The held request at `index` lands, as its computer says now.
     static func land(at index: Int) {
         let request: ComputersProtocol? = lock.withLock { held.indices.contains(index) ? held.remove(at: index) : nil }
