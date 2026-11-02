@@ -20,14 +20,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -38,6 +41,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -276,6 +280,27 @@ class PushTests {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testSigningOutTellsTheConnectors() = runTest {
+        val (order, removal, owed) = signOut(answering = 200)
+        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push $removal", "logout"), order)
+        assertNull("nothing left owed", owed)
+    }
+
+    /** A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutTriesAFailingRemovalOnce() = runTest {
+        val (order, removal, owed) = signOut(answering = 503)
+        assertEquals("the removal was tried again", listOf("https://coach.tailabc123.ts.net/__ovenlight/push $removal", "logout"), order)
+        assertNotNull("the removal isn't owed", owed)
+    }
+
+    /**
+     * Signs out with one app found on the owner's computer, whose connector answers its removal
+     * with [answering]: what was posted to it and when the node logged out, the removal, and what's
+     * still owed there.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.signOut(answering: Int): Triple<List<String>, String, JsonElement?> {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -289,7 +314,7 @@ class PushTests {
         val order = mutableListOf<String>()
         clients.respond = { request ->
             order += "${request.url} ${okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()}"
-            FetchResponse(200, "{}".toByteArray())
+            FetchResponse(answering, "{}".toByteArray())
         }
         clients.onLogout = { order += "logout" }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
@@ -298,8 +323,7 @@ class PushTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
 
         nodes.disableOwner()
-        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push ${PushRegistration.removal(keys.publicKey(key))}", "logout"), order)
-        assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
+        return Triple(order, PushRegistration.removal(keys.publicKey(key)), preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
     }
 
     /**
@@ -353,6 +377,160 @@ class PushTests {
         assertEquals(PushRegistration.removal(keys.publicKey(key)), order[1])
         assertEquals("logout", order[2])
         assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
+    }
+
+    private class OwnerRig(val clients: FakeClients, val preferences: MemoryStore, val nodes: NodeManager, val push: PushRegistration, val address: FakeAddress, val apps: List<WebApp>)
+
+    /** The owner's node up with an app found at each of [hosts], each with a key, and Sign Out wired to tell their connectors. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.ownerRig(vararg hosts: String): OwnerRig {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val apps = hosts.map { WebApp(it.substringBefore('.'), URI("https://$it/"), discovered = true) }
+        val address = FakeAddress()
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, address, { apps })
+        apps.forEach { keys.key(it.host, owner = true, create = true)!! }
+        nodes.onOwnerSigningOut = { push.ownerSigningOut(apps) }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        return OwnerRig(clients, preferences, nodes, push, address, apps)
+    }
+
+    /** Lets the test dispatcher and the threads it hands work to (the keys' file) run until [done]. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.until(what: String, done: () -> Boolean) {
+        repeat(400) {
+            runCurrent()
+            if (done()) return
+            Thread.sleep(5)
+        }
+        fail("never $what")
+    }
+
+    private fun gone(app: WebApp) = keys.key(app.host, owner = true, create = false) == null
+
+    /**
+     * Sign Out gives each removal one try, all at once, inside one cap: a computer that never
+     * answers holds the Sign Out to the cap and holds nothing else back, while another's
+     * registration under way ends first and then its removal goes. The asleep one stays owed.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutGivesUpOnAnAsleepComputerAtTheCap() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net", "notes.tailabc123.ts.net")
+        val (coach, notes) = rig.apps
+        val order = mutableListOf<String>()
+        val registering = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        var asleepTries = 0
+        rig.clients.answering = { request ->
+            if (request.url.host == coach.host) {
+                if (order.isEmpty()) {
+                    order += "registration"
+                    registering.complete(Unit)
+                    answer.await()
+                } else {
+                    order += "removal"
+                }
+                FetchResponse(200, "{}".toByteArray())
+            } else {
+                asleepTries++
+                awaitCancellation()
+            }
+        }
+        rig.clients.onLogout = { order += "logout" }
+        rig.push.registerIfDue(coach, rig.nodes.owner)
+        registering.await()
+
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("forgot both apps") { gone(coach) && gone(notes) }
+        Thread.sleep(50)
+        runCurrent()
+        answer.complete(Unit)
+        until("sent the awake computer's removal") { "removal" in order }
+        assertTrue("the asleep computer holds the Sign Out", signOut.isActive)
+        advanceTimeBy(19_000)
+        assertTrue(signOut.isActive)
+        advanceTimeBy(1_500)
+        signOut.join()
+        assertEquals(listOf("registration", "removal", "logout"), order)
+        assertEquals("one try", 1, asleepTries)
+        val owed = json(rig.preferences.getString(PushRegistration.PENDING_KEY)!!)
+        assertEquals("only the asleep computer's removal stays owed", setOf(notes.host), owed.keys)
+    }
+
+    /**
+     * A registration answered after Sign Out forgot its app isn't taken: its host stays out of
+     * what's wanted and what notifies, and Firebase doesn't start for it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationAnsweredDuringASignOutIsNotTaken() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net")
+        val coach = rig.apps.single()
+        val registering = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        var asked = 0
+        rig.clients.answering = { _ ->
+            if (asked++ == 0) {
+                registering.complete(Unit)
+                answer.await()
+                FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+            } else {
+                FetchResponse(200, "{}".toByteArray())
+            }
+        }
+        rig.push.registerIfDue(coach, rig.nodes.owner)
+        registering.await()
+
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("forgot the app") { gone(coach) }
+        Thread.sleep(50)
+        runCurrent()
+        answer.complete(Unit)
+        signOut.join()
+        assertEquals(2, asked)
+        assertFalse(rig.preferences.getString(PushRegistration.WANTED_KEY).orEmpty().contains(coach.host))
+        assertFalse(rig.preferences.getString(PushRegistration.NOTIFIES_KEY).orEmpty().contains(coach.host))
+        assertEquals("Firebase didn't start for an app that is gone", 0, rig.address.started)
+    }
+
+    /**
+     * Use My Own Computers tapped during a Sign Out turns owner mode on while the owner's node is
+     * still about to log out: nothing registers through it until the Sign Out ends.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testATapDuringASignOutRegistersNothingThroughTheOldNode() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, preferences, MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        clients.respond = { FetchResponse(200, "{}".toByteArray()) }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        assertTrue(nodes.ownerEnabled.value)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        push.registerIfDue(app, nodes.owner)
+        // The registration's key is made off the main thread, so give one time to reach the node.
+        repeat(20) {
+            runCurrent()
+            Thread.sleep(10)
+        }
+        assertTrue("nothing went through the node about to log out", clients.requests.isEmpty())
     }
 
     /** A removed app's missed copies go with its registration, and so do those of apps gone at launch. */

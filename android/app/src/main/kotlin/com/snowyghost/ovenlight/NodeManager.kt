@@ -889,6 +889,9 @@ class NodeManager(
             return owner.status.value?.account == null && owner.magicDNSSuffixSeen == null
         }
 
+    /** A Sign Out is under way, from its tap to its end: owner mode may be on again by a tap meanwhile. */
+    val ownerSignOutPending: Boolean get() = preferences.getBoolean(SIGN_OUT_PENDING_KEY)
+
     fun enableOwner() {
         mutableOwnerEnabled.value = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
@@ -921,11 +924,13 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
-        // Tapped during a Sign Out a force quit cut short.
-        if (preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY) && !mutableOwnerEnabled.value) enableOwner()
+        // Tapped during a Sign Out, which a force quit may have cut short.
+        if (preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)) mutableOwnerEnabled.value = true
         if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true)
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         preferences.remove(SIGN_OUT_PENDING_KEY)
+        // A tap meanwhile found the node up and started nothing: the node starts afresh.
+        if (mutableOwnerEnabled.value) owner.start()
     }
 
     /**
@@ -937,8 +942,9 @@ class NodeManager(
      * state behind, as 1.0.0's did: it never set the key.
      */
     suspend fun finishSignOut() = withContext(NonCancellable) {
-        if (mutableOwnerEnabled.value) return@withContext
-        if (!preferences.getBoolean(SIGN_OUT_PENDING_KEY) && !stateDirectory(Membership.ownerID).exists()) return@withContext
+        // Whatever owner mode says: a tap that came with the mark waits for the Sign Out's end ([ENABLE_AFTER_SIGN_OUT_KEY]).
+        val marked = preferences.getBoolean(SIGN_OUT_PENDING_KEY)
+        if (!marked && (mutableOwnerEnabled.value || !stateDirectory(Membership.ownerID).exists())) return@withContext
         // As a Sign Out marks itself, so a force quit before the end finishes it again at the next launch.
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         forgetOwner()
