@@ -81,6 +81,11 @@ struct ShareTarget: Codable, Hashable {
         }
     }
 
+    /// Whether the item gives the app more than a title, which alone is no share.
+    func takes(_ item: ShareItem) -> Bool {
+        !fields(for: ShareItem(text: item.text, url: item.url)).isEmpty
+    }
+
     /// The request that sends `item`: a GET with the form in its query, or a POST with it as
     /// its body, never a stream, which WebKit wouldn't carry into a new process.
     func send(_ item: ShareItem, to app: WebApp) -> Send {
@@ -180,7 +185,7 @@ struct ShareRows: Equatable {
 
     init(apps: [WebApp], item: ShareItem, unreachable: Set<UUID>) {
         for app in apps where !app.isStarter {
-            guard let target = app.shareTarget, target.canSend(to: app), !target.fields(for: item).isEmpty else { continue }
+            guard let target = app.shareTarget, target.canSend(to: app), target.takes(item) else { continue }
             let row = ShareRow(app: app, isUnreachable: unreachable.contains(app.id))
             if app.isShared { shared.append(row) } else { own.append(row) }
         }

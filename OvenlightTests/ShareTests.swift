@@ -272,6 +272,14 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(ShareCopy.empty, "None of your apps takes this yet.")
     }
 
+    /// A title alone is no share: an app that takes only a title and a link isn't listed for
+    /// text with no link.
+    func testATitleAloneListsNoApp() {
+        let apps = [app("Bookmarks", shareTarget: target(params: .init(title: "title", url: "url")))]
+        XCTAssertTrue(ShareRows(apps: apps, item: ShareItem(title: "Groceries", text: "milk"), unreachable: []).isEmpty)
+        XCTAssertEqual(ShareRows(apps: apps, item: ShareItem(title: "Groceries", text: "milk", url: "https://a.example/"), unreachable: []).own.map(\.app), apps)
+    }
+
     func testAShareToSomeonesAppSaysWhoCanReadIt() {
         let rileys = app("Recipe Box", sharedBy: "Riley")
         XCTAssertEqual(ShareCopy.confirmTitle(rileys), "Send to Riley’s Computer?")
