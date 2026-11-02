@@ -351,8 +351,9 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   token, 402 `not_subscribed` without the owner's Pilot Light, 404 `not_found` for an app
   no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal` when the
   connector couldn't send it, and 503 `unavailable` when it can't send now: while Pilot
-  Light's relay can't be reached, the owner's purchase is in use on its 10 computers, or
-  the computer's apps are still starting.
+  Light's relay can't be reached or turns the request down for another reason, the
+  owner's purchase is in use on its 10 computers, or the app's node or the computer's
+  apps are still starting.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
   messages an hour to one person and 600 an hour in all.
@@ -368,6 +369,7 @@ push service reads none of it ([security.md](security.md#pilot-light)).
 
 The app needs to do nothing. Send Feedback in Ovenlight takes a snapshot of the page,
 adds an optional note, and posts both to the connector, which keeps them in the owner's
-inbox. The owner reads it with `ovenlight feedback`, in `ovenlight status`, in
-Ovenlight's People & Sharing, or through the MCP server. Limits are in
+inbox. The owner reads it with `ovenlight feedback`, in Ovenlight's People & Sharing,
+or through the MCP server, and `ovenlight status` counts the notes and says when the
+latest three came. Limits are in
 [security.md](security.md#feedback).
