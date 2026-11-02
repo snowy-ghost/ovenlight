@@ -855,7 +855,7 @@ class PushTests {
 
     /** An app turned off in its menu shows nothing that arrives for it, though its connector hasn't heard yet and still sends. */
     @Test
-    fun testAnAppTurnedOffInItsMenuShowsNothing() = runTest {
+    fun testAnAppTurnedOffInItsMenuNeverAlerts() = runTest {
         val push = registration()
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
         val key = keys.key(app.host, owner = true, create = true)!!

@@ -703,7 +703,7 @@ class NodeManagerTests {
 
     /** Two logouts of one node that overlap, Sign Out's and a removal's say, log it out once and start no node over its state while either runs. */
     @Test
-    fun testOverlappingLogoutsOfOneNodeStartNoNodeOverItsState() = runTest {
+    fun testOverlappingLogoutsOfOneNodeLogItOutOnce() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
@@ -723,7 +723,7 @@ class NodeManagerTests {
 
     /** A restart that comes while the logout's own node starts from the saved login waits for the logout: that node logs out, and the restart's starts only once the old login is gone. */
     @Test
-    fun testARestartDuringTheLogoutsOwnStartStartsNoNodeOverItsState() = runTest {
+    fun testARestartDuringTheLogoutsOwnStartStillLogsOut() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
