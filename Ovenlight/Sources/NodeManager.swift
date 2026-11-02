@@ -461,6 +461,8 @@ final class MembershipNode: ObservableObject {
                     try await Task.sleep(for: tick, clock: .suspending)
                     waited += tick
                 }
+                // A step that ended as the last sleep did has cancelled this one.
+                guard !Task.isCancelled else { return }
                 send(.error(ConnectionCopy.stuck))
             }
             await work()
