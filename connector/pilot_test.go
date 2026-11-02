@@ -2405,6 +2405,32 @@ func TestTheEndedAskWaitsFromTheAnswer(t *testing.T) {
 	}
 }
 
+// The ask after a watch's end that fails goes again a minute on, as a failed stop does,
+// so the all-clear for an alert the end overtook waits no hour.
+func TestAFailedEndedAskGoesAgainAMinuteOn(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	setAlerts(d.pilot, false)
+	clock.add(time.Minute)
+	d.heartbeat() // the empty check-in that ends the watch
+	relay.mu.Lock()
+	relay.alertedAt = clock.now().Unix() // the alarm's send it overtook landed
+	relay.mu.Unlock()
+	clock.add(endedWait)
+	relay.setRefuse(errCut)
+	d.heartbeat()
+	relay.setRefuse(nil)
+	for range 2 {
+		clock.add(time.Minute)
+		d.heartbeat()
+	}
+	if d.pilot.st.AllClear == nil {
+		t.Fatalf("no all-clear owed 2 minutes after the failed ask: %d check-ins", len(relay.calls("/v1/heartbeat")))
+	}
+}
+
 // A clock set back after a watch's end holds the ask after it endedWait on, by when a
 // send the end overtook has landed, rather than asking at once.
 func TestTheEndedAskAfterAClockSetBack(t *testing.T) {

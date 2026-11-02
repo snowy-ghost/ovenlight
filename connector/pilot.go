@@ -1277,8 +1277,8 @@ func (d *daemon) checkInFor(grace time.Duration) {
 		return // the apps serve nobody, so the relay's watch sends the alert
 	case grace == 0 && since < time.Minute:
 		return // the relay takes one check-in a minute, and a stop's one more: its watch's due time stands
-	case !want && !mayHold && stopFailed && since < time.Hour:
-		return // the relay holds no alert from this watch by now: its stop goes hourly
+	case !want && !mayHold && stopFailed && ended == nil && since < time.Hour:
+		return // the relay holds no alert from this watch by now: its stop goes hourly (an ask after an end, each minute)
 	case want && !armed && now.Sub(awake) < p.wakeQuiet:
 		return // a short wake in a sleep whose alert went arms no other
 	case want && proof == refused && !dirty && since < again:
