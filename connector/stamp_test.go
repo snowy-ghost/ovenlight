@@ -360,6 +360,14 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/send" {
 		w.lifted = time.Time{}
+		p := w.d.pilot
+		p.mu.Lock()
+		owed, alertedAt := p.st.AllClear, p.st.AlertedAt
+		p.mu.Unlock()
+		if bad := w.noteOwed(owed, alertedAt); bad != "" {
+			w.bad = bad
+			return
+		}
 	}
 	if r.URL.Path == "/v1/send" && mode == "lose" && w.rng.IntN(2) == 0 {
 		mode = "fail" // the push service failed for each, in a way that may pass
@@ -653,49 +661,56 @@ func (w *stampWorld) daemon(event string, call func()) {
 	case held:
 		w.lifted = w.now
 	}
-	if len(w.heard) > 0 && w.heard[len(w.heard)-1] != 0 {
-		heard := w.heard[len(w.heard)-1]
-		if alertedAt != heard {
-			w.fail("(4) the connector heard alertedAt %d and kept %d", heard, alertedAt)
-		}
-		if heard != before && (owed == nil || owed.ID == w.owed) {
-			w.fail("(4) the connector heard a new alertedAt %d (after %d) and owes no all-clear", heard, before)
-		}
-	}
 	if w.owed != "" && owed == nil && !w.msgs[w.owed].delivered {
 		if w.clock.now().Before(w.owedUntil) {
 			w.fail("(5) the all-clear %s was dropped unsent", w.msgs[w.owed])
 		}
 		w.dayEnded[w.msgs[w.owed].alert] = true
 	}
-	if owed != nil && owed.ID != w.owed {
-		// Its at is the down its check-in carried, or a stamp of its own.
-		w.seq++
-		m := &stampMsg{id: owed.ID, kind: "up", at: owed.At, made: w.seq, call: w.calls, alert: alertedAt}
-		if !w.sent[alertedAt] && !w.lied[alertedAt] {
-			w.fail("(9) the connector owes an all-clear for %d, an alert the relay never delivered", alertedAt)
-		}
-		carried := false
-		for _, down := range w.msgs {
-			if down.kind == "down" && down.call == w.calls && down.at == m.at {
-				m.trusted, m.honest, carried = down.trusted, down.honest, true
-			}
-		}
-		if !carried {
-			m.trusted, m.honest = w.trust(), w.anchor == "honest"
-			w.lastTrusted = m.trusted
-			if m.honest && (m.at < w.now.Unix() || m.at > w.now.Add(5*time.Minute).Unix()) {
-				w.fail("(4) %s stamped on the relay's honest time %d", m, w.now.Unix())
-			}
-		}
-		w.msgs[m.id] = m
-		w.event("owes %s", m)
-		w.owedUntil = owed.Until
+	if bad := w.noteOwed(owed, alertedAt); bad != "" {
+		w.fail("%s", bad)
 	}
-	w.owed = ""
-	if owed != nil {
-		w.owed = owed.ID
+	if len(w.heard) > 0 && w.heard[len(w.heard)-1] != 0 {
+		heard := w.heard[len(w.heard)-1]
+		if alertedAt != heard {
+			w.fail("(4) the connector heard alertedAt %d and kept %d", heard, alertedAt)
+		}
+		if heard != before && (w.owed == "" || w.msgs[w.owed].call != w.calls) {
+			w.fail("(4) the connector heard a new alertedAt %d (after %d) and owes no all-clear", heard, before)
+		}
 	}
+	if owed == nil {
+		w.owed = ""
+	}
+}
+
+// noteOwed notes the all-clear owed, if the connector owes one it hadn't, for the alert
+// alertedAt: at the end of each call, and as a send goes, which an uninstall's stop owes
+// and sends in one call. It reports the invariant that fails, if any.
+func (w *stampWorld) noteOwed(owed *owedAllClear, alertedAt int64) string {
+	if owed == nil || owed.ID == w.owed {
+		return ""
+	}
+	// Its at is the down its check-in carried, or a stamp of its own.
+	w.seq++
+	m := &stampMsg{id: owed.ID, kind: "up", at: owed.At, made: w.seq, call: w.calls, alert: alertedAt}
+	w.msgs[m.id], w.owed, w.owedUntil = m, owed.ID, owed.Until
+	w.event("owes %s", m)
+	if !w.sent[alertedAt] && !w.lied[alertedAt] {
+		return fmt.Sprintf("(9) the connector owes an all-clear for %d, an alert the relay never delivered", alertedAt)
+	}
+	for _, down := range w.msgs {
+		if down.kind == "down" && down.call == w.calls && down.at == m.at {
+			m.trusted, m.honest = down.trusted, down.honest
+			return ""
+		}
+	}
+	m.trusted, m.honest = w.trust(), w.anchor == "honest"
+	w.lastTrusted = m.trusted
+	if m.honest && (m.at < w.now.Unix() || m.at > w.now.Add(5*time.Minute).Unix()) {
+		return fmt.Sprintf("(4) %s stamped on the relay's honest time %d", m, w.now.Unix())
+	}
+	return ""
 }
 
 // attach points a pilot at the world.
