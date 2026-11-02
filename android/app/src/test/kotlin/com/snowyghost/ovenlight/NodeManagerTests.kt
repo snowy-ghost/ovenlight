@@ -379,9 +379,13 @@ class NodeManagerTests {
         val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
         File(state, "tailscaled.state").writeText(savedLogin)
         clients.status[Membership.ownerID] = status("Running")
+        var marked = false
+        clients.onLogout = { marked = preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY) }
 
         nodes.finishSignOut()
         assertTrue("the saved login logs out", clients.nodes.single().loggedOut)
+        assertTrue("marked while it runs, so a force quit finishes it at the next launch", marked)
+        assertFalse("the Sign Out is over", preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
         assertFalse("its login doesn't come back", state.exists())
         assertEquals(emptyList<WebApp>(), registry.apps)
         assertNull("the owner's tailnet is forgotten", preferences.getString(NodeManager.OWNER_SUFFIX_KEY))

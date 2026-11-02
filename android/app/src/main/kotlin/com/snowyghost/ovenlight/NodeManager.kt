@@ -934,6 +934,8 @@ class NodeManager(
     suspend fun finishSignOut() = withContext(NonCancellable) {
         if (mutableOwnerEnabled.value) return@withContext
         if (!preferences.getBoolean(SIGN_OUT_PENDING_KEY) && !stateDirectory(Membership.ownerID).exists()) return@withContext
+        // As a Sign Out marks itself, so a force quit before the end finishes it again at the next launch.
+        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         forgetOwner()
     }
 
