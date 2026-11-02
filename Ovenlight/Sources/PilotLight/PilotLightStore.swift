@@ -560,6 +560,9 @@ struct PilotLightStatus: Decodable, Equatable {
     var utcOffset: Int?
     /// The computer's name, as the sleep alert names it.
     var computer: String?
+    /// When the relay last took a check-in that watches the computer for the sleep alert:
+    /// none while it isn't watching, as `ovenlight status` says.
+    var checkedIn: Date?
     /// When it answered, which an answer with no expiry lapses from: decoded as it arrives.
     var answered: Date
 
@@ -613,10 +616,11 @@ struct PilotLightStatus: Decodable, Equatable {
         // Within a day either way, in minutes: another can't be a zone, and `zone` multiplies it.
         utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        checkedIn = (try? c.decodeIfPresent(Date.self, forKey: .checkedIn)).flatMap { $0 }
         answered = .now
     }
 
-    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer }
+    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn }
 }
 
 /// A computer's quiet hours: one daily window, in its own local time, as "HH:MM". The
@@ -674,9 +678,11 @@ struct SleepAlert: Equatable {
         self.init(on: status.alerts ?? false, isDefault: status.alertsDefault ?? false, quiet: quiet)
     }
 
-    /// "On", "Off" or the quiet hours, in the phone's locale.
-    func row(locale: Locale = .current) -> String {
+    /// "On", "Off" or the quiet hours, in the phone's locale, or while it's on and the relay
+    /// isn't `watched`, that it isn't yet.
+    func row(watched: Bool = true, locale: Locale = .current) -> String {
         guard on else { return PilotLightCopy.alertOff }
+        guard watched else { return PilotLightCopy.alertNotWatched }
         guard let quiet, let from = QuietHours.minutes(quiet.from), let to = QuietHours.minutes(quiet.to) else { return PilotLightCopy.alertOn }
         return PilotLightCopy.quietRow(from: QuietHours.shown(from, locale: locale), to: QuietHours.shown(to, locale: locale))
     }
@@ -937,7 +943,7 @@ struct PilotLightComputers: View {
 
     private func sleepAlertButton(_ status: PilotLightStatus, host: String) -> some View {
         let label = Text(PilotLightCopy.sleepAlert).font(.subheadline.weight(.semibold))
-        let value = Text(SleepAlert(status).row()).foregroundStyle(Color.secondaryText)
+        let value = Text(SleepAlert(status).row(watched: status.checkedIn != nil)).foregroundStyle(Color.secondaryText)
         let chevron = Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
             .accessibilityHidden(true)
         return Button { alertSheet = AlertSheet(id: host) } label: {
@@ -1075,6 +1081,7 @@ enum PilotLightCopy {
     static let sleepAlertTitle = "Sleep Alert"
     static let alertOn = "On"
     static let alertOff = "Off"
+    static let alertNotWatched = "On, not watching yet"
     static let quietHours = "Quiet hours"
     static let quietFrom = "From"
     static let quietTo = "To"

@@ -213,14 +213,14 @@ object PushCopy {
     fun unreachableBody(apps: List<String>, more: Int): String {
         val named = apps.take(3)
         val others = more.coerceIn(0, 999) + apps.size - named.size
-        if (named.isEmpty()) return "It may be asleep or offline. Your apps on it aren’t live until it’s back."
+        if (named.isEmpty()) return "It may be asleep or offline, or its apps may need you to sign in again. Your apps on it aren’t live until it’s back."
         val items = if (others > 0) named + "$others more" else named
         val list = when (items.size) {
             1 -> items[0]
             2 -> "${items[0]} and ${items[1]}"
             else -> items.dropLast(1).joinToString(", ") + ", and " + items.last()
         }
-        return "It may be asleep or offline. $list ${if (named.size + others == 1) "isn’t" else "aren’t"} live until it’s back."
+        return "It may be asleep or offline, or its apps may need you to sign in again. $list ${if (named.size + others == 1) "isn’t" else "aren’t"} live until it’s back."
     }
 
     /** The sleep alert's channel, in Android's settings. */
