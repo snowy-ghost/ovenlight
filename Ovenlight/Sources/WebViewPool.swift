@@ -792,6 +792,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func share(_ request: URLRequest) {
         pendingShare = request
         shareStarted = false
+        // It takes an earlier share's place, and that one's unsaid failure goes with it, even
+        // one a dropped view left the pool for this one.
+        shareFailureOwed = nil
         guard canTakeShare, !rendererEnds.stopped else { return failShare() }
         // An ended page's process comes back as it shows, and the load then is the share's.
         guard gate == .ready, !endedUnseen else { return }

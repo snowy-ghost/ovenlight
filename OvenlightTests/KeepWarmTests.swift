@@ -1512,7 +1512,7 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// A share waiting for its gate in a view the pool drops (a route change, a logout) never
-    /// goes, and the app's next view says nothing was sent.
+    /// goes, and the app's next view says nothing was sent, unless a new share takes its place.
     func testAShareInAViewThatGoesSaysNothingWasSent() async throws {
         let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
         defer { server.stop() }
@@ -1528,6 +1528,11 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertNil(next.pendingShare)
         XCTAssertEqual(next.shareFailureOwed, ShareCopy.cantReach(app))
         XCTAssertEqual(server.requests(to: "/share"), 0)
+        pool.discard(app.id)
+        pool.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Bread"))), to: app)
+        let (_, last) = pool.webView(for: app)
+        XCTAssertNotNil(last.pendingShare, "the new share waits for the gate")
+        XCTAssertNil(last.shareFailureOwed, "the old share's words don't land on the new one")
     }
 
     /// A share the app read and never answered may be there already, and so may one its
