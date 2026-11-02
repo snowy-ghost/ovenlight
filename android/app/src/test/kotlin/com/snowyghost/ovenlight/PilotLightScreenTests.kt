@@ -138,7 +138,7 @@ class PilotLightScreenTests {
 
     /**
      * Held here, but another store's purchase on one of the owner's computers covers: it reads as
-     * on, with the line to resume the held one or fix its payment, and Manage for it.
+     * on, with the line that the held one needs nothing fixed, and Manage for it.
      */
     @Test
     fun testAHeldSubscriptionReadsAsOnWhileAnotherStoreCovers() {
