@@ -774,11 +774,13 @@ func (n *appNode) lastManifest() SiteManifest {
 	return *meta
 }
 
+var errLeavesApp = errors.New("redirect leaves the app")
+
 var metaClient = &http.Client{
 	Timeout: 5 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Hostname() != "127.0.0.1" || len(via) > 3 {
-			return errors.New("redirect leaves the app")
+			return errLeavesApp
 		}
 		return nil
 	},

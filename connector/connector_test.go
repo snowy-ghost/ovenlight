@@ -365,8 +365,9 @@ func TestShareTarget(t *testing.T) {
 			&ShareTarget{"/app/share?from=phone", "POST", urlencoded, ShareParams{URL: "link"}}, ""},
 		{"multipart kept as declared", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"text": "body", "files": [{"name": "f", "accept": ["image/*"]}]}}`,
 			&ShareTarget{"/share", "POST", "multipart/form-data", ShareParams{Text: "body"}}, ""},
-		{"urlencoded with a charset", `{"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded; charset=utf-8", "params": {"text": "t"}}`,
-			&ShareTarget{"/share", "POST", urlencoded, ShareParams{Text: "t"}}, ""},
+		{"urlencoded with a charset", `{"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded; charset=utf-8", "params": {"text": "t"}}`, nil, "enctype"},
+		{"padded enctype", `{"action": "/share", "method": "POST", "enctype": " application/x-www-form-urlencoded ", "params": {"text": "t"}}`, nil, "enctype"},
+		{"params as a string", `{"action": "/share", "params": "text"}`, nil, "params aren't an object"},
 		{"text/plain", `{"action": "/share", "method": "POST", "enctype": "text/plain", "params": {"text": "t"}}`, nil, "enctype"},
 		{"GET multipart", `{"action": "/share", "enctype": "multipart/form-data", "params": {"text": "t"}}`, nil, "enctype"},
 		{"off origin", `{"action": "https://elsewhere.example/share", "params": {"url": "url"}}`, nil, "isn't a path on the app's own origin"},
@@ -442,13 +443,15 @@ func TestAFailedManifestReadIsRetried(t *testing.T) {
 	for _, tc := range []struct {
 		code  int
 		again bool
-	}{{http.StatusServiceUnavailable, true}, {http.StatusTooManyRequests, true}, {http.StatusNotFound, false}} {
+	}{{http.StatusServiceUnavailable, true}, {http.StatusTooManyRequests, true}, {http.StatusNotFound, false}, {http.StatusFound, false}} {
 		var failing atomic.Bool
 		failing.Store(true)
 		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.URL.Path == "/":
 				fmt.Fprint(w, `<link rel="manifest" href="/m.json">`)
+			case failing.Load() && tc.code == http.StatusFound:
+				http.Redirect(w, r, "http://elsewhere.example/m.json", tc.code)
 			case failing.Load():
 				http.Error(w, "not now", tc.code)
 			default:

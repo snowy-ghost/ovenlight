@@ -211,54 +211,45 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	if raw, ok := declared["params"]; ok && json.Unmarshal(raw, &params) != nil {
 		return nil, "its params aren't an object"
 	}
-	member := map[string]*string{}
-	for _, key := range []string{"action", "method", "enctype"} {
-		v, ok := stringMember(declared, key)
-		if !ok {
-			return nil, "its " + key + " isn't a string"
-		}
-		member[key] = v
+	action, okAction := stringMember(declared, "action", "")
+	method, okMethod := stringMember(declared, "method", "GET")
+	enctype, okEnctype := stringMember(declared, "enctype", formEnctype)
+	title, okTitle := stringMember(params, "title", "")
+	text, okText := stringMember(params, "text", "")
+	link, okURL := stringMember(params, "url", "")
+	switch {
+	case !okAction:
+		return nil, "its action isn't a string"
+	case !okMethod:
+		return nil, "its method isn't a string"
+	case !okEnctype:
+		return nil, "its enctype isn't a string"
+	case !okTitle:
+		return nil, "its params' title isn't a string"
+	case !okText:
+		return nil, "its params' text isn't a string"
+	case !okURL:
+		return nil, "its params' url isn't a string"
 	}
-	var named ShareParams
-	for _, p := range []struct {
-		key  string
-		into *string
-	}{{"title", &named.Title}, {"text", &named.Text}, {"url", &named.URL}} {
-		v, ok := stringMember(params, p.key)
-		if !ok {
-			return nil, "its params' " + p.key + " isn't a string"
-		}
-		if v != nil {
-			*p.into = *v
-		}
+	if upper := strings.ToUpper(method); upper != "GET" && upper != "POST" {
+		return nil, "its method is " + strconv.Quote(method) + ", and only GET and POST work"
+	} else {
+		method = upper
 	}
-	method := "GET"
-	if v := member["method"]; v != nil {
-		method = strings.ToUpper(*v)
-	}
-	if method != "GET" && method != "POST" {
-		return nil, "its method is " + strconv.Quote(*member["method"]) + ", and only GET and POST work"
-	}
-	// The spec's two, the first with or without a parameter such as a charset, and files
-	// only with POST.
-	declaredEnctype := formEnctype
-	if v := member["enctype"]; v != nil {
-		declaredEnctype = *v
-	}
-	enctype, _, _ := strings.Cut(strings.ToLower(declaredEnctype), ";")
-	switch enctype = strings.TrimSpace(enctype); {
-	case enctype == filesEnctype && method != "POST":
+	// The spec's two, each compared whole as the phones do, and files only with POST.
+	switch lower := strings.ToLower(enctype); {
+	case lower == filesEnctype && method != "POST":
 		return nil, "its enctype, " + filesEnctype + ", takes files, which need method POST"
-	case enctype != formEnctype && enctype != filesEnctype:
-		return nil, "its enctype is " + strconv.Quote(declaredEnctype) + ", and only " + formEnctype + " and " + filesEnctype + " work"
+	case lower != formEnctype && lower != filesEnctype:
+		return nil, "its enctype is " + strconv.Quote(enctype) + ", and only " + formEnctype + ", or " + filesEnctype + " for files, is allowed"
+	default:
+		enctype = lower
 	}
+	named := ShareParams{Title: title, Text: text, URL: link}
 	if named == (ShareParams{}) {
 		return nil, "its params name no title, text or url"
 	}
-	var declaredAction string
-	if v := member["action"]; v != nil {
-		declaredAction = strings.TrimSpace(*v)
-	}
+	declaredAction := strings.TrimSpace(action)
 	if declaredAction == "" {
 		return nil, "it names no action"
 	}
@@ -269,12 +260,17 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	return &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}, ""
 }
 
-// stringMember reads obj[key] as a string: nil when it's missing or null, and not ok when
-// it's another type.
-func stringMember(obj map[string]json.RawMessage, key string) (*string, bool) {
+// stringMember reads obj[key] as a string, or as or when it's missing or null. It isn't ok
+// when the member is another type.
+func stringMember(obj map[string]json.RawMessage, key, or string) (string, bool) {
 	var v *string
-	raw, found := obj[key]
-	return v, !found || json.Unmarshal(raw, &v) == nil
+	if raw, found := obj[key]; found && json.Unmarshal(raw, &v) != nil {
+		return "", false
+	}
+	if v == nil {
+		return or, true
+	}
+	return *v, true
 }
 
 // buildSiteManifest combines the page and its web manifest (nil when there is none).
@@ -350,10 +346,11 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 	}
 	data, err := fetch(ctx, client, u)
 	if err != nil {
-		// Another 4xx is the app's answer, which reading again wouldn't change.
+		// Another 4xx is the app's answer and a redirect off the app is like a bad link:
+		// reading again wouldn't change either.
 		var status statusError
-		passing := !errors.As(err, &status) || status.code >= 500 ||
-			status.code == http.StatusRequestTimeout || status.code == http.StatusTooManyRequests
+		passing := !errors.Is(err, errLeavesApp) && (!errors.As(err, &status) || status.code >= 500 ||
+			status.code == http.StatusRequestTimeout || status.code == http.StatusTooManyRequests)
 		d.manifestErr, d.manifestFailed = err, passing
 		return d, nil
 	}
