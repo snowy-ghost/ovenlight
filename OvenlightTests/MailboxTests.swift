@@ -1392,17 +1392,17 @@ final class PilotLightActivationTests: XCTestCase {
         ComputersProtocol.set(host, .fails)
         await store.look(apps: [])
         XCTAssertEqual(store.lastLook, before, "a look that read nothing")
-        XCTAssertEqual(store.offer, .plans(looking: false))
+        XCTAssertEqual(store.offer(), .plans(looking: false))
 
         ComputersProtocol.set(host, .covered(proof: nil))
         ComputersProtocol.set(host, slow: true)
         let look = Task { await store.look(apps: []) }
         while ComputersProtocol.progress().holding == 0 { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(store.offer, .plans(looking: true))
+        XCTAssertEqual(store.offer(), .plans(looking: true))
         ComputersProtocol.set(host, slow: false)
         ComputersProtocol.land(at: 0)
         await look.value
-        XCTAssertEqual(store.offer, .status)
+        XCTAssertEqual(store.offer(), .status)
         XCTAssertNotEqual(store.lastLook, before, "a read")
     }
 
@@ -1435,7 +1435,7 @@ final class PilotLightActivationTests: XCTestCase {
         node.pretend(.reachable)
         ComputersProtocol.set(host, .coveredWithoutPeople)
         await store.look(apps: [])
-        XCTAssertEqual(store.offer, .status)
+        XCTAssertEqual(store.offer(), .status)
         XCTAssertEqual(sharing.machines.map(\.adminHost), [host])
         XCTAssertNotNil(sharing.machines.first?.problem)
     }
@@ -1480,13 +1480,13 @@ final class PilotLightActivationTests: XCTestCase {
             if held.reads > 0 { ComputersProtocol.land(at: 0) }
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(store.offer, .status)
+        XCTAssertEqual(store.offer(), .status)
 
         // The Mac now answers off, so the plans show while the hand-off is still out.
         ComputersProtocol.set(mac, .notCovered)
         let pass = Task { await store.loadComputers(apps: []) }
         for _ in 0..<500 where store.coverage != .none { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(store.offer, .plans(looking: false))
+        XCTAssertEqual(store.offer(), .plans(looking: false))
         ComputersProtocol.set(pi, slow: false)
         while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
         await look.value
@@ -1642,7 +1642,7 @@ final class PilotLightActivationTests: XCTestCase {
             }
             // MARK: The screen, as PilotLightView shows it.
             func screen() -> Screen {
-                switch store.offer {
+                switch store.offer() {
                 case .own(let another): .own(line: another)
                 case .status: .status
                 case .plans(let looking): .plans(looking: looking)
