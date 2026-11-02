@@ -687,14 +687,24 @@ func TestFollowLogAcrossATruncation(t *testing.T) {
 func TestMCPCannotSetACommand(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
-	// Ports nothing listens on, so the checks ask nothing else on this computer.
+	// Ports nothing listens on, on 127.0.0.1 or ::1 (the checks ask both), so the checks ask
+	// nothing else on this computer.
 	free := func() int {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+		for {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close() // until a port is found, so the next try gets another
+			port := ln.Addr().(*net.TCPAddr).Port
+			v6, err := net.Listen("tcp", fmt.Sprintf("[::1]:%d", port))
+			if !errors.Is(err, syscall.EADDRINUSE) {
+				if err == nil {
+					v6.Close()
+				}
+				return port
+			}
 		}
-		defer ln.Close()
-		return ln.Addr().(*net.TCPAddr).Port
 	}
 	coach := App{Name: "Coach", Slug: "coach", Port: free(), Shareable: true, Run: "npm start", Dir: dir}
 	if err := (&Config{Apps: []App{coach}, Owner: "alex@example.com"}).Save(p.config); err != nil {
