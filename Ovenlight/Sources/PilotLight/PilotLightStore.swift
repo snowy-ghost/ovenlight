@@ -1023,7 +1023,14 @@ struct PilotLightAppRow: View {
                         .minimumHitArea()
                 }
                 .font(.footnote)
+                .accessibilityLabel(copied ? "Copied" : "Copy a Line for Your Agent About \(name)")
                 .sensoryFeedback(.success, trigger: copied)
+                // Back to the button after two seconds, as the site's Copy does.
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
             }
         }
         .accessibilityElement(children: .contain)
