@@ -57,13 +57,35 @@ final class ShareTests: XCTestCase {
         XCTAssertNil(ManifestParser.metadata(fromManifest: Data("{}".utf8), manifestURL: manifestURL).shareTarget)
     }
 
+    /// Whether the picker lists an app whose manifest declares `declared`, for an item with all three fields.
+    private func listed(_ declared: String) -> Bool {
+        let item = ShareItem(title: "Soup", text: "Leek and potato", url: "https://example.com/soup")
+        return !ShareRows(apps: [app(shareTarget: parsed(declared))], item: item, unreachable: []).isEmpty
+    }
+
     func testAShareTargetAPhoneCantUseIsNone() {
-        XCTAssertNil(parsed(#"{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"#), "off origin")
-        XCTAssertNil(parsed(#"{"action": "//elsewhere.example/share", "params": {"url": "url"}}"#), "another host as a path")
-        XCTAssertNil(parsed(#"{"params": {"url": "url"}}"#), "no action")
-        XCTAssertNil(parsed(#"{"action": "/share", "method": "PUT", "params": {"url": "url"}}"#), "another method")
-        XCTAssertNil(parsed(#"{"action": "/share", "params": {}}"#), "no params")
-        XCTAssertNil(parsed(#"{"action": "/share", "params": {"files": []}}"#), "only files")
+        XCTAssertFalse(listed(#"{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"#), "off origin")
+        XCTAssertFalse(listed(#"{"action": "//elsewhere.example/share", "params": {"url": "url"}}"#), "another host as a path")
+        XCTAssertFalse(listed(#"{"params": {"url": "url"}}"#), "no action")
+        XCTAssertFalse(listed(#"{"action": "/share", "method": "PUT", "params": {"url": "url"}}"#), "another method")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": {}}"#), "no params")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": {"files": []}}"#), "only files")
+        XCTAssertTrue(listed(#"{"action": "/share", "params": {"url": "url"}}"#))
+    }
+
+    /// The connector's reading is the one to agree with: a field that's there with another type
+    /// makes the target unusable, an empty method is no method, keys go by their case, and spaces
+    /// around the action aren't part of it.
+    func testAShareTargetReadsAsTheConnectorReadsIt() {
+        XCTAssertFalse(listed(#"{"action": "/share", "method": "", "params": {"url": "url"}}"#), "empty method")
+        XCTAssertFalse(listed(#"{"action": "/share", "method": 5, "params": {"url": "url"}}"#), "numeric method")
+        XCTAssertFalse(listed(#"{"action": "/share", "enctype": 5, "params": {"url": "url"}}"#), "numeric enctype")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": {"url": 1, "text": "text"}}"#), "numeric param")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": "url"}"#), "params not an object")
+        XCTAssertFalse(listed(#"{"ACTION": "/share", "Params": {"URL": "url"}}"#), "upper-case keys")
+        XCTAssertEqual(parsed(#"{"action": " share ", "params": {"url": "url"}}"#)?.action, "/app/share", "padded action")
+        XCTAssertTrue(listed(#"{"action": " /share ", "params": {"url": "url"}}"#), "padded action")
+        XCTAssertTrue(listed(#"{"action": "/share", "method": null, "params": {"url": "url", "text": null}}"#), "a null member is none")
     }
 
     /// Multipart stays as declared, for a later version, and this one sends nothing to it.

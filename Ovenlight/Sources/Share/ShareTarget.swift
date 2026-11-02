@@ -33,17 +33,25 @@ struct ShareTarget: Codable, Hashable {
     }
 
     /// The manifest's `share_target`, as the connector reads it (`webManifest.shareTarget`):
-    /// nil for an action off the manifest's origin, a method other than GET or POST, or no
-    /// params. A multipart target stays as declared, and `canSend` turns it down for now.
+    /// nil for an action off the manifest's origin, or a member of another type, with keys as
+    /// the spec spells them, and a null member counts as none. Which methods and params a
+    /// phone sends is `canSend`'s to say, and a multipart target stays as declared for it.
     init?(manifest json: [String: Any], manifestURL: URL) {
-        let params = json["params"] as? [String: Any] ?? [:]
-        self.params = Params(title: params["title"] as? String, text: params["text"] as? String, url: params["url"] as? String)
-        method = (json["method"] as? String ?? "GET").uppercased()
-        enctype = (json["enctype"] as? String ?? Self.urlencoded).lowercased()
-        guard let action = json["action"] as? String, !action.isEmpty,
+        /// None for a missing or null member, and nil for one of another type.
+        func string(_ value: Any?) -> String?? {
+            guard let value, !(value is NSNull) else { return .some(nil) }
+            guard let string = value as? String else { return nil }
+            return string
+        }
+        let declared = json["params"].flatMap { $0 is NSNull ? nil : $0 } ?? [String: Any]()
+        guard let params = declared as? [String: Any], let title = string(params["title"]), let text = string(params["text"]),
+              let link = string(params["url"]), let method = string(json["method"]), let enctype = string(json["enctype"]),
+              let action = (json["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !action.isEmpty,
               let url = ManifestParser.resolve(action, against: manifestURL), NavigationPolicy.isAppOrigin(url, manifestURL),
-              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              !self.params.isEmpty, ["GET", "POST"].contains(method) else { return nil }
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        self.params = Params(title: title, text: text, url: link)
+        self.method = (method ?? "GET").uppercased()
+        self.enctype = (enctype ?? Self.urlencoded).lowercased()
         self.action = parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?\($0)" } ?? "")
     }
 
