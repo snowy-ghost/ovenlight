@@ -658,7 +658,7 @@ func TestMailboxRelayCalls(t *testing.T) {
 				w.Write([]byte(`{"error": "newer", "code": "stale"}`))
 				return
 			}
-			w.Write([]byte(`{"used": 12, "quota": 1073741824}`))
+			w.Write([]byte(`{"used": 12, "quota": 1073741824, "writes": 4321}`))
 		case r.URL.Path == "/v1/box/index":
 			index = r
 			json.NewDecoder(r.Body).Decode(&indexBody)
@@ -675,26 +675,26 @@ func TestMailboxRelayCalls(t *testing.T) {
 	ctx := context.Background()
 
 	exp := time.UnixMilli(1761244200000)
-	if err := r.Put(ctx, "apple:jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp); err != nil || len(puts) != 1 {
-		t.Fatalf("a starter: %v, %d tries", err, len(puts))
+	if left, err := r.Put(ctx, "apple:jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp); err != nil || len(puts) != 1 || left != 4321 {
+		t.Fatalf("a starter: %v, %d tries, %d writes left", err, len(puts), left)
 	}
 	p := puts[0]
 	if p.Header.Get("Authorization") != "Bearer apple:jws" || p.Header.Get("Ovenlight-Connector") != "conn" || p.Header.Get("Ovenlight-Expires") != "1761244200000" ||
 		p.ContentLength != 6 || p.Header.Get("Ovenlight-Seq") != "" {
 		t.Fatalf("headers: %v", p.Header)
 	}
-	err := r.Put(ctx, "apple:jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
+	left, err := r.Put(ctx, "apple:jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
 	var e *Error
-	if !errors.As(err, &e) || e.Code != CodeStale || len(puts) != 2 || puts[1].Header.Get("Ovenlight-Seq") != "42" {
+	if !errors.As(err, &e) || e.Code != CodeStale || len(puts) != 2 || puts[1].Header.Get("Ovenlight-Seq") != "42" || left != -1 {
 		t.Fatalf("a stale manifest is tried once: %v, %d", err, len(puts))
 	}
-	missing, err := r.Index(ctx, "apple:jws", "conn", nil)
+	missing, err := r.Index(ctx, "apple:jws", "conn", nil, true)
 	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "apple:jws apple:renewed" {
 		t.Fatalf("Index = %v %v, renewed %q", missing, err, renewed)
 	}
 	// The proof and the connector go in headers, as a PUT's do, so the relay can refuse a
-	// stranger before it reads 4 MiB of names.
-	if index.Header.Get("Authorization") != "Bearer apple:jws" || index.Header.Get("Ovenlight-Connector") != "conn" || len(indexBody) != 1 ||
+	// stranger before it reads 4 MiB of names, and so does a revocation's mark.
+	if index.Header.Get("Authorization") != "Bearer apple:jws" || index.Header.Get("Ovenlight-Connector") != "conn" || index.Header.Get("Ovenlight-Revocation") != "1" || len(indexBody) != 1 ||
 		indexBody["names"] == nil {
 		t.Fatalf("the index: %v, %v", index.Header, indexBody)
 	}
@@ -719,7 +719,7 @@ func TestALargeIndexAnswer(t *testing.T) {
 	}))
 	defer srv.Close()
 	r := &Relay{Base: srv.URL}
-	missing, err := r.Index(context.Background(), "apple:jws", "conn", names)
+	missing, err := r.Index(context.Background(), "apple:jws", "conn", names, false)
 	if err != nil || len(missing) != len(names) {
 		t.Fatalf("Index = %d names, %v", len(missing), err)
 	}

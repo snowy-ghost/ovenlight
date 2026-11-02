@@ -62,6 +62,16 @@ type fakeRelay struct {
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
 	// answer is lost on its way back.
 	lose bool
+	// spent, when set, is whether the daily pool a request's path spends is spent but for
+	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
+	// keptFor).
+	spent func(path string) bool
+	// writes, when set, is the purchase's writes a day, by the UTC day of date: each box
+	// PUT spends one, those past it are 429 until the day ends but for the room kept for
+	// revocations, and each answers how many are left, as the relay does. wrote is what
+	// each day spent.
+	writes int
+	wrote  map[time.Time]int
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
 	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
 	issued map[string]bool
@@ -118,6 +128,22 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && f.refusePut != nil && e == nil && r.Method == http.MethodPut {
 			e = f.refusePut(name, raw)
+		}
+		if f.spent != nil && e == nil && f.spent(r.URL.Path) && !keptFor(r, raw, body) {
+			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
+		}
+		left := -1
+		if f.writes > 0 && e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
+			day := f.date().UTC().Truncate(24 * time.Hour)
+			if f.wrote == nil {
+				f.wrote = map[time.Time]int{}
+			}
+			if f.wrote[day] >= f.writes && !keptFor(r, raw, body) {
+				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(f.date())}
+			} else {
+				f.wrote[day]++
+				left = max(f.writes-f.wrote[day], 0)
+			}
 		}
 		if e == errCut {
 			panic(http.ErrAbortHandler)
@@ -202,7 +228,11 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				if f.lose {
 					panic(http.ErrAbortHandler)
 				}
-				w.Write([]byte(`{}`))
+				reply := map[string]any{}
+				if left >= 0 {
+					reply["writes"] = left
+				}
+				json.NewEncoder(w).Encode(reply)
 				return
 			}
 			w.Write([]byte("{}"))
@@ -249,6 +279,22 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	}))
 	t.Cleanup(f.Close)
 	return f
+}
+
+// keptFor is whether the relay lets the request in on the room it keeps for revocations
+// once the day's pools are spent: a manifest of at most a KiB, an index marked as a
+// revocation's, or a wake whose every device carries a record. Sends and heartbeats spend
+// pools of their own.
+func keptFor(r *http.Request, raw []byte, body map[string]any) bool {
+	switch {
+	case r.URL.Path == "/v1/box/index":
+		return r.Header.Get("Ovenlight-Revocation") == "1"
+	case r.URL.Path == "/v1/wake":
+		return !slices.ContainsFunc(body["devices"].([]any), func(d any) bool { record, _ := d.(map[string]any)["record"].(string); return record == "" })
+	case strings.HasPrefix(r.URL.Path, "/v1/box/"):
+		return strings.HasPrefix(r.URL.Path, "/v1/box/"+push.BoxManifest+"/") && len(raw) <= 1<<10
+	}
+	return true
 }
 
 // errCut is refuseFor's answer for a request whose connection breaks.
