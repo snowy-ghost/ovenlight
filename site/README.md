@@ -32,10 +32,13 @@ served as plain text by `_headers`. They carry the release keys, which
 
 `.well-known/apple-app-site-association` makes invite links open the app. iOS
 accepts it only when it is served directly, with no redirect, as
-`application/json`; `_headers` sets the content type. The site is also served at
-`open.ovenlight.app`, a second custom domain in `wrangler.jsonc`, which the app claims too,
-through the same association file: the join page's Open in Ovenlight on iPhone links there,
-since iOS opens the app for a tapped link only to another domain than the page's own.
+`application/json`; `_headers` sets the content type. The join page and the association file
+are also served at `open.ovenlight.app`, a second custom domain in `wrangler.jsonc`, which the
+app claims too: the join page's Open in Ovenlight on iPhone links there, since iOS opens the app
+for a tapped link only to another domain than the page's own. The Worker
+(`scripts/siteworker`) marks them `X-Robots-Tag: noindex` and redirects every other path
+there to the same path on `ovenlight.app`, so the join page names its images by full URL.
+`node --test scripts/siteworker/index.test.js` tests it.
 `.well-known/assetlinks.json` does the same on Android, for builds signed with Google
 Play's app signing key only (Play Console, Test and release, App integrity), never the upload
 key, which a sideloaded build could carry. Android 14 and earlier read it only when the app is
