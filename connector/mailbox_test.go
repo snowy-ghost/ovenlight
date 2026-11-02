@@ -617,6 +617,9 @@ func (s *scene) round(after time.Duration) {
 // greeting is the start page the app answers name with now.
 func (s *scene) greeting(slug, name string) string {
 	page := "<h1>Hello, " + name + `</h1><script src="/app.js"></script>`
+	for i := range s.apps[slug].scripts.Load() {
+		page += fmt.Sprintf(`<script src="/js/%d.js"></script>`, i+1)
+	}
 	if n := s.apps[slug].writes.Load(); n > 0 {
 		page += fmt.Sprintf("<p>%d writes</p>", n)
 	}
