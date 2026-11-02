@@ -26,7 +26,6 @@ import (
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/proxymux"
 	"tailscale.com/net/socks5"
-	"tailscale.com/net/tsaddr"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/logger"
 	"tailscale.com/wgengine/netstack"
@@ -174,8 +173,8 @@ type upstream interface {
 	// endpoints are where the node last found itself reachable from outside, as
 	// host prefixes: the phone's own addresses and its router's public ones.
 	endpoints() []netip.Prefix
-	// dial connects to an IP literal through the node: netstack for Tailscale's
-	// ranges, the default network for anything else.
+	// dial connects to an IP literal through the node: netstack for anything that
+	// isn't on the internet, the default network for an internet address.
 	dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
 }
 
@@ -606,13 +605,16 @@ func (n *tsnetNode) isPeer(ctx context.Context, ip netip.Addr) bool {
 	return n.peer(ctx, func(p *ipnstate.PeerStatus) bool { return slices.Contains(p.TailscaleIPs, ip) }) != nil
 }
 
-// dial goes to an address in Tailscale's ranges only through the node's netstack, as
-// tsnet dials a peer. tsnet's dialer sends one missing from the live netmap out the
-// phone's own network, so a peer that left since isPeer's status gets no connection
-// rather than whatever answers there.
+// dial goes to any address that isn't on the internet (Tailscale's ranges, a peer's
+// private, loopback or link-local one) only through the node's netstack, as tsnet dials a
+// peer. tsnet's dialer sends one missing from the live netmap out the phone's own
+// network, so a peer that left since isPeer's status gets no connection rather than
+// whatever answers there. An IPv4-mapped address is its IPv4 address here. An internet
+// address, never in Tailscale's ranges, goes out as tsnet dials it.
 func (n *tsnetNode) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
-	ip := addr.Addr()
-	if !tsaddr.CGNATRange().Contains(ip) && !tsaddr.TailscaleULARange().Contains(ip) {
+	ip := addr.Addr().Unmap()
+	addr = netip.AddrPortFrom(ip, addr.Port())
+	if internet(ip) {
 		return n.s.Dial(ctx, "tcp", addr.String())
 	}
 	var ns *netstack.Impl
