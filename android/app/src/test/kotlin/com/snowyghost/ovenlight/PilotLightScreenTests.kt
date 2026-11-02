@@ -321,6 +321,50 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.ALERT_ON)
     }
 
+    private fun decoded(json: String, apps: List<String> = listOf("Chores")) =
+        PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus.decode(json.toByteArray()))), appsOn = { apps }, phoneOffset = -300)
+
+    private val fullLine = "The computer with Chores can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
+        "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
+
+    /** The relay's phone line held an app's notifications back: the computer's warning says why and how to make room, ahead of the sleep alert's. */
+    @Test
+    fun testAFullPhoneLineWarns() {
+        show(decoded("""{"active": true, "alerts": true, "alertsDefault": false, "sleepPhoneLimit": 1, "apps": [{"slug": "chores", "phoneLimit": 2}, {"slug": "recipes"}]}"""))
+        inEveryLook { assertShows(fullLine) }
+        composeRule.onNodeWithText("The sleep alert for", substring = true).assertDoesNotExist()
+    }
+
+    /** The relay holds the sleep alert back from the owner's phones past its line, as `ovenlight status` says, naming the computer as the sleep alert does. */
+    @Test
+    fun testASleepAlertPastItsLineWarns() {
+        var state by mutableStateOf(decoded("""{"active": true, "alerts": true, "alertsDefault": false, "sleepPhoneLimit": 2, "apps": []}"""))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val rest = " It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
+        inEveryLook { assertShows("The sleep alert for the computer with Chores can’t reach 2 of your phones.$rest") }
+        state = decoded("""{"active": true, "alerts": true, "alertsDefault": false, "sleepPhoneLimit": 1, "computer": "riley-mini", "apps": []}""")
+        assertShows("The sleep alert for riley-mini can’t reach 1 of your phones.$rest")
+    }
+
+    /**
+     * Copies wait out the relay's rate limit until the time it gave, in the phone's time, ahead of
+     * the phone line's warning, while that's more than 5 minutes away.
+     */
+    @Test
+    fun testAMailboxPausedForTheDayWarns() {
+        val now = java.time.Instant.now()
+        fun held(until: java.time.Instant) =
+            decoded("""{"active": true, "mailboxHeldUntil": "$until", "mailboxHeldFor": "rate_limited", "apps": [{"slug": "chores", "phoneLimit": 2}]}""")
+        val paused = "The computer with Chores won’t send new copies until 7 PM. Pilot Light asked it to pause."
+        var state by mutableStateOf(held(now.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(java.time.Duration.ofDays(2))))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(paused) }
+        assertLacks(fullLine)
+        state = held(now.plus(java.time.Duration.ofMinutes(4)))
+        assertShows(fullLine)
+        composeRule.onNodeWithText("won’t send new copies", substring = true).assertDoesNotExist()
+    }
+
     /** The lock takes the screen apart: the sleep alert sheet open on the Settings sheet's place comes back open. */
     @Test
     fun testTheSleepAlertSheetComesBackAfterTheLock() {

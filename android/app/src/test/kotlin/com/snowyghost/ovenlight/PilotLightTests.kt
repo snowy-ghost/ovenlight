@@ -1649,6 +1649,32 @@ class PilotLightTests {
         assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
     }
 
+    /** A notification the relay's phone line held back is counted, so the line never says nothing was missed, and it isn't one Pilot Light would have helped with. */
+    @Test
+    fun testAHeldBackNotificationIsCountedNotMissed() {
+        fun held(count: Int) = PilotLightStatus.decode(
+            """{"active":true,"apps":[{"slug":"chores","refused":0,"phoneLimit":$count,"waits":[],"missing":0,"old":0,"copiesOff":0}]}""".toByteArray(),
+        ).apps[0]
+        assertEquals("3 notifications not delivered.", PilotLightCopy.counts(held(3)))
+        assertFalse("the card is the offer, and buying doesn't lift the line", held(3).missed)
+        assertEquals("1 notification not delivered.", PilotLightCopy.counts(held(1)))
+    }
+
+    /** A refused purchase warns ahead of a full phone line, and a pause warns only for a rate limit that ends more than 5 minutes from now. */
+    @Test
+    fun testARefusalWarnsFirstAndOnlyALongerRateLimitPauseWarns() {
+        val now = Instant.parse("2026-11-02T20:00:00Z")
+        val apps = listOf("Chores")
+        fun warning(status: PilotLightStatus) = PilotLightCopy.warning(status, apps, now, 0, false)
+        fun paused(until: Instant, code: String = "rate_limited") = PilotLightStatus(active = true, mailboxHeldUntil = until, mailboxHeldFor = code)
+        assertNull("a pause ending exactly 5 minutes from now", warning(paused(now.plusSeconds(5 * 60))))
+        assertNotNull("one ending a second later", warning(paused(now.plusSeconds(5 * 60 + 1))))
+        assertNull("a hold for another code", warning(paused(now.plusSeconds(3600), "not_yours")))
+        assertNull("a pause already past", warning(paused(now.minusSeconds(60))))
+        val full = listOf(PilotLightStatus.AppCounts("chores", phoneLimit = 2))
+        assertEquals(PilotLightCopy.refused(apps), warning(PilotLightStatus(refused = true, apps = full)))
+    }
+
     /** The connector reads HH:MM in ASCII digits only, whatever the phone's language writes. */
     @Test
     fun testQuietHoursGoOutInASCIIDigitsInEveryLocale() {

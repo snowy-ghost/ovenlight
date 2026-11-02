@@ -62,6 +62,11 @@ data class PilotLightStatus(
     val checkedIn: Instant? = null,
     /** Whether another purchase's watch covers the computer instead, as `ovenlight status` says. */
     val watchedElsewhere: Boolean = false,
+    /** How many of the owner's phones the sleep alert can't reach, past the relay's line, as of the last check-in. */
+    val sleepPhoneLimit: Int = 0,
+    /** Until when the mailbox holds copies back, and the relay's code for why: none while it doesn't. */
+    val mailboxHeldUntil: Instant? = null,
+    val mailboxHeldFor: String? = null,
     /** When it answered, which an answer with no expiry lapses from: stamped as it arrives. */
     val answered: Instant? = null,
 ) {
@@ -74,6 +79,8 @@ data class PilotLightStatus(
         val slug: String,
         /** Notifications the relay refused. */
         val refused: Int = 0,
+        /** Notifications the relay held back, past the computer’s phone line. */
+        val phoneLimit: Int = 0,
         /** Claims that waited for the computer. */
         val waits: List<Wait> = emptyList(),
         /** Openings with no copy, or an old one, for people the app keeps copies for. */
@@ -114,6 +121,9 @@ data class PilotLightStatus(
                 computer = fields.string("computer")?.takeIf { it.isNotBlank() },
                 checkedIn = runCatching { fields.date("checkedIn") }.getOrNull(),
                 watchedElsewhere = bool("sleepWatchedElsewhere") ?: false,
+                sleepPhoneLimit = runCatching { fields.int("sleepPhoneLimit")?.toInt() }.getOrNull() ?: 0,
+                mailboxHeldUntil = runCatching { fields.date("mailboxHeldUntil") }.getOrNull(),
+                mailboxHeldFor = fields.string("mailboxHeldFor"),
             )
         }
 
@@ -123,6 +133,7 @@ data class PilotLightStatus(
             AppCounts(
                 slug = fields.string("slug") ?: throw kotlinx.serialization.SerializationException("slug"),
                 refused = count("refused"),
+                phoneLimit = count("phoneLimit"),
                 waits = fields["waits"]?.let { runCatching { EachDecoded.decode(it, AppCounts.Wait.serializer()).elements }.getOrNull() }.orEmpty(),
                 missing = count("missing"),
                 old = count("old"),
@@ -1231,15 +1242,35 @@ object PilotLightCopy {
         return match.groupValues[1].toInt() to unit
     }
 
-    fun tooOld(apps: List<String>): String {
-        val which = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
-        return "$which needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
-    }
+    /** A computer at a warning's start, by its apps. */
+    private fun which(apps: List<String>) = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
+
+    fun tooOld(apps: List<String>) =
+        "${which(apps)} needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
 
     /** A computer whose purchase the relay turned down: it ended, or the store couldn't confirm it. */
-    fun refused(apps: List<String>): String {
-        val which = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
-        return "$which has a Pilot Light subscription that ended or couldn’t be confirmed."
+    fun refused(apps: List<String>) = "${which(apps)} has a Pilot Light subscription that ended or couldn’t be confirmed."
+
+    /**
+     * The one warning a computer shows, for what the relay holds back now: its purchase refused,
+     * then copies paused for a rate limit until more than 5 minutes from [now], then notifications
+     * past its phone line, then the sleep alert past its own. The lines are LinePhones and
+     * SleepLinePhones in connector/internal/push/relay.go. [phoneOffset]: the phone's offset from
+     * UTC in minutes, which a pause's end is told in.
+     */
+    fun warning(status: PilotLightStatus, apps: List<String>, now: Instant, phoneOffset: Int, is24Hour: Boolean): String? {
+        val until = status.mailboxHeldUntil?.takeIf { status.mailboxHeldFor == "rate_limited" && it > now.plus(Duration.ofMinutes(5)) }
+        return when {
+            status.refused -> refused(apps)
+            until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. Pilot Light asked it to pause."
+            status.apps.any { it.phoneLimit > 0 } ->
+                "${which(apps)} can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
+                    "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
+            status.sleepPhoneLimit > 0 ->
+                "The sleep alert for ${computer(status.computer, apps)} can’t reach ${status.sleepPhoneLimit} of your phones. " +
+                    "It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
+            else -> null
+        }
     }
 
     fun cardWaited(guest: String, app: String) =
@@ -1260,6 +1291,7 @@ object PilotLightCopy {
         fun times(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
         val parts = mutableListOf<String>()
         if (counts.refused > 0) parts += times(counts.refused, "notification not sent", "notifications not sent")
+        if (counts.phoneLimit > 0) parts += times(counts.phoneLimit, "notification not delivered", "notifications not delivered")
         for (wait in counts.waits) parts += "${wait.name} waited ${waited(wait.seconds)} to join"
         if (counts.missing > 0) parts += times(counts.missing, "opening with no copy", "openings with no copy")
         if (counts.old > 0) parts += times(counts.old, "opening with an old copy", "openings with an old copy")
