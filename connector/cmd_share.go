@@ -495,14 +495,15 @@ func cmdFeedback(args []string) error {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false)
-		return enc.Encode(fencedFeedback(p.state, items, fence))
+		return enc.Encode(fencedFeedback(p, items, fence))
 	}
 	if len(items) == 0 {
 		fmt.Println("No feedback yet. People send it from an app's menu in Ovenlight: Send Feedback.")
 		return nil
 	}
+	owner := recordedOwner(p)
 	for _, f := range items {
-		v := fence.guestText(f.view())
+		v := fence.guestText(f.view(), owner)
 		fmt.Printf("%s  %s  %s (%s)  %s\n", v.At.Local().Format("2 Jan 15:04"), v.App, v.From, v.Role, v.ID)
 		if v.Note != "" {
 			for _, line := range strings.Split(v.Note, "\n") {

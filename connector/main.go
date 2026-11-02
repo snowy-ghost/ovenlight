@@ -1177,7 +1177,7 @@ func cmdStatus(args []string) error {
 		// feedback and the JSON fence what others chose. Anyone but the owner is "a guest", since one
 		// joining with a group invite typed their own name.
 		who := "a guest"
-		if f.Role == string(RoleOwner) {
+		if f.byOwner(s.Owner) {
 			who = f.From
 		}
 		fmt.Printf("\n  %s %s (%s)", f.At.Local().Format("2 Jan 15:04"), who, f.App)

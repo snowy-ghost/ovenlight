@@ -377,10 +377,17 @@ func (f *fence) noticeTo(w io.Writer) {
 	}
 }
 
-// guestText fences what a guest wrote and any page's address, which the page chose.
-func (f *fence) guestText(v feedbackView) feedbackView {
+// byOwner is whether the owner recorded in the config sent the feedback. Its role alone
+// doesn't tell: 1.1.3 saved the owner's role for whoever an app's node was signed in as.
+func (v feedbackView) byOwner(owner string) bool {
+	return v.Role == string(RoleOwner) && owner != "" && sameUser(v.UserID, owner)
+}
+
+// guestText fences what anyone but owner wrote and any page's address, which the page
+// chose.
+func (f *fence) guestText(v feedbackView, owner string) feedbackView {
 	v.PageURL = f.wrap(v.PageURL)
-	if v.Role == string(RoleOwner) {
+	if v.byOwner(owner) {
 		return v
 	}
 	// From too: someone joining with a group invite typed their own name. UserID is a
@@ -391,13 +398,23 @@ func (f *fence) guestText(v feedbackView) feedbackView {
 
 // fencedFeedback is feedback as feedback_list and ovenlight feedback --json give it:
 // fenced, with each screenshot's path.
-func fencedFeedback(state string, items []Feedback, f *fence) []feedbackItem {
+func fencedFeedback(p *paths, items []Feedback, f *fence) []feedbackItem {
+	owner := recordedOwner(p)
 	out := []feedbackItem{}
 	for _, fb := range items {
-		path, _ := screenshotPath(state, fb)
-		out = append(out, feedbackItem{f.guestText(fb.view()), path})
+		path, _ := screenshotPath(p.state, fb)
+		out = append(out, feedbackItem{f.guestText(fb.view(), owner), path})
 	}
 	return out
+}
+
+// recordedOwner is the owner the config records, "" for none or a config that can't be
+// read.
+func recordedOwner(p *paths) string {
+	if cfg, err := LoadConfig(p.config); err == nil {
+		return cfg.Owner
+	}
+	return ""
 }
 
 type feedbackItem struct {
@@ -410,10 +427,10 @@ type feedbackItem struct {
 // taker, say), as are the logins that leave the computer two owners. Only the owner
 // recorded in the config, and that login's name, go unfenced.
 func fenceStatus(out *statusOut, f *fence) {
-	for i, fb := range out.Sharing.LatestFeedback {
-		out.Sharing.LatestFeedback[i] = f.guestText(fb)
-	}
 	owner := out.Sharing.Owner
+	for i, fb := range out.Sharing.LatestFeedback {
+		out.Sharing.LatestFeedback[i] = f.guestText(fb, owner)
+	}
 	for i := range out.Apps {
 		a := &out.Apps[i]
 		a.OwnerName, a.NodeUser = f.login(a.OwnerName, a.NodeUser, owner), f.login(a.NodeUser, a.NodeUser, owner)
@@ -638,7 +655,7 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		f := newFence(feedbackNotice)
 		return map[string]any{
 			"notice":   f.notice,
-			"feedback": fencedFeedback(p.state, items, f),
+			"feedback": fencedFeedback(p, items, f),
 		}, nil
 	}
 	return nil, fmt.Errorf("%w %q", errUnknownTool, name)
