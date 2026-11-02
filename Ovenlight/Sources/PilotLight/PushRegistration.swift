@@ -259,7 +259,8 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// Sends each removal still owed, through the node that reaches its computer. One is
-    /// done once the connector answers, but for its own failure (5xx), and given up on
+    /// done once the connector answers, but for its own failure (5xx) and others the owner's
+    /// node waits past (`removalAnswered`), and given up on
     /// after 30 days, or once its guest node is gone. A guest's node stays until then, even
     /// after Leave (see `GuestManager.collectOrphans`), but not once the owner removed this
     /// iPhone (`settle`).
@@ -281,10 +282,15 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
-    /// Takes a removal's answer: any but the connector's own failure (5xx) is the last.
+    /// Takes a removal's answer: any but the connector's own failure (5xx) is the last. Through
+    /// the owner's node an answer without Pilot Light isn't either: it may come from a computer
+    /// rolled back to 1.1.3, which its next update brings back with this iPhone's registration.
+    /// A guest's node, which stays while one is owed, isn't kept for that.
     func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
         case nil, .refused(500...):
+            break
+        case .unsupported where pending[slot]?.membershipID == nil:
             break
         default:
             drop(slot)

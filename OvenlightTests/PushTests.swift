@@ -798,6 +798,24 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(misses.counts(for: kept.host), CopyMisses.Counts(none: 1))
     }
 
+    /// A removal through the owner's node stays owed when a computer answers without Pilot
+    /// Light, as one rolled back to 1.1.3 does, until an update brings Pilot Light back there.
+    func testARemovalAnsweredWithoutPilotLightStaysOwed() throws {
+        let defaults = UserDefaults.standard, registration = PushRegistration.shared
+        let saved = defaults.data(forKey: PushRegistration.pendingKey)
+        defer { defaults.set(saved, forKey: PushRegistration.pendingKey) }
+        let slot = PushRegistration.slot("coach.tailabc123.ts.net", through: nil)
+        let owed = [slot: PushRegistration.Pending(body: Data("{}".utf8), membershipID: nil, since: .now)]
+        defaults.set(try JSONEncoder().encode(owed), forKey: PushRegistration.pendingKey)
+        func pending() -> [String: PushRegistration.Pending] {
+            defaults.data(forKey: PushRegistration.pendingKey).flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
+        }
+        registration.removalAnswered(.unsupported, at: slot)
+        XCTAssertNotNil(pending()[slot], "a rolled-back computer's answer dropped the removal")
+        registration.removalAnswered(.registered(notifies: false), at: slot)
+        XCTAssertNil(pending()[slot])
+    }
+
     /// Sign Out tells the computers of the apps found on them to forget this iPhone before the
     /// owner's node logs out, since a node logged out sends nothing.
     func testSigningOutTellsTheConnectors() async throws {
