@@ -2278,6 +2278,35 @@ func TestARefusalUnderAnOlderPurchaseIsNotTheLastRefusal(t *testing.T) {
 	}
 }
 
+// A check-in refused after a phone handed on another purchase while it was on its way
+// leaves the stored purchase's run of refusals as it was: the refusal was the older one's.
+func TestARefusalAnsweredAfterAHandOnKeepsTheNewPurchasesRun(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(older)
+	run := refusal{Proof: stored, At: clock.now().Add(-time.Hour)}
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		if path != "/v1/heartbeat" {
+			return nil
+		}
+		// The hand-on, as the check-in is on its way.
+		if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Refusal = stored, &run }); err != nil {
+			t.Error(err)
+		}
+		return &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
+	}
+	relay.mu.Unlock()
+	d.heartbeat()
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 1 || beats[0].Body["proof"] != older {
+		t.Fatalf("%d check-ins", len(beats))
+	}
+	if r := d.pilot.st.Refusal; r == nil || *r != run {
+		t.Fatalf("the stored purchase's run is gone (%v) or moved from %v", r == nil, run.At)
+	}
+}
+
 // The ask after a watch's end owes the all-clear for the alert it hears of to the phones
 // the alert went to, as the check-in that armed the watch had them, not every phone.
 func TestTheEndedAsksAllClearGoesWhereTheAlertWent(t *testing.T) {

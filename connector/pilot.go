@@ -1550,9 +1550,11 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		}
 		lapsed := len(down) == 0 && proof != st.Proof && e.Code == push.CodeNotSubscribed
-		// A refused stop under an older purchase is timed by the stored purchase's run, as
-		// two runs would keep beginning each other afresh.
-		if r := st.Refusal; !lapsed && (r == nil || r.Proof != proof && !(len(down) == 0 && r.Proof == st.Proof)) {
+		// A run begins under the stored purchase only. A refused stop under an older one,
+		// with no run under way, begins one to time its retries by. Any other is timed by
+		// the run there is, as two runs would keep beginning each other afresh, and a
+		// check-in under a purchase handed on meanwhile leaves its run be.
+		if r := st.Refusal; !lapsed && (proof == st.Proof && (r == nil || r.Proof != proof) || proof != st.Proof && len(down) == 0 && r == nil) {
 			st.Refusal = &refusal{Proof: proof, At: now}
 		}
 		if lapsed {
@@ -1568,7 +1570,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			}
 		} else {
 			st.Unanswered = prior // the relay armed nothing with this one
-			p.refused, p.watchedElsewhere = proof, elsewhere
+			if proof == st.Proof {
+				p.refused, p.watchedElsewhere = proof, elsewhere
+			}
 		}
 	default:
 		log.Printf("Pilot Light: checking in with the relay: %v", err)
