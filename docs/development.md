@@ -444,7 +444,11 @@ output is gitignored and cached; `--force` rebuilds. It needs Go, and fetches th
   before each build;
 - raises `golang.org/x` modules past libtailscale's own when they have security fixes;
 - adds a privacy manifest to the framework, which Apple requires of a framework that
-  calls a required-reason API.
+  calls a required-reason API;
+- ends a node's waits for Up when it closes, and writes the stacks of every goroutine, with
+  arguments and directories stripped, to the iPhone's unified log as a close starts and
+  again if it's still waiting 20 seconds later (subsystem `com.snowyghost.ovenlight`,
+  category `close`), where a sysdiagnose keeps them.
 
 ### Tests
 
@@ -776,7 +780,7 @@ The JVM tests run the screens under Robolectric, and
 `connector/testdata/wire/`: a new file fails it until it has a case there.
 `test-parity.sh` fails when an iPhone test has no Android twin of the same name, outside
 a short list of exclusions, each with its reason. It reads the iPhone tests from
-`origin/app-1.0.2`, or the ref that `OVENLIGHT_SWIFT_SPEC` names. CI runs all three, with
+this tree's HEAD, or the ref that `OVENLIGHT_SWIFT_SPEC` names. CI runs all three, with
 `go vet` and `govulncheck` for the core, a release bundle and `verify-bundle.sh` (see
 [Shipping on Google Play](#shipping-on-google-play)).
 

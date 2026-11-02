@@ -92,7 +92,7 @@ struct PushPresentation: Equatable {
     /// a relay's clock a little ahead of the phone's.
     static let quietSlack: TimeInterval = 5 * 60
 
-    /// Nil for a message this version doesn't know how to show: Apple's generic text
+    /// Nil for a message this version doesn't know how to show: the relay's generic text
     /// stays.
     static func of(_ message: PushMessage, now: Date, seenBefore: Bool) -> PushPresentation? {
         guard message.v == 1 else { return nil }
@@ -314,7 +314,11 @@ enum PushRendering {
         content.threadIdentifier = shown.thread
         content.userInfo = ["s": sealed]
         if shown.thread == PushPresentation.computers, let key = message.key, !key.isEmpty { content.userInfo["key"] = key }
-        return shown.quiet ? quieted(content) : content
+        if shown.quiet { return quieted(content) }
+        // A sleep alert that sounds is time sensitive, so a Focus lets it through. The level is
+        // set either way, since the relay chooses none of it.
+        content.interruptionLevel = message.kind == "down" ? .timeSensitive : .active
+        return content
     }
 }
 
@@ -330,8 +334,8 @@ enum PushCopy {
     static func unreachableBody(apps: [String], more: Int) -> String {
         let named = Array(apps.prefix(3))
         let others = min(max(more, 0), 999) + apps.count - named.count
-        guard !named.isEmpty else { return "It may be asleep or offline. Your apps on it aren’t live until it’s back." }
+        guard !named.isEmpty else { return "It may be asleep or offline, or its apps may need you to sign in again. Your apps on it aren’t live until it’s back." }
         let list = (others > 0 ? named + ["\(others) more"] : named).formatted(.list(type: .and))
-        return "It may be asleep or offline. \(list) \(named.count + others == 1 ? "isn’t" : "aren’t") live until it’s back."
+        return "It may be asleep or offline, or its apps may need you to sign in again. \(list) \(named.count + others == 1 ? "isn’t" : "aren’t") live until it’s back."
     }
 }
