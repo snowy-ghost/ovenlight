@@ -1414,17 +1414,12 @@ func (p *pilot) stampLocked(st *pilotState, now time.Time) (int64, time.Time) {
 	return at, t
 }
 
-// stamp is stampLocked, kept before the message it stamps goes.
+// stamp is stampLocked on the state, which checkIn saves with the check-in the stamp is
+// for, before its message goes.
 func (p *pilot) stamp(now time.Time) (int64, time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	st := p.st
-	at, t := p.stampLocked(&st, now)
-	if err := jsonfile.Save(p.path, st); err != nil {
-		log.Printf("Pilot Light: %v", err)
-	}
-	p.st = st
-	return at, t
+	return p.stampLocked(&p.st, now)
 }
 
 // alertKey is this computer's key for its sleep alert and its all-clear, made on first
@@ -1481,8 +1476,8 @@ func lineKey(proof string, phones []keyed) string {
 
 // checkIn sends one check-in, or with no down messages asks the relay to stop watching,
 // and records the outcome, line naming the check-in. Its down messages are stamped at,
-// and quietUntil is in the relay's time, skew ahead of the computer's. It reports whether
-// the relay took it.
+// which goes to disk with the check-in before they do, and quietUntil is in the relay's
+// time, skew ahead of the computer's. It reports whether the relay took it.
 func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time, at int64, quietUntil time.Time, skew time.Duration) bool {
 	p.mu.Lock()
 	heard, prior := p.acked, p.st.Unanswered
