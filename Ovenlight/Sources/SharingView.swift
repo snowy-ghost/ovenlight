@@ -1094,7 +1094,7 @@ struct FeedbackInbox: View {
     /// name, so one that reads as "You" is marked as a guest's.
     nonisolated static func who(_ item: AdminFeedback) -> String {
         guard item.isFromGuest else { return "You" }
-        return item.from.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("You") == .orderedSame ? "\(item.from) (guest)" : item.from
+        return GuestPerson.sameName(item.from, "You") ? "\(item.from) (guest)" : item.from
     }
 
     private func meta(_ item: AdminFeedback, on machine: OwnerSharing.Machine) -> String {

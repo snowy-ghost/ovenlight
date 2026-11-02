@@ -1657,6 +1657,8 @@ final class FeedbackTests: XCTestCase {
         }
         XCTAssertEqual(FeedbackInbox.who(item("you", "guest")), "you (guest)")
         XCTAssertEqual(FeedbackInbox.who(item("YOU", "guest")), "YOU (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("You\u{200B}", "guest")), "You\u{200B} (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("Y\u{FE0F}ou\n", "guest")), "Y\u{FE0F}ou\n (guest)")
         XCTAssertEqual(FeedbackInbox.who(item("Dimitri", "owner")), "You")
         XCTAssertEqual(FeedbackInbox.who(item("Sam", "guest")), "Sam")
     }
