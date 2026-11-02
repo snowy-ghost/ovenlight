@@ -400,7 +400,7 @@ class PushRegistration(
         withTimeoutOrNull(TIMEOUT) {
             sends.joinAll()
             // A send under way on an owed slot kept [retryPending] from sending its removal: once it's done, that goes.
-            val under = pending.filterValues { it.membershipID == null }.keys.mapNotNull { inFlight[it] }
+            val under = pending.filterValues { it.membershipID == null }.keys.mapNotNull { inFlight[it]?.takeIf(Job::isActive) }
             if (under.isNotEmpty()) {
                 under.joinAll()
                 retryPending().joinAll()
