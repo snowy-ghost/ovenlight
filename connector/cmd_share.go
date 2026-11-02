@@ -116,7 +116,9 @@ func cmdShare(args []string) error {
 		if err != nil {
 			return daemonRequired(p, err)
 		}
-		fmt.Printf("Canceled invite %s for %s%s.\n", reply.Invite.ID, reply.Invite.To, keyFate(*reply.Invite))
+		fence := newFence(othersChose) // as guests fences them, since agents reach this too
+		defer fence.noticeTo(os.Stderr)
+		fmt.Printf("Canceled invite %s for %s%s.\n", reply.Invite.ID, fence.invitee(*reply.Invite), keyFate(*reply.Invite))
 		if reply.Invite.Group && reply.StillJoined > 0 {
 			fmt.Printf("The %d who joined with it keep the app; to remove them too: ovenlight revoke %s\n", reply.StillJoined, reply.Invite.ID)
 		}
@@ -314,7 +316,7 @@ func cmdGuests(args []string) error {
 			if inv.Review {
 				state += " (review)"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, inv.To, inv.Person, inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, fence.invitee(inv), inv.Person, inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
 		}
 		w.Flush()
 	}
@@ -460,7 +462,7 @@ func cmdRevoke(args []string) error {
 		}
 	}
 	for _, inv := range reply.Revoke.Canceled {
-		fmt.Printf("Canceled invite %s for %s to %s%s.\n", inv.ID, inv.To, inv.App, keyFate(inv))
+		fmt.Printf("Canceled invite %s for %s to %s%s.\n", inv.ID, fence.invitee(inv), inv.App, keyFate(inv))
 	}
 	for _, inv := range reply.Revoke.OpenGroups {
 		fmt.Printf("The group link %s (%s) they joined through is still open, so they can join again with it. To stop it: ovenlight share --cancel %s\n",

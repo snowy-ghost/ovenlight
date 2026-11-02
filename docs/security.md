@@ -354,7 +354,7 @@ tailnet's devices:
 - a guest device whose tags don't match the apps it holds is put right.
 
 A guest device that never claimed an invite is listed as unclaimed (`unclaimed` in
-`GET /v1/guests`, and in `guests --json`, which prints the same view). The connector
+`GET /v1/guests`, and in `guests --json`, which prints the same view with what others chose fenced). The connector
 refuses it; remove it in the admin console if you don't expect it. Keys of used,
 canceled and expired invites are deleted, retried until the tailnet confirms it. When a
 sync fails, `status` and `guests` say why, and suggest `ovenlight auth set` when the API

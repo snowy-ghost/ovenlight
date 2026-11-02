@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -457,16 +458,22 @@ func TestWireDropsStorageFields(t *testing.T) {
 	}
 }
 
-// guests --json is what GET /v1/guests answers.
+// guests --json is what GET /v1/guests answers, with what others chose fenced.
 func TestGuestsJSONIsTheWireView(t *testing.T) {
 	d := wireFixture(t)
 	var cli, api bytes.Buffer
-	if err := writeGuestsJSON(&cli, d.guestList().view()); err != nil {
+	v := d.guestList().view()
+	f := testFence()
+	v.fence(f)
+	if err := writeGuestsJSON(&cli, v); err != nil {
 		t.Fatal(err)
+	}
+	if !f.used {
+		t.Error("the fixture has nothing to fence")
 	}
 	json.Compact(&api, adminCall(d.nodes["coach"], "GET", "/v1/guests", "").Body.Bytes())
 	var compact bytes.Buffer
-	json.Compact(&compact, cli.Bytes())
+	json.Compact(&compact, []byte(regexp.MustCompile(`</?untrusted-[^>]*>`).ReplaceAllString(cli.String(), "")))
 	if !bytes.Equal(compact.Bytes(), api.Bytes()) {
 		t.Errorf("guests --json:\n%s\nGET /v1/guests:\n%s", compact.Bytes(), api.Bytes())
 	}

@@ -2401,6 +2401,10 @@ func TestCLIFencesWhatOthersChose(t *testing.T) {
 	d.nodes["notes"].owner, d.nodes["notes"].ownerName = "eve@evil.example", evil
 	d.pilot.counts.waited("coach", evil, 2*minWait)
 	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nSam", Person: "pSam", Name: evil, DeviceName: evil, App: "coach"})
+	// Open invites to someone who joined with a group link and typed that name.
+	for _, id := range []string{"iSam", "iCancel"} {
+		d.sh.st.Invites = append(d.sh.st.Invites, Invite{ID: id, Person: "pSam", To: evil, App: "coach", State: inviteSent, Expires: time.Now().Add(time.Hour)})
+	}
 	if err := d.cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
@@ -2437,15 +2441,26 @@ func TestCLIFencesWhatOthersChose(t *testing.T) {
 	}
 
 	out, f = run(cmdGuests)
-	if strings.Count(out, f.wrap(evil)) != 2 || strings.Count(out, evil) != 2 {
+	if strings.Count(out, f.wrap(evil)) != 4 || strings.Count(out, evil) != 4 {
 		t.Errorf("guests: %s", out)
 	}
 
 	// guests --json keeps its shape, with the same fields fenced.
 	out, f = run(cmdGuests, "--json")
 	var gl guestListView
-	if err := json.Unmarshal([]byte(out), &gl); err != nil || len(gl.Guests) != 1 || gl.Guests[0].Name != f.wrap(evil) || gl.Guests[0].DeviceName != f.wrap(evil) {
+	if err := json.Unmarshal([]byte(out), &gl); err != nil || len(gl.Guests) != 1 || gl.Guests[0].Name != f.wrap(evil) || gl.Guests[0].DeviceName != f.wrap(evil) ||
+		len(gl.Invites) != 2 || gl.Invites[0].To != f.wrap(evil) {
 		t.Errorf("guests --json: %s, %v", out, err)
+	}
+
+	// Canceling an invite to them, and revoking them, say the name fenced.
+	out, f = run(cmdShare, "--cancel", "iCancel")
+	if !strings.HasPrefix(out, "Canceled invite iCancel for "+f.wrap(evil)) {
+		t.Errorf("share --cancel: %s", out)
+	}
+	out, f = run(cmdRevoke, "--person", "pSam")
+	if !strings.Contains(out, "Removed "+f.wrap(evil)+" from coach (device "+f.wrap(evil)+")") || !strings.Contains(out, "Canceled invite iSam for "+f.wrap(evil)+" to coach") {
+		t.Errorf("revoke: %s", out)
 	}
 
 	// Plain status fences the owner column's logins but the recorded owner's.

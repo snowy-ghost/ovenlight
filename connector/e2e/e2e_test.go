@@ -825,10 +825,10 @@ func TestSharingEndToEnd(t *testing.T) {
 			Name     string `json:"name"`
 		} `json:"guests"`
 	}
-	json.Unmarshal([]byte(r.svOK("guests", "--json")), &list)
+	json.Unmarshal([]byte(r.svJSON("guests", "--json")), &list)
 	leeDevice := ""
 	for _, g := range list.Guests {
-		if g.Name == "Lee" {
+		if unfence(g.Name) == "Lee" {
 			leeDevice = g.DeviceID
 		}
 	}
