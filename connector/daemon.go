@@ -665,6 +665,9 @@ type controlReply struct {
 	Moved   *moveResult           `json:"moved,omitempty"`
 	Health  map[string][]peerInfo `json:"health,omitempty"`
 	Message string                `json:"message,omitempty"`
+	// StillJoined is, in a share-cancel reply, how many of the devices that joined with the
+	// invite still have the app (Invite.Joined counts removed ones too).
+	StillJoined int `json:"stillJoined,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
 	SyncError string `json:"syncError,omitempty"`
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as

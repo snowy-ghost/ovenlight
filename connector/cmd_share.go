@@ -116,9 +116,11 @@ func cmdShare(args []string) error {
 		if err != nil {
 			return daemonRequired(p, err)
 		}
-		fmt.Printf("Canceled invite %s for %s%s.\n", reply.Invite.ID, reply.Invite.To, keyFate(*reply.Invite))
-		if reply.Invite.Group && reply.Invite.Joined > 0 {
-			fmt.Printf("The %d who joined with it keep the app; to remove them too: ovenlight revoke %s\n", reply.Invite.Joined, reply.Invite.ID)
+		fence := newFence(othersChose) // as guests fences them, since agents reach this too
+		defer fence.noticeTo(os.Stderr)
+		fmt.Printf("Canceled invite %s for %s%s.\n", reply.Invite.ID, fence.invitee(*reply.Invite), keyFate(*reply.Invite))
+		if reply.Invite.Group && reply.StillJoined > 0 {
+			fmt.Printf("The %d who joined with it keep the app; to remove them too: ovenlight revoke %s\n", reply.StillJoined, reply.Invite.ID)
 		}
 		return nil
 	}
@@ -275,13 +277,15 @@ func cmdGuests(args []string) error {
 	default:
 		return err
 	}
-	if *asJSON {
-		return writeGuestsJSON(os.Stdout, list)
-	}
 	// Fenced, since agents read it too: a guest's name, which someone joining with a group
-	// invite typed, and each device's, which its phone chose.
+	// invite typed, and each device's, which its phone chose. The notice goes to stderr.
 	fence := newFence(othersChose)
 	defer fence.noticeTo(os.Stderr)
+	if *asJSON {
+		v := list.view()
+		v.fence(fence)
+		return writeGuestsJSON(os.Stdout, v)
+	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	shown := 0
 	for _, g := range list.Guests {
@@ -312,7 +316,7 @@ func cmdGuests(args []string) error {
 			if inv.Review {
 				state += " (review)"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, inv.To, inv.Person, inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, fence.invitee(inv), inv.Person, inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
 		}
 		w.Flush()
 	}
@@ -410,10 +414,11 @@ func lastOpened(g Guest, since time.Time) string {
 
 // writeGuestsJSON writes the list as GET /v1/guests answers it, without the stored
 // records' key hashes and tailnet details.
-func writeGuestsJSON(w io.Writer, list guestList) error {
+func writeGuestsJSON(w io.Writer, v guestListView) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(list.view())
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
 }
 
 // keyFate ends the line about a canceled invite: whether its key was deleted.
@@ -457,7 +462,7 @@ func cmdRevoke(args []string) error {
 		}
 	}
 	for _, inv := range reply.Revoke.Canceled {
-		fmt.Printf("Canceled invite %s for %s to %s%s.\n", inv.ID, inv.To, inv.App, keyFate(inv))
+		fmt.Printf("Canceled invite %s for %s to %s%s.\n", inv.ID, fence.invitee(inv), inv.App, keyFate(inv))
 	}
 	for _, inv := range reply.Revoke.OpenGroups {
 		fmt.Printf("The group link %s (%s) they joined through is still open, so they can join again with it. To stop it: ovenlight share --cancel %s\n",

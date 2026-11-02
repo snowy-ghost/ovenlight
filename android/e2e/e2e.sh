@@ -1852,7 +1852,8 @@ if [[ $SCENARIO == sharing ]]; then
   say "sharing: Recipes made shareable, as the owner's"
   shareable_recipes Dimitri
   # The connector's guests and invites, as the admin API lists them.
-  guests() { c guests --config $D/config.json --state $D/st --json; }
+  # The names it fences for agents come unfenced.
+  guests() { c guests --config $D/config.json --state $D/st --json | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))'; }
   # The system's prompt for the screen lock again, titled $1, answered with fingerprint 1.
   confirm_with_finger() {
     KEEP_LOCK=1 await_text 15 "$1" || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
@@ -2016,7 +2017,7 @@ if [[ $SCENARIO == sharing ]]; then
   tap_text "Open Garden"
   close_tip
   await_text 40 "Garden beds" || { shot sharing-failed; fail "Garden didn't open: $(screen_text | tr '\n' '|')"; }
-  cr guests --json | python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Dimitri" and not g.get("removedAt") for g in json.load(sys.stdin)["guests"]) else 1)' ||
+  cr guests --json | python3 -c 'import json, re, sys; sys.exit(0 if any(g["name"] == "Dimitri" and not g.get("removedAt") for g in json.loads(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))["guests"]) else 1)' ||
     fail "Riley's connector has no guest Dimitri"
   note "the phone joined Riley's Garden from its link, and Riley's connector has it as a guest"
   say "PASSED"
@@ -2026,7 +2027,8 @@ fi
 if [[ $SCENARIO == groups ]]; then
   say "groups: Owen owns the connector, and Recipes runs as a shareable app node"
   shareable_recipes Owen
-  guests_json() { c guests --config $D/config.json --state $D/st --json; }
+  # The names it fences for agents come unfenced.
+  guests_json() { c guests --config $D/config.json --state $D/st --json | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))'; }
   # The system's prompt for the screen lock again, titled $1, answered with fingerprint 1.
   confirm_with_finger() {
     KEEP_LOCK=1 await_text 15 "$1" || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
@@ -2131,7 +2133,8 @@ assert q["v"] == ["2"] and q["group"] == ["1"] and "to" not in q and "sign" not 
 
   say "groups: the connector lists Ann and the link's joined count"
   read name person device <<<"$(guest_record Ann)" || fail "the connector has no guest Ann: $(guests_json)"
-  c guests --config $D/config.json --state $D/st > $D/guests.txt 2>&1 || fail "guests: $(cat $D/guests.txt)"
+  # Its names come fenced, and unfenced here.
+  c guests --config $D/config.json --state $D/st 2>&1 | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))' > $D/guests.txt || fail "guests: $(cat $D/guests.txt)"
   grep -E "^Ann +$person +recipes .*$device" $D/guests.txt >/dev/null || fail "ovenlight guests doesn't list Ann: $(cat $D/guests.txt)"
   grep -E " Book club +recipes +1 of 10 +sent " $D/guests.txt >/dev/null || fail "ovenlight guests doesn't count Ann on the Book club link: $(cat $D/guests.txt)"
   note "ovenlight guests lists Ann ($person, device $device), and the Book club link at 1 of 10"

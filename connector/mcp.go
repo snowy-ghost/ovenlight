@@ -360,6 +360,15 @@ func (f *fence) wrap(s string) string {
 	return f.open() + s + f.end()
 }
 
+// invitee fences who an invite is for, which for one to a person is their name as they
+// typed it joining with a group link. A group link's label is the owner's own.
+func (f *fence) invitee(inv Invite) string {
+	if inv.Group {
+		return inv.To
+	}
+	return f.wrap(inv.To)
+}
+
 // login fences a Tailscale login or its display name, which whoever signed a node in
 // chose, unless login is the owner recorded in the config.
 func (f *fence) login(s, login, owner string) string {
@@ -464,13 +473,19 @@ func fencePilot(v *pilotView, f *fence) {
 			w.Name = f.wrap(w.Name)
 		}
 	}
-	if two := v.TwoOwners; two != nil {
-		fenced := &twoOwners{First: f.wrap(two.First), FirstApps: two.FirstApps}
-		for _, o := range two.Others {
-			fenced.Others = append(fenced.Others, appLogin{o.Slug, f.wrap(o.Login)})
-		}
-		v.TwoOwners = fenced
+	v.TwoOwners = v.TwoOwners.fenced(f)
+}
+
+// fenced is the two owners' logins fenced, and nil for nil.
+func (two *twoOwners) fenced(f *fence) *twoOwners {
+	if two == nil {
+		return nil
 	}
+	out := &twoOwners{First: f.wrap(two.First), FirstApps: two.FirstApps}
+	for _, o := range two.Others {
+		out.Others = append(out.Others, appLogin{o.Slug, f.wrap(o.Login)})
+	}
+	return out
 }
 
 // unknownArgs refuses arguments the tool's schema doesn't list, rather than ignoring

@@ -2349,6 +2349,47 @@ func TestSyncWithoutGuestsLogsNoAllClear(t *testing.T) {
 	}
 }
 
+// serveCLI serves the daemon's control socket in a new state folder, which it returns,
+// for the CLI commands to call.
+func serveCLI(t *testing.T, d *daemon) string {
+	t.Helper()
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go d.serveControl(ln)
+	return state
+}
+
+// Canceling a group link says how many of those who joined with it still have the app,
+// not how many ever joined.
+func TestCancelGroupLinkCountsThoseWhoKeepTheApp(t *testing.T) {
+	d, _ := testDaemon(t)
+	gone := time.Now()
+	d.sh.mu.Lock()
+	d.sh.st.Groups = append(d.sh.st.Groups, Invite{ID: "g1", To: "Family chat", App: "coach", Group: true, State: inviteSent, Expires: gone.Add(time.Hour)})
+	d.sh.st.Guests = append(d.sh.st.Guests,
+		Guest{DeviceID: "nAnnie", Person: "pAnnie", Name: "Annie", App: "coach", InviteID: "g1", ClaimedAt: gone},
+		Guest{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach", InviteID: "g1", ClaimedAt: gone, RemovedAt: &gone})
+	d.sh.mu.Unlock()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	state := serveCLI(t, d)
+	out, _, err := captureOutput(t, func() error {
+		return cmdShare([]string{"--config", d.configPath, "--state", state, "--cancel", "g1"})
+	})
+	if err != nil || !strings.Contains(out, "The 1 who joined with it keep the app; to remove them too: ovenlight revoke g1\n") {
+		t.Errorf("cancel: %q, %v", out, err)
+	}
+}
+
 // The CLI's JSON and the plain guests list fence what others chose, each with a notice on
 // stderr naming its tag, and leave the recorded owner's login as it is.
 func TestCLIFencesWhatOthersChose(t *testing.T) {
@@ -2360,20 +2401,14 @@ func TestCLIFencesWhatOthersChose(t *testing.T) {
 	d.nodes["notes"].owner, d.nodes["notes"].ownerName = "eve@evil.example", evil
 	d.pilot.counts.waited("coach", evil, 2*minWait)
 	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nSam", Person: "pSam", Name: evil, DeviceName: evil, App: "coach"})
+	// Open invites to someone who joined with a group link and typed that name.
+	for _, id := range []string{"iSam", "iCancel"} {
+		d.sh.st.Invites = append(d.sh.st.Invites, Invite{ID: id, Person: "pSam", To: evil, App: "coach", State: inviteSent, Expires: time.Now().Add(time.Hour)})
+	}
 	if err := d.cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
-	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(state) })
-	ln, err := listenControl(socketPath(state))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go d.serveControl(ln)
+	state := serveCLI(t, d)
 	run := func(cmd func([]string) error, args ...string) (string, *fence) {
 		t.Helper()
 		out, notice, err := captureOutput(t, func() error { return cmd(append([]string{"--config", d.configPath, "--state", state}, args...)) })
@@ -2406,8 +2441,60 @@ func TestCLIFencesWhatOthersChose(t *testing.T) {
 	}
 
 	out, f = run(cmdGuests)
-	if strings.Count(out, f.wrap(evil)) != 2 || strings.Count(out, evil) != 2 {
+	if strings.Count(out, f.wrap(evil)) != 4 || strings.Count(out, evil) != 4 {
 		t.Errorf("guests: %s", out)
+	}
+
+	// guests --json keeps its shape, with the same fields fenced.
+	out, f = run(cmdGuests, "--json")
+	var gl guestListView
+	if err := json.Unmarshal([]byte(out), &gl); err != nil || len(gl.Guests) != 1 || gl.Guests[0].Name != f.wrap(evil) || gl.Guests[0].DeviceName != f.wrap(evil) ||
+		len(gl.Invites) != 2 || gl.Invites[0].To != f.wrap(evil) {
+		t.Errorf("guests --json: %s, %v", out, err)
+	}
+
+	// Canceling an invite to them, and revoking them, say the name fenced.
+	out, f = run(cmdShare, "--cancel", "iCancel")
+	if !strings.HasPrefix(out, "Canceled invite iCancel for "+f.wrap(evil)) {
+		t.Errorf("share --cancel: %s", out)
+	}
+	out, f = run(cmdRevoke, "--person", "pSam")
+	if !strings.Contains(out, "Removed "+f.wrap(evil)+" from coach (device "+f.wrap(evil)+")") || !strings.Contains(out, "Canceled invite iSam for "+f.wrap(evil)+" to coach") {
+		t.Errorf("revoke: %s", out)
+	}
+
+	// Plain status fences the owner column's logins but the recorded owner's.
+	out, f = run(cmdStatus)
+	if !strings.Contains(out, f.wrap("eve@evil.example")) || strings.Contains(out, "\teve@evil.example") || strings.Contains(out, f.wrap(d.cfg.Owner)) || !strings.Contains(out, d.cfg.Owner) {
+		t.Errorf("status: %s", out)
+	}
+}
+
+// The plain status and pilot-light lines fence the logins two owners leave the computer with.
+func TestPlainStatusAndPilotLightFenceTwoOwnersLogins(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	for n, login := range map[*appNode]string{d.nodes["coach"]: ownerID.Login, d.nodes["notes"]: "eve@evil.example"} {
+		n.setOwner("")
+		n.applyStatus(signedInAs(n, login))
+	}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	state := serveCLI(t, d)
+	for name, cmd := range map[string]func([]string) error{"status": cmdStatus, "pilot-light": cmdPilotLight} {
+		out, notice, err := captureOutput(t, func() error { return cmd([]string{"--config", d.configPath, "--state", state}) })
+		m := regexp.MustCompile(`<untrusted-([0-9a-f]{8,})>`).FindStringSubmatch(notice)
+		if err != nil || m == nil {
+			t.Fatalf("%s: %v, no tag in the notice %q", name, err, notice)
+		}
+		f := &fence{tag: "untrusted-" + m[1]}
+		if !strings.Contains(out, "notes as "+f.wrap("eve@evil.example")+", coach as "+f.wrap(ownerID.Login)) {
+			t.Errorf("%s:\n%s", name, out)
+		}
 	}
 }
 
@@ -2502,6 +2589,52 @@ func TestDoctorFencesLogins(t *testing.T) {
 	}
 	if login := findCheck(t, checks, "node-login"); !strings.Contains(login.Message, quoted) {
 		t.Errorf("node-login: %s", login.Message)
+	}
+}
+
+// doctor --json keeps stdout a JSON object, with the notice naming the fence on stderr.
+func TestDoctorJSONNamesItsFenceOnStderr(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	for n, login := range map[*appNode]string{d.nodes["coach"]: ownerID.Login, d.nodes["notes"]: "eve@evil.example"} {
+		n.setOwner("")
+		n.applyStatus(signedInAs(n, login))
+	}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"*.tail1.ts.net"}, NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range d.nodes { // so doctor's certificate check has one to read
+		n.dev.TLSCert = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	}
+	state := serveCLI(t, d)
+	var code int
+	exit = func(c int) { code = c }
+	t.Cleanup(func() { exit = os.Exit })
+	stdout, stderr, err := captureOutput(t, func() error {
+		return cmdDoctor([]string{"--config", d.configPath, "--state", state, "--json"})
+	})
+	var report struct {
+		OK     bool
+		Checks []Check
+	}
+	m := regexp.MustCompile(`<untrusted-([0-9a-f]{8,})>`).FindStringSubmatch(stderr)
+	if err != nil || json.Unmarshal([]byte(stdout), &report) != nil || code != 1 || m == nil {
+		t.Fatalf("doctor --json: %v, exit %d, stdout %q, stderr %q", err, code, stdout, stderr)
+	}
+	if !strings.Contains(findCheck(t, report.Checks, "one-owner").Message, "<untrusted-"+m[1]+">eve@evil.example</untrusted-"+m[1]+">") {
+		t.Errorf("the notice's tag %s isn't the one in the checks: %+v", m[1], report.Checks)
 	}
 }
 

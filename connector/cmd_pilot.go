@@ -197,7 +197,9 @@ func cmdPilotLight(args []string) error {
 		return enc.Encode(reply.PilotLight)
 	}
 	if v := reply.PilotLight; v != nil && v.TwoOwners != nil {
-		fmt.Println(twoOwnersLine(v.TwoOwners))
+		f := newFence(othersChose)
+		defer f.noticeTo(os.Stderr)
+		fmt.Println(twoOwnersLine(v.TwoOwners.fenced(f)))
 	}
 	fmt.Println(pilotLine(reply.PilotLight))
 	for _, line := range pilotRelayLines(reply.PilotLight, time.Now()) {

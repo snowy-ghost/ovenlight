@@ -335,7 +335,9 @@ list of `checks`. Each check has an `id`, the `app` it's about when there is one
 `status` of `ok`, `warn` or `fail`, and a `message`. Most problems also have a `fix` and an
 `actor`, which says who applies it: `agent` or `person`. A fix the person makes on a web
 page, such as the Tailscale admin console, comes with its `url`. Both commands exit 1 when
-a check fails.
+a check fails. `doctor --json` fences the Tailscale logins in its messages and fixes in
+`<untrusted-...>` tags, as other answers an agent reads fence what others chose, and
+prints a notice naming the tag on stderr, so stdout stays the JSON object.
 
 ## Share an app
 
