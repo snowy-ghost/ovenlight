@@ -15,8 +15,8 @@ writes `sitemap.xml`, all of which git ignores. Wrangler runs it before each dep
 goes nowhere, and CI runs it on every push. `docs.js` adds the Copy buttons on code.
 
 The home, support, privacy and docs pages share `style.css`; the join page keeps its styles
-inline, since its Content-Security-Policy loads nothing but `join.js` and same-origin
-images. Screenshots in `images/` come in WebP with a JPEG fallback, at 480 and 960 px wide.
+inline, since its Content-Security-Policy loads nothing but `join.js` and images from
+ovenlight.app. Screenshots in `images/` come in WebP with a JPEG fallback, at 480 and 960 px wide.
 The repo's README uses the 480 px JPEGs, and `launcher-480.jpg` and `join-house-guide-480.jpg`
 (with their dark versions) are there for it alone.
 The launch clip's video goes through a small Worker, `scripts/siteworker`, which answers
@@ -38,7 +38,7 @@ app claims too: the join page's Open in Ovenlight on iPhone links there, since i
 for a tapped link only to another domain than the page's own. The Worker
 (`scripts/siteworker`) marks them `X-Robots-Tag: noindex` and redirects every other path
 there to the same path on `ovenlight.app`, so the join page names its images by full URL.
-Every request now runs the Worker (`run_worker_first`), since a route pattern can't name a host.
+Every request runs the Worker (`run_worker_first`).
 `node --test scripts/siteworker/*.test.js` tests it and the join page.
 `.well-known/assetlinks.json` does the same on Android, for builds signed with Google
 Play's app signing key only (Play Console, Test and release, App integrity), never the upload
@@ -58,6 +58,7 @@ editing. Use the pinned wrangler, which `npm ci` installs from the lockfile (sig
     git worktree add --detach /tmp/ovenlight-site origin/master
     cd /tmp/ovenlight-site
     npm ci
+    node --test scripts/siteworker/*.test.js
     node_modules/.bin/wrangler deploy --message "$(git rev-parse HEAD)"
 
 Then fetch every file back and compare it with the commit and the docs pages the deploy

@@ -116,7 +116,7 @@ data class InviteLink(
 
         // Up to white space as iOS's ICU regex reads \s, the same on the JVM and Android.
         private val linkInText = Regex(
-            """(ovenlight://join[?#]|https://ovenlight\.app/join(\.html|/)?#)[^\t\n\f\r\p{Z}<>"']+""",
+            """(ovenlight://join[?#]|https://(open\.)?ovenlight\.app/join(\.html|/)?#)[^\t\n\f\r\p{Z}<>"']+""",
             RegexOption.IGNORE_CASE,
         )
 

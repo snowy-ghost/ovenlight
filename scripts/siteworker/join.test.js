@@ -39,3 +39,9 @@ test("on open.ovenlight.app an iPhone gets the app and Copy Invite, without Open
   assert.equal(el("ask").hidden, false);
   assert.equal(el("invite").hidden, false);
 });
+
+test("on open.ovenlight.app an Android phone gets Open in Ovenlight with its question", () => {
+  const el = page("open.ovenlight.app", "Mozilla/5.0 (Linux; Android 15; Pixel 9)");
+  assert.equal(el("open").hidden, false);
+  assert.equal(el("have").hidden, false);
+});

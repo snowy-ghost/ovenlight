@@ -115,6 +115,9 @@ class InviteLinkTests {
         assertEquals("3f9a1c2b7e", InviteLink.parse(text = message, allowLocalHTTP = false).invite)
         val universal = "Riley shared Echo Board with you in Ovenlight. Open this link on your iPhone: $universalLink\n"
         assertEquals("3f9a1c2b7e", InviteLink.parse(text = universal, allowLocalHTTP = false).invite)
+        // The join page on iPhone links Open in Ovenlight to the open host, so an address copied from there has it.
+        val open = universal.replace("https://ovenlight.app/join#", "https://open.ovenlight.app/join#")
+        assertEquals(InviteLink.parse(text = universal, allowLocalHTTP = false), InviteLink.parse(text = open, allowLocalHTTP = false))
         assertThrows(InviteLink.ParseError::class.java) { InviteLink.parse(text = "no link here", allowLocalHTTP = false) }
     }
 

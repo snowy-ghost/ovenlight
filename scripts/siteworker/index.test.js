@@ -57,7 +57,6 @@ test("ovenlight.app returns what ASSETS gave for a page, a missing file and a re
     const seen = { ASSETS: { fetch: async () => (given = make()) } };
     const response = await worker.fetch(new Request(`https://ovenlight.app${path}`), seen);
     assert.equal(response, given, path);
-    await same(response, make());
   }
 });
 

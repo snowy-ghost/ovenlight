@@ -84,7 +84,7 @@ data class PilotLightScreenState(
     val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
     val pending: Boolean = false,
-    /** This account's subscription is on hold: the line to fix its payment, and Manage subscription, in place of the plans. */
+    /** This account's subscription is on hold or in a pause: Manage subscription shows, and while nothing else covers, the line to resume it or fix its payment replaces the plans. */
     val onHold: Boolean = false,
     /** A read this opening started is out: a covering answer, once in, replaces the plans. */
     val looking: Boolean = false,
@@ -144,7 +144,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         model.pilotLightOpened()
         model.pilotLightOpen()
     }
-    val coverage = PilotLightStore.coverage(purchase, computers, Instant.now())
+    val coverage = store.coverage()
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
@@ -190,10 +190,9 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
             if (state.looking && !state.pending && !state.onHold && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
             when {
                 state.pending -> Footer(PilotLightCopy.PENDING)
-                // Off whatever a computer last said: the relay won't count the purchase until it's paid.
-                state.onHold -> Footer(PilotLightCopy.ON_HOLD)
                 state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Footer(PilotLightCopy.ON)
+                    if (state.onHold) Footer(PilotLightCopy.ON_HOLD_COVERED)
                     if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
@@ -204,6 +203,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                         }
                     }
                 }
+                state.onHold -> Footer(PilotLightCopy.ON_HOLD)
                 state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
                 state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
                 state.plansProblem != null -> Column {

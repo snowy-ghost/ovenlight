@@ -522,11 +522,14 @@ ovenlight pilot-light alerts quiet 23:00-07:00
 `ovenlight pilot-light alerts quiet off` ends them. Both settings change only while the
 connector runs, and from your phone only while the computer is online.
 
-One Pilot Light purchase covers 10 computers. A computer takes a place the first time it
-uses the purchase, and the place frees 30 days after that computer last reached the relay.
-Nothing frees one sooner. A reinstall that keeps the connector's data keeps its place, and
-one after `--purge` takes a new one. When the relay turns a computer away for this,
-`ovenlight pilot-light` says so.
+One Pilot Light purchase covers 10 computers. A phone with your purchase hands it to the
+computers on the Tailscale account it's signed in to. Sign that phone in to another
+account, and that account's computers get it too, for as long as your subscription lasts.
+A computer takes a place the first time it uses the purchase, and the place frees 30 days
+after that computer last reached the relay. Nothing frees one sooner: a computer you
+uninstall the connector from frees its place a month later. A reinstall that keeps the
+connector's data keeps its place, and one after `--purge` takes a new one. When the relay
+turns a computer away for this, `ovenlight pilot-light` says so.
 
 ## Update
 

@@ -406,15 +406,15 @@ class MembershipNode(
      * Runs a start or stop after the one before. tsnet's close has no time limit, and only a new
      * process can safely replace a node that won't close: while it lingers it can still hold the
      * login's connection and write over the state, so nothing else opens that directory. Later
-     * steps keep their place behind it, running if it ever ends. Past [STEP_LIMIT_MILLIS] the state
+     * steps keep their place behind it, running if it ever ends. Past [stuckAfterMillis] the state
      * says to reopen Ovenlight until the step ends, and past [withinMillis] the caller goes on (null
      * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main.
      */
-    private suspend fun inOrder(withinMillis: Long?, work: suspend () -> Unit) {
+    private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit) {
         val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycle.withLock {
                 val watch = scope.launch {
-                    delay(STEP_LIMIT_MILLIS)
+                    delay(stuckAfterMillis)
                     send(NodeEvent.Error(ConnectionCopy.stuck))
                 }
                 try {
@@ -527,7 +527,8 @@ class MembershipNode(
         // After any start under way, so the node it makes is logged out, not closed with its
         // state deleted, and all in one step, so a start that comes meanwhile makes a node of its
         // own once the state is gone. However long a close before it takes: the state stays till then.
-        inOrder(withinMillis = null) {
+        // A start and a close, each given a step's time, and the logout its 5 seconds.
+        inOrder(withinMillis = null, stuckAfterMillis = STEP_LIMIT_MILLIS * 2 + 5_000) {
             if (node == null) {
                 settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
                     generation += 1
