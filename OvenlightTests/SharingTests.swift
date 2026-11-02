@@ -1435,14 +1435,17 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(NodeActionOverlay.action(for: .awaitingApproval, app: own, ownerEnabled: true), .ownerApproval)
     }
 
-    /// Over a copy, sign-in and approval still get their screen, since no looking for the
-    /// computer gets past them, but a failed node doesn't: the copy's Try Again restarts it.
+    /// Over a copy, sign-in, approval and a stuck node still get their screen, since no looking
+    /// for the computer gets past them, but another failed node doesn't: the copy's Try Again
+    /// restarts it.
     func testSignInAndApprovalShowOverACopy() {
         let own = app("coach.tailabc123.ts.net", in: nil)
         let login = NodeState.needsLogin(URL(string: "https://login.example/a")!)
         XCTAssertEqual(NodeActionOverlay.action(for: login, app: own, ownerEnabled: true, overCopy: true), .signIn)
         XCTAssertEqual(NodeActionOverlay.action(for: .awaitingApproval, app: own, ownerEnabled: true, overCopy: true), .ownerApproval)
         XCTAssertNil(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true, overCopy: true))
+        XCTAssertEqual(NodeActionOverlay.action(for: .failed(ConnectionCopy.stuck), app: own, ownerEnabled: true, overCopy: true),
+                       .failed(ConnectionCopy.stuck))
         XCTAssertEqual(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true),
                        .failed("Ovenlight lost its connection."))
     }
