@@ -5219,7 +5219,7 @@ func TestPilotCounts(t *testing.T) {
 	v = d.pilotView()
 	lines := countLines(&v, []appStatus{{NodeStatus: NodeStatus{appInfo: d.cfg.Apps[0].view()}}})
 	if len(lines) != 1 || !strings.Contains(lines[0], "1 person waited for this computer to accept an invite, the longest 8 days") ||
-		!strings.Contains(lines[0], "--keep-warm everyone") || !strings.Contains(lines[0], "Pilot Light's relay held back 2 notifications, past the 15 phones a computer may notify") {
+		!strings.Contains(lines[0], "--keep-warm everyone") || !strings.Contains(lines[0], "Pilot Light's relay didn't deliver 2 notifications, past the 15 phones a computer may notify") {
 		t.Errorf("status: %q", lines)
 	}
 
