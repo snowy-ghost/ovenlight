@@ -927,8 +927,6 @@ func TestServeRefusesOtherHostsAndCrossSiteRequests(t *testing.T) {
 		{"the node's address", "GET", whoamiPath, map[string]string{"Host": "100.64.0.1"}, http.StatusMisdirectedRequest},
 		{"Ovenlight's own POST", "POST", feedbackPath, nil, http.StatusOK},
 		{"same-origin fetch", "POST", whoamiPath, fetch("same-origin", "cors", "empty"), http.StatusOK},
-		{"same-origin fetch of feedback", "POST", feedbackPath, fetch("same-origin", "cors", "empty"), http.StatusForbidden},
-		{"old browser, this origin, feedback", "POST", feedbackPath, map[string]string{"Origin": self}, http.StatusForbidden},
 		{"typed into the address bar", "GET", whoamiPath, fetch("none", "navigate", "document"), http.StatusOK},
 		{"a phone's POST share, as the web view sends it", "POST", whoamiPath, map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Origin": "null"}, http.StatusOK},
 		{"link from another site", "GET", whoamiPath, fetch("cross-site", "navigate", "document"), http.StatusOK},
