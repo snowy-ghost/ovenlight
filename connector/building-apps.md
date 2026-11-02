@@ -54,7 +54,8 @@ public files, and not in `/tmp`. A new version sent to an always-on computer lea
   Ovenlight's connection to the computer, so Ovenlight removes them from pages (Android's
   WebView refuses WebTransport itself). Don't build calls or peer-to-peer features.
 - **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
-  always fails with a permission error.
+  never gives a position. On iPhone it may never call back, even with a `timeout`, so don't
+  wait on it. Let the person type a place instead.
 - **Speech recognition and barcode detection.** On Android, `SpeechRecognition` and
   `BarcodeDetector` aren't available, though a frame's first, empty document has them
   until its own page loads.
