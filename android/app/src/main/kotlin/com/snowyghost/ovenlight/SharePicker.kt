@@ -66,11 +66,13 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
             sending = null
             // Closed, replaced or locked meanwhile, nothing goes.
             if (!model.shareMaySend(item)) return@launch
-            model.shareHandoff.delete()
+            // A failed one keeps the item until its alert's OK closes the picker, so a return
+            // to Ovenlight meanwhile finds the same share and leaves the alert up.
             if (reach != Reach.Reached) {
                 failure = ShareCopy.cantReach(app)
                 return@launch
             }
+            model.shareHandoff.delete()
             model.pool.share(request, app)
             model.router.open(app)
         }
