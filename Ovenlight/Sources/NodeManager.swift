@@ -1258,15 +1258,18 @@ final class NodeManager: ObservableObject {
     /// Logs the owner's node out and forgets it, then the apps found on the owner's computers,
     /// and lets it start again: now if Use My Own Computers is on by then, since one tapped
     /// meanwhile couldn't start it during the forget. A later sign-in starts it otherwise. A
-    /// call while one runs waits for it.
+    /// call while one runs waits for it, and goes again if it marked a Sign Out after that one
+    /// cleared its mark.
     private func forgetOwner() async {
-        if signOut == nil {
-            signOut = Task {
-                await forgetOwnerSteps()
-                signOut = nil
+        repeat {
+            if signOut == nil {
+                signOut = Task {
+                    await forgetOwnerSteps()
+                    signOut = nil
+                }
             }
-        }
-        await signOut?.value
+            await signOut?.value
+        } while signingOut
     }
 
     private var signOut: Task<Void, Never>?
@@ -1304,7 +1307,7 @@ final class NodeManager: ObservableObject {
     /// unset, and the next launch finishes it.
     func finishSignOut() async {
         // Use My Own Computers tapped before this ran waits for its end (`enableOwner`).
-        guard UserDefaults.standard.bool(forKey: Self.signOutPendingKey) else { return }
+        guard signingOut else { return }
         // Through the same steps as `disableOwner`: a saved login logs out first, so the device
         // doesn't stay listed.
         await forgetOwner()
