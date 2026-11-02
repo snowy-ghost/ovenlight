@@ -2050,7 +2050,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
                 .distinctUntilChanged().collectLatest { if (it != null) refreshSharing(force = true) }
         }
         background.launch { tiles.map { apps -> apps.map { it.host }.toSet() }.distinctUntilChanged().drop(1).collectLatest { refreshSharing(force = true) } }
-        background.launch { sharing.machines.collect { store.listed() } }
+        background.launch { sharing.machines.collectLatest { store.listed() } }
         nodes.enableOwner()
         shape.script(this)
         repeat(200) { randomStep() }
