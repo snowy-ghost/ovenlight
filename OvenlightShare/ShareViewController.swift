@@ -32,18 +32,21 @@ final class ShareViewController: UIViewController {
 
         Task { @MainActor in
             let item = await ShareItem.from(extensionContext?.inputItems as? [NSExtensionItem] ?? [])
-            guard !item.isEmpty else {
-                message.text = "Ovenlight takes links and text, not files."
-                return
-            }
-            do {
-                try ShareHandoff().write(item)
-                message.text = "Open Ovenlight to choose an app"
+            if item.isEmpty {
+                say("Ovenlight takes links and text, not files.")
+            } else if (try? ShareHandoff().write(item)) != nil {
+                say("Open Ovenlight to choose an app")
                 Self.notify()
-            } catch {
-                message.text = "Ovenlight couldn’t take this. Share it again."
+            } else {
+                say("Ovenlight couldn’t take this. Share it again.")
             }
         }
+    }
+
+    /// The outcome, where VoiceOver goes as it shows.
+    private func say(_ words: String) {
+        message.text = words
+        UIAccessibility.post(notification: .screenChanged, argument: message)
     }
 
     /// A way back, only if notifications are already allowed: this never asks, and says nothing
