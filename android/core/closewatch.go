@@ -1,8 +1,9 @@
 package core
 
 // A close that hangs leaves nothing to go on but the log of the phone it happened on, so this
-// writes out where every goroutine is waiting as a close starts, and again past
-// closeWatchAfter, as the iPhone's TailscaleKit does. The lines go to logcat in every build,
+// writes out where every goroutine is waiting as a node's first close starts, and again past
+// closeWatchAfter, as the iPhone's TailscaleKit does. Each line starts with the node's ID, as
+// nodes close together. The lines go to logcat in every build,
 // where a bug report keeps them. Nothing here goes over the network, and they carry function
 // names and source lines, nothing about the person.
 
@@ -22,20 +23,24 @@ var (
 )
 
 // watchClose starts the watch and returns what ends it. The first stacks are read here, before
-// the close moves them, which waits on nothing but the runtime. They are written on goroutines
-// of their own, so a log that sticks can't hold a close up.
-func watchClose() (done func()) {
+// the close moves them, which waits on nothing but the runtime, unless the node is already
+// closed. A close of a closed node is still watched, as it can wait behind a hung one. The
+// stacks are written on goroutines of their own, so a log that sticks can't hold a close up.
+func watchClose(id string, closed bool) (done func()) {
 	began := time.Now()
-	go logStacks("close is starting", readStacks())
+	sink := func(line string) { closeSink(id + ": " + line) }
+	if !closed {
+		go logStacks(sink, "close is starting", readStacks())
+	}
 	var late atomic.Bool
 	watch := time.AfterFunc(closeWatchAfter, func() {
 		late.Store(true)
-		logStacks("close is still waiting", readStacks())
+		logStacks(sink, "close is still waiting", readStacks())
 	})
 	return func() {
 		watch.Stop()
 		if late.Load() {
-			go closeSink(fmt.Sprintf("close returned after %s", time.Since(began).Round(time.Second)))
+			go sink(fmt.Sprintf("close returned after %s", time.Since(began).Round(time.Second)))
 		}
 	}
 }
@@ -50,10 +55,10 @@ func readStacks() string {
 	return string(buf[:n])
 }
 
-func logStacks(first, stacks string) {
-	closeSink(first)
+func logStacks(sink func(string), first, stacks string) {
+	sink(first)
 	for _, line := range stackLines(stacks) {
-		closeSink(line)
+		sink(line)
 	}
 }
 

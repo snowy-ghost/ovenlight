@@ -35,6 +35,15 @@ class InviteScannerTests {
         assertEquals(link, InviteScanner.invite(frame(link), rowStride = 704, width = 640, height = 480))
     }
 
+    /** A code of the open host's link, as one copied from the join page on iPhone, reads and joins. */
+    @Test
+    fun testAnOpenHostCodeJoins() {
+        val open = link.replace("https://ovenlight.app/", "https://open.ovenlight.app/")
+        val read = InviteScanner.invite(frame(open), rowStride = 704, width = 640, height = 480)
+        assertEquals(open, read)
+        assertEquals(InviteLink.parse(link, allowLocalHTTP = false), InviteLink.parse(read!!, allowLocalHTTP = false))
+    }
+
     @Test
     fun testACodeThatIsntAnInviteReadsAsNothing() {
         assertNull(InviteScanner.invite(frame("https://ovenlight.app/support"), rowStride = 704, width = 640, height = 480))

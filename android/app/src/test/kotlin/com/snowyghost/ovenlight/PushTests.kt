@@ -23,11 +23,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -240,12 +242,36 @@ class PushTests {
     }
 
     /**
-     * A removal through the owner's node stays owed when a computer answers without Pilot
-     * Light, as one rolled back to 1.1.3 does, until an update brings Pilot Light back there.
+     * A removal through the owner's node stays owed when a computer that took this phone's
+     * registration answers without Pilot Light, as one rolled back to 1.1.3 does, until an
+     * update brings Pilot Light back there.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testARemovalAnsweredWithoutPilotLightStaysOwed() = runTest {
+        val (push, owed, answer) = removalWithoutPilotLight(registeredFirst = true)
+        assertNotNull("a rolled-back computer's answer dropped the removal", owed())
+        answer(FetchResponse(200, "{}".toByteArray()))
+        push.retryPending().joinAll()
+        assertNull(owed())
+    }
+
+    /** Android only: a computer that never took this phone's registration, as one on 1.1.3, owes it no removal past its answer. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalToAComputerThatNeverTookTheRegistrationEndsAtItsAnswer() = runTest {
+        val (push, owed, _) = removalWithoutPilotLight(registeredFirst = false)
+        assertNull("asked again at every look", owed())
+        assertTrue("nothing left to send", push.retryPending().isEmpty())
+    }
+
+    /**
+     * An owner app removed at a computer that answers it without Pilot Light: one that took its
+     * registration first ([registeredFirst]), or one that made its key and was answered so.
+     * Returns the registration, the removal owed, and what sets the computer's next answer.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.removalWithoutPilotLight(registeredFirst: Boolean): Triple<PushRegistration, () -> JsonElement?, (FetchResponse) -> Unit> {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -254,19 +280,28 @@ class PushTests {
         )
         val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
         val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
-        keys.key(app.host, owner = true, create = true)!!
-        var answer = FetchResponse(404, """{"error":"not found","code":"not_found"}""".toByteArray())
-        clients.respond = { answer }
+        var answer = FetchResponse(200, """{"notifies":true}""".toByteArray())
+        val removals = mutableListOf<String>()
+        clients.respond = { request ->
+            okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8().takeIf { "remove" in it }?.let { removals += it }
+            answer
+        }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
         nodes.enableOwner()
         advanceTimeBy(100)
-        fun owed() = preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] }
+        if (registeredFirst) {
+            val answered = CompletableDeferred<Unit>()
+            push.onNotifies = { answered.complete(Unit) }
+            push.registerIfDue(app, nodes.owner)
+            answered.await()
+        } else {
+            keys.key(app.host, owner = true, create = true)!!
+        }
 
+        answer = FetchResponse(404, """{"error":"not found","code":"not_found"}""".toByteArray())
         push.forget(app, apps = emptyList()).joinAll()
-        assertNotNull("a rolled-back computer's answer dropped the removal", owed())
-        answer = FetchResponse(200, "{}".toByteArray())
-        push.retryPending().joinAll()
-        assertNull(owed())
+        assertEquals("the removal went", 1, removals.size)
+        return Triple(push, { preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] } }, { answer = it })
     }
 
     /**
@@ -276,6 +311,27 @@ class PushTests {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testSigningOutTellsTheConnectors() = runTest {
+        val (order, removal, owed) = signOut(answering = 200)
+        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push $removal", "logout"), order)
+        assertNull("nothing left owed", owed)
+    }
+
+    /** A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutTriesAFailingRemovalOnce() = runTest {
+        val (order, removal, owed) = signOut(answering = 503)
+        assertEquals("the removal was tried again", listOf("https://coach.tailabc123.ts.net/__ovenlight/push $removal", "logout"), order)
+        assertNotNull("the removal isn't owed", owed)
+    }
+
+    /**
+     * Signs out with one app found on the owner's computer, whose connector answers its removal
+     * with [answering]: what was posted to it and when the node logged out, the removal, and what's
+     * still owed there.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.signOut(answering: Int): Triple<List<String>, String, JsonElement?> {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -289,7 +345,7 @@ class PushTests {
         val order = mutableListOf<String>()
         clients.respond = { request ->
             order += "${request.url} ${okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()}"
-            FetchResponse(200, "{}".toByteArray())
+            FetchResponse(answering, "{}".toByteArray())
         }
         clients.onLogout = { order += "logout" }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
@@ -298,8 +354,7 @@ class PushTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
 
         nodes.disableOwner()
-        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push ${PushRegistration.removal(keys.publicKey(key))}", "logout"), order)
-        assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
+        return Triple(order, PushRegistration.removal(keys.publicKey(key)), preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
     }
 
     /**
