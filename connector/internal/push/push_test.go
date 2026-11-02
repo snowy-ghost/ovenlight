@@ -133,6 +133,15 @@ func TestValidToken(t *testing.T) {
 	}
 }
 
+// StripControl takes the characters that change the direction of text out too, which
+// reorder what a terminal draws, and leaves the marks that only suggest a direction.
+func TestStripControlTakesDirectionControls(t *testing.T) {
+	const dirs = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+	if got := StripControl("GET /"+dirs+"a\u200fb\u200e 200\n", true); got != "GET /a\u200fb\u200e 200\n" {
+		t.Errorf("StripControl = %q", got)
+	}
+}
+
 func TestCleanCutAndPaths(t *testing.T) {
 	if got := Clean(" a\x00b\nc\td\x1b ", false); got != "abcd" {
 		t.Errorf("Clean = %q", got)
