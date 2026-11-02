@@ -1243,6 +1243,38 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Error("the owner's copy didn't go after the hold")
 			}
 		}},
+		{"3 a revocation's own writes spent", func(t *testing.T, s *scene) {
+			// A removal the relay holds back for the day waits out its Retry-After, with no
+			// round to send it and the index again until then, and goes after.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+				}
+				return nil
+			})
+			s.remove(sam)
+			s.round(time.Minute)
+			slot := strings.TrimPrefix(slotOf(t, tablet.device), "/v1/box/")
+			indexes, puts := len(s.relay.calls("/v1/box/index")), s.putsTo(slot)
+			s.live(10 * time.Minute)
+			if got := len(s.relay.calls("/v1/box/index")); got != indexes {
+				t.Errorf("%d indexes while the removal waited out its 429", got-indexes)
+			}
+			if got := s.putsTo(slot); got != puts {
+				t.Errorf("%d tries of the removal within its Retry-After", got-puts)
+			}
+			s.refuseFor(nil)
+			s.round(10 * time.Hour)
+			tablet.want = mailbox.KindRemoved
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+				t.Errorf("Sam's slot after the Retry-After: %+v", got)
+			}
+		}},
 		{"4 manifests that don't land", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)

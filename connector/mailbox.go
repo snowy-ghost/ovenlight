@@ -1312,6 +1312,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		case !object:
 			// The relay's own failure, or its refusal of this computer.
 			r.failed("uploading to the mailbox", err)
+			if e := new(push.Error); t.revocation() && rateLimited(err) && errors.As(err, &e) {
+				// The rest share the purchase's pool: none goes before its Retry-After, so no
+				// round comes only to send them and the index again.
+				for _, t := range queue[i:] {
+					if t.revocation() {
+						p.box.waits[t.key] = wait{stamp: r.stamp(), wait: max(e.RetryAfter, time.Minute)}
+					}
+				}
+			}
 			for _, t := range queue[i:] {
 				r.fare(t.job, jobFailed)
 			}
