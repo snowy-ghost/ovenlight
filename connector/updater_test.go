@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -298,6 +299,24 @@ func TestUpdaterRefreshesTheUninstallScript(t *testing.T) {
 		if srv.count(archive) != 6 || srv.count(later) != 0 || (tu.st.Unpacked != "") != recorded || c != "no script" && string(b) != "uninstall 1.1.2" {
 			t.Errorf("%s: %d and %d downloads, record %q, script %q", c, srv.count(archive), srv.count(later), tu.st.Unpacked, b)
 		}
+	}
+}
+
+// A release given its script once gives it again when it comes back after another ran,
+// such as an installer's older release whose own script went into the folder.
+func TestUpdaterRefreshesTheUninstallScriptAfterAnotherReleaseRan(t *testing.T) {
+	srv := newReleaseServer(t)
+	srv.publish("1.2.0", "1.1.0", "1.1.0", 1)
+	dir := t.TempDir()
+	jsonfile.Save(filepath.Join(dir, updateStateFile), &updateState{CheckedBy: "1.1.4", Unpacked: "1.2.0", UnpackTries: 1,
+		Minute: 12 * 60, Updated: &updateEvent{From: "1.1.4", To: "1.2.0"}})
+	tu := newTestUpdater(t, srv, dir, "1.2.0", at(0, 12, 0), false)
+	tu.unpacked = t.TempDir()
+	script := filepath.Join(tu.unpacked, uninstallScript())
+	os.WriteFile(script, []byte("uninstall 1.1.4"), 0o755)
+	tu.pollAt(at(0, 12, 1))
+	if b, _ := os.ReadFile(script); string(b) != "uninstall 1.2.0" || tu.st.Unpacked != "1.2.0" || tu.st.UnpackTries != 0 {
+		t.Errorf("%q, record %q, %d tries", b, tu.st.Unpacked, tu.st.UnpackTries)
 	}
 }
 
