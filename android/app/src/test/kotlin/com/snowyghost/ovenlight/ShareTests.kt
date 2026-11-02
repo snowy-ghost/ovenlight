@@ -20,6 +20,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Sharing into an app: what a manifest declares, what an item becomes, which rows the picker
@@ -508,27 +510,52 @@ class ShareTests {
 
     @Test
     fun testAShareOfTextTakesItsTextSubjectAndLink() {
-        val item = ShareActivity.intake(send("https://example.com/soup").putExtra(Intent.EXTRA_SUBJECT, "Soup"), ownPackage)
+        val item = ShareActivity.intake(send("https://example.com/soup").putExtra(Intent.EXTRA_SUBJECT, "Soup"))
         assertEquals(ShareItem("Soup", url = "https://example.com/soup"), item)
     }
 
     @Test
     fun testOnlyASendOfTextIsTaken() {
-        assertNull("another action", ShareActivity.intake(send().setAction(Intent.ACTION_SEND_MULTIPLE), ownPackage))
-        assertNull("a view", ShareActivity.intake(send().setAction(Intent.ACTION_VIEW), ownPackage))
-        assertNull("an image", ShareActivity.intake(send(type = "image/png"), ownPackage))
-        assertNull("no type", ShareActivity.intake(send(type = null), ownPackage))
-        assertNull("nothing in it", ShareActivity.intake(send(null), ownPackage))
+        assertNull("another action", ShareActivity.intake(send().setAction(Intent.ACTION_SEND_MULTIPLE)))
+        assertNull("a view", ShareActivity.intake(send().setAction(Intent.ACTION_VIEW)))
+        assertNull("an image", ShareActivity.intake(send(type = "image/png")))
+        assertNull("no type", ShareActivity.intake(send(type = null)))
+        assertNull("nothing in it", ShareActivity.intake(send(null)))
     }
 
     @Test
     fun testAShareNamingAFileOrOurOwnFilesIsRefused() {
         val refused = listOf("file:///data/data/$ownPackage/files/Ovenlight/apps.json", "content://$ownPackage.downloads/x", "content://$ownPackage.captures/x")
         for (uri in refused.map(Uri::parse)) {
-            assertNull("stream $uri", ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, uri), ownPackage))
-            assertNull("clip $uri", ShareActivity.intake(send().apply { clipData = ClipData.newRawUri(null, uri) }, ownPackage))
-            assertNull("data $uri", ShareActivity.intake(send().setDataAndType(uri, "text/plain"), ownPackage))
+            assertNull("stream $uri", ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, uri)))
+            assertNull("data $uri", ShareActivity.intake(send().setDataAndType(uri, "text/plain")))
         }
-        assertEquals("another app's file goes unread", "Soup", ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, Uri.parse("content://elsewhere/x")), ownPackage)?.text)
+        assertNull("another app's file", ShareActivity.intake(send().putExtra(Intent.EXTRA_SUBJECT, "March export").putExtra(Intent.EXTRA_STREAM, Uri.parse("content://elsewhere/x"))))
+        assertNull("another app's file as data", ShareActivity.intake(send().setDataAndType(Uri.parse("content://elsewhere/x"), "text/plain")))
+        assertNull("a csv", ShareActivity.intake(send(type = "text/csv")))
+        assertEquals("a text share's preview image", "Soup", ShareActivity.intake(send().apply { clipData = ClipData.newRawUri(null, Uri.parse("content://elsewhere/thumb")) })?.text)
+        assertEquals("plain text named another way", "Soup", ShareActivity.intake(send(type = "Text/Plain; charset=utf-8"))?.text)
+    }
+
+    /** A .txt from Files is typed as text is, so the row is there, and it's told what Ovenlight takes. */
+    @Test
+    fun testATextFileIsToldLinksAndTextOnly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = Uri.parse("content://com.android.externalstorage.documents/document/primary%3Anotes.txt")
+        val intent = Intent(context, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, file)
+        Robolectric.buildActivity(ShareActivity::class.java, intent).create()
+        assertEquals(ShareCopy.notFiles, ShadowToast.getTextOfLatestToast())
+        assertNull(ShareHandoff(context).read())
+    }
+
+    /** The share sheet offers Ovenlight for text, not for a text file of another kind. */
+    @Test
+    fun testOnlyPlainTextFindsTheShareRow() {
+        val packages = ApplicationProvider.getApplicationContext<Context>().packageManager
+        fun offered(type: String) = packages.queryIntentActivities(Intent(Intent.ACTION_SEND).setType(type).addCategory(Intent.CATEGORY_DEFAULT), 0)
+            .any { it.activityInfo.name == ShareActivity::class.java.name }
+        assertTrue("text", offered("text/plain"))
+        assertFalse("a contact", offered("text/x-vcard"))
+        assertFalse("a csv", offered("text/csv"))
     }
 }
