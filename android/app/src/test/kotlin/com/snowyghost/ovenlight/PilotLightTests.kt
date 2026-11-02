@@ -93,6 +93,9 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     var gate: CompletableDeferred<Unit>? = null
     val puts = mutableListOf<Pair<String, String>>()
 
+    /** Holds each purchase handed on, once in [puts], until it completes. */
+    var putGate: CompletableDeferred<Unit>? = null
+
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
@@ -117,6 +120,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
             return PilotLightAnswer.Status(status)
         }
         puts += host to proof
+        putGate?.await()
         val taken = proof !in refusedProofs
         return PilotLightAnswer.Status(status.copy(active = taken, refused = !taken, proof = proof)).also { statuses[host] = it.status }
     }
@@ -1091,6 +1095,20 @@ class PilotLightTests {
         runCurrent()
         assertFalse("the launcher's look", store.looking.value)
         computers.gate!!.complete(Unit)
+    }
+
+    /** The plans say it's looking while the look's read is out, not through the hand-off after it. */
+    @Test
+    fun testLookingEndsWithTheReadNotTheHandOff() = runTest {
+        val computers = FakeComputers("mac.ts.net" to PilotLightStatus(active = true, proof = "play:tokenA"), "pi.ts.net" to off)
+        val handOff = CompletableDeferred<Unit>().also { computers.putGate = it }
+        val store = store(computers)
+        val opening = launch { store.opened(emptyList()) }
+        runCurrent()
+        assertEquals("the Pi's hand-off is out", listOf("pi.ts.net" to "play:tokenA"), computers.puts)
+        assertFalse(store.looking.value)
+        handOff.complete(Unit)
+        opening.join()
     }
 
     /**
