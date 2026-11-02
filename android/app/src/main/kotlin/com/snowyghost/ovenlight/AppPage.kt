@@ -1302,7 +1302,7 @@ class AppPage(
             // A copy's page starts over in its copy.
             val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
             // Off screen, locked or away it starts over at the next open, so only an end the person saw counts.
-            pool.rendererEnds.ended(app.id, seen = edges.mayAct)
+            pool.rendererEnds.ended(app.id, seen = edges.visible)
             if (isDownloading && !shown) {
                 rendererGone = true
                 copyWhenGone = copy
