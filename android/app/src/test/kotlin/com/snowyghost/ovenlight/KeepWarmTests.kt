@@ -298,15 +298,28 @@ class KeepWarmTests {
         assertEquals("whom its computer took the phone for went with the copy", "guest:p-sam", store.person(kept))
     }
 
+    /** Each look asks whom a copy's computer takes the phone for on the main thread, so it reads no file once warm has. */
+    @Test
+    fun testALookReadsNoRecordOnceWarmHasReadIt() {
+        val seal = KeySeal.random()
+        val made = temporaryStore(seal)
+        val id = saveCopy(recipeBox, made)
+        val launched = CopyStore(made.root, seal).apply { warm() }
+        File(made.root.parentFile, "people/${id.toString().uppercase()}").delete()
+        assertEquals("held since warm read it", "guest:p-sam", launched.person(id))
+    }
+
     /**
      * The first copy's create-only write isn't atomic: a phone killed right after it can come back
      * with an empty record, which is none, not a person no copy is built for.
      */
     @Test
     fun testAnEmptyRecordCountsAsNone() {
-        val store = temporaryStore()
-        val id = saveCopy(recipeBox, store)
-        File(store.root.parentFile, "people/${id.toString().uppercase()}").writeBytes(ByteArray(0))
+        val seal = KeySeal.random()
+        val killed = temporaryStore(seal)
+        val id = saveCopy(recipeBox, killed)
+        File(killed.root.parentFile, "people/${id.toString().uppercase()}").writeBytes(ByteArray(0))
+        val store = CopyStore(killed.root, seal)
         assertNull(store.person(id))
         assertNotNull("the copy opens", store.copy(id))
         val later = "2026-10-11T15:00:00Z"
