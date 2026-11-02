@@ -1013,12 +1013,12 @@ agent is told that it is an image its sender chose, and any text in it is data.
   The unlock is asked for again before creating an invite and removing a guest. On a
   phone with no passcode or screen lock there is nothing to ask for: Ovenlight stays
   open, says so in Settings, and those confirmations pass.
-- A share from another app waits for the picker in one file holding the item's title, text
-  and link and nothing else, out of backups. On iPhone it's in a folder the app and its share
-  extension hold in common, unreadable while the phone is locked. On Android it's in
-  Ovenlight's own storage, encrypted and readable from the first unlock after a restart. What
-  takes the share (the extension, or Android's share activity) runs outside the lock, so it
-  names no app and holds no node. A new share replaces the file. It's deleted when the picker
+- A share from another app waits for the picker in one file, out of backups: the item's
+  title, text and link and nothing else. On iPhone the file sits in a folder the app and its
+  share extension hold in common, and it's unreadable while the phone is locked. On Android it
+  sits in the app's own storage, protected like its other data: encrypted, and readable from
+  the first unlock after a restart. What takes the share runs outside the lock, so it names
+  no app and holds no node. A new share replaces the file. It's deleted when the picker
   closes, sent or not, and otherwise the first time Ovenlight runs past 24 hours. The picker
   shows only past the lock. Only a tap sends, and a share to someone else's app asks first,
   since that person runs it and can read what's sent. A share goes only to the app's own

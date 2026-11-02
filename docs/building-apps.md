@@ -500,14 +500,16 @@ To let people share links and text from other apps on their phone into your app,
   of a GET to `action` with a query, or of the page that GET's own load is redirected to,
   so it doesn't hold what was shared or ask for it again. The page a POST redirects to can
   be kept, and so can a later load of any redirect's target, such as the phone coming back
-  to it. So send `Cache-Control: no-store` with any page that holds the words: the
+  to it, and a phone's web view caches pages as a browser does. So send
+  `Cache-Control: no-store` with any page that holds the words: the answer to `action`, the
   redirect's target, and any other address your page puts them in.
 - A POST arrives with `Origin: null` and no `Referer`, so a same-origin or CSRF check has to
   let `action` through. Answer it with a 303 to a page that shows what arrived, so a reload
   or going back doesn't take it twice.
 - Accept that a person may see a share fail. It goes only to your live app, never to a
   Keep Warm copy, and nothing holds it for later: with the computer away, they're told
-  nothing was sent and to share it again. A share longer than 8 KB as a GET address or
+  nothing was sent and to share it again. If it went and no answer came back, they're told
+  to look in your app before sharing again. A share longer than 8 KB as a GET address or
   64 KB as a POST body isn't sent.
 
 The person chooses your app in Ovenlight after passing its lock, so a share comes in as
