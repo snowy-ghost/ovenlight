@@ -1482,12 +1482,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // Nothing looks for the computer or checks on the page meanwhile (see `start`).
             gateTask?.cancel()
             liveCheck?.cancel()
-            looking?.cancel()
-            lookingForLive = false
             guard seen || rendererEnds.stopped else {
+                // Try Again's look goes on back in front while it still says it's looking
+                // (see `pageAppeared`).
                 endedUnseen = true
                 return
             }
+            looking?.cancel()
+            lookingForLive = false
             return fail(ConnectionCopy.pageFailed, "page process ended")
         }
         loadAfterEnd()

@@ -3328,18 +3328,22 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
     }
 
-    /// An end the person can't see stops Try Again's look over a copy, and the copy's label
-    /// stops saying it's looking.
-    func testAnUnseenEndStopsTryAgainsLook() async throws {
+    /// An end the person can't see, in the app switcher, leaves Try Again's look over a copy
+    /// to go on back in front, as it does with no end.
+    func testTryAgainsLookGoesOnPastAnUnseenEnd() async throws {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         defer { overlay.update(isLocked: false, isActive: true) }
         let (copy, webView, _) = try await downAppsCopy()
         // Try Again looks for 15 seconds, and finds no computer.
         copy.reload()
         XCTAssertTrue(copy.lookingForLive, "Try Again doesn't look")
-        overlay.update(isLocked: true, isActive: true)
+        overlay.update(isLocked: false, isActive: false)
         copy.webViewWebContentProcessDidTerminate(webView)
-        XCTAssertFalse(copy.lookingForLive, "the copy still says it's looking")
+        let stopped = copy.gateTask
+        overlay.update(isLocked: false, isActive: true)
+        copy.pageAppeared(cameToFront: true)
+        XCTAssertTrue(copy.lookingForLive, "the copy stopped saying it's looking")
+        XCTAssertNotEqual(copy.gateTask, stopped, "back in front, the look didn't go on")
     }
 
     /// A live page back on screen whose computer is gone gives way to its copy, unless the
