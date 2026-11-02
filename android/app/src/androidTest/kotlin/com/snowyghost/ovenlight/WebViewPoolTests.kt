@@ -260,6 +260,29 @@ class WebViewPoolTests {
         assertEquals(ShareCopy.cantReach(app), pool.shareFailure.value)
     }
 
+    /** A share taken while a first page that found the app down waits to try again is what stays: the try doesn't load over it. */
+    @Test
+    fun testAShareDuringAnAppDownWaitIsntLoadedOver() {
+        val app = recipes()
+        val downLoads = AtomicInteger()
+        val page = open(app) { request ->
+            when {
+                request.url.path == "/share" -> thanks()
+                request.isForMainFrame -> appDown().also { downLoads.incrementAndGet() }
+                else -> null
+            }
+        }
+        waitFor("the app down") { downLoads.get() == 1 }
+        // Inside the first wait, a second of it.
+        Thread.sleep(300)
+        onMain { page.share(shareTo(app)) }
+        waitFor("the share's page") { evaluate(page.view, "document.title") == "Thanks" }
+        Thread.sleep((AppLoadGate.appDownRetries.first().inWholeMilliseconds) * 2)
+        assertEquals(shareTo(app).url, onMain { page.view.url })
+        assertEquals("tried again over the share", 1, downLoads.get())
+        assertNull(pool.shareFailure.value)
+    }
+
     /** A first load that fails goes on as the app's own start page, with the share gone. */
     @Test
     fun testAShareThatFailsAsTheFirstPageLeavesTheAppsStart() {

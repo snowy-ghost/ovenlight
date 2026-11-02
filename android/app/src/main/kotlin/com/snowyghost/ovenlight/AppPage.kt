@@ -441,14 +441,20 @@ class AppPage(
     /**
      * Opens the share's request in the live app, or tells the person why it didn't get there.
      * Every way a copy could open, or a failed load be tried again, drops it first ([failShare]).
+     * The pool hands it only to a page that [canTakeShare].
      */
     fun share(request: ShareRequest) {
         pendingShare = request
         shareStarted = false
         shareCommitted = false
-        if (!canTakeShare || pool.rendererEnds.exhausted(app.id)) return failShare()
+        if (pool.rendererEnds.exhausted(app.id)) return failShare()
         if (mutableGate.value != AppLoadGate.Ready) return
         if (!routeIsCurrent() || !nodeMayCarry) return failShare()
+        // A first page found the app down and waits to try again, which would load over the share.
+        if (appDownCounted) {
+            gateJob?.cancel()
+            appDownLoads = 0
+        }
         loadStart()
     }
 
