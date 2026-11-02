@@ -177,7 +177,8 @@ enum ConnectionCopy {
     /// Why a name typed for a person, a group or a group's guest can't go: the connector
     /// refuses it (`InviteLink.guestName`). Nil for one it takes, or while nothing is typed.
     static func nameProblem(_ typed: String) -> String? {
-        typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || InviteLink.guestName(typed) != nil ? nil : nameRefused
+        // Foundation's trim also drops U+200B, which Unicode doesn't count as white space.
+        typed.unicodeScalars.allSatisfy(\.properties.isWhitespace) || InviteLink.guestName(typed) != nil ? nil : nameRefused
     }
     static let nameRefused = "Try a shorter name, or one without hidden characters or “=?”."
     static let nameTakenTitle = "Choose Another Name"
