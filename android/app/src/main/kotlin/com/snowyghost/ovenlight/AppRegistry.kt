@@ -295,14 +295,17 @@ class AppRegistry(
     }
 
     /**
-     * Fetches the app's page and manifest to fill in its name, theme color and icon. A
-     * connector's ovenlight.json comes first when the app has one; with [manifestOnly], an app
-     * whose ovenlight.json answers stops there, as the connector looked in the page and its
-     * manifest for the icon when it last read them.
+     * Fetches the app's page and manifest to fill in its name, theme color, share target and
+     * icon. A connector's ovenlight.json comes first when the app has one, and what it says
+     * stands. Its page is read only for an icon it names none of: with [manifestOnly] not even
+     * then, as the connector looked in the page and its manifest when it last read them. An
+     * icon the app has stays, with no fetch, unless [refetchIcon] (Refresh icon).
      */
-    suspend fun refreshMetadata(id: UUID, manifestOnly: Boolean = false) {
+    suspend fun refreshMetadata(id: UUID, manifestOnly: Boolean = false, refetchIcon: Boolean = false) {
         val app = apps.firstOrNull { it.id == id } ?: return
         val fetch = session(app) ?: return
+        val wantsIcon = refetchIcon || app.iconFile == null
+        var fromConnector = false
         if (app.hasConnector) {
             val manifest = uri("https://${app.host}${OvenlightManifest.path}")
                 ?.let { body(fetch, it) }
@@ -318,8 +321,12 @@ class AppRegistry(
                     )
                 }
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL
-                if (iconURL != null) return saveIcon(iconURL, id)
-                if (manifestOnly) return
+                if (iconURL != null) {
+                    if (wantsIcon) saveIcon(iconURL, id)
+                    return
+                }
+                if (manifestOnly || !wantsIcon) return
+                fromConnector = true
             }
         }
         val page = body(fetch, app.startURL) ?: return
@@ -340,7 +347,7 @@ class AppRegistry(
             readTarget = true
         }
         if (apps.none { it.id == id }) return
-        update(id) {
+        if (!fromConnector) update(id) {
             // Keep a name the user typed; only replace the placeholder host name.
             val name = InviteLink.label(meta.name)
             it.copy(
@@ -350,7 +357,7 @@ class AppRegistry(
             )
         }
         val iconURL = meta.iconURL ?: links.touchIcon
-        if (iconURL != null) saveIcon(iconURL, id)
+        if (iconURL != null && wantsIcon) saveIcon(iconURL, id)
     }
 
     private suspend fun saveIcon(url: URI, id: UUID) {

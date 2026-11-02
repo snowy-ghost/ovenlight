@@ -258,7 +258,7 @@ class AppRegistryTests {
 
         // Refresh icon reads the page too: an icon added since the connector last read it isn't in its manifest yet.
         fetched.clear()
-        registry.refreshMetadata(registry.apps.single().id)
+        registry.refreshMetadata(registry.apps.single().id, refetchIcon = true)
         assertEquals(listOf(OvenlightManifest.path, "/"), fetched)
     }
 
@@ -302,6 +302,72 @@ class AppRegistryTests {
         assertEquals(listOf("moved.tailabc123.ts.net", "moved-connector.tailabc123.ts.net", "Notes", "Notes App"), registry.apps.map { it.name })
         assertEquals(listOf(null, null, null, "#e05a00"), registry.apps.map { it.themeColorHex })
         assertEquals(listOf(false, false, false, true), registry.apps.map { it.iconFile != null })
+    }
+
+    /** A registry over [apps], whose computers answer [answer], with every fetch's path in [fetched]. */
+    private fun answering(apps: List<WebApp>, fetched: MutableList<String>, answer: (String) -> String): AppRegistry {
+        File(dir, "apps.json").writeText(ovenlightJSON.encodeToString(ListSerializer(WebApp.serializer()), apps))
+        return AppRegistry(
+            dir, session = { { url -> fetched += url.path; FetchResponse(200, answer(url.path).toByteArray()) } },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) {}
+                override suspend fun delete(store: UUID) {}
+                override suspend fun stores() = emptyList<UUID>()
+            },
+            iconPNG = { it }, scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+    }
+
+    /**
+     * A connector's word on its app stands. With no icon in its ovenlight.json the page is read
+     * for one, and that's all it's read for: its own manifest's share target and color don't
+     * take the connector's place.
+     */
+    @Test
+    fun testAConnectorsShareTargetStandsOverItsPage() = runTest {
+        val app = WebApp(name = "coach.tailabc123.ts.net", startURL = URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        val fetched = mutableListOf<String>()
+        val registry = answering(listOf(app), fetched) { path ->
+            when (path) {
+                OvenlightManifest.path -> """{"name":"Coach","version":1,"themeColor":"#336699","shareTarget":{"action":"/share","method":"GET","enctype":"application/x-www-form-urlencoded","params":{"text":"t"}}}"""
+                "/manifest.json" -> """{"theme_color":"#e05a00","icons":[{"src":"/icon.png","sizes":"512x512"}],"share_target":{"action":"/elsewhere","params":{"url":"u"}}}"""
+                "/icon.png" -> "icon"
+                else -> """<title>Coach</title><link rel="manifest" href="/manifest.json">"""
+            }
+        }
+        registry.refreshMetadata(app.id)
+        val refreshed = registry.apps.single()
+        assertEquals(ShareTarget("/share", "GET", ShareTarget.urlencoded, ShareTarget.Params(text = "t")), refreshed.shareTarget)
+        assertEquals("#336699", refreshed.themeColorHex)
+        assertEquals("the page's icon", listOf(OvenlightManifest.path, "/", "/manifest.json", "/icon.png"), fetched)
+        assertTrue(refreshed.iconFile != null)
+    }
+
+    /** The picker reads each app again for its share target, and an icon the app has stays as it is, with no fetch. */
+    @Test
+    fun testThePickerKeepsAnIconItHas() = runTest {
+        val apps = listOf(
+            WebApp(name = "Coach", startURL = URI("https://coach.tailabc123.ts.net/"), discovered = true, iconFile = "coach.png"),
+            WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), iconFile = "notes.png"),
+        )
+        val fetched = mutableListOf<String>()
+        val registry = answering(apps, fetched) { path ->
+            when (path) {
+                OvenlightManifest.path -> """{"name":"Coach","version":1,"icon":"/icon.png","shareTarget":{"action":"/share","method":"GET","enctype":"application/x-www-form-urlencoded","params":{"text":"t"}}}"""
+                "/manifest.json" -> """{"icons":[{"src":"/icon.png","sizes":"512x512"}],"share_target":{"action":"/share","params":{"text":"t"}}}"""
+                "/icon.png" -> "icon"
+                else -> """<title>Notes</title><link rel="manifest" href="/manifest.json">"""
+            }
+        }
+        for (app in apps) registry.refreshMetadata(app.id)
+        assertFalse("an icon fetched again", "/icon.png" in fetched)
+        assertTrue(registry.iconRevisions.value.isEmpty())
+        assertEquals(listOf("/share", "/share"), registry.apps.map { it.shareTarget?.action })
+
+        // Refresh icon fetches it again.
+        registry.refreshMetadata(apps.first().id, refetchIcon = true)
+        assertEquals(1, registry.iconRevisions.value[apps.first().id])
     }
 }
 
