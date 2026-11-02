@@ -255,12 +255,17 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * meanwhile: it would take the bodies brought so far, or the copy just committed.
      */
     suspend fun <T> fetching(storeID: UUID, work: suspend () -> T): T {
-        locked(storeID) { fetches.merge(storeID, 1, Int::plus) }
+        fetching(storeID, true)
         try {
             return work()
         } finally {
-            locked(storeID) { fetches.computeIfPresent(storeID) { _, count -> (count - 1).takeIf { it > 0 } } }
+            fetching(storeID, false)
         }
+    }
+
+    /** Counts a fetch under way for the store, or with [under] false ends one, as for a copy on screen (KeepWarmSession.showing). */
+    fun fetching(storeID: UUID, under: Boolean) {
+        locked(storeID) { if (under) fetches.merge(storeID, 1, Int::plus) else fetches.computeIfPresent(storeID) { _, count -> (count - 1).takeIf { it > 0 } } }
     }
 
     /** Deletes a copy too old to show, as [discard] does, unless a fetch under way leaves the store to it. */

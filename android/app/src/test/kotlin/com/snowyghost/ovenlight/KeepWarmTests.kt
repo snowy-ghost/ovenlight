@@ -950,6 +950,24 @@ class KeepWarmTests {
         replacement.close()
     }
 
+    /**
+     * A copy on screen as it turns 30 days old stays until the page leaves it: coming to the
+     * front deletes no copy a page is showing.
+     */
+    @Test
+    fun testACopyOnScreenOutlivesItsAgeUntilThePageLeavesIt() = runTest {
+        val app = sessionApp
+        val now = Instant.now()
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = now - CopyStore.maxAge.toJavaDuration() + java.time.Duration.ofMinutes(1))
+        val session = KeepWarmSession(app, { null }, this)
+        assertNotNull(session.open(app.name))
+        shared.warm(now + java.time.Duration.ofMinutes(2))
+        assertTrue("the copy on screen went for its age", shared.exists(app.dataStoreID))
+        session.close()
+        shared.warm(now + java.time.Duration.ofMinutes(2))
+        assertFalse("the copy outlived its age once the page left it", shared.exists(app.dataStoreID))
+    }
+
     /** A wake's revocation that comes while the copy opens waits for the open to end, and then has the store to itself. */
     @Test
     fun testARevocationWaitsOutAnOpenUnderWay() = runTest {
