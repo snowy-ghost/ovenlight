@@ -287,8 +287,6 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 // own.
 func keptFor(r *http.Request, raw []byte, body map[string]any) bool {
 	switch {
-	case r.URL.Path == "/v1/box/index":
-		return false
 	case r.URL.Path == "/v1/wake":
 		return !slices.ContainsFunc(body["devices"].([]any), func(d any) bool { record, _ := d.(map[string]any)["record"].(string); return record == "" })
 	case strings.HasPrefix(r.URL.Path, "/v1/box/"):

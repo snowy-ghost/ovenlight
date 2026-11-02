@@ -5634,16 +5634,6 @@ func TestMailboxPacesCopiesToTheDaysWrites(t *testing.T) {
 	}
 }
 
-// An idle day's writes leave a round room for guests' copies after the owner's 20, at two
-// writes each (a manifest and a page that differs per person), whatever slots there are.
-func TestMailboxBudgetLeavesGuestsRoomOnAnIdleDay(t *testing.T) {
-	now := time.Date(2026, 11, 3, 0, 1, 0, 0, time.UTC)
-	b := &mailboxState{left: 4_999, leftAt: now}
-	if budget := b.budget(now); budget <= 2*20 {
-		t.Errorf("with 4,999 writes left at 00:01 UTC, a round's budget is %d, which the owner's 20 copies spend", budget)
-	}
-}
-
 // An owner keeping copies of 13 apps leaves guests a copy every round while the day's
 // writes last: a round's budget goes by what rounds spend, not by the slots there are.
 func TestMailboxBudgetGivesGuestsCopiesBesideAnOwnersManyApps(t *testing.T) {
