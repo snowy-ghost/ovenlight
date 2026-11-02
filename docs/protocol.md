@@ -581,7 +581,7 @@ one someone shared, when its host is a `ts.net` name:
   under the app's name and grouped by its host, only when the key that opened it is that
   host's, and a sleep alert or its all-clear only when that key is one of the owner's own
   apps'. So a connector can't make a tap open another owner's app, though the words are
-  its own. A message it can't open keeps Apple's generic text and comes quietly, as do one
+  its own. A message it can't open keeps the relay's generic text and comes quietly, as do one
   it has shown already, an app's older than a day, a sleep alert older than 53 minutes
   (worked out under the sleep alert, below, and counted from `until` when that's later
   than `at`) or one that arrives more than 5 minutes before its `until`, and every

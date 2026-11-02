@@ -92,7 +92,7 @@ struct PushPresentation: Equatable {
     /// a relay's clock a little ahead of the phone's.
     static let quietSlack: TimeInterval = 5 * 60
 
-    /// Nil for a message this version doesn't know how to show: Apple's generic text
+    /// Nil for a message this version doesn't know how to show: the relay's generic text
     /// stays.
     static func of(_ message: PushMessage, now: Date, seenBefore: Bool) -> PushPresentation? {
         guard message.v == 1 else { return nil }

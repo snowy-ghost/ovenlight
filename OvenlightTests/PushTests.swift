@@ -170,7 +170,7 @@ final class PushMessageTests: XCTestCase {
     }
 
     /// An all-clear with no `key` can't say which alert it clears, so it isn't laid out: it
-    /// comes quietly with Apple's generic text, as a message that can't be opened does.
+    /// comes quietly with the relay's generic text, as a message that can't be opened does.
     func testAnUpWithoutAKeyShowsNothing() throws {
         let up = try message(#"{"v": 1, "kind": "up", "computer": "Mac", "id": "u", "at": 1760300000}"#)
         XCTAssertNil(PushPresentation.of(up, now: up.at, seenBefore: false))
@@ -308,7 +308,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertNil(again.sound)
         XCTAssertEqual(PushRegistration.presentation(of: again), [.list], "with no banner while Ovenlight is open")
 
-        // Without the key, or with a message it can't open, Apple's generic text stays, and
+        // Without the key, or with a message it can't open, the relay's generic text stays, and
         // comes quietly: anyone holding the token could send it.
         for (content, keys) in [(delivered, []), (with(delivered, sealed: "AAAA"), keys)] as [(UNNotificationContent, [PushKeys.AppKey])] {
             let kept = PushRendering.content(for: content, keys: keys, seen: seen, now: now)
