@@ -258,8 +258,11 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	if v := member["action"]; v != nil {
 		declaredAction = strings.TrimSpace(*v)
 	}
+	if declaredAction == "" {
+		return nil, "it names no action"
+	}
 	action, ok := sameOriginPath(manifestURL, declaredAction)
-	if !ok || declaredAction == "" {
+	if !ok {
 		return nil, "its action, " + declaredAction + ", isn't a path on the app's own origin"
 	}
 	return &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}, ""
