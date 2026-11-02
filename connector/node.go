@@ -566,7 +566,7 @@ func (n *appNode) dropUnusedKey() {
 		n.logf("couldn't delete the unused auth key %s: %v", id, err)
 		return
 	}
-	dropKey(api, n.App().Slug, id)
+	n.host.dropKey(api, n.App().Slug, id)
 }
 
 // serve waits for the node to come up (through login if needed), then serves HTTPS on

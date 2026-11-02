@@ -3380,3 +3380,66 @@ func TestFeedbackRefusesWebPages(t *testing.T) {
 		t.Errorf("Ovenlight's own feedback: %d %s, %d stored", rec.Code, rec.Body, stored())
 	}
 }
+
+// hangingAPI is the fake's API with device and key deletions that answer only when their
+// context ends, as a Tailscale that stopped answering would. entered says one began.
+type hangingAPI struct {
+	controlAPI
+	entered chan string
+}
+
+func (h hangingAPI) hang(ctx context.Context, what string) error {
+	h.entered <- what
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (h hangingAPI) DeleteDevice(ctx context.Context, id string) error { return h.hang(ctx, "device") }
+func (h hangingAPI) DeleteKey(ctx context.Context, id string) error    { return h.hang(ctx, "key") }
+
+// useAPI has the daemon call api for its credential.
+func useAPI(t *testing.T, d *daemon, api func(controlAPI) controlAPI) {
+	t.Helper()
+	real, err := d.api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.apiMu.Lock()
+	d.apiClient = api(real)
+	d.apiMu.Unlock()
+}
+
+// A key deletion under opMu ends with the stop, so a shutdown doesn't wait behind it.
+func TestAKeyDropEndsWithTheStop(t *testing.T) {
+	d, _ := testDaemon(t)
+	h := hangingAPI{entered: make(chan string, 1)}
+	close(d.stopping())
+	start := time.Now()
+	d.dropKey(h, "coach", "k1")
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the drop took %v after the stop", took)
+	}
+}
+
+// A conversion the stop cuts off while it removes the old node doesn't say nothing
+// changed, since the removal may have landed.
+func TestMakeShareableCutOffByTheStop(t *testing.T) {
+	d, _ := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
+	d.nodes["notes"].tags = nil // the owner's, before sharing
+	h := hangingAPI{entered: make(chan string, 2)}
+	useAPI(t, d, func(real controlAPI) controlAPI { h.controlAPI = real; return h })
+	done := make(chan error, 1)
+	go func() { _, err := d.makeShareable("notes"); done <- err }()
+	if what := <-h.entered; what != "device" {
+		t.Fatalf("began deleting the %s first", what)
+	}
+	close(d.stopping())
+	select {
+	case err := <-done:
+		if err == nil || strings.Contains(err.Error(), "nothing changed") || !strings.Contains(err.Error(), "couldn't tell whether the old node left the tailnet") {
+			t.Errorf("err = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the conversion went on past the stop")
+	}
+}
