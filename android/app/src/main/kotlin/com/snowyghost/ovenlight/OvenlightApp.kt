@@ -128,7 +128,7 @@ class AppModel(context: Context) {
     )
     // No page before WebView is ready: the update screen holds every one back.
     val router = Router(
-        isLocked = { lock.holdsLinks }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
+        isLocked = { lock.holdsLinks }, webViewReady = { WebViewSetup.state.value == WebViewSetup.State.Ready }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
         openPage = { app, url -> if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(app).open(url) },
         holdsScreen = { composer.value?.holdsLinks == true || openFeedback?.value?.holdsLinks == true },
     )
@@ -483,6 +483,11 @@ class AppModel(context: Context) {
         scope.launch(Dispatchers.IO) { shareHandoff.sweep() }
         // An app a link asked for while locked opens once Ovenlight unlocks.
         scope.launch { lock.isLocked.drop(1).collect { locked -> if (!locked) router.appsChanged(registry.apps) } }
+        // And once WebView is ready, so a notification's page opens in it.
+        scope.launch {
+            WebViewSetup.state.first { it == WebViewSetup.State.Ready }
+            router.appsChanged(registry.apps)
+        }
         scope.launch {
             // Leftovers from apps removed while their web view was still closing.
             delay(5.seconds)
@@ -557,6 +562,8 @@ class AppModel(context: Context) {
  */
 class Router(
     private val isLocked: () -> Boolean = { false },
+    /** Until WebView is ready, a link waits as it does under the lock: no page can be made for it yet. */
+    private val webViewReady: () -> Boolean = { true },
     /** Makes the app's page, so it loads while a screen closes before it opens. */
     private val prepare: (WebApp) -> Unit = {},
     /** Opens a page of the app's, as a notification's tap asks (see [openNotification]). */
@@ -753,7 +760,7 @@ class Router(
 
     /** Also called on unlock, for an app a link asked for while locked. */
     fun appsChanged(apps: List<WebApp>) {
-        if (isLocked()) return
+        if (isLocked() || !webViewReady()) return
         val wanted = pending ?: return
         val since = waitingSince ?: now().also { waitingSince = it }
         if (now() - since > LINK_WAIT_MILLIS) {
