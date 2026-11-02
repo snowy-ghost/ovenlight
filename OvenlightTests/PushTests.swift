@@ -867,6 +867,21 @@ final class PushRegistrationTests: XCTestCase {
     /// Sign Out tells the computers of the apps found on them to forget this iPhone before the
     /// owner's node logs out, since a node logged out sends nothing.
     func testSigningOutTellsTheConnectors() async throws {
+        let (posted, removal, owed) = try await signOut(answering: 200)
+        XCTAssertEqual(posted, [removal], "the computer wasn't told")
+        XCTAssertNil(owed, "the removal is still owed")
+    }
+
+    /// A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in.
+    func testSigningOutTriesAFailingRemovalOnce() async throws {
+        let (posted, removal, owed) = try await signOut(answering: 503)
+        XCTAssertEqual(posted, [removal], "the removal was tried again")
+        XCTAssertNotNil(owed, "the removal isn't owed")
+    }
+
+    /// Signs out with one app found on the owner's computer, whose connector answers its
+    /// removal with `status`. What was posted to it, the removal, and what's still owed there.
+    private func signOut(answering status: Int) async throws -> (posted: [Data?], removal: Data, owed: PushRegistration.Pending?) {
         let nodes = NodeManager.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -892,7 +907,7 @@ final class PushRegistrationTests: XCTestCase {
             nodes.owner.launcherApps = apps
         }
         StubProtocol.seen = []
-        StubProtocol.answers = ["/__ovenlight/push": (200, [:], Data("{}".utf8))]
+        StubProtocol.answers = ["/__ovenlight/push": (status, [:], Data("{}".utf8))]
         defer {
             StubProtocol.answers = [:]
             StubProtocol.seen = []
@@ -914,10 +929,9 @@ final class PushRegistrationTests: XCTestCase {
             return data
         }
         let posted = StubProtocol.seen.filter { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" }.map(body)
-        XCTAssertEqual(posted, [PushRegistration.removal(key: PushKeys.publicKey(of: key))], "the computer wasn't told")
         let owed = defaults.data(forKey: PushRegistration.pendingKey)
             .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
-        XCTAssertNil(owed[host], "the removal is still owed")
+        return (posted, PushRegistration.removal(key: PushKeys.publicKey(of: key)), owed[host])
     }
 
     /// Leaving tells the app's connector to forget this iPhone even with its computer
