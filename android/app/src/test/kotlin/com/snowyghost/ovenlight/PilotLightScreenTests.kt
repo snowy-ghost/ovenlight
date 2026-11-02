@@ -314,15 +314,13 @@ class PilotLightScreenTests {
     private fun decoded(json: String, apps: List<String> = listOf("Chores")) =
         PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus.decode(json.toByteArray()))), appsOn = { apps }, phoneOffset = -300)
 
-    private fun showDecoded(json: String, apps: List<String> = listOf("Chores")) = show(decoded(json, apps))
-
     private val fullLine = "The computer with Chores can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
         "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
 
     /** The relay's phone line held an app's notifications back: the computer's warning says why and how to make room, ahead of the sleep alert's. */
     @Test
     fun testAFullPhoneLineWarns() {
-        showDecoded("""{"active": true, "alerts": true, "alertsDefault": false, "sleepPhoneLimit": 1, "apps": [{"slug": "chores", "phoneLimit": 2}, {"slug": "recipes"}]}""")
+        show(decoded("""{"active": true, "alerts": true, "alertsDefault": false, "sleepPhoneLimit": 1, "apps": [{"slug": "chores", "phoneLimit": 2}, {"slug": "recipes"}]}"""))
         inEveryLook { assertShows(fullLine) }
         composeRule.onNodeWithText("The sleep alert for", substring = true).assertDoesNotExist()
     }
