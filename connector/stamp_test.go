@@ -619,7 +619,7 @@ func (w *stampWorld) deliver(ph *alertPhone) {
 		w.fail("(1) the held alert %s on the %s shows as %s, sealed before the relay sent it", m, ph.name, by)
 	case m.kind == "down" && m.honest && by == nil && !loud && w.now.Sub(m.sentAt) <= 2*time.Minute && m.until-w.now.Unix() <= 5*60:
 		w.fail("(3) the alert %s, stamped on the relay's honest time, comes quietly to the %s %s after the relay sent it", m, ph.name, w.now.Sub(m.sentAt))
-	case m.kind == "down" && m.honest && loud && m.quiet != nil && m.quiet.end(w.now.In(w.d.pilot.loc)).After(w.now.Add(5*time.Minute)):
+	case m.kind == "down" && m.honest && loud && m.quiet != nil && m.quiet.end(w.now.In(w.d.pilot.loc), 0).After(w.now.Add(5*time.Minute)):
 		w.fail("(3) the alert %s, stamped on the relay's honest time, sounds on the %s in quiet hours %v", m, ph.name, m.quiet)
 	}
 	if m.kind == "up" {

@@ -223,9 +223,9 @@ func TestSleepsWithLidChecks(t *testing.T) {
 	}
 }
 
-// Quiet hours end where the alert would land: across midnight, and with a change of
-// clocks inside them, a time the change skips moving forward and one it repeats being
-// its first pass.
+// Quiet hours end where the alert would land, or after the first window that begins
+// within a span of it: across midnight, and with a change of clocks inside them, a time
+// the change skips moving forward and one it repeats being its first pass.
 func TestQuietHoursEnd(t *testing.T) {
 	ny, berlin := zone(t, "America/New_York"), zone(t, "Europe/Berlin")
 	at := func(month time.Month, day, hour, min int) time.Time {
@@ -269,7 +269,22 @@ func TestQuietHoursEnd(t *testing.T) {
 		if alert.Location() == time.UTC {
 			alert = alert.In(ny)
 		}
-		if got := c.q.end(alert); !got.Equal(c.want) {
+		if got := c.q.end(alert, 0); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
+		}
+	}
+	// Within an hour of the alert, as a late one may land.
+	for _, c := range []struct {
+		name        string
+		q           quietHours
+		alert, want time.Time
+	}{
+		{"one that begins within", night, at(10, 27, 22, 30), at(10, 28, 7, 0)},
+		{"a short one that begins and ends within", quietHours{"22:40", "22:50"}, at(10, 27, 22, 30), at(10, 27, 22, 50)},
+		{"one that begins within, after midnight", quietHours{"00:10", "06:00"}, at(10, 27, 23, 30), at(10, 28, 6, 0)},
+		{"one that begins past within", night, at(10, 27, 21, 30), none},
+	} {
+		if got := c.q.end(c.alert, time.Hour); !got.Equal(c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
 		}
 	}
