@@ -223,14 +223,15 @@ func (b *mailboxState) setBack(now time.Time) {
 }
 
 // held is until when no round goes under proof, as the relay asked or refused this
-// computer, and the relay's code for it, or nothing while none is held.
-func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code string) {
+// computer, the relay's code for it, and whether it holds only copies and starters, or
+// nothing while none is held.
+func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code string, copyOnly bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.holdsLocked(now, proof) {
-		return b.hold, b.holdCode
+		return b.hold, b.holdCode, b.copyOnly
 	}
-	return time.Time{}, ""
+	return time.Time{}, "", false
 }
 
 // holdsLocked is whether the hold keeps a round under proof back. It holds back only the
@@ -1450,6 +1451,9 @@ func (b *mailboxState) copyPace(now time.Time, rec mailbox.Record, owner oneOwne
 		default:
 			guests++
 		}
+	}
+	if guests == 0 {
+		return mailboxPace
 	}
 	spare := float64(left) - 4*owners*float64(rest)/float64(mailboxPace)
 	// Past the day's end, the guests' copies wait for a new day's writes, but for a first.

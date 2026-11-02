@@ -581,6 +581,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
+		checks = append(checks, mailboxChecks(status.PilotLight, now)...)
 	}
 	return append(checks, sharingChecks(cfg, configPath, stateDir, reply)...)
 }
@@ -836,6 +837,22 @@ func ownerChecks(v *pilotView, cfg *Config, p *paths, quote func(string) string)
 				login, strings.Join(v.TwoOwners.FirstApps, ", "), login)})
 	}
 	return checks
+}
+
+// mailboxChecks warns while Pilot Light's mailbox holds back, as status says it.
+func mailboxChecks(v *pilotView, now time.Time) []Check {
+	if v == nil {
+		return nil
+	}
+	line, fix := mailboxLine(v, now)
+	if line == "" {
+		return nil
+	}
+	c := Check{ID: "mailbox", Status: statusWarn, Message: line, Fix: fix}
+	if fix != "" {
+		c.Actor = actorPerson
+	}
+	return []Check{c}
 }
 
 // publishAgain is the command that publishes app as the config has it now: its name,

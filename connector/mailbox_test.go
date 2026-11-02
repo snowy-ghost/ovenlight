@@ -317,7 +317,7 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 	d.mailboxRound()
 	v := view()
 	if v["active"] != true || !at(v, "checkedIn").Equal(took) || v["lastRefusal"] != push.CodeTooManyConnectors || !at(v, "lastRefusalAt").Equal(refused) ||
-		!at(v, "mailboxHeldUntil").Equal(refused.Add(time.Hour)) || v["mailboxHeldFor"] != push.CodeTooManyConnectors {
+		!at(v, "mailboxHeldUntil").Equal(refused.Add(time.Hour)) || v["mailboxHeldFor"] != push.CodeTooManyConnectors || v["mailboxCopiesOnly"] != nil {
 		t.Fatalf("refused: %v", v)
 	}
 
@@ -336,6 +336,48 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 	d.mailboxRound()
 	if v := view(); v["lastRefusal"] != "403" || v["mailboxHeldFor"] != "403" {
 		t.Fatalf("a code that isn't one: %v", v)
+	}
+}
+
+// The view says how guests' copies go as the day's writes run short, while the owner's
+// go on, and that a 429's pause holds only copies.
+func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	// Noon UTC: the day's last 48 paces, of which the owner's one slot keeps 4 writes each.
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(36 * time.Hour).Sub(s.clock.now()))
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	box := s.d.pilot.box
+	left := func(n int) pilotView {
+		box.mu.Lock()
+		box.left, box.leftAt = n, s.clock.now()
+		box.mu.Unlock()
+		return s.d.pilotView()
+	}
+	if v := s.d.pilotView(); v.GuestCopies != "" {
+		t.Fatalf("before the relay said what's left: %q", v.GuestCopies)
+	}
+	if v := left(150); v.GuestCopies != "" {
+		t.Fatalf("with no guest: %q", v.GuestCopies)
+	}
+	s.guest("coach", "Sam", samDev)
+	s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(time.Minute)
+	for _, c := range []struct {
+		left int
+		want string
+	}{{1000, ""}, {250, guestCopiesThinned}, {150, guestCopiesWaiting}} {
+		if v := left(c.left); v.GuestCopies != c.want {
+			t.Errorf("%d writes left: %q, want %q", c.left, v.GuestCopies, c.want)
+		}
+	}
+	s.refuseFor(func(string) *push.Error {
+		return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Hour}
+	})
+	s.write("coach")
+	s.round(mailboxPace)
+	if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.GuestCopies != "" {
+		t.Fatalf("a 429: held until %v, copies only %v, guests' copies %q", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.GuestCopies)
 	}
 }
 

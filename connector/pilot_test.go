@@ -2740,6 +2740,7 @@ func TestPilotRelayLines(t *testing.T) {
 		return &t
 	}
 	tomorrow := time.Date(2026, 10, 28, 15, 40, 0, 0, time.Local)
+	dayEnd := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now) // as this computer's clock says 00:00 UTC
 	for _, c := range []struct {
 		name string
 		v    *pilotView
@@ -2747,12 +2748,16 @@ func TestPilotRelayLines(t *testing.T) {
 	}{
 		{"nothing set", &pilotView{Active: true}, nil},
 		{"nil view", nil, nil},
-		{"a pause asked for", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited},
-			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay asked for a pause."}},
+		{"a pause asked for", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
+			[]string{"Pilot Light's copies are paused until 3:40 PM: the relay asked for a pause. Removals still go. Keeping fewer apps warm for everyone spends fewer."}},
 		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeNotSubscribed},
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
-		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited},
-			[]string{"Pilot Light's mailbox is paused until 3:40 PM on 28 Oct 2026: the relay asked for a pause."}},
+		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
+			[]string{"Pilot Light's copies are paused until 3:40 PM on 28 Oct 2026: the relay asked for a pause. Removals still go. Keeping fewer apps warm for everyone spends fewer."}},
+		{"guests' copies thinned", &pilotView{GuestCopies: guestCopiesThinned},
+			[]string{"Guests' copies are thinned until 00:00 UTC (" + dayEnd + ") to last the relay's daily writes. Yours go on. Keeping fewer apps warm for everyone spends fewer."}},
+		{"guests' copies waiting", &pilotView{GuestCopies: guestCopiesWaiting},
+			[]string{"Guests' copies wait until 00:00 UTC (" + dayEnd + ") for the relay's next daily writes. Yours go on. Keeping fewer apps warm for everyone spends fewer."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
@@ -2775,6 +2780,19 @@ func TestPilotRelayLines(t *testing.T) {
 		if got := pilotRelayLines(c.v, now); !slices.Equal(got, c.want) {
 			t.Errorf("%s: pilotRelayLines = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// Doctor warns of a paused mailbox, or guests' copies paced, in status's words.
+func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
+	if checks := mailboxChecks(&pilotView{Active: true}, now); checks != nil {
+		t.Fatalf("nothing held: %+v", checks)
+	}
+	checks := mailboxChecks(&pilotView{Active: true, GuestCopies: guestCopiesThinned}, now)
+	line, fix := mailboxLine(&pilotView{GuestCopies: guestCopiesThinned}, now)
+	if len(checks) != 1 || checks[0].ID != "mailbox" || checks[0].Status != statusWarn || checks[0].Message != line || checks[0].Fix != fix || checks[0].Actor != actorPerson {
+		t.Fatalf("guests' copies thinned: %+v", checks)
 	}
 }
 

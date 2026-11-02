@@ -312,20 +312,35 @@ func clockAt(t, now time.Time) string {
 	return t.Format("3:04 PM on 2 Jan 2006")
 }
 
+// mailboxLine is what holds Pilot Light's mailbox back at now, for status and doctor: a
+// hold, or guests' copies paced to the day's writes, and fix, what the owner can do when
+// the purchase's spending brought it. Empty while nothing holds it back.
+func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
+	const fewer = "Keeping fewer apps warm for everyone spends fewer."
+	day := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now)
+	switch {
+	case v.MailboxHeldUntil != nil && v.MailboxCopiesOnly:
+		return fmt.Sprintf("Pilot Light's copies are paused until %s: the relay asked for a pause. Removals still go.", clockAt(*v.MailboxHeldUntil, now)), fewer
+	case v.MailboxHeldUntil != nil:
+		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
+	case v.GuestCopies == guestCopiesThinned:
+		return fmt.Sprintf("Guests' copies are thinned until 00:00 UTC (%s) to last the relay's daily writes. Yours go on.", day), fewer
+	case v.GuestCopies == guestCopiesWaiting:
+		return fmt.Sprintf("Guests' copies wait until 00:00 UTC (%s) for the relay's next daily writes. Yours go on.", day), fewer
+	}
+	return "", ""
+}
+
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
-// paused mailbox, the last refusal and the last sleep-alert check-in. None for a field
+// paused mailbox or guests' copies paced (see mailboxLine), the last refusal and the last sleep-alert check-in. None for a field
 // that isn't set.
 func pilotRelayLines(v *pilotView, now time.Time) []string {
 	if v == nil {
 		return nil
 	}
 	var lines []string
-	if v.MailboxHeldUntil != nil {
-		why := fmt.Sprintf("the relay refused it (%s)", v.MailboxHeldFor)
-		if v.MailboxHeldFor == push.CodeRateLimited {
-			why = "the relay asked for a pause"
-		}
-		lines = append(lines, fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), why))
+	if line, fix := mailboxLine(v, now); line != "" {
+		lines = append(lines, strings.TrimSpace(line+" "+fix))
 	}
 	if v.LastRefusal != "" && v.LastRefusalAt != nil {
 		why := fmt.Sprintf(" (%s)", v.LastRefusal)

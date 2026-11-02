@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -425,9 +426,15 @@ type pilotView struct {
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
-	// for a pause or refused this computer, and MailboxHeldFor the relay's code.
-	MailboxHeldUntil *time.Time `json:"mailboxHeldUntil,omitempty"`
-	MailboxHeldFor   string     `json:"mailboxHeldFor,omitempty"`
+	// for a pause or refused this computer, MailboxHeldFor the relay's code, and
+	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does.
+	MailboxHeldUntil  *time.Time `json:"mailboxHeldUntil,omitempty"`
+	MailboxHeldFor    string     `json:"mailboxHeldFor,omitempty"`
+	MailboxCopiesOnly bool       `json:"mailboxCopiesOnly,omitempty"`
+	// GuestCopies is guestCopiesThinned or guestCopiesWaiting while the day's writes the
+	// relay says are left run short, so guests' copies go further apart or wait for the
+	// next UTC day (see copyPace), and empty while they don't. The owner's go on.
+	GuestCopies string `json:"guestCopies,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 	// TwoOwners is set while two people's nodes leave this computer no owner, so its
@@ -453,8 +460,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code := p.box.held(p.now(), proof); !until.IsZero() {
-		v.MailboxHeldUntil, v.MailboxHeldFor = &until, code
+	if until, code, copyOnly := p.box.held(p.now(), proof); !until.IsZero() {
+		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, code, copyOnly
 	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
@@ -476,8 +483,22 @@ func (d *daemon) pilotView() pilotView {
 	for i := range v.Apps {
 		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
 	}
+	if v.Active && v.MailboxHeldUntil == nil {
+		switch every := d.pilot.box.copyPace(d.pilot.now(), d.pilot.box.ledger.Read(), d.oneOwner()); {
+		case every == math.MaxInt64:
+			v.GuestCopies = guestCopiesWaiting
+		case every > mailboxPace:
+			v.GuestCopies = guestCopiesThinned
+		}
+	}
 	return v
 }
+
+// The pilotView.GuestCopies there are.
+const (
+	guestCopiesThinned = "thinned"
+	guestCopiesWaiting = "waiting"
+)
 
 // current is the stored purchase, and whether hold keeps every request under it back.
 func (p *pilot) current() (proof string, held bool) {
