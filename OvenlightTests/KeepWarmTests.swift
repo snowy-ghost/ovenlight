@@ -1254,6 +1254,8 @@ final class PageServer: @unchecked Sendable {
         var redirect: String?
         /// Answered with a 204, which WebKit never commits.
         var noContent = false
+        /// Read, then closed with no answer at all.
+        var hangUp = false
     }
 
     private let listener: NWListener
@@ -1288,6 +1290,7 @@ final class PageServer: @unchecked Sendable {
             requests[path, default: 0] += 1
             heads[path] = request?.headers
             let page = pages[path]
+            if page?.hangUp == true { return connection.cancel() }
             let body = Data((page?.body ?? "not found").utf8)
             let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
             let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" } ?? (page?.noContent == true ? "204 No Content" : "200 OK")
@@ -1503,6 +1506,46 @@ final class CoordinatorLoadTests: XCTestCase {
         coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotFindHost))
         XCTAssertNil(coordinator.pendingShare)
         XCTAssertEqual(coordinator.loadError, ConnectionCopy.cantReachDetail(sharedBy: nil))
+    }
+
+    /// A share waiting for its gate in a view the pool drops (a route change, a logout) never
+    /// goes, and the app's next view says nothing was sent.
+    func testAShareInAViewThatGoesSaysNothingWasSent() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (_, coordinator) = pool.webView(for: app)
+        pool.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))), to: app)
+        XCTAssertNotNil(coordinator.pendingShare, "waiting for the gate")
+        pool.discard(app.id)
+        let (_, next) = pool.webView(for: app)
+        XCTAssertFalse(next === coordinator)
+        XCTAssertNil(next.pendingShare)
+        XCTAssertEqual(next.shareFailureOwed, ShareCopy.cantReach(app))
+        XCTAssertEqual(server.requests(to: "/share"), 0)
+    }
+
+    /// A share the app read and never answered may be there already: the person is told to look
+    /// in the app, not that nothing was sent, and it isn't sent again.
+    func testAShareWithNoAnswerSaysToLookInTheApp() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "", hangUp: true)])
+        defer { server.stop() }
+        let (coordinator, _) = open(server)
+        defer { coordinator.stop() }
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done)
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share")))
+        request.httpMethod = "POST"
+        request.httpBody = Data("text=Soup".utf8)
+        request.setValue(ShareTarget.urlencoded, forHTTPHeaderField: "Content-Type")
+        coordinator.share(request)
+        let ended = await within { coordinator.pendingShare == nil }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(server.requests(to: "/share"), 1)
+        XCTAssertEqual(coordinator.shareFailureOwed, ShareCopy.noAnswer(coordinator.app))
+        XCTAssertEqual(ShareCopy.noAnswer(coordinator.app), "Ovenlight couldn’t tell whether Probe got it. Look there before you share it again.")
     }
 
     /// A page whose process ends on every load is loaded again twice, then stops at an error

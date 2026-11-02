@@ -146,6 +146,11 @@ enum ShareCopy {
         "\(whose(app)) can’t be reached, so nothing was sent. Share it again when it’s back."
     }
 
+    /// The share left with no answer: the app may have it, and a second could add it twice.
+    static func noAnswer(_ app: WebApp) -> String {
+        "Ovenlight couldn’t tell whether \(app.name) got it. Look there before you share it again."
+    }
+
     private static func owner(of app: WebApp) -> String { app.sharedBy ?? "Its owner" }
 }
 

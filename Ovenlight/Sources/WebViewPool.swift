@@ -14,6 +14,8 @@ final class WebViewPool: ObservableObject {
 
     private var views: [UUID: WKWebView] = [:]
     private var coordinators: [UUID: WebCoordinator] = [:]
+    /// A failed share's words from a view that went before saying them, for the app's next view.
+    private var owedShareFailures: [UUID: String] = [:]
     private var recent: [UUID] = []
     private let maxLive = 4
     /// Files that finished while their app was off screen or locked, oldest first, until
@@ -86,6 +88,7 @@ final class WebViewPool: ObservableObject {
         #endif
 
         let coordinator = WebCoordinator(app: app, node: node)
+        coordinator.shareFailureOwed = owedShareFailures.removeValue(forKey: app.id)
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         coordinator.webView = view
@@ -228,6 +231,7 @@ final class WebViewPool: ObservableObject {
         views[id]?.configuration.websiteDataStore.proxyConfigurations = [MembershipNode.closedProxy]
         views[id]?.stopLoading()
         coordinators[id]?.stop()
+        if let owed = coordinators[id]?.shareFailureOwed { owedShareFailures[id] = owed }
         views[id]?.removeFromSuperview()
         views[id] = nil
         coordinators[id] = nil
@@ -431,6 +435,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The view was discarded: stop waiting on the node for it, and end its downloads under
     /// way, whose delegate this is no longer, with their files.
     func stop() {
+        if let words = dropShare() { shareFailureOwed = words }
         stopped = true
         gateTask?.cancel()
         gateTask = nil
@@ -464,6 +469,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func appeared() {
         if endedUnseen, isOnScreen, !isDownloading {
             let share = pendingShare
+            // Handed on, not failed.
+            pendingShare = nil
             WebViewPool.shared.replace(self)
             if let firstPage { WebViewPool.shared.open(app, at: firstPage) }
             if let share { WebViewPool.shared.share(share, to: app) }
@@ -772,7 +779,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// since the app may already have the share and a second POST could add it twice.
     private var shareStarted = false
     /// Its failure's words still owed to a page that wasn't on screen to say them.
-    private var shareFailureOwed = false
+    fileprivate(set) var shareFailureOwed: String?
 
     /// A view whose process ended unseen is replaced as it shows, and a share in it would go with
     /// it. One that keeps its view for a download loads again in place, with the share.
@@ -780,7 +787,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         gate.headsForLive && copyMade == nil && copyOpening == nil && clearing == nil && (!endedUnseen || isDownloading)
     }
 
-    /// Opens the share's request in the live app, or tells the person nothing was sent. Every way
+    /// Opens the share's request in the live app, or tells the person it went no further. Every way
     /// a copy could open, or a failed load be tried again, drops it first (`failShare`).
     func share(_ request: URLRequest) {
         pendingShare = request
@@ -794,19 +801,25 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// The share goes no further, and the page carries on as it would have: the live app, its
     /// copy, or Can't Reach.
-    private func failShare() {
-        guard pendingShare != nil else { return }
-        pendingShare = nil
-        Self.log.notice("\(self.app.host, privacy: .public): a share wasn't sent")
-        sayShareFailed()
+    private func failShare(appIsDown: Bool = false) {
+        if let words = dropShare(appIsDown: appIsDown) { sayShareFailed(words) }
     }
 
-    private func sayShareFailed() {
-        shareFailureOwed = topController is UIAlertController
-        guard !shareFailureOwed else { return }
-        let alert = UIAlertController(title: ShareCopy.cantReach(app), message: nil, preferredStyle: .alert)
+    /// What a dropped share's failure says. Once its request left with no answer, the app may
+    /// have it, unless its connector said the app is down. Nothing tries it again either way.
+    private func dropShare(appIsDown: Bool = false) -> String? {
+        guard pendingShare != nil else { return nil }
+        pendingShare = nil
+        Self.log.notice("\(self.app.host, privacy: .public): a share wasn't sent")
+        return shareStarted && !appIsDown ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app)
+    }
+
+    private func sayShareFailed(_ words: String) {
+        shareFailureOwed = topController is UIAlertController ? words : nil
+        guard shareFailureOwed == nil else { return }
+        let alert = UIAlertController(title: words, message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, orElse: { [weak self] in self?.shareFailureOwed = true })
+        present(alert, orElse: { [weak self] in self?.shareFailureOwed = words })
     }
 
     /// A load into the page: an address, a request a window the page opened made, the page
@@ -1103,7 +1116,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// live app, and would hand over to it, so back in front it looks only to carry on a Try
     /// Again the app switcher cut short, while Try Again still says it's looking.
     func pageAppeared(cameToFront: Bool = false) {
-        if shareFailureOwed, isOnScreen { sayShareFailed() }
+        if let words = shareFailureOwed, isOnScreen { sayShareFailed(words) }
         guard isOnScreen, !rendererEnds.stopped else { return }
         if endedUnseen {
             endedUnseen = false
@@ -1332,7 +1345,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // The app answered a share, in words of its own whatever they are. Its connector saying
         // it's down is no answer: the share goes no further, and a page already loaded stays.
         let shareFound = down && pendingShare != nil
-        if down { failShare() } else { pendingShare = nil }
+        if down { failShare(appIsDown: true) } else { pendingShare = nil }
         if down, !hasLoadedOnce || shareFound {
             cancelledAppDown = true
             decisionHandler(.cancel)
