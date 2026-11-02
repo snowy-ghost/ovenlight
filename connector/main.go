@@ -687,7 +687,10 @@ func cmdPublish(args []string) error {
 	}
 	f := newFence(servedNotice)
 	defer f.noticeTo(os.Stderr)
-	res, err := publishApp(p, app, run, dir, *shareable, f.wrap)
+	res, err := publishApp(p, app, run, dir, *shareable, f.quote)
+	if res != nil {
+		f.sawChecks(res.Problems)
+	}
 	if res != nil {
 		verb := "Published"
 		if res.Replaced {
@@ -892,9 +895,10 @@ func deleteAppNode(p *paths, slug string) error {
 	return nil
 }
 
+// upstreamStatus is whether the app answers /, and when it doesn't, what it answered.
 type upstreamStatus struct {
 	OK      bool   `json:"ok"`
-	Message string `json:"message"`
+	Message string `json:"message,omitempty"`
 }
 
 type appStatus struct {
@@ -967,7 +971,10 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 		}
 		st.Run, st.Dir = app.Run, app.Dir // the config's: the connector reports the ones it last loaded
 		up := upstreamCheck(withOwner(app, cfg, reply), st.DNSName, quote)
-		a := appStatus{NodeStatus: st, Upstream: upstreamStatus{OK: up.Status == statusOK, Message: up.Message}}
+		a := appStatus{NodeStatus: st, Upstream: upstreamStatus{OK: up.Status == statusOK}}
+		if !a.Upstream.OK {
+			a.Upstream.Message = up.Message
+		}
 		if pr, ok := processes[app.Slug]; ok {
 			a.Process = &pr
 		} else if reply == nil && app.Run != "" {
@@ -1031,7 +1038,7 @@ func cmdStatus(args []string) error {
 	// Fenced as the MCP status is, since agents read it too, with the tags as written and
 	// the notice on stderr. In JSON, Pilot Light's waits keep who waited, fenced.
 	f := newFence(othersChose)
-	out, err := collectStatus(p, f.wrap)
+	out, err := collectStatus(p, f.quote)
 	if err != nil {
 		return err
 	}
@@ -1044,6 +1051,9 @@ func cmdStatus(args []string) error {
 		return enc.Encode(out)
 	}
 	defer f.noticeTo(os.Stderr)
+	for _, a := range out.Apps {
+		f.saw(a.Upstream.Message)
+	}
 	if !out.Daemon {
 		fmt.Printf("Connector: not running. %s.\n", startFix(p))
 		if l := heldLine(out.Update); l != "" {

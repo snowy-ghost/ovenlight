@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"golang.org/x/net/html"
 )
 
@@ -151,7 +152,7 @@ func checkApp(app App, host string, quote func(string) string) []Check {
 					checks = append(checks, *c)
 				}
 			}
-			checks = append(checks, localURLCheck(body))
+			checks = append(checks, localURLCheck(body, quote))
 		}
 		checks = append(checks, discoveryChecks(app, host, quote)...)
 	}
@@ -615,14 +616,15 @@ func origin(u *url.URL) string {
 }
 
 // clip shortens text the app chose, such as a path or a viewport, to at most n runes,
-// on one line, before a check repeats it.
+// on one line and without the characters that reorder text on screen, before a check
+// repeats it.
 func clip(s string, n int) string {
-	s = strings.Map(func(r rune) rune {
+	s = push.StripControl(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, s)
+	}, s), false)
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "..."
 	}
@@ -833,7 +835,7 @@ func safeAreaCheck(body []byte, sheets []stylesheet, quote func(string) string) 
 	for _, sheet := range sheets {
 		if sheet.failed != "" {
 			c.Message = fmt.Sprintf("the home page links the stylesheet %s, which didn't load (%s), so the page goes without it and its safe-area padding wasn't checked", quote(clip(sheet.path, 80)), quote(clip(sheet.failed, 200)))
-			c.Fix = "Serve the stylesheet named above, or link the path the app serves it at."
+			c.Fix = "Serve the stylesheet at its path, or link the path the app serves it at."
 			return c
 		}
 	}
@@ -890,12 +892,13 @@ func loginCheck(page *url.URL, body []byte, quote func(string) string) *Check {
 var localURL = regexp.MustCompile(`(?i)\b(?:https?|wss?)://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?[^\s"'<>)\x60]*`)
 
 // localURLCheck names the origins of the localhost URLs the page has, not the whole
-// URLs, which carry whatever the page says.
-func localURLCheck(body []byte) Check {
+// URLs, which carry whatever the page says. A match that userinfo or a longer host name
+// turns into another host, such as http://localhost@elsewhere/, names none.
+func localURLCheck(body []byte, quote func(string) string) Check {
 	var found []string
 	for _, m := range localURL.FindAll(body, -1) {
 		u, err := url.Parse(string(m))
-		if err != nil {
+		if err != nil || u.User != nil || !isLocalHost(u.Hostname()) {
 			continue
 		}
 		if s := strings.ToLower(u.Scheme + "://" + u.Host); !slices.Contains(found, s) && len(found) < 3 {
@@ -906,7 +909,7 @@ func localURLCheck(body []byte) Check {
 		return Check{ID: "local-urls", Status: statusOK, Message: "the home page names no localhost URLs"}
 	}
 	return Check{ID: "local-urls", Status: statusWarn,
-		Message: "the home page names " + strings.Join(found, ", ") + ", which on the phone means the phone itself",
+		Message: "the home page names " + quote(clip(strings.Join(found, ", "), 80)) + ", which on the phone means the phone itself",
 		Fix:     "Use relative URLs, such as /api, or build them from location; the page loads from the app's tailnet name.", Actor: actorAgent}
 }
 
@@ -977,7 +980,7 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		c.Status, c.Message = statusWarn, "the icon "+path+" can't be read: GET returned "+quote(clip(resp.Status, 80))
-		c.Fix = "Serve the icon named above, or point the manifest at one the app serves."
+		c.Fix = "Serve the icon at its path, or point the manifest at one the app serves."
 		return c
 	}
 	img, _, err := image.DecodeConfig(io.LimitReader(resp.Body, maxMetaBody))
@@ -1011,7 +1014,7 @@ func themeCheck(site SiteManifest, quote func(string) string) Check {
 			Fix:     fix, Actor: actorAgent}
 	case !hexColor.MatchString(strings.TrimSpace(*site.ThemeColor)):
 		return Check{ID: "theme-color", Status: statusWarn,
-			Message: fmt.Sprintf("the theme color %q isn't #rgb or #rrggbb, the forms Ovenlight reads, so it uses its own", quote(clip(*site.ThemeColor, 80))),
+			Message: fmt.Sprintf("the theme color %s isn't #rgb or #rrggbb, the forms Ovenlight reads, so it uses its own", quote(clip(*site.ThemeColor, 80))),
 			Fix:     fix, Actor: actorAgent}
 	}
 	return Check{ID: "theme-color", Status: statusOK, Message: "theme color " + quote(clip(*site.ThemeColor, 80))}

@@ -520,10 +520,11 @@ func cmdRestart(args []string) error {
 	}
 	f := newFence(servedNotice)
 	defer f.noticeTo(os.Stderr)
-	res, err := restartProcess(p, pos[0], f.wrap)
+	res, err := restartProcess(p, pos[0], f.quote)
 	if err != nil {
 		return err
 	}
+	f.sawChecks(res.Problems)
 	fmt.Printf("Restarted %s; its output: ovenlight logs %s\n", res.Restarted, res.Restarted)
 	printChecks(res.Problems, true)
 	if !checksOK(res.Problems) {
