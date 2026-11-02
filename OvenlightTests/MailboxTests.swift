@@ -1393,6 +1393,40 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNotEqual(store.lastLook, before, "a read")
     }
 
+    /// A computer whose listing answers while its people or feedback don't is still read, and
+    /// its covering answer replaces the plans. Sharing keeps it, saying why.
+    @MainActor
+    func testAComputerWhosePeopleDontAnswerIsStillRead() async throws {
+        let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        addTeardownBlock { @MainActor in
+            ComputersProtocol.reset()
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: enabled)
+            store.ownerForgotten()
+            sharing.forget()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        let host = "mac.tailabc123.ts.net"
+        store.ownerForgotten()
+        sharing.forget()
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(sessionsThrough: [ComputersProtocol.self])
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","OS":"linux","Online":true,"UserID":1,"Tags":["tag:ovenlight-app-chores"]}}}"#.utf8)))
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        ComputersProtocol.set(host, .coveredWithoutPeople)
+        await store.look(apps: [])
+        XCTAssertEqual(store.offer, .status)
+        XCTAssertEqual(sharing.machines.map(\.adminHost), [host])
+        XCTAssertNotNil(sharing.machines.first?.problem)
+    }
+
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {
@@ -2093,7 +2127,7 @@ private func signedTransaction(_ original: String) -> String {
 /// now, or, while slow, holding its answers until the test lets one land, with each Pilot
 /// Light answer served kept for the test.
 private final class ComputersProtocol: URLProtocol {
-    enum Says: Equatable { case covered(proof: String?), notCovered, tooOld, ownerOnly, twoOwners, unavailable, timesOut, fails }
+    enum Says: Equatable { case covered(proof: String?), coveredWithoutPeople, notCovered, tooOld, ownerOnly, twoOwners, unavailable, timesOut, fails }
     /// A Pilot Light answer: the computer's, or its connector too old for Pilot Light.
     enum Read: Equatable { case status(active: Bool, proof: String?), tooOld }
     /// One answer to `/v1/pilot-light`: asked in the test's `era` (its sign-outs so far), by a
@@ -2177,14 +2211,21 @@ private final class ComputersProtocol: URLProtocol {
         case .timesOut, .fails:
             Self.lock.withLock { Self.events += 1 }
             client?.urlProtocol(self, didFailWithError: URLError(says == .timesOut ? .timedOut : .notConnectedToInternet))
-        case .covered, .notCovered, .tooOld:
+        case .covered, .coveredWithoutPeople, .notCovered, .tooOld:
             switch url.path {
             case "/v1/apps": answer(200, #"[{"slug":"app","name":"App","url":"https://\#(host)/","online":true}]"#)
+            case "/v1/guests" where says == .coveredWithoutPeople, "/v1/feedback" where says == .coveredWithoutPeople:
+                answer(503, #"{"error":"starting up","code":"unavailable"}"#)
             case "/v1/guests": answer(200, "{}")
             case "/v1/feedback": answer(200, "[]")
             case "/v1/pilot-light" where says == .tooOld: answer(404, #"{"error":"404 page not found","code":"not_found"}"#, .tooOld)
             case "/v1/pilot-light":
-                guard case .covered(let proof) = says else { return answer(200, #"{"active":false,"refused":false,"apps":[]}"#, .status(active: false, proof: nil)) }
+                let proof: String?
+                switch says {
+                case .covered(let covering): proof = covering
+                case .coveredWithoutPeople: proof = nil
+                default: return answer(200, #"{"active":false,"refused":false,"apps":[]}"#, .status(active: false, proof: nil))
+                }
                 let expires = ISO8601DateFormatter().string(from: .now + 30 * 86_400)
                 answer(200, #"{"active":true,"refused":false,"apps":[],"expires":"\#(expires)"\#(proof.map { #","proof":"\#($0)""# } ?? "")}"#,
                        .status(active: true, proof: proof))

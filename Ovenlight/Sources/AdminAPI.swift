@@ -847,10 +847,16 @@ final class OwnerSharing: ObservableObject {
                 case .success(let (guests, feedback)):
                     machine.guests = guests
                     machine.feedback = feedback
-                    found.append(machine)
-                case .failure(let error): failed(machine.adminHost, error)
+                case .failure(let error):
+                    // Its listing answered, so it stays, with its people and feedback as they were, and why.
+                    failed(machine.adminHost, error)
+                    if let before = machines.first(where: { $0.adminHost == machine.adminHost }) {
+                        (machine.guests, machine.feedback) = (before.guests, before.feedback)
+                    }
+                    machine.problem = error.message
                 case nil: break
                 }
+                found.append(machine)
             }
             round = candidates.filter { !covered.contains($0) && !asked.contains($0) }
         }
