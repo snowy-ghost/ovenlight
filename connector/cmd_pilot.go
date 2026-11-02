@@ -328,7 +328,7 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	case v.GuestCopies == guestCopiesThinned:
 		return fmt.Sprintf("Guests' copies update less often until 00:00 UTC (%s), so the relay's daily writes last. Yours update as usual.", day), fewer
 	case v.GuestCopies == guestCopiesWaiting:
-		return fmt.Sprintf("Guests' copies stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Yours update as usual.", day), fewer
+		return fmt.Sprintf("Your copies and guests' stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Removals still reach phones.", day), fewer
 	}
 	return "", ""
 }

@@ -351,14 +351,19 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s.phone("coach", ownerID, "Alex", "a1", true)
 	s.guest("coach", "Sam", samDev)
 	s.phone("coach", samDev, "Sam", "b2", true)
+	kim := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim", DeviceName: "kim-iphone"}
+	s.guest("coach", "Kim", kim)
+	s.phone("coach", kim, "Kim", "c3", true)
 	s.live(time.Hour)
 	if v := s.d.pilotView(); v.GuestCopies != "" {
 		t.Fatalf("with the day's writes to spare: %q", v.GuestCopies)
 	}
-	// 50 left over the day's paces is short of a guest's copy this pace.
+	// 50 left over the day's paces is short of both guests' copies the pace after it's heard.
 	s.relay.mu.Lock()
 	s.relay.writes = s.relay.wrote[day] + 50
 	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace)
 	s.write("coach")
 	s.live(time.Minute)
 	if v := s.d.pilotView(); v.GuestCopies != guestCopiesThinned {
@@ -377,7 +382,7 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	}
 	// A pause says so instead, even with none of the day's writes left.
 	box.mu.Lock()
-	box.left, box.leftAt = 0, s.clock.now()
+	box.left, box.leftDay = 0, s.clock.now().Unix()/86_400
 	box.mu.Unlock()
 	s.refuseFor(func(string) *push.Error {
 		return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Hour}
@@ -5714,5 +5719,116 @@ func TestMailboxBudgetOfNoneHoldsEveryCopyButRemovals(t *testing.T) {
 		if got := s.manifest(p); got.Kind != mailbox.KindRemoved {
 			t.Errorf("%s's slot: %+v", p.name, got)
 		}
+	}
+}
+
+// shortDay is a scene whose relay, once the owner and each guest named took a copy, has
+// left writes to spare over the day's paces from 01:30 UTC, about one a pace.
+func shortDay(t *testing.T, left int, guests ...string) (s *scene, owner *phone, phones []*phone) {
+	s = newScene(t, keepWarmEveryone)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(day.Add(30 * time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 100_000
+	s.relay.mu.Unlock()
+	owner = s.phone("coach", ownerID, "Alex", "a1", true)
+	for i, name := range guests {
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		s.guest("coach", name, dev)
+		phones = append(phones, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+	}
+	s.live(time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + left
+	s.relay.mu.Unlock()
+	// A pace to hear the writes left, which the next pace's budget starts from.
+	s.write("coach")
+	s.live(mailboxPace)
+	return s, owner, phones
+}
+
+// A copy that needs more writes than its pace's share goes, and the paces after it take
+// up what it overdrew.
+func TestMailboxBudgetLetsACopyOverdrawItsPace(t *testing.T) {
+	s, owner, _ := shortDay(t, 60)
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy, two writes against a pace's one: %q", s.start(owner))
+	}
+}
+
+// Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
+// one whose last copy is oldest, so a short day goes round the guests.
+func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
+	s, owner, guests := shortDay(t, 60, "Sam", "Kim")
+	var went []string
+	for pace := range 4 {
+		from := s.requests()
+		s.write("coach")
+		s.live(mailboxPace)
+		puts := s.manifestPuts(from)
+		if !slices.Contains(puts, slotOf(t, owner.device)) {
+			t.Errorf("the owner took no copy in pace %d", pace)
+		}
+		for _, g := range guests {
+			if slices.Contains(puts, slotOf(t, g.device)) {
+				went = append(went, g.name)
+			}
+		}
+	}
+	turns := len(went) == 4
+	for i := 1; turns && i < len(went); i++ {
+		turns = went[i] != went[i-1]
+	}
+	if !turns {
+		t.Errorf("the guests' copies over four paces: %v, want one a pace in turn", went)
+	}
+}
+
+// As the relay's day begins, with no word yet of the writes it leaves, one copy goes
+// alone, and its answer says whether the rest fit.
+func TestMailboxBudgetHearsANewDayFromOneCopy(t *testing.T) {
+	s, owner, guests := shortDay(t, 60, "Sam")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(day.Add(time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.writes = 3 // the owner's copy and one write more
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy, the day's first: %q", s.start(owner))
+	}
+	if s.current(guests[0]) {
+		t.Error("Sam's copy went past the one write left")
+	}
+}
+
+// A connector whose clock runs ahead of the relay's takes the writes left in the relay's
+// day before its midnight for the old day's, not the new one's.
+func TestMailboxBudgetKeepsTheRelaysDay(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	midnight := s.clock.now().UTC().Truncate(24 * time.Hour).Add(48 * time.Hour)
+	s.clock.add(midnight.Add(-2 * time.Hour).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-30 * time.Second) }
+	s.relay.writes = 100_000
+	s.relay.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.relay.mu.Lock()
+	s.relay.wrote[midnight.Add(-24*time.Hour)] = s.relay.writes
+	s.relay.mu.Unlock()
+	// The removal goes on the room kept for revocations, and hears none left.
+	s.clock.add(midnight.Add(10 * time.Second).Sub(s.clock.now()))
+	s.remove(sam)
+	s.live(time.Minute)
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy after the relay's midnight: %q", s.start(owner))
 	}
 }

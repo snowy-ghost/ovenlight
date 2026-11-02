@@ -430,9 +430,10 @@ type pilotView struct {
 	MailboxHeldUntil  *time.Time `json:"mailboxHeldUntil,omitempty"`
 	MailboxHeldFor    string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly bool       `json:"mailboxCopiesOnly,omitempty"`
-	// GuestCopies is guestCopiesThinned while the day's writes the relay says are left run
-	// short of guests' copies, and guestCopiesWaiting once none are left, so no copy goes
-	// until 00:00 UTC (see mailboxState.guestCopies).
+	// GuestCopies is guestCopiesThinned while a round of this pace or the last held a
+	// guest's copy back for the budget, and guestCopiesWaiting once the relay said none of
+	// its day's writes are left, so no copy goes until 00:00 UTC (see
+	// mailboxState.guestCopies).
 	GuestCopies string `json:"guestCopies,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
@@ -483,7 +484,8 @@ func (d *daemon) pilotView() pilotView {
 		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
-		v.GuestCopies = d.pilot.box.guestCopies(d.pilot.now())
+		proof, _ := d.pilot.current()
+		v.GuestCopies = d.pilot.box.guestCopies(d.pilot.relayTime(d.pilot.now()), proof)
 	}
 	return v
 }
@@ -1422,6 +1424,14 @@ func (p *pilot) relayNowLocked(now time.Time) (time.Time, bool) {
 		}
 	}
 	return c.date.Add(max(since, 0)), true
+}
+
+// relayTime is the relay's time at now (see relayNowLocked).
+func (p *pilot) relayTime(now time.Time) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t, _ := p.relayNowLocked(now)
+	return t
 }
 
 // stampLocked is the at of a sleep alert or all-clear, in Unix seconds: the relay's time,
