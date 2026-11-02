@@ -137,7 +137,10 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
-    LaunchedEffect(Unit) { model.pilotLightOpened() }
+    LaunchedEffect(Unit) {
+        model.pilotLightOpened()
+        model.pilotLightOpen()
+    }
     val coverage = PilotLightStore.coverage(purchase, computers, Instant.now())
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,

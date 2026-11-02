@@ -334,6 +334,13 @@ class AppModel(context: Context) {
         scope.launch { pilotLight.opened(registry.apps) }
     }
 
+    /** While Pilot Light is open: it looks again as the owner's node comes up, and as their computers come online or their apps are found. */
+    suspend fun pilotLightOpen() = pilotLight.lookAgainWhileOpen(
+        combine(nodes.ownerEnabled, nodes.owner.state, nodes.owner.status, nodes.owner.discovered) { _, _, _, discovered ->
+            (if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else null) to discovered.map { it.host }.toSet()
+        },
+    ) { registry.apps }
+
     /** A change to a computer's sleep alert, from the Pilot Light screen. */
     fun changeSleepAlert(host: String, wanted: SleepAlert) {
         scope.launch { pilotLight.changeAlert(host, wanted) }

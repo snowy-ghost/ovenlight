@@ -20,8 +20,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -567,6 +571,14 @@ class PilotLightStore(
         restore(asking = false)
         look(apps)
     }
+
+    /**
+     * While the purchase screen is open, after [opened]'s look: another at each change of
+     * [changes] (the owner's node coming up, their computers coming online, their apps found), as
+     * the iPhone's screen looks again.
+     */
+    suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) =
+        changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
 
     /**
      * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only

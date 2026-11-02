@@ -1246,6 +1246,26 @@ class PilotLightTests {
         assertEquals("a restore they started asks", "play:t1", restoring.notificationQuestion.value)
     }
 
+    /** While the screen is open it looks again as the owner's computers change, with no minute to wait since its last read, and stops as it closes. */
+    @Test
+    fun testTheScreenLooksAgainWhileOpenAsTheComputersChange() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        val changes = MutableStateFlow<Set<String>?>(setOf("a.ts.net"))
+        val open = launch { store.lookAgainWhileOpen(changes) { emptyList() } }
+        runCurrent()
+        computers.statuses["b.ts.net"] = off
+        changes.value = setOf("a.ts.net", "b.ts.net")
+        runCurrent()
+        assertEquals(setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
+        open.cancel()
+        computers.statuses["c.ts.net"] = off
+        changes.value = setOf("a.ts.net", "b.ts.net", "c.ts.net")
+        runCurrent()
+        assertEquals("closed: no look of its own", setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
+    }
+
     /** Opening Pilot Light reads Play on its own, so a purchase it finds leaves the test owed, as a return to the app does. */
     @Test
     fun testOpeningPilotLightDoesntRaiseTheNotificationQuestion() = runTest {
