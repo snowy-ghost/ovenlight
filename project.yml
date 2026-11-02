@@ -106,6 +106,7 @@ targets:
       - OvenlightNotifications
       - Ovenlight/Sources/PilotLight/PushKeys.swift
       - Ovenlight/Sources/PilotLight/PushMessage.swift
+      - Ovenlight/Sources/JSONDepth.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.snowyghost.ovenlight.notifications

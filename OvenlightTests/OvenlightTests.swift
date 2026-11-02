@@ -2632,6 +2632,20 @@ private final class StatusProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+final class JSONDepthTests: XCTestCase {
+    /// JSON from outside the app nests 64 deep at most. Brackets in a string don't count, and
+    /// a NUL, as UTF-16 JSON holds, is malformed.
+    func testJSONNestedPast64IsMalformed() throws {
+        for (open, close) in [("[", "]"), (#"{"a":"#, "}")] {
+            let nested = { (depth: Int) in Data((String(repeating: open, count: depth) + "1" + String(repeating: close, count: depth)).utf8) }
+            XCTAssertNoThrow(try nested(64).shallowJSON(), open)
+            XCTAssertThrowsError(try nested(65).shallowJSON(), open)
+        }
+        XCTAssertNoThrow(try Data(#"{"a":"\"\#(String(repeating: "[", count: 100))"}"#.utf8).shallowJSON())
+        XCTAssertThrowsError(try XCTUnwrap(#"{"a":1}"#.data(using: .utf16LittleEndian)).shallowJSON())
+    }
+}
+
 /// A public Funnel name added before the owner ever signed in routes to the owner's node;
 /// signing in shows it isn't on the owner's tailnet. The view made for the owner's node
 /// must never load, through the owner's node or at all, and its new one is refused.

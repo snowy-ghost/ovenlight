@@ -244,7 +244,7 @@ enum Claim {
     /// answers without a code among them, is worth another try.
     static func interpret(status: Int, header: String? = nil, body: Data, group: Bool = false) -> Step {
         if status == 200 {
-            guard let response = try? JSONDecoder().decode(ClaimResponse.self, from: body) else { return .retry }
+            guard let response = try? JSONDecoder().decode(ClaimResponse.self, from: body.shallowJSON()) else { return .retry }
             return .claimed(response)
         }
         switch ConnectorError(header: header, body: body) {

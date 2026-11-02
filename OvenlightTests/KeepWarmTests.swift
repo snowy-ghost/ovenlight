@@ -45,6 +45,18 @@ private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(
     return id
 }
 
+/// Runs `body` on a thread with the 512 KB stack of the threads Swift concurrency runs tasks on.
+private func onSmallStack(_ body: @escaping () -> Void) {
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        body()
+        done.signal()
+    }
+    thread.stackSize = 512 << 10
+    thread.start()
+    done.wait()
+}
+
 private let recipeBox = [
     Answer(path: "/", headers: ["Content-Type": "text/html; charset=utf-8"],
            body: #"<!doctype html><link rel="stylesheet" href="/style.css"><h1>Recipe Box</h1>"#),
@@ -171,6 +183,22 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
         store.remove(id)
         XCTAssertNil(store.stamp(for: id, now: fetched))
+    }
+
+    /// A copy nested thousands deep, or the few hundred Foundation's own limit lets through,
+    /// would run the thread that opens it out of stack: it is refused as it comes, and one on
+    /// disk is refused as it opens.
+    func testACopyNestedDeepIsRefusedAtCommitAndAtOpen() throws {
+        let store = temporaryStore(self)
+        for depth in [500, 5_000] {
+            let deep = String(repeating: #"{"a":"#, count: depth) + "1" + String(repeating: "}", count: depth)
+            let raw = Data(#"{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","x":\#(deep)},"entries":[]}"#.utf8)
+            let id = try saveCopy(recipeBox, in: store)
+            onSmallStack { XCTAssertNil(try? store.commit(manifest: raw, fetched: .now, for: id), "\(depth) deep") }
+            try (Data(#"{"fetched":"\#(ISO8601DateFormatter().string(from: .now))","manifest":"#.utf8) + raw + Data("}".utf8))
+                .write(to: store.directory(for: id).appendingPathComponent("copy.json"))
+            onSmallStack { XCTAssertNil(store.copy(for: id), "\(depth) deep") }
+        }
     }
 
     /// Tiles draw from the stamp on the main thread, so it reads none of a copy's entries,

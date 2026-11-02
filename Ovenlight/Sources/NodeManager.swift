@@ -1058,7 +1058,7 @@ enum GuestProbe {
     /// person's name, cleaned like a claim's, and `userId`, their ID, which a rename keeps and
     /// a move changes.
     static func said(_ body: Data) -> (appName: String?, user: String?, userID: String?) {
-        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body) else { return (nil, nil, nil) }
+        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body.shallowJSON()) else { return (nil, nil, nil) }
         guard answer.role == "guest" else { return (InviteLink.label(answer.appName), nil, nil) }
         return (InviteLink.label(answer.appName), InviteLink.label(answer.user), answer.userId.flatMap { $0.isEmpty ? nil : $0 })
     }

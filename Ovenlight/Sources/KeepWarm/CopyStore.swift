@@ -54,7 +54,7 @@ struct CopyManifest: Decodable, Equatable {
     /// out, and costs only itself, as does a header whose value holds a control character, which
     /// would split the reply it is written into.
     static func decode(_ data: Data) -> CopyManifest? {
-        guard var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
+        guard var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data.shallowJSON()), manifest.version == version else { return nil }
         var paths = Set<String>()
         manifest.entries = manifest.entries.filter { entry in
             entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
@@ -168,7 +168,7 @@ struct CopyStore: Sendable {
     /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
         guard let data = try? Data(contentsOf: copyFile(storeID)),
-              let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let file = try? JSONSerialization.jsonObject(with: data.shallowJSON()) as? [String: Any],
               let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
               let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
               let manifest = CopyManifest.decode(manifestData), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }

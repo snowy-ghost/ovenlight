@@ -16,7 +16,7 @@ struct OvenlightManifest: Decodable, Equatable {
     /// The name is cleaned like an invite's labels (see `InviteLink.label`): it names the
     /// app on its tile, and a shared app's comes from someone else's computer.
     static func parse(_ data: Data) -> OvenlightManifest? {
-        guard var manifest = try? JSONDecoder().decode(OvenlightManifest.self, from: data),
+        guard var manifest = try? JSONDecoder().decode(OvenlightManifest.self, from: data.shallowJSON()),
               manifest.version >= 1, let name = InviteLink.label(manifest.name) else { return nil }
         manifest.name = name
         return manifest
