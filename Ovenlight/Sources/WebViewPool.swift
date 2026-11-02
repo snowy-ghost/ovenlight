@@ -792,7 +792,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func share(_ request: URLRequest) {
         pendingShare = request
         shareStarted = false
-        guard canTakeShare, !rendererEnds.stopped else { return failShare() }
+        guard !rendererEnds.stopped else { return failShare() }
         // An ended page's process comes back as it shows, and the load then is the share's.
         guard gate == .ready, !endedUnseen else { return }
         guard routeIsCurrent(), nodeMayCarry else { return failShare() }
