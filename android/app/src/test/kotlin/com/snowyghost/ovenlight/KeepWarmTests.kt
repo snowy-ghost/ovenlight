@@ -171,6 +171,24 @@ class KeepWarmTests {
         }
     }
 
+    /**
+     * An open counts its fetch before it reads the copy, so an expired copy goes even then: the
+     * copy and its `made` go, and the bodies stay for the fetch that may be about to save a copy of them.
+     */
+    @Test
+    fun testAnExpiredCopyGoesWhileAFetchIsCounted() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        saveCopy(recipeBox, store, id, fetched = Instant.now() - CopyStore.maxAge.toJavaDuration() - java.time.Duration.ofDays(1))
+        store.fetching(id, true)
+        assertNull(store.copy(id))
+        assertFalse("the expired copy stayed", File(store.directory(id), "copy.json").exists())
+        assertNull(store.made(id))
+        assertNull(store.stamp(id))
+        assertTrue("the fetch's bodies went", store.hasBody(sha(recipeBox[0].body), id))
+        store.fetching(id, false)
+    }
+
     /** The count a page on the main thread raises and drops waits on no file work a lock is held across. */
     @Test
     fun testTheFetchCountDropsWhileTheStoreIsLocked() {
