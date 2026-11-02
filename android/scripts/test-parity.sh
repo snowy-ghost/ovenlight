@@ -109,6 +109,8 @@ testAStoppedCopyStaysStoppedAsItsComputerComesBack  # iPhone only: one gate for 
 testAStoppedPageStaysStoppedThroughItsCopyAndItsComputer  # iPhone only, as above
 testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordinator.start. Android's page loads sit in AppPage, PageEdges and the app's Back (AppHostView), and its stop is the stopped page above, not a gate on each load
 testARestartDuringTheLogoutStartsNoNode  # iPhone only: its forget hold. Android's restart during a logout waits its turn behind it, so its node starts once the old login is gone (testARestartDuringTheLogoutStartsItsNodeOnlyOnceTheOldLoginIsGone)
+testAChangeAnsweredAfterASignOutShowsNothing  # iPhone only by name: Android's late answer after ownerForgotten shows nothing in testForgettingTheOwnerForgetsTheirSleepAlerts
+testWaitsForUpOnANodeThatStaysOpenShareOneUp  # iPhone only: TailscaleKit's up() holds a thread until the node runs. Android's core hands tsnet's Up the wait's own deadline (Node.WaitUp), so no wait outlives its timeout
 EOF
 }
 
