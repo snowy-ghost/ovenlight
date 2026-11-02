@@ -1369,6 +1369,16 @@ class PilotLightTests {
         for (store in listOf("Google", "Play", "Android", "Apple", "App Store")) assertFalse(PilotLightCopy.TWO_SUBSCRIPTIONS.contains(store))
     }
 
+    /** While this account's subscription is held, a computer covers only with another store's proof given this launch: a `play:` one or a remembered answer may be the held one. */
+    @Test
+    fun testAHeldSubscriptionCountsOnlyAnotherStoresProof() = runTest {
+        fun on(proof: String?) = mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(active = true, proof = proof, expires = wall.plus(Duration.ofDays(30)))))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, on("apple:jws"), wall, held = true))
+        assertEquals("the held one, maybe", Coverage.None, PilotLightStore.coverage(null, on("play:t1"), wall, held = true))
+        assertEquals("remembered", Coverage.None, PilotLightStore.coverage(null, on(null), wall, held = true))
+        assertEquals("not held", Coverage.Elsewhere, PilotLightStore.coverage(null, on("play:t1"), wall))
+    }
+
     /**
      * The two-subscriptions line shows only while this phone's purchase renews and a computer
      * read this launch holds another store's subscription that hasn't expired. Two Play tokens
