@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -849,18 +850,23 @@ class InviteComposer(
 
     /** A group invite's label, on the form [grouping] shows. */
     val groupName = TextFieldState()
-    var grouping by mutableStateOf(false)
+
+    /** The group form, or the person's again: either opens without the other's error. */
+    var grouping: Boolean
+        get() = groupForm
+        set(value) {
+            groupForm = value
+            error = null
+        }
+    private var groupForm by mutableStateOf(false)
     var working by mutableStateOf(false)
 
-    /** Why Create failed, for the name and group label it was for: once either changes it goes, so a namesake warning shows again. */
-    var error: String?
-        get() = failure?.takeIf { it.typed == typed() }?.message
-        private set(value) {
-            failure = value?.let { Failure(it, typed()) }
-        }
-    private class Failure(val message: String, val typed: List<String>)
-    private var failure by mutableStateOf<Failure?>(null)
-    private fun typed() = listOf(name.text.toString(), groupName.text.toString())
+    /** Why Create failed, until the form or its text changes: then it goes for good, so a namesake warning shows again. */
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    /** On both fields: an edit that changes the text takes the error away. A cursor move changes nothing. */
+    val clearsError = InputTransformation { if (!asCharSequence().contentEquals(originalText)) error = null }
 
     var result by mutableStateOf<AdminShareResult?>(null)
 
@@ -1056,6 +1062,7 @@ private fun GroupInviteForm(composer: InviteComposer, create: () -> Unit) {
             composer.groupName,
             label = { Text(SharingCopy.groupName) },
             placeholder = { Text(SharingCopy.groupNamePrompt) },
+            inputTransformation = composer.clearsError,
             lineLimits = TextFieldLineLimits.SingleLine,
             isError = error != null,
             // A failed Create is announced.
@@ -1090,6 +1097,7 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
         OutlinedTextField(
             composer.name,
             label = { Text(stringResource(R.string.sharing_their_name)) },
+            inputTransformation = composer.clearsError,
             lineLimits = TextFieldLineLimits.SingleLine,
             isError = error != null || namesake != null,
             // A failed Create is announced; the rest is guidance that changes as they type.

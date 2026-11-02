@@ -969,7 +969,10 @@ class SharingViewTests {
         inDialog(detail).assertDoesNotExist()
     }
 
-    /** A Create that failed says why under the name until the name changes: then the footer is the name's again, with any namesake warning that says why Create waits. */
+    /**
+     * A Create that failed says why under the name until the name changes: then the footer is the name's again, with any namesake
+     * warning that says why Create waits. The name edited back to the one it failed for doesn't bring the error back.
+     */
     @Test
     fun testAFailedCreatesErrorGoesWithTheNameItWasFor() {
         val composer = InviteComposer(machine, club)
@@ -983,10 +986,35 @@ class SharingViewTests {
         field.performTextInput("e")
         composeRule.onNode(hasText("Joe sees this name", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+        field.performTextReplacement("Jo")
+        composeRule.onNode(hasText("Jo sees this name", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
         inDialog("Create").performClick()
         inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
         field.performTextReplacement("Sam")
         composeRule.onNode(hasText("Sam is already in the list below.", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+    }
+
+    /** Android only: a Create that failed on the group form says why there only, and one that failed for a person doesn't follow onto the group form. */
+    @Test
+    fun testAFailedCreatesErrorStaysOnItsForm() {
+        val composer = InviteComposer(groupMachine, club)
+        composeRule.setContent {
+            OvenlightTheme { InviteComposerDialog(composer, state(listOf(groupMachine)).copy(isAvailable = false, ownerState = NodeState.Connecting), rememberCoroutineScope(), onDismiss = {}) }
+        }
+        inDialog(SharingCopy.inviteGroup).performScrollTo().performClick()
+        composeRule.onNodeWithText(SharingCopy.groupName).performTextInput("Family chat")
+        inDialog("Create").performClick()
+        inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        inDialog("Their name, like Sam").assertIsDisplayed()
+        inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+        composeRule.onNodeWithText("Their name, like Sam").performTextInput("Jo")
+        inDialog("Create").performClick()
+        inDialog(ConnectionCopy.notConnected).assertIsDisplayed()
+        inDialog(SharingCopy.inviteGroup).performScrollTo().performClick()
+        inDialog(SharingCopy.groupFooter).assertIsDisplayed()
         inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
     }
 
