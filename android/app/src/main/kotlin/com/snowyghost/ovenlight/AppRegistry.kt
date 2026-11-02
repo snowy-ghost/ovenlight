@@ -325,6 +325,7 @@ class AppRegistry(
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL
                 if (iconURL != null) return saveIcon(iconURL, id)
                 if (manifestOnly) return
+                // No icon in ovenlight.json: the page is fetched for one on purpose, and gives nothing else (connectorAnswered).
                 connectorAnswered = true
             }
         }

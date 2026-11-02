@@ -747,15 +747,27 @@ class PilotLightStore(
      * Play at most every four hours, in case the purchase changed (a resubscribe in the Play
      * Store, which Play refunds unless it's acknowledged within 3 days, or a payment that came
      * through, say). The computers are asked all at once, and each answer shows as it comes. A
-     * look while one is under way waits for it, so each computer has one read out at a time.
+     * look while one is under way waits for it, so each computer has one read out at a time, and
+     * is read once it ends, since that one chose its computers when it began.
      */
     suspend fun look(apps: List<WebApp>) {
-        val pass = pass?.takeIf { it.isActive } ?: scope.launch { pass(apps) }.also { pass = it }
+        val running = pass?.takeIf { it.isActive }
+        if (running != null) lookAgain = apps
+        val pass = running ?: scope.launch {
+            var next: List<WebApp>? = apps
+            while (next != null) {
+                pass(next)
+                next = lookAgain.also { lookAgain = null }
+            }
+        }.also { pass = it }
         pass.join()
     }
 
     /** The look under way, which Sign Out stops. */
     private var pass: Job? = null
+
+    /** The apps of a look that came while one was under way, for the one that follows it. */
+    private var lookAgain: List<WebApp>? = null
 
     private suspend fun pass(apps: List<WebApp>) {
         val hosts = computers.hosts(apps) ?: return
@@ -948,6 +960,7 @@ class PilotLightStore(
     fun ownerForgotten() {
         pass?.cancel()
         pass = null
+        lookAgain = null
         reading = 0
         lookingChanged()
         // A sign-in straight after reads at once.
