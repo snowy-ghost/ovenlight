@@ -592,6 +592,13 @@ struct PilotLightStatus: Decodable, Equatable {
     var watchedElsewhere = false
     /// Whether the relay is watching the computer for the sleep alert, through this purchase or another.
     var watched: Bool { checkedIn != nil || watchedElsewhere }
+    /// How many of the owner's phones the sleep alert can't reach, past the relay's line, as of
+    /// the last check-in: none while the alert is off.
+    var sleepPhoneLimit: Int
+    /// Until when the mailbox sends the relay no copies, and the relay's code for why, as
+    /// `ovenlight status` says.
+    var mailboxHeldUntil: Date?
+    var mailboxHeldFor: String?
     /// When it answered, which an answer with no expiry lapses from: decoded as it arrives.
     var answered: Date
 
@@ -599,6 +606,8 @@ struct PilotLightStatus: Decodable, Equatable {
         var slug: String
         /// Notifications the relay refused.
         var refused: Int
+        /// Notifications the relay didn't deliver, to phones past its line for the computer.
+        var phoneLimit: Int
         /// Claims that waited for the computer.
         var waits: [Wait]
         /// Openings with no copy, or an old one, for people the app keeps copies for.
@@ -619,6 +628,7 @@ struct PilotLightStatus: Decodable, Equatable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             slug = try c.decode(String.self, forKey: .slug)
             refused = (try? c.decodeIfPresent(Int.self, forKey: .refused)) ?? 0
+            phoneLimit = (try? c.decodeIfPresent(Int.self, forKey: .phoneLimit)) ?? 0
             waits = (try? c.decodeIfPresent(EachDecoded<Wait>.self, forKey: .waits))?.elements ?? []
             missing = (try? c.decodeIfPresent(Int.self, forKey: .missing)) ?? 0
             old = (try? c.decodeIfPresent(Int.self, forKey: .old)) ?? 0
@@ -626,7 +636,7 @@ struct PilotLightStatus: Decodable, Equatable {
             tooLarge = (try? c.decodeIfPresent(Bool.self, forKey: .tooLarge)) ?? false
         }
 
-        private enum CodingKeys: String, CodingKey { case slug, refused, waits, missing, old, copiesOff, tooLarge }
+        private enum CodingKeys: String, CodingKey { case slug, refused, phoneLimit, waits, missing, old, copiesOff, tooLarge }
 
         /// Whether Pilot Light would have helped: what the card and the screen speak of.
         var missed: Bool { refused > 0 || !waits.isEmpty || missing > 0 || old > 0 }
@@ -647,10 +657,13 @@ struct PilotLightStatus: Decodable, Equatable {
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         checkedIn = (try? c.decodeIfPresent(Date.self, forKey: .checkedIn)).flatMap { $0 }
         watchedElsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .sleepWatchedElsewhere)).flatMap { $0 } ?? false
+        sleepPhoneLimit = (try? c.decodeIfPresent(Int.self, forKey: .sleepPhoneLimit)).flatMap { $0 } ?? 0
+        mailboxHeldUntil = (try? c.decodeIfPresent(Date.self, forKey: .mailboxHeldUntil)).flatMap { $0 }
+        mailboxHeldFor = (try? c.decodeIfPresent(String.self, forKey: .mailboxHeldFor)).flatMap { $0 }
         answered = .now
     }
 
-    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn, sleepWatchedElsewhere }
+    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn, sleepWatchedElsewhere, sleepPhoneLimit, mailboxHeldUntil, mailboxHeldFor }
 }
 
 /// A computer's quiet hours: one daily window, in its own local time, as "HH:MM". The
@@ -902,9 +915,10 @@ struct PilotLightView: View {
     }
 }
 
-/// Each of the owner's computers: one too old for Pilot Light, by its apps, and each app's
-/// counts of what it missed, with the line to give the owner's agent. While Pilot Light is
-/// on, each also has its sleep alert's row.
+/// Each of the owner's computers: one too old for Pilot Light, by its apps, the one thing
+/// wrong with its Pilot Light now (`warning`), and each app's counts of what it missed, with
+/// the line to give the owner's agent. While Pilot Light is on, each also has its sleep
+/// alert's row.
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
@@ -926,8 +940,8 @@ struct PilotLightComputers: View {
                     case .tooOld:
                         ProblemLabel(PilotLightCopy.tooOld(apps: names(on: host)))
                     case .status(let status):
-                        if status.refused {
-                            ProblemLabel(PilotLightCopy.refused(apps: names(on: host)))
+                        if let warning = Self.warning(status, apps: names(on: host)) {
+                            ProblemLabel(warning)
                         }
                         if withAlert.contains(host) {
                             sleepAlertRow(status, host: host, named: withAlert.count > 1)
@@ -946,6 +960,22 @@ struct PilotLightComputers: View {
             .padding(.horizontal, 24)
             .sheet(item: $alertSheet) { SleepAlertSheet(host: $0.id, apps: names(on: $0.id)) }
         }
+    }
+
+    /// The one thing wrong with the computer's Pilot Light now, the most important first: the
+    /// relay turned its purchase down, its mailbox is paused, its phone line is full, then its
+    /// sleep alert is past its line.
+    static func warning(_ status: PilotLightStatus, apps: [String], now: Date = .now, locale: Locale = .current,
+                        timeZone: TimeZone = .current) -> String? {
+        if status.refused { return PilotLightCopy.refused(apps: apps) }
+        // A pause of a few minutes passes before it's worth saying.
+        if let until = status.mailboxHeldUntil, until > now + 5 * 60, status.mailboxHeldFor == "rate_limited" {
+            let at = Calendar.current.dateComponents(in: timeZone, from: until)
+            return PilotLightCopy.mailboxPaused(apps: apps, until: QuietHours.shown((at.hour ?? 0) * 60 + (at.minute ?? 0), locale: locale))
+        }
+        if status.apps.contains(where: { $0.phoneLimit > 0 }) { return PilotLightCopy.phoneLineFull(apps: apps) }
+        if status.sleepPhoneLimit > 0 { return PilotLightCopy.sleepPastLine(status.computer, apps: apps, phones: status.sleepPhoneLimit) }
+        return nil
     }
 
     /// The sleep alert's row: while Pilot Light is on, for a connector that has its settings,
@@ -1145,15 +1175,33 @@ enum PilotLightCopy {
         "Change these while \(Self.computer(computer, apps: apps)) is online."
     }
 
+    /// A computer by its apps, else as one of the owner's, at the start of a sentence.
+    private static func which(_ apps: [String]) -> String {
+        apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
+    }
+
     static func tooOld(apps: [String]) -> String {
-        let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
-        return "\(which) needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
+        "\(which(apps)) needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
     }
 
     /// A computer whose purchase the relay turned down: it ended, or the store couldn’t confirm it.
     static func refused(apps: [String]) -> String {
-        let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
-        return "\(which) has a Pilot Light subscription that ended or couldn’t be confirmed."
+        "\(which(apps)) has a Pilot Light subscription that ended or couldn’t be confirmed."
+    }
+
+    /// A computer whose apps' notifications the relay didn't deliver this week, to phones past its line.
+    static func phoneLineFull(apps: [String]) -> String {
+        "\(which(apps)) can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
+    }
+
+    /// A computer whose sleep alert can't reach some of the owner's phones, past the relay's line.
+    static func sleepPastLine(_ computer: String?, apps: [String], phones: Int) -> String {
+        "The sleep alert for \(Self.computer(computer, apps: apps)) can’t reach \(phones) of your phones. It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
+    }
+
+    /// A computer whose mailbox the relay paused until `until`, for its writes.
+    static func mailboxPaused(apps: [String], until: String) -> String {
+        "\(which(apps)) won’t send new copies until \(until). Pilot Light asked it to pause."
     }
 
     static func cardWaited(guest: String, app: String) -> String {
@@ -1175,6 +1223,7 @@ enum PilotLightCopy {
         func times(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
         var parts: [String] = []
         if counts.refused > 0 { parts.append(times(counts.refused, "notification not sent", "notifications not sent")) }
+        if counts.phoneLimit > 0 { parts.append(times(counts.phoneLimit, "notification not delivered", "notifications not delivered")) }
         for wait in counts.waits {
             let waited = wait.seconds < 60 ? "less than a minute"
                 : Duration.seconds(wait.seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))

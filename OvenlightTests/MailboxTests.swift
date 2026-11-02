@@ -1877,6 +1877,60 @@ final class PilotLightActivationTests: XCTestCase {
         ]))
         XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), "Sam waited less than a minute to join.")
     }
+
+    /// Notifications the relay didn't deliver past its line of phones are counted, so the line
+    /// never says nothing was missed. Pilot Light doesn't fix them, so they offer it nothing.
+    func testAHeldBackNotificationIsCountedNotMissed() throws {
+        let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(
+            #"{"active":true,"apps":[{"slug":"chores","refused":0,"phoneLimit":3,"waits":[],"missing":0,"old":0,"copiesOff":0}]}"#.utf8))
+        XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), "3 notifications not delivered.")
+        XCTAssertFalse(status.apps[0].missed)
+        let one = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(#"{"active":true,"apps":[{"slug":"chores","phoneLimit":1}]}"#.utf8))
+        XCTAssertEqual(PilotLightCopy.counts(one.apps[0]), "1 notification not delivered.")
+    }
+
+    private func warning(_ json: String, apps: [String] = ["Chores"]) throws -> String? {
+        let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(json.utf8))
+        return PilotLightComputers.warning(status, apps: apps, now: Date(timeIntervalSince1970: 1_793_640_000),
+                                           locale: Locale(identifier: "en_US"), timeZone: .gmt)
+    }
+
+    /// A computer whose apps' notifications went undelivered past the relay's line warns of it,
+    /// unless its purchase was refused, which comes first.
+    func testAFullPhoneLineWarns() throws {
+        XCTAssertNil(try warning(#"{"active":true,"apps":[{"slug":"chores"}]}"#))
+        XCTAssertEqual(try warning(#"{"active":true,"apps":[{"slug":"chores"},{"slug":"recipes","phoneLimit":2}]}"#, apps: ["Chores", "Recipes"]),
+                       "The computer with Chores and Recipes can notify up to 15 phones in 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps.")
+        XCTAssertEqual(try warning(#"{"active":false,"refused":true,"apps":[{"slug":"chores","phoneLimit":2}]}"#, apps: []),
+                       "One of your computers has a Pilot Light subscription that ended or couldn’t be confirmed.")
+    }
+
+    /// A sleep alert past the relay's line says how many of the owner's phones it can't reach,
+    /// naming the computer as the alert does, after a full phone line.
+    func testASleepAlertPastItsLineWarns() throws {
+        let line = " It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
+        XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":1,"apps":[]}"#),
+                       "The sleep alert for the computer with Chores can’t reach 1 of your phones." + line)
+        XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"computer":"Riley’s Mac","apps":[]}"#),
+                       "The sleep alert for Riley’s Mac can’t reach 3 of your phones." + line)
+        XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"apps":[]}"#, apps: []),
+                       "The sleep alert for your computer can’t reach 3 of your phones." + line)
+        XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"apps":[{"slug":"chores","phoneLimit":1}]}"#),
+                       PilotLightCopy.phoneLineFull(apps: ["Chores"]))
+    }
+
+    /// A mailbox the relay paused for its writes says until when, in the phone's time, ahead
+    /// of a full phone line, and says nothing of a pause that ends within 5 minutes.
+    func testAMailboxPausedForTheDayWarns() throws {
+        XCTAssertEqual(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"rate_limited","apps":[{"slug":"chores","phoneLimit":1}]}"#),
+                       "The computer with Chores won’t send new copies until 12\u{202F}AM. Pilot Light asked it to pause.")
+        XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T17:24:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "4 minutes away")
+        XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T17:25:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "5 minutes away")
+        XCTAssertEqual(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T22:30:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#, apps: []),
+                       "One of your computers won’t send new copies until 10:30\u{202F}PM. Pilot Light asked it to pause.")
+        XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T00:00:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "a pause that's over")
+        XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"not_yours","apps":[]}"#), "a refusal, not a pause")
+    }
 }
 
 /// Each of the owner's computers' sleep alert, as `GET /v1/pilot-light` gives it and the
