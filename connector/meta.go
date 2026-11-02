@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -305,8 +306,8 @@ func buildSiteManifest(app App, pageURL *url.URL, page pageInfo, manifestURL *ur
 const maxMetaBody = 1 << 20
 
 // fetchSiteManifest reads the app's home page and web manifest from upstream. It returns
-// an error when the page or the manifest it links failed to load, which a later read may
-// pass, and none for a link or JSON that reading again wouldn't change.
+// an error when the page failed to load, or the manifest it links failed in a way a later
+// read may pass, and none for a manifest that reading again wouldn't change.
 func fetchSiteManifest(ctx context.Context, client *http.Client, upstream *url.URL, app App) (SiteManifest, error) {
 	d, err := discover(ctx, client, upstream)
 	if err != nil {
@@ -327,7 +328,7 @@ type discovery struct {
 	manifestURL    *url.URL // nil without a usable manifest
 	manifest       *webManifest
 	manifestErr    error // why a linked manifest went unused
-	manifestFailed bool  // manifestErr is a failed fetch (network, timeout or non-2xx)
+	manifestFailed bool  // manifestErr is one a later read may pass: the network, a timeout, 5xx, 408 or 429
 }
 
 // discover reads the home page and its web manifest from upstream. It returns an error
@@ -349,7 +350,11 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 	}
 	data, err := fetch(ctx, client, u)
 	if err != nil {
-		d.manifestErr, d.manifestFailed = err, true
+		// Another 4xx is the app's answer, which reading again wouldn't change.
+		var status statusError
+		passing := !errors.As(err, &status) || status.code >= 500 ||
+			status.code == http.StatusRequestTimeout || status.code == http.StatusTooManyRequests
+		d.manifestErr, d.manifestFailed = err, passing
 		return d, nil
 	}
 	var m webManifest
@@ -372,7 +377,15 @@ func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("GET %s: %s", u.Path, resp.Status)
+		return nil, statusError{u.Path, resp.Status, resp.StatusCode}
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
 }
+
+// statusError is an answer outside 2xx.
+type statusError struct {
+	path, status string
+	code         int
+}
+
+func (e statusError) Error() string { return "GET " + e.path + ": " + e.status }

@@ -435,30 +435,36 @@ func TestFetchSiteManifestFromUpstream(t *testing.T) {
 	}
 }
 
-// A manifest that failed to load is read again by the first ovenlight.json 30 s later, which
-// answers what that read finds.
+// A manifest that failed to load (the network, a timeout, 5xx, 408 or 429) is read again by
+// the first ovenlight.json 30 s later, which answers what that read finds. Another 4xx is the
+// app's answer, which reading again wouldn't change.
 func TestAFailedManifestReadIsRetried(t *testing.T) {
-	var failing atomic.Bool
-	failing.Store(true)
-	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/":
-			fmt.Fprint(w, `<link rel="manifest" href="/m.json">`)
-		case failing.Load():
-			http.Error(w, "starting", http.StatusServiceUnavailable)
-		default:
-			fmt.Fprint(w, `{"share_target": {"action": "/share", "params": {"text": "text"}}}`)
+	for _, tc := range []struct {
+		code  int
+		again bool
+	}{{http.StatusServiceUnavailable, true}, {http.StatusTooManyRequests, true}, {http.StatusNotFound, false}} {
+		var failing atomic.Bool
+		failing.Store(true)
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/":
+				fmt.Fprint(w, `<link rel="manifest" href="/m.json">`)
+			case failing.Load():
+				http.Error(w, "not now", tc.code)
+			default:
+				fmt.Fprint(w, `{"share_target": {"action": "/share", "params": {"text": "text"}}}`)
+			}
+		})
+		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+		t.Cleanup(n.cancel)
+		n.refreshMeta()
+		failing.Store(false)
+		n.mu.Lock()
+		n.metaAt = time.Now().Add(-time.Hour)
+		n.mu.Unlock()
+		if again := n.siteManifest().ShareTarget != nil; again != tc.again {
+			t.Errorf("after a %d, the first ovenlight.json read the manifest again: %v, want %v", tc.code, again, tc.again)
 		}
-	})
-	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
-	t.Cleanup(n.cancel)
-	n.refreshMeta()
-	failing.Store(false)
-	n.mu.Lock()
-	n.metaAt = time.Now().Add(-time.Hour)
-	n.mu.Unlock()
-	if n.siteManifest().ShareTarget == nil {
-		t.Fatal("the first ovenlight.json after a failed read answered the stale manifest")
 	}
 }
 
