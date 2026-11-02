@@ -310,6 +310,27 @@ class PushTests {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testSigningOutTellsTheConnectors() = runTest {
+        val (order, removal, owed) = signOut(answering = 200)
+        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push $removal", "logout"), order)
+        assertNull("nothing left owed", owed)
+    }
+
+    /** A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutTriesAFailingRemovalOnce() = runTest {
+        val (order, removal, owed) = signOut(answering = 503)
+        assertEquals("the removal was tried again", listOf("https://coach.tailabc123.ts.net/__ovenlight/push $removal", "logout"), order)
+        assertNotNull("the removal isn't owed", owed)
+    }
+
+    /**
+     * Signs out with one app found on the owner's computer, whose connector answers its removal
+     * with [answering]: what was posted to it and when the node logged out, the removal, and what's
+     * still owed there.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.signOut(answering: Int): Triple<List<String>, String, JsonElement?> {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -323,7 +344,7 @@ class PushTests {
         val order = mutableListOf<String>()
         clients.respond = { request ->
             order += "${request.url} ${okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()}"
-            FetchResponse(200, "{}".toByteArray())
+            FetchResponse(answering, "{}".toByteArray())
         }
         clients.onLogout = { order += "logout" }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
@@ -332,8 +353,7 @@ class PushTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
 
         nodes.disableOwner()
-        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push ${PushRegistration.removal(keys.publicKey(key))}", "logout"), order)
-        assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
+        return Triple(order, PushRegistration.removal(keys.publicKey(key)), preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
     }
 
     /** A removed app's missed copies go with its registration, and so do those of apps gone at launch. */
