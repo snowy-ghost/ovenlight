@@ -46,9 +46,11 @@ type fakeRelay struct {
 	results      map[string]push.Result
 	sleepRefused map[string]bool
 	refuse       *push.Error
-	// box is the mailbox's objects, by kind/name, with each manifest's seq.
-	box  map[string][]byte
-	seqs map[string]int64
+	// box is the mailbox's objects, by kind/name, with each manifest's seq, and indexed
+	// the last index's.
+	box     map[string][]byte
+	seqs    map[string]int64
+	indexed int64
 	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
 	// relay answers it.
 	putHook func(name string, object []byte)
@@ -196,6 +198,15 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				w.WriteHeader(http.StatusBadRequest)
 				w.Write([]byte(`{"error": "The body is too large.", "code": "bad_request"}`))
 				return
+			}
+			// One whose seq isn't above the last applied's changes nothing, as the relay's.
+			if seq, err := strconv.ParseInt(r.Header.Get("Ovenlight-Seq"), 10, 64); err == nil {
+				if seq <= f.indexed {
+					w.WriteHeader(http.StatusConflict)
+					w.Write([]byte(`{"error": "stale", "code": "stale"}`))
+					return
+				}
+				f.indexed = seq
 			}
 			missing := []string{}
 			listed := map[string]bool{}
@@ -2788,7 +2799,7 @@ func TestPilotRelayLines(t *testing.T) {
 		{"guests' copies thinned", &pilotView{GuestCopies: guestCopiesThinned},
 			[]string{"Guests' copies update less often until 00:00 UTC (" + dayEnd + "), so the relay's daily writes last. Yours update as usual. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."}},
 		{"guests' copies waiting", &pilotView{GuestCopies: guestCopiesWaiting},
-			[]string{"Guests' copies stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Yours update as usual. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."}},
+			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
