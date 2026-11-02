@@ -897,6 +897,8 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(out.posted[Self.coach]?.last ?? nil, out.removals[Self.coach])
         XCTAssertNil(out.owed[Self.coach], "the awake computer's removal is still owed")
         XCTAssertNotNil(out.owed[Self.recipes], "the asleep computer's removal isn't owed")
+        // All at once: the asleep computer's goes while the awake one's waits for its registration.
+        XCTAssertEqual(out.order, [Self.coach, Self.recipes, Self.coach], "the removals went one at a time")
         XCTAssertLessThan(out.took, .seconds(15), "Sign Out waited past the cap")
     }
 
@@ -974,12 +976,14 @@ final class PushRegistrationTests: XCTestCase {
     /// answer with `status`, but never for `asleep`, with a registration on its way to each of
     /// `registering`, and the removals given `cap`, with a look every 50 ms if `looking`.
     /// `meanwhile` runs once the node is forgotten.
-    /// What was posted to each host, its removal, what's still owed, and how long it took.
+    /// What was posted to each host, its removal, what's still owed, how long it took, and the
+    /// host of each request in the order they went.
     @MainActor
     private func signOut(answering status: Int, hosts: [String] = [PushRegistrationTests.coach], registering: Set<String> = [],
                          asleep: Set<String> = [], cap: Duration = .seconds(20), looking: Bool = false,
                          meanwhile: @escaping @MainActor (AppRegistry) async -> Void = { _ in })
-        async throws -> (posted: [String: [Data?]], removals: [String: Data], owed: [String: PushRegistration.Pending], took: Duration) {
+        async throws -> (posted: [String: [Data?]], removals: [String: Data], owed: [String: PushRegistration.Pending], took: Duration,
+                         order: [String]) {
         let nodes = NodeManager.shared, registration = PushRegistration.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1056,7 +1060,8 @@ final class PushRegistrationTests: XCTestCase {
         }
         let owed = defaults.data(forKey: PushRegistration.pendingKey)
             .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
-        return (posted, removals, owed, took)
+        let order = StubProtocol.seen.compactMap(\.url?.host)
+        return (posted, removals, owed, took, order)
     }
 
     /// Leaving tells the app's connector to forget this iPhone even with its computer
