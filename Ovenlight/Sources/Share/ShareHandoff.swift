@@ -61,11 +61,12 @@ extension ShareItem {
     }
 
     /// A text read only so far, so a huge one never loads whole: far past a field, so one cut
-    /// here is still too long once its edges are trimmed.
+    /// here is still too long once its edges are trimmed. One that comes as no file (an app
+    /// that hands over a string object) loads whole, and is cut to a field all the same.
     private static func text(from provider: NSItemProvider) async -> String? {
         let utf8 = UTType.utf8PlainText.identifier
         guard provider.hasItemConformingToTypeIdentifier(utf8) else { return await load(String.self, from: provider) }
-        return await withCheckedContinuation { continuation in
+        let read: String? = await withCheckedContinuation { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: utf8) { file, _ in
                 let handle = file.flatMap { try? FileHandle(forReadingFrom: $0) }
                 let data = try? handle?.read(upToCount: ShareItem.maxFieldBytes * 16)
@@ -73,6 +74,8 @@ extension ShareItem {
                 continuation.resume(returning: data.map { String(decoding: $0, as: UTF8.self) })
             }
         }
+        if let read { return read }
+        return await load(String.self, from: provider)
     }
 
     private static func load<T: _ObjectiveCBridgeable>(_ type: T.Type, from provider: NSItemProvider) async -> T? where T._ObjectiveCType: NSItemProviderReading {
