@@ -260,9 +260,9 @@ private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
 }
 
 /**
- * Each of the owner's computers: one too old for Pilot Light, or whose purchase the relay
- * turned down, by its apps, its Sleep alert row while Pilot Light is on, and each app's counts
- * of what it missed, with the line to give the owner's agent.
+ * Each of the owner's computers: one too old for Pilot Light, or with what the relay holds
+ * back from it (see [PilotLightCopy.warning]), by its apps, its Sleep alert row while Pilot
+ * Light is on, and each app's counts of what it missed, with the line to give the owner's agent.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -280,7 +280,7 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
             when (val computer = state.computers[host]) {
                 PilotLightComputer.TooOld -> Warning(PilotLightCopy.tooOld(state.appsOn(host)), Modifier.padding(horizontal = 16.dp))
                 is PilotLightComputer.Status -> {
-                    if (computer.status.refused) Warning(PilotLightCopy.refused(state.appsOn(host)), Modifier.padding(horizontal = 16.dp))
+                    PilotLightCopy.warning(computer.status, state.appsOn(host), Instant.now(), state.phoneOffset, is24Hour)?.let { Warning(it, Modifier.padding(horizontal = 16.dp)) }
                     computer.status.sleepAlert?.takeIf { host in alerting }?.let { alert ->
                         SettingsGroup(header = PilotLightCopy.computerFirst(computer.status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }) {
                             row { shape ->
