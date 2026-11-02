@@ -335,10 +335,10 @@ list of `checks`. Each check has an `id`, the `app` it's about when there is one
 `status` of `ok`, `warn` or `fail`, and a `message`. Most problems also have a `fix` and an
 `actor`, which says who applies it: `agent` or `person`. A fix the person makes on a web
 page, such as the Tailscale admin console, comes with its `url`. Both commands exit 1 when
-a check fails. `doctor --json` fences Tailscale logins other than yours in
-`<untrusted-...>` tags wherever its messages and fixes name them, like the other answers
-an agent reads. A notice on stderr names the tag when it does, so stdout stays the JSON
-object.
+a check fails. Both fence what the app served that a message quotes, such as a status
+line, a path or the viewport, and `doctor --json` fences Tailscale logins other than
+yours, in `<untrusted-...>` tags like the other answers an agent reads. A notice on
+stderr names the tag when it does, so stdout stays the JSON object.
 
 ## Share an app
 

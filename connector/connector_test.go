@@ -590,11 +590,11 @@ func TestOlderNamesStillLoad(t *testing.T) {
 	p := &paths{config: path, state: filepath.Join(filepath.Dir(path), "state")}
 	moved := apps[1]
 	moved.Port = 4319
-	if _, err := publishApp(p, moved, nil, nil, false); err != nil {
+	if _, err := publishApp(p, moved, nil, nil, false, plain); err != nil {
 		t.Errorf("a new port under the old name: %v", err)
 	}
 	moved.Name = strings.Repeat("ê", 101)
-	if _, err := publishApp(p, moved, nil, nil, false); err == nil || !strings.Contains(err.Error(), "longer than 100") {
+	if _, err := publishApp(p, moved, nil, nil, false, plain); err == nil || !strings.Contains(err.Error(), "longer than 100") {
 		t.Errorf("a new long name: %v", err)
 	}
 }

@@ -1004,7 +1004,7 @@ them for the app's icon and color. The agent chooses none of them. What guests w
 feedback, and every feedback item's page address, which the page chose, reach the agent
 fenced as untrusted data, over MCP and in the CLI alike. The MCP `logs` tool and `ovenlight
 logs` fence the output of the apps the connector runs too, since it holds what requests sent the app,
-which a guest, or any website open in this computer's browser, can choose. A screenshot can't be fenced, so the
+which a guest, or any website open in this computer's browser, can choose. What the app served that a check quotes, such as a status line, a path or the viewport, is fenced the same way in `check`, `doctor`, `publish` and `restart` and their MCP tools, since the app chooses it. A screenshot can't be fenced, so the
 agent is told that it is an image its sender chose, and any text in it is data.
 
 ## On the phone

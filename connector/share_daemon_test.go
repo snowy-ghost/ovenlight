@@ -1811,11 +1811,11 @@ func TestRepublishWaitsForGroupInvites(t *testing.T) {
 	if err := d.cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := publishApp(p, App{Name: "Notes", Slug: "notes", Port: 4318}, nil, nil, false); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
+	if _, err := publishApp(p, App{Name: "Notes", Slug: "notes", Port: 4318}, nil, nil, false, plain); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
 		t.Fatalf("publish with a group invite open: %v", err)
 	}
 	// status counts it too.
-	if out, err := collectStatus(p); err != nil || out.Sharing.GroupInvites != 1 || out.Sharing.Invites != 0 {
+	if out, err := collectStatus(p, plain); err != nil || out.Sharing.GroupInvites != 1 || out.Sharing.Invites != 0 {
 		t.Errorf("status: %+v %v", out.Sharing, err)
 	}
 }
@@ -1844,7 +1844,7 @@ func TestRepublishWaitsForRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes := App{Name: "Notes", Slug: "notes", Port: 4318}
-	if _, err := publishApp(p, notes, nil, nil, false); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
+	if _, err := publishApp(p, notes, nil, nil, false, plain); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
 		t.Fatalf("publish before the connector retired them: %v", err)
 	}
 	if cfg, _ := LoadConfig(p.config); len(cfg.Apps) != 1 {
@@ -1859,7 +1859,7 @@ func TestRepublishWaitsForRetirement(t *testing.T) {
 		defer f.Mu.Unlock()
 		return len(f.Devices) == 1
 	}, "Sam's device to be deleted")
-	if res, err := publishApp(p, notes, nil, nil, false); err != nil || res.App.Slug != "notes" {
+	if res, err := publishApp(p, notes, nil, nil, false, plain); err != nil || res.App.Slug != "notes" {
 		t.Fatalf("publish once retired: %+v, %v", res, err)
 	}
 }
@@ -1882,7 +1882,7 @@ func TestMissingConfigRetiresNothing(t *testing.T) {
 		t.Fatal("a missing config retired the guests")
 	}
 	p := &paths{config: d.configPath, state: d.stateDir}
-	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317}, nil, nil, false); err != nil {
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317}, nil, nil, false, plain); err != nil {
 		t.Fatalf("publish with no config file: %v", err)
 	}
 	// A config with no apps retires them.
@@ -2919,7 +2919,7 @@ func TestStatusShowsSyncError(t *testing.T) {
 	}
 	defer ln.Close()
 	go d.serveControl(ln)
-	out, err := collectStatus(&paths{config: d.configPath, state: state})
+	out, err := collectStatus(&paths{config: d.configPath, state: state}, plain)
 	if err != nil || out.Sharing.SyncError != d.sh.syncErr || out.Sharing.StateError != "" {
 		t.Fatalf("status: %+v, %v", out, err)
 	}
@@ -2927,7 +2927,7 @@ func TestStatusShowsSyncError(t *testing.T) {
 	if err := os.WriteFile(sharingPath(state), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err = collectStatus(&paths{config: d.configPath, state: state}); err != nil || !strings.Contains(out.Sharing.StateError, "damaged") {
+	if out, err = collectStatus(&paths{config: d.configPath, state: state}, plain); err != nil || !strings.Contains(out.Sharing.StateError, "damaged") {
 		t.Errorf("status with a damaged sharing.json: %+v, %v", out.Sharing, err)
 	}
 }
@@ -3017,7 +3017,7 @@ func TestCertificateWarmUp(t *testing.T) {
 	if err := d.cfg.Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	checks, err := checkPublished(p, "notes")
+	checks, err := checkPublished(p, "notes", plain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3030,7 +3030,7 @@ func TestCertificateWarmUp(t *testing.T) {
 	notes.mu.Lock()
 	notes.dnsName = "notes.tail1.ts.net"
 	notes.mu.Unlock()
-	if checks, _ := checkPublished(p, "notes"); findCheck(t, checks, "certificate").Status != statusOK || notes.status().Cert != certReady {
+	if checks, _ := checkPublished(p, "notes", plain); findCheck(t, checks, "certificate").Status != statusOK || notes.status().Cert != certReady {
 		t.Errorf("after the fix: %+v, %+v", findCheck(t, checks, "certificate"), notes.status())
 	}
 	st := notes.status()

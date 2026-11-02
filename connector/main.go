@@ -299,6 +299,7 @@ type publishResult struct {
 	LoginURL  string  `json:"loginURL,omitempty"`
 	Shareable string  `json:"shareable,omitempty"`
 	Note      string  `json:"note,omitempty"`
+	Notice    string  `json:"notice,omitempty"`
 
 	node *NodeStatus // the node as last read, for the CLI
 }
@@ -368,7 +369,7 @@ func portTaken(cfg *Config, app App) error {
 // directory are run and dir applied to the app as saved when the config is locked (see
 // resolveRun; nil keeps what it has), so a change made meanwhile isn't written back.
 // shareable makes it a tagged app node; an app that is already shareable stays shareable.
-func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishResult, error) {
+func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(string) string) (*publishResult, error) {
 	app.Run, app.Dir = "", ""
 	if err := app.Validate(); err != nil {
 		return nil, err
@@ -429,7 +430,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishRe
 		}
 	}
 	check := func() {
-		for _, c := range withPortChoice(appChecks(app, ""), app) {
+		for _, c := range withPortChoice(appChecks(app, "", quote), app) {
 			if c.Status != statusOK {
 				res.Problems = append(res.Problems, c)
 			}
@@ -684,7 +685,9 @@ func cmdPublish(args []string) error {
 				app.Slug, policy.AppTag(app.Slug), humanDuration(tagWait))
 		}
 	}
-	res, err := publishApp(p, app, run, dir, *shareable)
+	f := newFence(servedNotice)
+	defer f.noticeTo(os.Stderr)
+	res, err := publishApp(p, app, run, dir, *shareable, f.wrap)
 	if res != nil {
 		verb := "Published"
 		if res.Replaced {
@@ -935,7 +938,7 @@ type statusOut struct {
 	Notice        string         `json:"notice,omitempty"`     // the MCP status's fence's (the CLI's goes to stderr)
 }
 
-func collectStatus(p *paths) (*statusOut, error) {
+func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return nil, withHeld(p.state, err)
@@ -963,7 +966,7 @@ func collectStatus(p *paths) (*statusOut, error) {
 			st = NodeStatus{appInfo: app.view(), State: "not running"}
 		}
 		st.Run, st.Dir = app.Run, app.Dir // the config's: the connector reports the ones it last loaded
-		up := upstreamCheck(withOwner(app, cfg, reply), st.DNSName)
+		up := upstreamCheck(withOwner(app, cfg, reply), st.DNSName, quote)
 		a := appStatus{NodeStatus: st, Upstream: upstreamStatus{OK: up.Status == statusOK, Message: up.Message}}
 		if pr, ok := processes[app.Slug]; ok {
 			a.Process = &pr
@@ -1025,14 +1028,14 @@ func cmdStatus(args []string) error {
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}
-	out, err := collectStatus(p)
+	// Fenced as the MCP status is, since agents read it too, with the tags as written and
+	// the notice on stderr. In JSON, Pilot Light's waits keep who waited, fenced.
+	f := newFence(othersChose)
+	out, err := collectStatus(p, f.wrap)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
-		// Fenced as the MCP status is, since agents read it too, with the tags as written and
-		// the notice on stderr. Pilot Light's waits keep who waited, fenced.
-		f := newFence(othersChose)
 		fenceStatus(out, f)
 		f.noticeTo(os.Stderr)
 		enc := json.NewEncoder(os.Stdout)
@@ -1040,8 +1043,6 @@ func cmdStatus(args []string) error {
 		enc.SetEscapeHTML(false)
 		return enc.Encode(out)
 	}
-	// The logins others signed in with are fenced here too, with the notice on stderr.
-	f := newFence(othersChose)
 	defer f.noticeTo(os.Stderr)
 	if !out.Daemon {
 		fmt.Printf("Connector: not running. %s.\n", startFix(p))

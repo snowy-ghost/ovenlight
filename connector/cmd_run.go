@@ -450,11 +450,12 @@ func descends(pid, leader int) bool {
 type restartResult struct {
 	Restarted string  `json:"restarted"`
 	Problems  []Check `json:"problems,omitempty"`
+	Notice    string  `json:"notice,omitempty"`
 }
 
 // restartProcess has the connector stop the app's process and start it again, then
 // checks it (see restartChecks).
-func restartProcess(p *paths, slug string) (*restartResult, error) {
+func restartProcess(p *paths, slug string, quote func(string) string) (*restartResult, error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return nil, err
@@ -483,7 +484,7 @@ func restartProcess(p *paths, slug string) (*restartResult, error) {
 	} else if c := portHeldCheck(app, status, p.state); c != nil {
 		res.Problems = append(res.Problems, *c)
 	}
-	for _, c := range restartChecks(app) {
+	for _, c := range restartChecks(app, quote) {
 		if c.Status != statusOK {
 			res.Problems = append(res.Problems, c)
 		}
@@ -495,13 +496,13 @@ func restartProcess(p *paths, slug string) (*restartResult, error) {
 // restartChecks are the checks of an app back from a restart: whether it answers and,
 // once it does, whether it serves its folder's files or lets other websites read it,
 // which a change to its code can do.
-func restartChecks(app App) []Check {
-	checks := withPortChoice(appChecks(app, ""), app)
+func restartChecks(app App, quote func(string) string) []Check {
+	checks := withPortChoice(appChecks(app, "", quote), app)
 	if up := findID(checks, "upstream"); !reached(checks) || up != nil && up.unanswered != "" {
 		return checks
 	}
-	page, body, _ := fetchHome(app, "")
-	for _, c := range []Check{servedFilesCheck(app, "", page, body), corsCheck(app)} {
+	page, body, _ := fetchHome(app, "", quote)
+	for _, c := range []Check{servedFilesCheck(app, "", page, body, quote), corsCheck(app, quote)} {
 		c.App = app.Slug
 		checks = append(checks, c)
 	}
@@ -517,7 +518,9 @@ func cmdRestart(args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: ovenlight restart <slug>")
 	}
-	res, err := restartProcess(p, pos[0])
+	f := newFence(servedNotice)
+	defer f.noticeTo(os.Stderr)
+	res, err := restartProcess(p, pos[0], f.wrap)
 	if err != nil {
 		return err
 	}

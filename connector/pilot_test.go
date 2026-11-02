@@ -853,7 +853,7 @@ func TestProofOnlyInTheAdminAPI(t *testing.T) {
 			t.Errorf("%s: %s, %v", what, out, err)
 		}
 	}
-	status, err := collectStatus(p)
+	status, err := collectStatus(p, plain)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -195,7 +195,7 @@ func airPlayCheck(app App) *Check {
 
 // appChecks are the checks that need no daemon: the app itself. host is the app node's
 // tailnet name, "" when it isn't known.
-func appChecks(app App, host string) []Check {
+func appChecks(app App, host string, quote func(string) string) []Check {
 	var checks []Check
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(app.Port))
 	if !accepts("127.0.0.1", app.Port) {
@@ -216,7 +216,7 @@ func appChecks(app App, host string) []Check {
 		return append(checks, *c)
 	}
 	checks = append(checks, Check{ID: "port-listening", App: app.Slug, Status: statusOK, Message: addr + " accepts connections"})
-	up := upstreamCheck(app, host)
+	up := upstreamCheck(app, host, quote)
 	checks = append(checks, bindCheck(app), up)
 	if up.startNoStore && app.KeepWarm != keepWarmOff {
 		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent,
@@ -331,7 +331,7 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 	return req, nil
 }
 
-func upstreamCheck(app App, host string) Check {
+func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
 	answer := func(host string) (*http.Response, string, error) {
 		req, err := appRequest(app, host, "/")
@@ -348,12 +348,12 @@ func upstreamCheck(app App, host string) Check {
 	}
 	resp, body, err := answer(host)
 	if err != nil {
-		c.Status, c.Message = statusFail, "GET / failed: "+err.Error()
+		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
-		c.unanswered = "GET / (" + noAnswer(err) + ")"
+		c.unanswered = "GET / (" + noAnswer(err, quote) + ")"
 		return c
 	}
-	status := clip(resp.Status, 80) // the app chose its words
+	status := quote(clip(resp.Status, 80)) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
 		c.startNoStore = copies.NoStore(resp.Header)
@@ -368,7 +368,7 @@ func upstreamCheck(app App, host string) Check {
 		c.Message = fmt.Sprintf("%s refuses the app's tailnet name, %s, with %s, so Ovenlight shows that error", server, host, status)
 		c.Fix = fix
 	} else if local, _, err := answer(""); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
-		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, clip(local.Status, 80))
+		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, quote(clip(local.Status, 80)))
 		c.Fix = "Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS in Django or config.hosts in Rails, then restart it."
 		if app.owner == "" {
 			c.Fix += " If the app wants identity headers on / instead, check again once the connector knows the owner."
@@ -568,7 +568,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		}
 	}
 	for _, app := range cfg.Apps {
-		found := appChecks(withOwner(app, cfg, reply), nodeHost(app, reply))
+		found := appChecks(withOwner(app, cfg, reply), nodeHost(app, reply), f.wrap)
 		if down {
 			connectorDownFix(found, app)
 		}

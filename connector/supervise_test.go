@@ -965,7 +965,7 @@ func TestPublishRefusesAnotherAppsPort(t *testing.T) {
 	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	_, err := publishApp(p, App{Name: "Interview Coach", Slug: "interview-coach", Port: 4317}, nil, nil, false)
+	_, err := publishApp(p, App{Name: "Interview Coach", Slug: "interview-coach", Port: 4317}, nil, nil, false, plain)
 	if err == nil || !strings.Contains(err.Error(), "publish with --slug coach") {
 		t.Errorf("CLI: %v", err)
 	}
@@ -975,7 +975,7 @@ func TestPublishRefusesAnotherAppsPort(t *testing.T) {
 	}
 	// The app itself, renamed on its port, then moved to a free one.
 	for _, port := range []int{4317, 4318} {
-		if _, err := publishApp(p, App{Name: "Interview Coach", Slug: "coach", Port: port}, nil, nil, false); err != nil {
+		if _, err := publishApp(p, App{Name: "Interview Coach", Slug: "coach", Port: port}, nil, nil, false, plain); err != nil {
 			t.Errorf("port %d: %v", port, err)
 		}
 	}
@@ -999,7 +999,7 @@ func TestPublishRunSaysWhenThePortIsTaken(t *testing.T) {
 	// Publishing again with the same command still finds it: the config doesn't say
 	// what listens.
 	for _, run := range []string{"npm start", "npm start", "npm run dev"} {
-		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, &run, &dir, false)
+		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, &run, &dir, false, plain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1194,7 +1194,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)"},
 	} {
 		began := time.Now()
-		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false)
+		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false, plain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1205,7 +1205,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 			(c.Status == statusWarn && !strings.Contains(c.Fix, "ovenlight check coach")) {
 			t.Errorf("publish %q: %+v", tc.run, c)
 		}
-		restarted, err := restartProcess(p, "coach")
+		restarted, err := restartProcess(p, "coach", plain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1214,7 +1214,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		}
 	}
 	// This connector reports no command; status shows the config's.
-	if out, err := collectStatus(p); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
+	if out, err := collectStatus(p, plain); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
 		t.Errorf("status: %+v, %v", out, err)
 	}
 }
@@ -1590,7 +1590,7 @@ func TestPublishWithoutACommandChecksAfterTheReload(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, new(""), nil, false)
+	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, new(""), nil, false, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1809,7 +1809,7 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 		return string(text)
 	}
 	const fix = "Make ~/.profile finish within 10 s, without `exit` or `exec`ing another shell, then run ovenlight restart coach."
-	if out, err := collectStatus(p); err != nil || out.LoginEnvError != why {
+	if out, err := collectStatus(p, plain); err != nil || out.LoginEnvError != why {
 		t.Errorf("status: %+v, %v", out, err)
 	}
 	if text := status(); !strings.Contains(text, "the login shell's can't be read: "+why+"\n  Fix (you, not an agent): "+fix) {
