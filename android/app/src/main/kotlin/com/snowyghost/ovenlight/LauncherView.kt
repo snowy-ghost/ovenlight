@@ -602,7 +602,8 @@ private fun ColumnScope.AppMenu(
                 text = {
                     Column {
                         Text(stringResource(R.string.share_ellipsis))
-                        info?.let { Text(AppMenuPlan.notShareableDetail(it.second.slug), style = MaterialTheme.typography.bodySmall) }
+                        // An instruction, not a control: drawn at full contrast, past the item's disabled color.
+                        info?.let { Text(AppMenuPlan.notShareableDetail(it.second.slug), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
