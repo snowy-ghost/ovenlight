@@ -1206,10 +1206,12 @@ class AppPage(
                 return emptyPageCameLate()
             }
             if (navigationFailed || url == null || url == "about:blank" || destroyed) return
-            if (shareStarted && !shareCommitted && pendingShare != null && withoutFragment(url) == sharedAddress && view.progress == 100) {
+            if (shareStarted && !shareCommitted && pendingShare != null && view.progress == 100) {
                 // The app answered with no page, as a 204 does: WebView commits nothing, and what's
-                // on screen stays. With nothing on screen, the app's start page comes. A load still
-                // going means this finish is an earlier share's, dropped for one to the same address.
+                // on screen stays. With nothing on screen, the app's start page comes. It finishes at
+                // the address its redirects led to, so what makes it the share's is that nothing has
+                // committed since the share went and nothing is still loading. A load still going
+                // means this finish is one the share dropped, an earlier page's or share's.
                 pendingShare = null
                 if (!loaded.value) loadStart()
                 return
