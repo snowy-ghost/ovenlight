@@ -183,6 +183,7 @@ function peopleView(me) {
 
 async function readJSON(req) {
   if (!(req.headers["content-type"] || "").startsWith("application/json")) throw httpError(415, "Send JSON");
+  req.setEncoding("utf8"); // so a character split between chunks stays whole
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;

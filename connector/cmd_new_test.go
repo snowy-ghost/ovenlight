@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,6 +164,29 @@ func TestStarterListensOnlyOnLoopback(t *testing.T) {
 		if l.host() != "127.0.0.1" {
 			t.Errorf("the starter listens on %s", l.addr)
 		}
+	}
+}
+
+// A character the request body splits between two chunks reaches the starter's list whole.
+func TestStarterKeepsACharacterSplitBetweenChunks(t *testing.T) {
+	port := runStarter(t)
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	body := `{"text": "🍞 bread"}`
+	cut := strings.Index(body, "🍞") + 2
+	fmt.Fprintf(conn, "POST /api/items HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", port, len(body), body[:cut])
+	time.Sleep(200 * time.Millisecond) // so the rest comes as a chunk of its own
+	io.WriteString(conn, body[cut:])
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(b), `"🍞 bread"`) {
+		t.Errorf("%d %s", res.StatusCode, b)
 	}
 }
 
