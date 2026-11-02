@@ -277,7 +277,7 @@ class InviteLinkTests {
         assertNull(InviteLink.guestName(" \n "))
         assertNull("a control character", InviteLink.guestName("An\u0007nie"))
         assertNull("read by apps as an encoded name", InviteLink.guestName("Annie =?utf-8?b?Qm9i?="))
-        for (invisible in listOf("\u3164", "\u200B", "\u2060\u2060", "\uFE0F\u00A0\u3000")) {
+        for (invisible in listOf("\u3164", "\u200B", "\u2060\u2060", "\uFE0F\u00A0\u3000", "\u2800\u2800")) {
             assertNull("no visible character", InviteLink.guestName(invisible))
         }
         assertEquals("a joiner beside a visible one stays", "Ki\u200Bm", InviteLink.guestName("Ki\u200Bm"))

@@ -244,9 +244,9 @@ data class InviteLink(
         /**
          * A character that shows, as the connector's nameKey counts them: not a format character,
          * a variation selector, one of Unicode's other default-ignorables (Hangul fillers among
-         * them) or a space.
+         * them), a space or the blank braille pattern (U+2800), which it counts as one.
          */
-        private fun shows(c: Int): Boolean = !ignorable(c) && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != 0x85
+        private fun shows(c: Int): Boolean = !ignorable(c) && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != 0x85 && c != 0x2800
 
         /** A format character, a variation selector or one of Unicode's other default-ignorables: it doesn't show. */
         internal fun ignorable(c: Int): Boolean = Character.getType(c) == Character.FORMAT.toInt() || notShowing.any { c in it }
