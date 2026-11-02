@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -234,6 +235,36 @@ class PushTests {
         assertNull(keys.key(app.host, owner = true, create = false))
         assertEquals(PushRegistration.removal(keys.publicKey(key)), json(preferences.getString(PushRegistration.PENDING_KEY)!!)
             .getValue("chores.example.ts.net").jsonObject.string("body"))
+    }
+
+    /**
+     * A removal through the owner's node stays owed when a computer answers without Pilot
+     * Light, as one rolled back to 1.1.3 does, until an update brings Pilot Light back there.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalAnsweredWithoutPilotLightStaysOwed() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
+        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        keys.key(app.host, owner = true, create = true)!!
+        var answer = FetchResponse(404, """{"error":"not found","code":"not_found"}""".toByteArray())
+        clients.respond = { answer }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        fun owed() = preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] }
+
+        push.forget(app, apps = emptyList()).joinAll()
+        assertNotNull("a rolled-back computer's answer dropped the removal", owed())
+        answer = FetchResponse(200, "{}".toByteArray())
+        push.retryPending().joinAll()
+        assertNull(owed())
     }
 
     /**

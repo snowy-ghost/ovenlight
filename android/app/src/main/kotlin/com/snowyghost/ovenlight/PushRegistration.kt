@@ -463,7 +463,7 @@ class PushRegistration(
 
     /**
      * Sends each removal still owed, through the node that reaches its computer. One is done once
-     * the connector answers, but for its own failure (5xx), and given up on after 30 days, or once
+     * the connector answers ([removalAnswered]), and given up on after 30 days, or once
      * its membership has gone. A membership left keeps its node until then
      * (GuestManager.collectOrphans), but one whose device the owner removed owes nothing
      * ([deviceRemoved]). Returns the sends it started.
@@ -486,10 +486,23 @@ class PushRegistration(
                 } finally {
                     sending -= slot
                 }
-                if (outcome != null && (outcome !is Outcome.Refused || outcome.status < 500)) settle(slot)
+                if (removalAnswered(outcome, owed)) settle(slot)
             }
         }
         return sends
+    }
+
+    /**
+     * Whether a removal's answer is the last: any but the connector's own failure (5xx). Through
+     * the owner's node an answer without Pilot Light isn't either: it may come from a computer
+     * rolled back to 1.1.3, which its next update brings back with this phone's registration. A
+     * guest's node, which stays while one is owed, isn't kept for that.
+     */
+    private fun removalAnswered(outcome: Outcome?, owed: Pending): Boolean = when (outcome) {
+        null -> false
+        is Outcome.Refused -> outcome.status < 500
+        Outcome.Unsupported -> owed.membershipID != null
+        is Outcome.Registered -> true
     }
 
     /** Guest memberships an app's removal is being made through (see [forget]). */
