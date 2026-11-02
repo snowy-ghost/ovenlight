@@ -11,13 +11,53 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sinceBoot is how long ago Windows started, sleep included.
+// sinceBoot is how long ago Windows started, sleep included. A Fast Startup shutdown
+// hibernates Windows rather than ending it, so this counts on through one.
 var sinceBoot = windows.DurationSinceBoot
 
-// restartedSince reports whether Windows started since at, the release's last counted
-// start. Windows ends the connector at a restart with no signal to mark a clean stop, so
-// a boot after that start stands in for one.
-func restartedSince(at, now time.Time) bool { return now.Add(-sinceBoot()).After(at) }
+// signedIn is when the connector's session signed in, or zero in session 0, where the
+// task that runs with nobody signed in runs.
+var signedIn = sessionLogon
+
+// restartedSince reports whether Windows started, or the connector's session signed in,
+// since at, the release's last counted start. Windows ends the connector at a restart or
+// sign-out with no signal to mark a clean stop, so a boot or sign-in after that start
+// stands in for one. A Fast Startup shutdown keeps Windows' boot time but signs every
+// session out, so for the task that runs while you're signed in, the sign-in catches it.
+// A sign-in later than now, from a clock pulled back since, doesn't count.
+func restartedSince(at, now time.Time) bool {
+	if now.Add(-sinceBoot()).After(at) {
+		return true
+	}
+	in := signedIn()
+	return in.After(at) && !in.After(now)
+}
+
+var procWTSQuerySessionInformation = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSQuerySessionInformationW")
+
+// sessionLogon is when this process's session signed in, or zero when Windows can't say,
+// as in session 0.
+func sessionLogon() time.Time {
+	// WTSINFOW, which WTSSessionInfo (24) returns for WTS_CURRENT_SESSION.
+	type wtsInfo struct {
+		State, SessionID uint32
+		_                [6]uint32            // byte and frame counts
+		_                [32 + 17 + 21]uint16 // station, domain and user names
+
+		ConnectTime, DisconnectTime, LastInputTime, LogonTime, CurrentTime int64
+	}
+	var info *wtsInfo
+	var n uint32
+	if r, _, _ := procWTSQuerySessionInformation.Call(0, 0xFFFFFFFF, 24, uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&n))); r == 0 {
+		return time.Time{}
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(info)))
+	if n < uint32(unsafe.Sizeof(*info)) || info.LogonTime == 0 {
+		return time.Time{}
+	}
+	ft := windows.Filetime{LowDateTime: uint32(info.LogonTime), HighDateTime: uint32(info.LogonTime >> 32)}
+	return time.Unix(0, ft.Nanoseconds())
+}
 
 // replaceBinary puts next in place of installed, the running binary, which Windows renames
 // but won't replace or delete. The old binaries nothing runs go first, as

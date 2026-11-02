@@ -15,8 +15,12 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// The tests' computer booted long before their swaps, unless a test says otherwise.
-func init() { sinceBoot = func() time.Duration { return 100000 * time.Hour } }
+// The tests' computer booted long before their swaps, and their session is session 0,
+// unless a test says otherwise.
+func init() {
+	sinceBoot = func() time.Duration { return 100000 * time.Hour }
+	signedIn = func() time.Time { return time.Time{} }
+}
 
 // oldBinaries are the binaries moved aside in bin.
 func oldBinaries(bin string) []string {
@@ -181,6 +185,26 @@ func TestTrialWindowsRestart(t *testing.T) {
 	sinceBoot = func() time.Duration { return 100000 * time.Hour }
 	if _, exit := beginTrial(dir, "1.2.0", time.Now); !exit {
 		t.Fatal("a start with no restart went on")
+	}
+	rolledBack(t, dir, installed)
+}
+
+// A Fast Startup shutdown signs the session out and keeps Windows' boot time, so a
+// start in a session that signed in since the last counted start begins the trial
+// afresh. A crash in the same sign-in rolls back.
+func TestTrialWindowsSignIn(t *testing.T) {
+	defer func(f func() time.Time) { signedIn = f }(signedIn)
+	dir, installed := trialRig(t, trialTo(t, "1.2.0", nsLatest))
+	clock := &fakeClock{at(0, 2, 31)}
+	beginTrial(dir, "1.2.0", clock.now)
+	clock.t = at(0, 2, 34)
+	signedIn = func() time.Time { return at(0, 2, 33) }
+	if tr, exit := beginTrial(dir, "1.2.0", clock.now); tr == nil || exit {
+		t.Fatal("a start after a sign-in rolled back")
+	}
+	clock.t = at(0, 2, 35)
+	if tr, exit := beginTrial(dir, "1.2.0", clock.now); tr != nil || !exit {
+		t.Fatal("a crash in the same sign-in went on")
 	}
 	rolledBack(t, dir, installed)
 }
