@@ -1597,6 +1597,22 @@ final class FeedbackTests: XCTestCase {
         XCTAssertLessThan(limited.count, full.count)
     }
 
+    /// Sent closes the sheet after VoiceOver has said it, not on a timer that cuts it off.
+    @MainActor
+    func testTheSentSheetWaitsForVoiceOverToFinishSpeaking() async throws {
+        let wait = FeedbackSheet.announcementEnds()
+        var closed = false
+        Task { await wait.value; closed = true }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(closed, "still being said")
+        NotificationCenter.default.post(name: UIAccessibility.announcementDidFinishNotification, object: nil)
+        await wait.value
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(closed)
+        let capped = FeedbackSheet.announcementEnds(cap: .milliseconds(100))
+        await capped.value
+    }
+
     func testScreenshotsAreDecodedSmall() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
