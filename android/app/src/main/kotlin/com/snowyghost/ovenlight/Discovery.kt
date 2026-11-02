@@ -27,7 +27,7 @@ data class OvenlightManifest(
          */
         fun parse(data: ByteArray): OvenlightManifest? {
             val manifest = try {
-                ovenlightJSON.decodeFromString(serializer(), strictUTF8(data))
+                decodeJSON(serializer(), data)
             } catch (_: Exception) {
                 return null
             }

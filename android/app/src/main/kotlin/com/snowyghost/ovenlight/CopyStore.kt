@@ -90,8 +90,10 @@ data class CopyManifest(
          * doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
          * out, and costs only itself.
          */
-        fun decode(data: ByteArray): CopyManifest? {
-            val json = runCatching { Json.parseToJsonElement(data.decodeToString()).jsonObject }.getOrNull() ?: return null
+        fun decode(data: ByteArray): CopyManifest? = runCatching { parseJSON(data).jsonObject }.getOrNull()?.let { decode(it) }
+
+        /** [decode] of a manifest already parsed, as `copy.json` holds it. */
+        fun decode(json: JsonObject): CopyManifest? {
             val manifest = runCatching {
                 CopyManifest(
                     Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
@@ -345,10 +347,10 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      */
     fun copy(storeID: UUID, now: Instant = Instant.now()): Copy? {
         val opened = opened(storeID) ?: return null
-        val file = runCatching { Json.parseToJsonElement(opened.plain.decodeToString()).jsonObject }.getOrNull() ?: return null
+        val file = runCatching { parseJSON(opened.plain).jsonObject }.getOrNull() ?: return null
         val fetched = file.date("fetched") ?: return null
         val raw = file["manifest"] as? JsonObject ?: return null
-        val manifest = CopyManifest.decode(raw.toString().toByteArray()) ?: return null
+        val manifest = CopyManifest.decode(raw) ?: return null
         if (!young(fetched, now)) {
             expire(storeID, opened.sealed)
             return null

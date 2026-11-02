@@ -601,7 +601,7 @@ class PushRegistration(
                 send(Request.Builder().url("https://$host/__ovenlight/push").post(body.toRequestBody("application/json".toMediaType())).build())
             } ?: return null
             return when {
-                answer.status == 200 -> runCatching { json.decodeFromString<Reply>(answer.body.decodeToString()) }.getOrNull()
+                answer.status == 200 -> runCatching { decodeJSON(Reply.serializer(), answer.body) }.getOrNull()
                     .let { Outcome.Registered(push = it?.push == true, notifies = it?.notifies == true) }
                 answer.status == 404 && ConnectorError(answer.header(ConnectorError.header), answer.body) == ConnectorError.NotFound -> Outcome.Unsupported
                 else -> Outcome.Refused(answer.status)

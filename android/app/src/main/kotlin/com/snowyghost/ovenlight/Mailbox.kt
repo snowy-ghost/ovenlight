@@ -50,7 +50,7 @@ class MailboxManifest(
 
     companion object {
         fun decode(data: ByteArray): MailboxManifest? = runCatching {
-            val json = Json.parseToJsonElement(data.decodeToString()).jsonObject
+            val json = parseJSON(data).jsonObject
             if (json.requiredInt("version") != CopyManifest.VERSION.toLong()) return null
             MailboxManifest(
                 json.requiredString("kind"), json.requiredString("host"), json.requiredInt("seq"), json.requiredDate("made"), json.date("expires"),

@@ -1198,14 +1198,14 @@ object GuestProbe {
 
     /** The app's name in an admitted guest's whoami answer, cleaned as an invite's names are. */
     fun appName(body: ByteArray): String? = try {
-        InviteLink.label(ovenlightJSON.decodeFromString(ClaimResponse.serializer(), strictUTF8(body)).appName)
+        InviteLink.label(decodeJSON(ClaimResponse.serializer(), body).appName)
     } catch (_: Exception) {
         null
     }
 
     /** A guest's whoami `user`, the person's name as it is now (after a move), cleaned as a claim's name is. */
     fun user(body: ByteArray): String? = try {
-        val answer = ovenlightJSON.parseToJsonElement(strictUTF8(body)).jsonObject
+        val answer = parseJSON(body).jsonObject
         if (answer.string("role") == "guest") InviteLink.label(answer.string("user")) else null
     } catch (_: Exception) {
         null
@@ -1213,7 +1213,7 @@ object GuestProbe {
 
     /** A guest's whoami `userId`, the person's ID, which a rename keeps and a move changes. */
     fun userID(body: ByteArray): String? = try {
-        val answer = ovenlightJSON.parseToJsonElement(strictUTF8(body)).jsonObject
+        val answer = parseJSON(body).jsonObject
         if (answer.string("role") == "guest") answer.string("userId")?.takeIf { it.isNotEmpty() } else null
     } catch (_: Exception) {
         null

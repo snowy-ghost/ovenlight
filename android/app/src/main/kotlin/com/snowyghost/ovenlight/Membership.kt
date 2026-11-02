@@ -381,6 +381,44 @@ internal val ovenlightJSON = Json {
 }
 
 /**
+ * The deepest JSON from outside the app may nest. No Ovenlight format or web manifest comes
+ * close, and kotlinx parses arrays, and walks a parsed tree, by recursion: on a 1 MB thread a
+ * tree a thousand deep overflows the stack, and a StackOverflowError gets past every
+ * `catch (_: Exception)`.
+ */
+internal const val MAX_JSON_DEPTH = 64
+
+/**
+ * Decodes JSON from outside the app (a computer, a relay, a push or a page) with [ovenlightJSON].
+ * Nested deeper than [MAX_JSON_DEPTH] it is malformed, and throws a [SerializationException].
+ */
+internal fun <T> decodeJSON(decoder: DeserializationStrategy<T>, text: String): T {
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for (c in text) {
+        when {
+            escaped -> escaped = false
+            inString && c == '\\' -> escaped = true
+            c == '"' -> inString = !inString
+            inString -> {}
+            c == '[' || c == '{' -> if (++depth > MAX_JSON_DEPTH) throw SerializationException("nested deeper than $MAX_JSON_DEPTH")
+            c == ']' || c == '}' -> depth--
+        }
+    }
+    return ovenlightJSON.decodeFromString(decoder, text)
+}
+
+/** [decodeJSON] of bytes, which must be UTF-8 ([strictUTF8]). */
+internal fun <T> decodeJSON(decoder: DeserializationStrategy<T>, data: ByteArray): T = decodeJSON(decoder, strictUTF8(data))
+
+/** [decodeJSON] to a tree. */
+internal fun parseJSON(text: String): JsonElement = decodeJSON(JsonElement.serializer(), text)
+
+/** [decodeJSON] of bytes to a tree. */
+internal fun parseJSON(data: ByteArray): JsonElement = decodeJSON(JsonElement.serializer(), data)
+
+/**
  * A date as iOS saves one: seconds since 2001-01-01 UTC, as a double. A double carries today's
  * dates to the microsecond exactly, so dates are read to the microsecond and [savedNow] is one.
  */
