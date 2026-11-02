@@ -327,7 +327,7 @@ class ShareTests {
         assertEquals("This is too long for Recipe Box.", ShareCopy.tooLong("Recipe Box"))
     }
 
-    /** Once the request went with no answer the app may have it, so the words point there, not at sending again (WebViewPoolTests has when they're used). */
+    /** Once the request went the app may have it, so the words point there, not at sending again (WebViewPoolTests has when they're used). */
     @Test
     fun testTheWordsForAShareWithNoAnswer() {
         assertEquals("Ovenlight couldn’t tell whether Recipe Box got it. Look there before you share it again.", ShareCopy.noAnswer(app(sharedBy = "Riley")))
