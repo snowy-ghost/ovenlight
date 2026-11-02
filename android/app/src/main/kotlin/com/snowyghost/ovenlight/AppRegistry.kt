@@ -223,6 +223,9 @@ class AppRegistry(
         remove(listOf(app))
     }
 
+    /** The apps found on the owner's computers, which a Sign Out removes (see [removeDiscovered]). */
+    val discoveredApps: List<WebApp> get() = apps.filter { it.discovered && !it.isShared }
+
     /**
      * Removes the apps found on the owner's computers, and everything they stored, as the owner
      * signs out. The tailnet is forgotten, so its dismissals go too: signing in again finds them all.
@@ -232,7 +235,7 @@ class AppRegistry(
             dismissedHosts = emptySet()
             save()
         }
-        remove(apps.filter { it.discovered && !it.isShared })
+        remove(discoveredApps)
     }
 
     private suspend fun remove(gone: List<WebApp>) {

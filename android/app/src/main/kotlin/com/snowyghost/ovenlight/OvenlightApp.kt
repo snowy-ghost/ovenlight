@@ -429,6 +429,8 @@ class AppModel(context: Context) {
                 .distinctUntilChangedBy { it.second }.drop(1)
                 .collectLatest { (apps) -> withContext(Dispatchers.IO) { HomeShortcuts.update(context, apps) { IconDecoder.load(registry.iconFile(it)) } } }
         }
+        // Each of their computers forgets this phone, while the owner's node can still tell it.
+        nodes.onOwnerSigningOut = { push.ownerSigningOut(registry.discoveredApps) }
         nodes.onOwnerForgotten = {
             // As access ending closes a guest's app: one open as it goes closes first.
             router.openApp.value?.let { if (it.discovered && !it.isShared) router.openApp.value = null }

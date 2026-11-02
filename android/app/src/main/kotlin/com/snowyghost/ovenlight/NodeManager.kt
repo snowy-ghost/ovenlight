@@ -795,6 +795,9 @@ class NodeManager(
     /** A node starts to log out: the web views it carried go (the pool sets this). */
     var onLoggingOut: (MembershipNode) -> Unit = {}
 
+    /** A Sign Out begins, with the owner's node still up: what has to go through it goes first (the app model sets this). */
+    var onOwnerSigningOut: suspend () -> Unit = {}
+
     /** The owner's node is forgotten: the apps found on the owner's computers go too (the app model sets this). */
     var onOwnerForgotten: suspend () -> Unit = {}
 
@@ -897,6 +900,7 @@ class NodeManager(
         mutableOwnerEnabled.value = false
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         preferences.remove(OWNER_ENABLED_KEY)
+        onOwnerSigningOut()
         forgetOwner()
     }
 

@@ -19,6 +19,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -232,6 +234,39 @@ class PushTests {
         assertNull(keys.key(app.host, owner = true, create = false))
         assertEquals(PushRegistration.removal(keys.publicKey(key)), json(preferences.getString(PushRegistration.PENDING_KEY)!!)
             .getValue("chores.example.ts.net").jsonObject.string("body"))
+    }
+
+    /**
+     * Signing out tells each of the owner's computers to forget this phone, through the owner's
+     * node before it logs out, since nothing could send it after.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutTellsTheConnectors() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        val key = keys.key(app.host, owner = true, create = true)!!
+        nodes.onOwnerSigningOut = { push.ownerSigningOut(listOf(app)) }
+        val order = mutableListOf<String>()
+        clients.respond = { request ->
+            order += "${request.url} ${okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()}"
+            FetchResponse(200, "{}".toByteArray())
+        }
+        clients.onLogout = { order += "logout" }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        nodes.enableOwner()
+        advanceTimeBy(100)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        nodes.disableOwner()
+        assertEquals(listOf("https://coach.tailabc123.ts.net/__ovenlight/push ${PushRegistration.removal(keys.publicKey(key))}", "logout"), order)
+        assertNull("nothing left owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
     }
 
     /** A removed app's missed copies go with its registration, and so do those of apps gone at launch. */
