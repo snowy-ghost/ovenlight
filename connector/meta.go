@@ -35,9 +35,12 @@ type ShareTarget struct {
 	Params  ShareParams `json:"params"`
 }
 
-// formEnctype is the one enctype phones send a share as. Another, such as multipart/form-data,
-// is kept as declared for the day they take files.
-const formEnctype = "application/x-www-form-urlencoded"
+// formEnctype is the one enctype phones send a share as. filesEnctype, the one other the Web
+// Share Target spec allows, is kept for the day they take files.
+const (
+	formEnctype  = "application/x-www-form-urlencoded"
+	filesEnctype = "multipart/form-data"
+)
 
 // ShareParams names the fields the app reads a share from.
 type ShareParams struct {
@@ -197,6 +200,15 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	if method != "GET" && method != "POST" {
 		return nil, "its method is " + declared.Method + ", and only GET and POST work"
 	}
+	// The spec's two, the first with or without a parameter such as a charset, and files
+	// only with POST.
+	enctype, _, _ := strings.Cut(strings.ToLower(cmp.Or(declared.Enctype, formEnctype)), ";")
+	switch enctype = strings.TrimSpace(enctype); {
+	case enctype == filesEnctype && method != "POST":
+		return nil, "its enctype, " + filesEnctype + ", takes files, which need method POST"
+	case enctype != formEnctype && enctype != filesEnctype:
+		return nil, "its enctype is " + declared.Enctype + ", and only " + formEnctype + " and " + filesEnctype + " work"
+	}
 	if declared.Params == (ShareParams{}) {
 		return nil, "its params name no title, text or url"
 	}
@@ -207,7 +219,7 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	return &ShareTarget{
 		Action:  action,
 		Method:  method,
-		Enctype: strings.ToLower(cmp.Or(declared.Enctype, formEnctype)),
+		Enctype: enctype,
 		Params:  declared.Params,
 	}, ""
 }

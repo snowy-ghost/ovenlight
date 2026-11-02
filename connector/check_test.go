@@ -184,7 +184,8 @@ func TestCheckShareTarget(t *testing.T) {
 		{"another method", `{"share_target": {"action": "/share", "method": "DELETE", "params": {"url": "url"}}}`, "only GET and POST"},
 		{"no params", `{"share_target": {"action": "/share"}}`, "no title, text or url"},
 		{"urlencoded named", `{"share_target": {"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded", "params": {"text": "text"}}}`, ""},
-		{"files", `{"share_target": {"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"text": "text", "files": [{"name": "f", "accept": ["image/*"]}]}}}`, "files don't come through yet"},
+		{"multipart", `{"share_target": {"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"text": "t"}}}`, "application/x-www-form-urlencoded"},
+		{"charset", `{"share_target": {"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded; charset=utf-8", "params": {"text": "t"}}}`, ""},
 	}
 	for _, tc := range cases {
 		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +207,7 @@ func TestCheckShareTarget(t *testing.T) {
 		switch {
 		case tc.want == "" && found != nil:
 			t.Errorf("%s: %+v", tc.name, *found)
-		case tc.want != "" && (found == nil || found.Status != statusWarn || !strings.Contains(found.Message, tc.want)):
+		case tc.want != "" && (found == nil || found.Status != statusWarn || !strings.Contains(found.Message+" "+found.Fix, tc.want)):
 			t.Errorf("%s: %+v", tc.name, found)
 		}
 	}
