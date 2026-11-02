@@ -34,8 +34,8 @@ type upstream interface {
 	// endpoints are where the node last found itself reachable from outside, as
 	// host prefixes: the phone's own addresses and its router's public ones.
 	endpoints() []netip.Prefix
-	// dial connects to an IP literal through the node: netstack for Tailscale's
-	// ranges, the default network for anything else.
+	// dial connects to an IP literal through the node: netstack for anything that
+	// isn't on the internet, the default network for an internet address.
 	dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
 }
 
