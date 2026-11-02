@@ -151,11 +151,13 @@ final class PilotLightStore: ObservableObject {
 
     /// The computers to keep: each answer replaces its computer's, on with its expiry or the
     /// time it answered, and dropped when off or too old for Pilot Light. One past its time and
-    /// the relay's grace, and one no longer among the owner's (`owners`, when the owner's
-    /// network is known), drop out.
-    static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>, now: Date) -> [String: Date] {
+    /// the relay's grace, one no longer among the owner's (`owners`, when the owner's network
+    /// is known), and one whose computer has answered on another host (`superseded`) drop out.
+    static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>,
+                            superseded: Set<String> = [], now: Date) -> [String: Date] {
         var kept = remembered.filter { host, until in
-            now <= until + grace && (owners.isEmpty || owners.contains(Discovery.normalizedHost(host)))
+            let host = Discovery.normalizedHost(host)
+            return now <= until + grace && (owners.isEmpty || owners.contains(host)) && !superseded.contains(host)
         }
         for (host, computer) in computers {
             if case .status(let status) = computer, status.active { kept[host] = status.expires ?? status.answered } else { kept[host] = nil }
@@ -163,10 +165,19 @@ final class PilotLightStore: ObservableObject {
         return kept
     }
 
+    /// The hosts each listed computer names beside the admin host it answered on this launch:
+    /// what's remembered of one of them is that computer's older answer.
+    static func superseded(_ machines: [OwnerSharing.Machine], computers: [String: Computer]) -> Set<String> {
+        Set(machines.filter { computers[$0.adminHost] != nil }.flatMap { machine in
+            machine.apps.compactMap(\.host).filter { $0 != machine.adminHost }
+        })
+    }
+
     /// Into what's saved, as just read, so a launch that read nothing doesn't write over it.
     func remember() {
         let saved = Self.saved()
-        let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts, now: .now)
+        let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts,
+                                    superseded: Self.superseded(OwnerSharing.shared.machines, computers: computers), now: .now)
         if kept != remembered { remembered = kept }
         if kept != saved { UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey) }
     }

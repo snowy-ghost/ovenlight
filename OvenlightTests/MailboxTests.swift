@@ -1204,7 +1204,8 @@ final class PilotLightActivationTests: XCTestCase {
     /// A computer that doesn't answer, as at a cold launch while it sleeps, covers the owner as
     /// it last said, so an owner who bought through another store isn't offered a second
     /// subscription, until its expiry and the relay's grace pass. Its answer replaces what's
-    /// remembered, and a computer no longer the owner's, or the owner signing out, drops it.
+    /// remembered, and a computer no longer the owner's, its answer on a new admin host, or the
+    /// owner signing out, drops it.
     @MainActor
     func testCoverageRemembersAComputerThatDoesntAnswer() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -1252,6 +1253,16 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.remembering(kept, computers: ["a.ts.net": try status(active: false)], owners: [], now: now),
                        ["c.ts.net": now])
         XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: ["d.ts.net"], now: now), [:], "removed")
+
+        // A computer's admin host moves when the old one stops answering: the new one's answer is that computer's.
+        let app = { (host: String) in AdminApp(slug: host, name: host, url: "https://\(host)/", online: true, shareable: true, guests: 0) }
+        let machine = OwnerSharing.Machine(adminHost: "b.ts.net", apps: [app("a.ts.net"), app("b.ts.net")])
+        XCTAssertEqual(PilotLightStore.superseded([machine], computers: [:]), [], "not yet heard on its new host")
+        let superseded = PilotLightStore.superseded([machine], computers: ["b.ts.net": try status(active: false)])
+        XCTAssertEqual(superseded, ["a.ts.net"])
+        XCTAssertEqual(coverage(PilotLightStore.remembering(["a.ts.net": expires], computers: ["b.ts.net": try status(active: false)], owners: [],
+                                                            superseded: superseded, now: now), computers: ["b.ts.net": try status(active: false)]),
+                       .none, "the former admin host's answer no longer covers")
 
         // Signing out of the owner's computers, or stopping using them, forgets them all.
         let store = PilotLightStore.shared
