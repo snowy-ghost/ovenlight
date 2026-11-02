@@ -217,7 +217,10 @@ class PushRegistration(
     /** The sleep alert shows: Android shows notifications, on its channel too. Sent only to the phone's own apps, since only an owner has it. */
     fun sleep(): Boolean = notices.enabled && notices.allows(PushChannels.COMPUTERS)
 
-    fun isOn(app: WebApp): Boolean = Discovery.normalizedHost(app.host) !in off
+    fun isOn(app: WebApp): Boolean = isOn(app.host)
+
+    /** As a message names its app: its host. */
+    fun isOn(host: String): Boolean = Discovery.normalizedHost(host) !in off
 
     /**
      * The app's computer said it has Pilot Light at its last answer to this phone's

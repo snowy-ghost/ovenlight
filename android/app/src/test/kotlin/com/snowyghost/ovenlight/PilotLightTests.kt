@@ -1511,7 +1511,7 @@ class PilotLightTests {
         )
         // It shows on Pilot Light's own channel, and goes once a purchase.
         val notices = FakeNotices()
-        PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) {}.receive(mapOf("s" to sealed), now)
+        PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) {}.receive(mapOf("s" to sealed), now)
         assertEquals(listOf(PushChannels.PILOT_LIGHT), notices.posted.map { it.channel })
         val posted = mutableListOf<String>()
         suspend fun send(address: String?) = PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences, shows = { true }) { posted += it; true }

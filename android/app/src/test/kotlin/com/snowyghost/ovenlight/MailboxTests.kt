@@ -384,7 +384,7 @@ class MailboxTests {
             key,
         )
         val notices = FakeNotices()
-        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) { it?.let { record -> refresh.revoke(record) } }
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) { it?.let { record -> refresh.revoke(record) } }
         commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
         assertNotNull(store.copy(app.dataStoreID, now))
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(record)), now)
@@ -457,7 +457,7 @@ class MailboxTests {
         relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(MailboxVectors.plain("copy"), key), mapOf("ETag" to "\"1\""))
         assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
         assertNull("the mailbox isn't asked", refresh.fetch(app))
-        val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore())) { it?.let { record -> refresh.revoke(record) } }
+        val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore()), { true }) { it?.let { record -> refresh.revoke(record) } }
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(sealing.seal(MailboxVectors.plain("removed"), key))), now)
         assertFalse("what was staged is gone", mailbox.hasStaged(storeID))
         assertEquals("access ended", listOf(app), ended)
