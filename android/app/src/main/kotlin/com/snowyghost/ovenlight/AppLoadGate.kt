@@ -158,7 +158,7 @@ object ConnectionCopy {
     const val couldNotStart = "Ovenlight couldn’t connect."
 
     /** A start or stop that never ended: only a new process gets past it (see [MembershipNode]). */
-    const val stuck = "Ovenlight is stuck. Close it and open it again."
+    const val stuck = "Ovenlight is stuck. Swipe it away in your recent apps, then open it again."
 
     fun connecting(to: String) = "Connecting to $to…"
     fun cantReach(app: String) = "Can’t reach $app"
