@@ -64,7 +64,12 @@ data class PilotLightStatus(
     val watchedElsewhere: Boolean = false,
     /** When it answered, which an answer with no expiry lapses from: stamped as it arrives. */
     val answered: Instant? = null,
+    /** For a computer remembered from an earlier launch, which keeps no proof: the store its purchase is from, `apple` or `play`. */
+    val store: String? = null,
 ) {
+    /** The store the purchase it holds is from, by its proof or as remembered. */
+    val purchaseStore: String? get() = proof?.substringBefore(':') ?: store
+
     /** Whether the relay is watching the computer for the sleep alert, through this purchase or another. */
     val watched: Boolean get() = checkedIn != null || watchedElsewhere
 
@@ -948,8 +953,8 @@ class PilotLightStore(
 
     /**
      * Each computer's answers as now known, shown by Sharing's listing (see [computerStates]).
-     * Which have Pilot Light on is kept across launches, the bit only and never a proof, for a
-     * computer that doesn't answer in a later one.
+     * Which have Pilot Light on is kept across launches, with the store its purchase is from but
+     * never the proof, for a computer that doesn't answer in a later one.
      */
     private fun setComputers(answers: Map<String, PilotLightComputer>) {
         this.answers = answers
@@ -958,7 +963,7 @@ class PilotLightStore(
         val now = clock()
         val on = mutableComputers.value.filterValues(::isOn).toSortedMap().map { (host, computer) ->
             val status = (computer as PilotLightComputer.Status).status
-            "$host=${(status.expires ?: status.answered ?: now).epochSecond}"
+            "$host=${(status.expires ?: status.answered ?: now).epochSecond}" + status.purchaseStore?.let { "=$it" }.orEmpty()
         }
         if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
     }
@@ -990,7 +995,7 @@ class PilotLightStore(
             val admin = computers.admin(host)
             if (admin == null) {
                 val status = (computer as? PilotLightComputer.Status)?.status?.takeIf { it.active } ?: continue
-                shown[host] = PilotLightComputer.Status(PilotLightStatus(active = true, proof = status.proof, expires = status.expires, answered = status.answered))
+                shown[host] = PilotLightComputer.Status(PilotLightStatus(active = true, proof = status.proof, expires = status.expires, answered = status.answered, store = status.store))
             } else if (shown[admin].let { it == null || answered(computer) > answered(it) || answered(computer) == answered(it) && host == admin }) {
                 shown[admin] = computer
             }
@@ -1024,14 +1029,14 @@ class PilotLightStore(
 
         /**
          * The computers not heard from this launch whose Pilot Light was on when they last
-         * answered, as [setComputers] keeps them, "host=expiry", with each expiry in seconds:
+         * answered, as [setComputers] keeps them, "host=expiry=store", with each expiry in seconds:
          * each counts until its expiry and the relay's grace, and one with none from [now].
          */
         private fun remembered(saved: String?, now: Instant): Map<String, PilotLightComputer> =
             saved.orEmpty().split(' ').filter { it.isNotEmpty() }.associate { entry ->
-                val host = entry.substringBefore('=')
-                val expires = entry.substringAfter('=', "").toLongOrNull()?.let(Instant::ofEpochSecond) ?: now
-                host to PilotLightComputer.Status(PilotLightStatus(active = true, expires = expires))
+                val parts = entry.split('=')
+                val expires = parts.getOrNull(1)?.toLongOrNull()?.let(Instant::ofEpochSecond) ?: now
+                parts[0] to PilotLightComputer.Status(PilotLightStatus(active = true, expires = expires, store = parts.getOrNull(2)?.takeIf { it.isNotEmpty() }))
             }.filterValues { !lapsed(it, now) }
 
         /** Past its expiry, or its answer when it has none, and the relay's grace: a computer no longer counts. */
@@ -1047,14 +1052,17 @@ class PilotLightStore(
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
          * that the relay takes, bought through another store. While this account's subscription is
          * on hold or in a pause, a computer showing one of its proofs ([held]) doesn't count, nor
-         * does a remembered answer, which may be the held one. Screens read the store's own
+         * does a remembered Play answer, which may be the held one. Screens read the store's own
          * [PilotLightStore.coverage], which passes [held] itself.
          */
         fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Set<String>): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
-            computers.values.any { isOn(it) && !lapsed(it, now) && (held.isEmpty() || (it as? PilotLightComputer.Status)?.status?.proof?.let { proof -> proof !in held } == true) } -> Coverage.Elsewhere
+            computers.values.any { isOn(it) && !lapsed(it, now) && notHeld(it, held) } -> Coverage.Elsewhere
             else -> Coverage.None
         }
+
+        private fun notHeld(computer: PilotLightComputer, held: Set<String>) = held.isEmpty() ||
+            (computer as? PilotLightComputer.Status)?.status?.let { status -> status.proof?.let { it !in held } ?: (status.store != null && status.store != "play") } == true
 
         /**
          * This phone's purchase renews while a computer read this launch holds another store's

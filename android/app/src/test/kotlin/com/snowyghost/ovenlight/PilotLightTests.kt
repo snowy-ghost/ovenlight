@@ -371,14 +371,14 @@ class PilotLightTests {
 
     /**
      * A computer that doesn't answer at a launch, asleep say, still covers the owner if its Pilot
-     * Light was on when it last answered: only that bit is kept, never its proof. A fresh answer
+     * Light was on when it last answered: only that bit and its purchase's store are kept, never its proof. A fresh answer
      * replaces it, and a computer no longer the owner's drops it.
      */
     @Test
     fun testCoverageRemembersAComputerThatDoesntAnswer() = runTest {
         val expires = wall.plusSeconds(30 * 86_400)
         store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = expires))).computersAnswered(emptyList())
-        assertEquals("the host and its expiry, never the proof", "a.ts.net=${expires.epochSecond}", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        assertEquals("the host, its expiry and its store, never the proof", "a.ts.net=${expires.epochSecond}=apple", preferences.getString(PilotLightStore.ACTIVE_KEY))
 
         val asleep = FakeComputers()
         val launch = store(asleep)
@@ -550,6 +550,25 @@ class PilotLightTests {
         assertTrue(store.onHold.value)
         assertFalse(store.isActive)
         assertEquals(Coverage.None, store.coverage())
+    }
+
+    /** Held here, an App Store purchase on a computer that doesn't answer this launch still covers, by the store it's remembered with; a remembered Play one, which may be the held one, doesn't. */
+    @Test
+    fun testAHeldSubscriptionCountsARememberedAppStorePurchase() = runTest {
+        val expires = wall.plus(Duration.ofDays(30))
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = expires))).computersAnswered(emptyList())
+        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
+        val store = store(FakeComputers())
+        store.opened(emptyList())
+        store.restore(asking = true)
+        assertTrue(store.onHold.value)
+        assertEquals(Coverage.Elsewhere, store.coverage())
+
+        preferences.putString(PilotLightStore.ACTIVE_KEY, "a.ts.net=${expires.epochSecond}=play")
+        val play = store(FakeComputers())
+        play.opened(emptyList())
+        play.restore(asking = true)
+        assertEquals("a remembered Play one", Coverage.None, play.coverage())
     }
 
     /** A Play subscription in its grace period, which Billing still returns as purchased, covers the owner whatever the computers say. */
