@@ -2398,6 +2398,34 @@ func TestTheEndedAsksAllClearGoesWhereTheAlertWent(t *testing.T) {
 	}
 }
 
+// A check-in whose every phone the relay's line refused leaves its alert reaching none, so
+// the alert it hears of after, a restart between or not, owes no phone an all-clear.
+func TestAnAlertPastTheLineForEveryPhoneOwesNoAllClear(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.sleepRefused[phone.token] = true
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	var saved pilotState
+	if b, err := os.ReadFile(d.pilot.path); err != nil || json.Unmarshal(b, &saved) != nil || saved.AlertTo == nil || len(saved.AlertTo) != 0 {
+		t.Fatalf("saved for a restart: %v, %q", err, saved.AlertTo)
+	}
+	relay.mu.Lock()
+	relay.alertedAt = clock.now().Unix()
+	relay.mu.Unlock()
+	clock.add(time.Hour)
+	d.heartbeat()
+	d.allClear(t.Context())
+	if n := len(relay.calls("/v1/heartbeat")); n != 3 || len(relay.calls("/v1/send")) != 0 || d.pilot.st.AllClear != nil {
+		t.Fatalf("%d check-ins, %d sends, owed %+v", n, len(relay.calls("/v1/send")), d.pilot.st.AllClear)
+	}
+}
+
 // The ask after a watch's end waits endedWait from the answer of the empty check-in that
 // ended it, however long that took to come.
 func TestTheEndedAskWaitsFromTheAnswer(t *testing.T) {

@@ -108,8 +108,9 @@ type pilotState struct {
 	AllClear *owedAllClear `json:"allClear,omitempty"`
 	// AlertTo is the phones, by address, the relay took the sleep alert for in the last
 	// check-in it took with any: the ones an alert from it reaches, and its all-clear goes
-	// to, even one an empty check-in or stop hears of after it.
-	AlertTo []string `json:"alertTo,omitempty"`
+	// to, even one an empty check-in or stop hears of after it. Empty is none, the line
+	// having refused each, and absent all of them, as before any was recorded.
+	AlertTo []string `json:"alertTo"`
 	// Watched is the purchase the relay last took a watch for the sleep alert under, until
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
@@ -1539,7 +1540,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		// owed in the state before the echo goes. allClear drops it with the purchase gone.
 		p.oweAllClearLocked(&st, beat.AlertedAt, at, now, prior)
 		if len(down) > 0 {
-			var to []string
+			to := []string{}
 			for i, out := range down {
 				if !slices.Contains(held, i) {
 					to = append(to, out.To.ID())

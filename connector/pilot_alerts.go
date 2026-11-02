@@ -415,6 +415,9 @@ func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.
 		to = withIDs(to, unanswered.To)
 	}
 	st.AlertedAt = alertedAt
+	if to != nil && len(to) == 0 {
+		return // the alert reached no phone
+	}
 	st.AllClear = &owedAllClear{ID: push.NewID(), At: at, Until: now.Add(allClearFor), To: to}
 	p.upNext, p.upWait = time.Time{}, allClearWait
 }
