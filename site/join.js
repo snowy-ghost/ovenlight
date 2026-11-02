@@ -7,7 +7,8 @@
 // Ovenlight links to the same page on open.ovenlight.app: iOS opens the app for a tapped link
 // only to another domain than the page's, and only an app the domain names, so the key never
 // goes into an ovenlight: link, which any app can claim. Reached there, the link didn't open
-// Ovenlight either, so the page offers the rest.
+// Ovenlight either, so the page offers the rest: it drops Open in Ovenlight and the
+// question that button answered.
 (function () {
   "use strict";
 
@@ -15,7 +16,8 @@
   var onIPhone = /iPhone|iPad/.test(navigator.userAgent) ||
     (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   var onAndroid = /Android/.test(navigator.userAgent);
-  var opensOnIPhone = onIPhone && location.hostname !== "open.ovenlight.app";
+  var onOpenHost = location.hostname === "open.ovenlight.app";
+  var opensOnIPhone = onIPhone && !onOpenHost;
 
   // A display label, as Ovenlight shows it: no control or format characters (Swift's
   // controlCharacters, so no bidi overrides) except the joiners emoji and scripts such as
@@ -79,6 +81,7 @@
     }
     document.getElementById("open").hidden = !onAndroid && !opensOnIPhone;
     document.getElementById("copy").hidden = !onIPhone;
+    document.getElementById("have").hidden = onOpenHost;
     document.getElementById("copy").textContent = "Copy Invite";
     document.getElementById("paste").hidden = !onIPhone;
     document.getElementById("title").textContent = title;

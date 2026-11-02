@@ -7,7 +7,7 @@
      to a server. This policy keeps it here: only join.js runs (named by URL, since 'self'
      would also allow scripts Cloudflare injects from /cdn-cgi/), and nothing may be
      fetched, beaconed or posted. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://ovenlight.app/join.js; style-src 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://ovenlight.app/join.js; style-src 'unsafe-inline'; img-src https://ovenlight.app; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>You're invited to an app on Ovenlight</title>
 <!-- An invite's page, not one to find in search. -->
@@ -29,8 +29,8 @@
 
 <meta name="theme-color" content="#faf5ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#19110d" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="https://ovenlight.app/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="https://ovenlight.app/icon-180.png">
 <style>
   /* The CSP allows inline styles only, so this page carries its own copy of the
      site's tokens (style.css) rather than linking the shared stylesheet. */
@@ -140,7 +140,7 @@
 <body>
 <header class="site">
   <div class="wrap">
-    <div class="brand"><img src="/icon.svg" width="28" height="28" alt=""><span class="brand-name">Ovenlight</span><span class="brand-by">by Snowy Ghost</span></div>
+    <div class="brand"><img src="https://ovenlight.app/icon.svg" width="28" height="28" alt=""><span class="brand-name">Ovenlight</span><span class="brand-by">by Snowy Ghost</span></div>
   </div>
 </header>
 
@@ -148,7 +148,7 @@
   <div class="wrap">
     <div class="invite-card">
       <div class="lamp" aria-hidden="true"><span class="lamp-beam"></span></div>
-      <img class="mark" src="/icon.svg" width="88" height="88" alt="">
+      <img class="mark" src="https://ovenlight.app/icon.svg" width="88" height="88" alt="">
       <h1 id="title">You're invited to an app on Ovenlight</h1>
       <p class="for" id="for" hidden></p>
       <p class="about">Ovenlight is an app that opens web apps friends run on their own computers, behind your phone's lock. There's no account to create.</p>
@@ -156,15 +156,15 @@
       <p class="note" id="missing" hidden>This link is incomplete. Ask for it again and copy the whole link.</p>
 
       <a class="store" id="ask" href="https://apps.apple.com/app/id6817561066">
-        <img src="/images/app-store-badge-black.svg" width="150" height="50" alt="Download on the App Store">
+        <img src="https://ovenlight.app/images/app-store-badge-black.svg" width="150" height="50" alt="Download on the App Store">
       </a>
       <a class="store" id="ask-play" href="https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight">
-        <img src="/images/google-play-badge.png" width="646" height="250" alt="Get it on Google Play">
+        <img src="https://ovenlight.app/images/google-play-badge.png" width="646" height="250" alt="Get it on Google Play">
       </a>
 
       <div id="invite" hidden>
         <p class="note">Once Ovenlight is installed, open the invite link again.</p>
-        <p class="have">Already have Ovenlight?</p>
+        <p class="have" id="have">Already have Ovenlight?</p>
         <a class="btn secondary" id="open" href="#">Open in Ovenlight</a>
         <button class="btn secondary" id="copy" type="button" aria-live="polite" hidden>Copy Invite</button>
         <p class="note" id="paste" hidden>Then open Ovenlight, choose Join with Invite (under More, if you already use Ovenlight) and tap Paste.</p>
