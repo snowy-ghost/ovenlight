@@ -41,8 +41,10 @@ final class PushRegistration: NSObject, ObservableObject {
         case pilotLight
     }
 
-    nonisolated static func tap(of userInfo: [AnyHashable: Any], keys: [PushKeys.AppKey]) -> Tap? {
-        if userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
+    /// Only Ovenlight's own reminder, never a remote push, carries the trial's marker: a remote
+    /// one opens only what an app's key opens, as every other push.
+    nonisolated static func tap(of userInfo: [AnyHashable: Any], remote: Bool, keys: [PushKeys.AppKey]) -> Tap? {
+        if !remote, userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
         return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path) }
     }
 
@@ -497,7 +499,8 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let tap = Self.tap(of: response.notification.request.content.userInfo, keys: PushKeys.all()) else { return }
+              let tap = Self.tap(of: response.notification.request.content.userInfo,
+                                 remote: response.notification.request.trigger is UNPushNotificationTrigger, keys: PushKeys.all()) else { return }
         await MainActor.run {
             guard let router else { return pendingTap = tap }
             open(tap, with: router)

@@ -486,10 +486,11 @@ final class PushMessageTests: XCTestCase {
 @MainActor
 final class PushRegistrationTests: XCTestCase {
     /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
-    /// which manages the subscription.
+    /// which manages the subscription. A remote push with its marker opens nothing.
     func testTheTrialRemindersTapOpensPilotLight() {
-        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, keys: []), .pilotLight)
-        XCTAssertNil(PushRegistration.tap(of: [:], keys: []))
+        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: false, keys: []), .pilotLight)
+        XCTAssertNil(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: true, keys: []), "a remote push chose the tap")
+        XCTAssertNil(PushRegistration.tap(of: [:], remote: false, keys: []))
     }
 
     /// The reminder's tap waits, like an app's, while an unsent invite link or a feedback
