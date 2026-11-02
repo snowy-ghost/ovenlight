@@ -344,6 +344,20 @@ class ShareTests {
         assertNull(router.sheet.value)
     }
 
+    /** A picker left up past the share's time goes with it, rather than staying with rows that send nothing. */
+    @Test
+    fun testAPickerLeftPastItsTimeCloses() {
+        val handoff = handoff()
+        val item = ShareItem(text = "Soup")
+        handoff.write(item)
+        val router = Router()
+        router.shareMayShow(handoff)
+        assertEquals("share", router.sheet.value?.id)
+        assertTrue(handoff.file.setLastModified(System.currentTimeMillis() - 25 * 60 * 60 * 1000))
+        router.shareMayShow(handoff)
+        assertNull(router.sheet.value)
+    }
+
     @Test
     fun testAShareWaitingOpensThePicker() {
         val handoff = handoff()

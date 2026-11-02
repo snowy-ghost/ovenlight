@@ -579,7 +579,12 @@ class Router(
      */
     fun shareMayShow(handoff: ShareHandoff) {
         handoff.sweep()
-        val item = handoff.read() ?: return
+        val item = handoff.read()
+        // Its share has gone past its time, and nothing in the picker could send.
+        if (item == null) {
+            if (sheet.value == RootSheet.Share) sheet.value = null
+            return
+        }
         shareItem.value = item
         if (holdsScreen() || sheet.value == RootSheet.Share) return
         present(RootSheet.Share)
