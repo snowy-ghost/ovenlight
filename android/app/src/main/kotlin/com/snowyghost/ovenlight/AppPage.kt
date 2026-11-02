@@ -439,8 +439,8 @@ class AppPage(
         get() = mutableGate.value.headsForLive && copyMade.value == null && copyOpening == null && clearing == null && !rendererGone && !destroyed
 
     /**
-     * Opens the share's request in the live app, or tells the person nothing was sent. Every way
-     * a copy could open, or a failed load be tried again, drops it first ([failShare]).
+     * Opens the share's request in the live app, or tells the person why it didn't get there.
+     * Every way a copy could open, or a failed load be tried again, drops it first ([failShare]).
      */
     fun share(request: ShareRequest) {
         pendingShare = request
@@ -452,21 +452,25 @@ class AppPage(
         loadStart()
     }
 
-    /** The share goes no further, and the page carries on as it would have: the live app, its copy, or Can't Reach. */
-    private fun failShare() {
+    /**
+     * The share goes no further, and the page carries on as it would have: the live app, its
+     * copy, or Can't Reach. Before it went, or when the connector [answered] that the app is
+     * down, nothing was sent. Once it went with no answer, the app may have it.
+     */
+    private fun failShare(answered: Boolean = false) {
         if (pendingShare == null) return
         pendingShare = null
         OvenlightLog.i("${app.host}: a share wasn't sent")
-        pool.shareFailure.value = ShareCopy.cantReach(app)
+        pool.shareFailure.value = if (shareStarted && !answered) ShareCopy.noAnswer(app) else ShareCopy.cantReach(app)
     }
 
-    /** The share's own load failed. */
-    private fun shareLoadFailed() {
+    /** The share's own load failed, or the connector [answered] that the app is down. */
+    private fun shareLoadFailed(answered: Boolean = false) {
         if (shareStarted && pendingShare != null) {
             // With no page before it, the next page takes its place, so Back can't send it.
             if (loaded.value) shareFailingOverPage = true else clearHistoryOnLoad = true
         }
-        failShare()
+        failShare(answered)
     }
 
     /**
@@ -1230,7 +1234,7 @@ class AppPage(
                 // Only now has the share got there, unless this is the connector's 502, which WebView
                 // may finish before it reports the error.
                 if (landed != null && pendingShare === landed) {
-                    if (PageLook.appIsDown(it)) shareLoadFailed() else pendingShare = null
+                    if (PageLook.appIsDown(it)) shareLoadFailed(answered = true) else pendingShare = null
                 }
                 if (backFromFailedShare() || PageLook.isBlank(it)) return@evaluateJavascript
                 val inCopy = copyMade.value != null
@@ -1274,7 +1278,7 @@ class AppPage(
             // The copy's own 404 and 503 are its answers, not the computer's.
             if (!request.isForMainFrame || copyMade.value != null) return
             val header = response.responseHeaders?.entries?.firstOrNull { it.key.equals(ConnectorError.header, ignoreCase = true) }?.value
-            if (AppLoadGate.appIsDown(response.statusCode, header)) shareLoadFailed()
+            if (AppLoadGate.appIsDown(response.statusCode, header)) shareLoadFailed(answered = true)
             if (!loaded.value && AppLoadGate.appIsDown(response.statusCode, header)) {
                 // The page's script found it first.
                 if (navigationFailed) return
