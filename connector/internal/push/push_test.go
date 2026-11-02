@@ -697,13 +697,13 @@ func TestMailboxRelayCalls(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != CodeStale || len(puts) != 2 || puts[1].Header.Get("Ovenlight-Seq") != "42" || left != -1 {
 		t.Fatalf("a stale manifest is tried once: %v, %d", err, len(puts))
 	}
-	missing, err := r.Index(ctx, "apple:jws", "conn", nil, true)
+	missing, err := r.Index(ctx, "apple:jws", "conn", nil)
 	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "apple:jws apple:renewed" {
 		t.Fatalf("Index = %v %v, renewed %q", missing, err, renewed)
 	}
 	// The proof and the connector go in headers, as a PUT's do, so the relay can refuse a
-	// stranger before it reads 4 MiB of names, and so does a revocation's mark.
-	if index.Header.Get("Authorization") != "Bearer apple:jws" || index.Header.Get("Ovenlight-Connector") != "conn" || index.Header.Get("Ovenlight-Revocation") != "1" || len(indexBody) != 1 ||
+	// stranger before it reads 4 MiB of names.
+	if index.Header.Get("Authorization") != "Bearer apple:jws" || index.Header.Get("Ovenlight-Connector") != "conn" || len(indexBody) != 1 ||
 		indexBody["names"] == nil {
 		t.Fatalf("the index: %v, %v", index.Header, indexBody)
 	}
@@ -728,7 +728,7 @@ func TestALargeIndexAnswer(t *testing.T) {
 	}))
 	defer srv.Close()
 	r := &Relay{Base: srv.URL}
-	missing, err := r.Index(context.Background(), "apple:jws", "conn", names, false)
+	missing, err := r.Index(context.Background(), "apple:jws", "conn", names)
 	if err != nil || len(missing) != len(names) {
 		t.Fatalf("Index = %d names, %v", len(missing), err)
 	}

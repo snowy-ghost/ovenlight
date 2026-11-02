@@ -56,10 +56,8 @@ func boxHeader(contentType, proof, connector string) http.Header {
 }
 
 // Index sends the connector's full list of objects, as kind/name. The relay deletes this
-// connector's objects the list leaves out and answers the listed ones it lacks. One for a
-// round that sends only revocations says so, and the relay lets it in on the room it keeps
-// for them.
-func (r *Relay) Index(ctx context.Context, proof, connector string, names []string, revocation bool) ([]string, error) {
+// connector's objects the list leaves out and answers the listed ones it lacks.
+func (r *Relay) Index(ctx context.Context, proof, connector string, names []string) ([]string, error) {
 	if names == nil {
 		names = []string{}
 	}
@@ -70,11 +68,7 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 	if err != nil {
 		return nil, err
 	}
-	header := boxHeader("application/json", proof, connector)
-	if revocation {
-		header.Set("Ovenlight-Revocation", "1")
-	}
-	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, header, &reply, maxIndexAnswer)
+	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, boxHeader("application/json", proof, connector), &reply, maxIndexAnswer)
 	return reply.Missing, err
 }
 

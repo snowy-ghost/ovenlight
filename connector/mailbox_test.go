@@ -343,34 +343,42 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 // go on, and that a 429's pause holds only copies.
 func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
-	// Noon UTC: the day's last 48 paces, of which the owner's one slot keeps 4 writes each.
-	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(36 * time.Hour).Sub(s.clock.now()))
+	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(day.Add(30 * time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 100_000
+	s.relay.mu.Unlock()
 	s.phone("coach", ownerID, "Alex", "a1", true)
-	s.round(0)
-	box := s.d.pilot.box
-	left := func(n int) pilotView {
-		box.mu.Lock()
-		box.left, box.leftAt = n, s.clock.now()
-		box.mu.Unlock()
-		return s.d.pilotView()
-	}
-	if v := s.d.pilotView(); v.GuestCopies != "" {
-		t.Fatalf("before the relay said what's left: %q", v.GuestCopies)
-	}
-	if v := left(150); v.GuestCopies != "" {
-		t.Fatalf("with no guest: %q", v.GuestCopies)
-	}
 	s.guest("coach", "Sam", samDev)
 	s.phone("coach", samDev, "Sam", "b2", true)
-	s.round(time.Minute)
-	for _, c := range []struct {
-		left int
-		want string
-	}{{1000, ""}, {250, guestCopiesThinned}, {150, guestCopiesWaiting}} {
-		if v := left(c.left); v.GuestCopies != c.want {
-			t.Errorf("%d writes left: %q, want %q", c.left, v.GuestCopies, c.want)
-		}
+	s.live(time.Hour)
+	if v := s.d.pilotView(); v.GuestCopies != "" {
+		t.Fatalf("with the day's writes to spare: %q", v.GuestCopies)
 	}
+	// 50 left over the day's paces is short of a guest's copy this pace.
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 50
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(time.Minute)
+	if v := s.d.pilotView(); v.GuestCopies != guestCopiesThinned {
+		t.Errorf("a guest's copy held for the budget: %q", v.GuestCopies)
+	}
+	box := s.d.pilot.box
+	box.mu.Lock()
+	box.left = 0
+	box.mu.Unlock()
+	if v := s.d.pilotView(); v.GuestCopies != guestCopiesWaiting {
+		t.Errorf("none of the day's writes left: %q", v.GuestCopies)
+	}
+	s.clock.add(day.Add(24 * time.Hour).Sub(s.clock.now()))
+	if v := s.d.pilotView(); v.GuestCopies != "" {
+		t.Errorf("a new day, before the relay said what's left: %q", v.GuestCopies)
+	}
+	// A pause says so instead, even with none of the day's writes left.
+	box.mu.Lock()
+	box.left, box.leftAt = 0, s.clock.now()
+	box.mu.Unlock()
 	s.refuseFor(func(string) *push.Error {
 		return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Hour}
 	})
@@ -1304,6 +1312,38 @@ func TestMailboxScenarios(t *testing.T) {
 			s.round(9 * time.Hour)
 			if !s.current(owner) {
 				t.Error("the owner's copy didn't go after the hold")
+			}
+		}},
+		{"3 a revocation's own writes spent", func(t *testing.T, s *scene) {
+			// A removal the relay holds back for the day waits out its Retry-After, with no
+			// round to send it and the index again until then, and goes after.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+				}
+				return nil
+			})
+			s.remove(sam)
+			s.round(time.Minute)
+			slot := strings.TrimPrefix(slotOf(t, tablet.device), "/v1/box/")
+			indexes, puts := len(s.relay.calls("/v1/box/index")), s.putsTo(slot)
+			s.live(10 * time.Minute)
+			if got := len(s.relay.calls("/v1/box/index")); got != indexes {
+				t.Errorf("%d indexes while the removal waited out its 429", got-indexes)
+			}
+			if got := s.putsTo(slot); got != puts {
+				t.Errorf("%d tries of the removal within its Retry-After", got-puts)
+			}
+			s.refuseFor(nil)
+			s.round(10 * time.Hour)
+			tablet.want = mailbox.KindRemoved
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+				t.Errorf("Sam's slot after the Retry-After: %+v", got)
 			}
 		}},
 		{"4 manifests that don't land", func(t *testing.T, s *scene) {
@@ -5587,6 +5627,99 @@ func TestMailboxPacesCopiesToTheDaysWrites(t *testing.T) {
 	for _, g := range guests {
 		if !slices.Contains(puts, slotOf(t, g.device)) {
 			t.Errorf("%s took no copy in the day's last two hours", g.name)
+		}
+	}
+}
+
+// An idle day's writes leave a round room for guests' copies after the owner's 20, at two
+// writes each (a manifest and a page that differs per person), whatever slots there are.
+func TestMailboxBudgetLeavesGuestsRoomOnAnIdleDay(t *testing.T) {
+	now := time.Date(2026, 11, 3, 0, 1, 0, 0, time.UTC)
+	b := &mailboxState{left: 4_999, leftAt: now}
+	if budget := b.budget(now); budget <= 2*20 {
+		t.Errorf("with 4,999 writes left at 00:01 UTC, a round's budget is %d, which the owner's 20 copies spend", budget)
+	}
+}
+
+// An owner keeping copies of 13 apps leaves guests a copy every round while the day's
+// writes last: a round's budget goes by what rounds spend, not by the slots there are.
+func TestMailboxBudgetGivesGuestsCopiesBesideAnOwnersManyApps(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 1_000
+	s.relay.mu.Unlock()
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	for i := range 12 {
+		slug := fmt.Sprintf("app%d", i)
+		s.addApp(slug)
+		s.keepWarm(slug, keepWarmEveryone)
+		s.phone(slug, ownerID, "Alex", fmt.Sprintf("%04x", 0xa100+i), true)
+	}
+	var guests []*phone
+	for i := range 3 {
+		name := fmt.Sprintf("Guest %d", i)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		s.guest("coach", name, dev)
+		guests = append(guests, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+	}
+	s.live(time.Hour)
+	for round := range 8 {
+		from := s.requests()
+		s.write("coach")
+		s.live(mailboxPace)
+		puts := s.manifestPuts(from)
+		for _, g := range guests {
+			if !slices.Contains(puts, slotOf(t, g.device)) {
+				t.Errorf("%s took no copy of write %d", g.name, round)
+			}
+		}
+	}
+	s.relay.mu.Lock()
+	wrote := s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
+	s.relay.mu.Unlock()
+	if puts := s.relay.puts(); puts != wrote {
+		t.Errorf("the relay refused %d of the day's %d writes", puts-wrote, puts)
+	}
+}
+
+// Once the relay said none of the day's writes are left, no copy goes until the day ends,
+// not even the owner's small refresh the room kept for revocations would let in, and
+// removals still go.
+func TestMailboxBudgetOfNoneHoldsEveryCopyButRemovals(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 100_000
+	s.relay.mu.Unlock()
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	var people []string
+	var phones []*phone
+	for i := range 2 {
+		name := fmt.Sprintf("Guest %d", i)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		people = append(people, s.guest("coach", name, dev))
+		phones = append(phones, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
+	}
+	s.live(time.Hour)
+	// The day's pool is spent, so the first removal, let in on the room kept for
+	// revocations, hears that none are left.
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
+	s.relay.mu.Unlock()
+	s.remove(people[0])
+	s.live(time.Minute)
+	slot := strings.TrimPrefix(slotOf(t, owner.device), "/v1/box/")
+	puts := s.putsTo(slot)
+	s.live(mailboxRefresh + time.Hour)
+	if got := s.putsTo(slot); got != puts {
+		t.Errorf("%d copies to the owner with none of the day's writes left", got-puts)
+	}
+	s.remove(people[1])
+	s.live(time.Minute)
+	for _, p := range phones {
+		if got := s.manifest(p); got.Kind != mailbox.KindRemoved {
+			t.Errorf("%s's slot: %+v", p.name, got)
 		}
 	}
 }

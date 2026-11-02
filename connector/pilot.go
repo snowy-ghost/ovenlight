@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -431,9 +430,9 @@ type pilotView struct {
 	MailboxHeldUntil  *time.Time `json:"mailboxHeldUntil,omitempty"`
 	MailboxHeldFor    string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly bool       `json:"mailboxCopiesOnly,omitempty"`
-	// GuestCopies is guestCopiesThinned or guestCopiesWaiting while the day's writes the
-	// relay says are left run short, so guests' copies go further apart or wait for the
-	// next UTC day (see copyPace), and empty while they don't. The owner's go on.
+	// GuestCopies is guestCopiesThinned while the day's writes the relay says are left run
+	// short of guests' copies, and guestCopiesWaiting once none are left, so no copy goes
+	// until 00:00 UTC (see mailboxState.guestCopies).
 	GuestCopies string `json:"guestCopies,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
@@ -484,12 +483,7 @@ func (d *daemon) pilotView() pilotView {
 		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
-		switch every := d.pilot.box.copyPace(d.pilot.now(), d.pilot.box.ledger.Read(), d.oneOwner()); {
-		case every == math.MaxInt64:
-			v.GuestCopies = guestCopiesWaiting
-		case every > mailboxPace:
-			v.GuestCopies = guestCopiesThinned
-		}
+		v.GuestCopies = d.pilot.box.guestCopies(d.pilot.now())
 	}
 	return v
 }

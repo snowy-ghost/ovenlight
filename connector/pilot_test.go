@@ -282,13 +282,13 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 }
 
 // keptFor is whether the relay lets the request in on the room it keeps for revocations
-// once the day's pools are spent: a manifest of at most a KiB, an index marked as a
-// revocation's, or a wake whose every device carries a record. Sends and heartbeats spend
-// pools of their own.
+// once the day's pools are spent: a manifest of at most a KiB, or a wake whose every
+// device carries a record. An index has none. Sends and heartbeats spend pools of their
+// own.
 func keptFor(r *http.Request, raw []byte, body map[string]any) bool {
 	switch {
 	case r.URL.Path == "/v1/box/index":
-		return r.Header.Get("Ovenlight-Revocation") == "1"
+		return false
 	case r.URL.Path == "/v1/wake":
 		return !slices.ContainsFunc(body["devices"].([]any), func(d any) bool { record, _ := d.(map[string]any)["record"].(string); return record == "" })
 	case strings.HasPrefix(r.URL.Path, "/v1/box/"):
