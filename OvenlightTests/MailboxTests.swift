@@ -1923,8 +1923,11 @@ final class PilotLightActivationTests: XCTestCase {
     /// of a full phone line, and says nothing of a pause that ends within 5 minutes.
     func testAMailboxPausedForTheDayWarns() throws {
         XCTAssertEqual(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"rate_limited","apps":[{"slug":"chores","phoneLimit":1}]}"#),
-                       "The computer with Chores won’t send new copies until 12:00\u{202F}AM. Pilot Light asked it to pause.")
+                       "The computer with Chores won’t send new copies until 12\u{202F}AM. Pilot Light asked it to pause.")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T17:24:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "4 minutes away")
+        XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T17:25:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "5 minutes away")
+        XCTAssertEqual(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T22:30:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#, apps: []),
+                       "One of your computers won’t send new copies until 10:30\u{202F}PM. Pilot Light asked it to pause.")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-02T00:00:00Z","mailboxHeldFor":"rate_limited","apps":[]}"#), "a pause that's over")
         XCTAssertNil(try warning(#"{"active":true,"mailboxHeldUntil":"2026-11-03T00:00:00Z","mailboxHeldFor":"not_yours","apps":[]}"#), "a refusal, not a pause")
     }

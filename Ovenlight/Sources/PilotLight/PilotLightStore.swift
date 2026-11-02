@@ -970,8 +970,8 @@ struct PilotLightComputers: View {
         if status.refused { return PilotLightCopy.refused(apps: apps) }
         // A pause of a few minutes passes before it's worth saying.
         if let until = status.mailboxHeldUntil, until > now + 5 * 60, status.mailboxHeldFor == "rate_limited" {
-            let time = until.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone))
-            return PilotLightCopy.mailboxPaused(apps: apps, until: time)
+            let at = Calendar.current.dateComponents(in: timeZone, from: until)
+            return PilotLightCopy.mailboxPaused(apps: apps, until: QuietHours.shown((at.hour ?? 0) * 60 + (at.minute ?? 0), locale: locale))
         }
         if status.apps.contains(where: { $0.phoneLimit > 0 }) { return PilotLightCopy.phoneLineFull(apps: apps) }
         if status.sleepPhoneLimit > 0 { return PilotLightCopy.sleepPastLine(status.computer, apps: apps, phones: status.sleepPhoneLimit) }
