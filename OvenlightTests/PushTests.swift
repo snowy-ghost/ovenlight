@@ -125,6 +125,22 @@ final class PushMessageTests: XCTestCase {
         }
     }
 
+    /// An alert stamped a day ahead, as a relay lying about its time can have it, that the relay
+    /// sends again a day later still comes quietly: it was shown already.
+    func testAnAlertReplayedWithItsTimeADayAheadComesQuietly() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defaults.removePersistentDomain(forName: #function)
+        let seen = PushSeen(defaults: defaults)
+        let t0 = 1_760_300_000
+        let down = Self.message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "k", "id": "x", "at": \#(t0 + 86400)}"#)
+        guard case .shown(let first?) = seen.present(down, key: "k", now: Date(timeIntervalSince1970: TimeInterval(t0))) else { return XCTFail("shown") }
+        XCTAssertFalse(first.quiet)
+        guard case .shown(let replay?) = seen.present(down, key: "k", now: Date(timeIntervalSince1970: TimeInterval(t0 + 86400 + 60))) else {
+            return XCTFail("shown")
+        }
+        XCTAssertTrue(replay.quiet)
+    }
+
     private static func message(_ json: String) -> PushMessage {
         // A message the tests spell out is well formed.
         try! JSONDecoder().decode(PushMessage.self, from: Data(json.utf8))
@@ -544,6 +560,11 @@ final class PushMessageTests: XCTestCase {
 
 @MainActor
 final class PushRegistrationTests: XCTestCase {
+    /// No test starts with the requests of the tests before it.
+    override func setUp() {
+        StubProtocol.seen = []
+    }
+
     /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
     /// which manages the subscription. A remote push with its marker opens nothing.
     func testTheTrialRemindersTapOpensPilotLight() {
@@ -932,7 +953,6 @@ final class PushRegistrationTests: XCTestCase {
         defer {
             StubProtocol.answers = [:]
             StubProtocol.delay = 0
-            StubProtocol.seen = []
         }
         nodes.owner.pretend(sessionsThrough: [StubProtocol.self])
         defer { nodes.owner.pretend(sessionsThrough: nil) }
@@ -1025,13 +1045,11 @@ final class PushRegistrationTests: XCTestCase {
             nodes.onOwnerForgotten = hook
             nodes.owner.launcherApps = apps
         }
-        StubProtocol.seen = []
         StubProtocol.answers = ["/__ovenlight/push": (status, [:], Data("{}".utf8))]
         StubProtocol.asleep = asleep
         StubProtocol.delay = registering.isEmpty ? 0 : 0.3
         defer {
             StubProtocol.answers = [:]
-            StubProtocol.seen = []
             StubProtocol.asleep = []
             StubProtocol.delay = 0
         }

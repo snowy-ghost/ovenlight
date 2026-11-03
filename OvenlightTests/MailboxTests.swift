@@ -202,6 +202,8 @@ final class MailboxFetchTests: XCTestCase {
     private let now = AdminAPI.parseDate("2026-10-24T08:00:00Z")!
 
     override func setUpWithError() throws {
+        // No test starts with the requests of the tests before it.
+        StubProtocol.seen = []
         vectors = try MailboxVectors.load()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mailbox-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
