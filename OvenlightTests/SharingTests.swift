@@ -187,7 +187,7 @@ final class InviteLinkTests: XCTestCase {
     func testAnInviteLabelTurnsLineAndParagraphSeparatorsIntoSpaces() {
         XCTAssertEqual(InviteLink.label("Sam\u{2028}Lee"), "Sam Lee")
         XCTAssertEqual(InviteLink.label("Book\u{2029}Club"), "Book Club")
-        XCTAssertEqual(InviteLink.label("\u{2028}Sam\u{2029}"), "Sam", "trimmed at the ends")
+        XCTAssertEqual(InviteLink.label("\u{2028}Sam\u{2029}Lee\u{2029}"), "Sam Lee", "trimmed at the ends")
     }
 
     func testControlServerAndNetwork() throws {
