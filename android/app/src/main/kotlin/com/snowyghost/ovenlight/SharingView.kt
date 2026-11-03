@@ -184,12 +184,13 @@ object SharingCopy {
 
     const val cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
 
-    /** What a removal adds when the person has unused invites; a review invite is said so, as canceling it alone is. */
-    fun invitesCanceled(review: Boolean) = " Their unused invites are canceled too." + if (review) " $cancelReview" else ""
+    /** What a removal adds when the person has unused invites, [to] that app alone when it names one; a review invite is said so, as canceling it alone is. */
+    fun invitesCanceled(review: Boolean, to: String? = null) =
+        " Their unused invites${to?.let { " to $it" } ?: ""} are canceled too." + if (review) " $cancelReview" else ""
 
-    /** The same, when removing the person from [app], or from every app, cancels an open invite. */
-    fun invitesCanceled(guests: AdminGuestList?, person: String, app: String? = null) =
-        if (guests?.hasOpenInvites(person, app) == true) invitesCanceled(review = guests.hasOpenInvites(person, app, review = true)) else ""
+    /** The same, when removing the person from [app] (named [appName]), or from every app, cancels an open invite. */
+    fun invitesCanceled(guests: AdminGuestList?, person: String, app: String? = null, appName: String? = null) =
+        if (guests?.hasOpenInvites(person, app) == true) invitesCanceled(review = guests.hasOpenInvites(person, app, review = true), to = appName) else ""
 
     const val thisIsSomeoneElse = "This is someone else…"
     const val someoneYouShareWith = "Someone you share with"
@@ -818,7 +819,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
         RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
             stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug) +
-                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug),
+                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug, app?.name ?: "the app"),
             offered.size, onDismiss = { removing = null },
         ) { stopping ->
             scope.launch {
