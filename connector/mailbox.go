@@ -1229,9 +1229,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			r.fare(t.job, jobDone) // the relay holds it as built
 		}
 	}
-	// The owner's go first, so a short budget reaches them, then guests' by their last copy,
-	// the longest waiting first, so a short budget goes round them. Then what uploads the
-	// fewest bytes: with the box full, a smaller body may still fit where a larger one
+	// The owner's go first, so a short budget reaches them, then guests'. Each by its last
+	// copy, the longest waiting first, so a short budget goes round them. Then what uploads
+	// the fewest bytes: with the box full, a smaller body may still fit where a larger one
 	// didn't, and what uploads none surely does. Among equals, what overwrites an object the
 	// relay holds goes before a new one, which takes room of its own where an overwrite that
 	// doesn't grow takes none.
@@ -1255,12 +1255,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return 1
 	}
-	last := func(t *boxTarget) time.Time {
-		if guest(t) == 0 {
-			return time.Time{}
-		}
-		return r.rec.Slots[t.key].Sent
-	}
+	last := func(t *boxTarget) time.Time { return r.rec.Slots[t.key].Sent }
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
 		return cmp.Or(cmp.Compare(guest(x), guest(y)), last(x).Compare(last(y)), cmp.Compare(uploads(x), uploads(y)), cmp.Compare(fresh(x), fresh(y)))
 	})

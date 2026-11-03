@@ -5791,6 +5791,31 @@ func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
 	}
 }
 
+// Once the budget is spent, the owner's copies go round their devices too, the one whose
+// last copy is oldest first, so none waits past two paces while writes keep coming.
+func TestMailboxBudgetGoesRoundTheOwnersDevices(t *testing.T) {
+	s, mac, _ := shortDay(t, 60)
+	owners := []*phone{mac,
+		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true),
+		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPhone"}, "Alex", "e6", true)}
+	s.write("coach")
+	s.live(mailboxPace)
+	var went [][]string
+	for range 6 {
+		from := s.requests()
+		s.write("coach")
+		s.live(mailboxPace)
+		went = append(went, s.manifestPuts(from))
+	}
+	for _, p := range owners {
+		for i := 2; i < len(went); i++ {
+			if !slices.ContainsFunc(went[i-2:i+1], func(puts []string) bool { return slices.Contains(puts, slotOf(t, p.device)) }) {
+				t.Errorf("the owner's %s took no copy in paces %d to %d", p.device.token[:2], i-2, i)
+			}
+		}
+	}
+}
+
 // As the relay's day begins, with no word yet of the writes it leaves, one copy goes
 // alone, and its answer says whether the rest fit.
 func TestMailboxBudgetHearsANewDayFromOneCopy(t *testing.T) {
