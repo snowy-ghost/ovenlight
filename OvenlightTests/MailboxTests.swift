@@ -1394,18 +1394,53 @@ final class PilotLightActivationTests: XCTestCase {
         ComputersProtocol.set(host, .fails)
         await store.look(apps: [])
         XCTAssertEqual(store.lastLook, before, "a look that read nothing")
-        XCTAssertEqual(store.offer, .plans(looking: false))
+        XCTAssertEqual(store.offer(), .plans(looking: false))
 
         ComputersProtocol.set(host, .covered(proof: nil))
         ComputersProtocol.set(host, slow: true)
         let look = Task { await store.look(apps: []) }
         while ComputersProtocol.progress().holding == 0 { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(store.offer, .plans(looking: true))
+        XCTAssertEqual(store.offer(), .plans(looking: true))
         ComputersProtocol.set(host, slow: false)
         ComputersProtocol.land(at: 0)
         await look.value
-        XCTAssertEqual(store.offer, .status)
+        XCTAssertEqual(store.offer(), .status)
         XCTAssertNotEqual(store.lastLook, before, "a read")
+    }
+
+    /// A purchase the Pilot Light screen began keeps the plans up over a covering answer there
+    /// alone: once that screen goes with its purchase still under way, never hearing it end, the
+    /// next one shows Pilot Light on.
+    @MainActor
+    func testAPurchaseTheScreenNeverHearsEndGoesWithIt() async throws {
+        let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        addTeardownBlock { @MainActor in
+            ComputersProtocol.reset()
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: enabled)
+            store.ownerForgotten()
+            sharing.forget()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        let host = "mac.tailabc123.ts.net"
+        store.ownerForgotten()
+        sharing.forget()
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(sessionsThrough: [ComputersProtocol.self])
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","OS":"linux","Online":true,"UserID":1,"Tags":["tag:ovenlight-app-chores"]}}}"#.utf8)))
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        ComputersProtocol.set(host, .covered(proof: nil))
+        await store.look(apps: [])
+        XCTAssertEqual(store.coverage, .elsewhere)
+        XCTAssertEqual(store.offer(purchasing: true), .plans(looking: false), "the screen whose purchase is under way")
+        XCTAssertEqual(store.offer(), .status, "the next screen")
     }
 
     /// A computer whose listing answers while its people or feedback don't is still read, and
@@ -1437,7 +1472,7 @@ final class PilotLightActivationTests: XCTestCase {
         node.pretend(.reachable)
         ComputersProtocol.set(host, .coveredWithoutPeople)
         await store.look(apps: [])
-        XCTAssertEqual(store.offer, .status)
+        XCTAssertEqual(store.offer(), .status)
         XCTAssertEqual(sharing.machines.map(\.adminHost), [host])
         XCTAssertNotNil(sharing.machines.first?.problem)
     }
@@ -1482,13 +1517,13 @@ final class PilotLightActivationTests: XCTestCase {
             if held.reads > 0 { ComputersProtocol.land(at: 0) }
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(store.offer, .status)
+        XCTAssertEqual(store.offer(), .status)
 
         // The Mac now answers off, so the plans show while the hand-off is still out.
         ComputersProtocol.set(mac, .notCovered)
         let pass = Task { await store.loadComputers(apps: []) }
         for _ in 0..<500 where store.coverage != .none { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(store.offer, .plans(looking: false))
+        XCTAssertEqual(store.offer(), .plans(looking: false))
         ComputersProtocol.set(pi, slow: false)
         while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
         await look.value
@@ -1644,7 +1679,7 @@ final class PilotLightActivationTests: XCTestCase {
             }
             // MARK: The screen, as PilotLightView shows it.
             func screen() -> Screen {
-                switch store.offer {
+                switch store.offer() {
                 case .own(let another): .own(line: another)
                 case .status: .status
                 case .plans(let looking): .plans(looking: looking)
