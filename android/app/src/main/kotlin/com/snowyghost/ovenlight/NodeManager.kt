@@ -19,10 +19,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -413,14 +413,15 @@ class MembershipNode(
      * login's connection and write over the state, so nothing else opens that directory. Later
      * steps keep their place behind it, running if it ever ends. Past [stuckAfterMillis] the state
      * says to reopen Ovenlight until the step ends, and past [withinMillis] the caller goes on (null
-     * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main.
+     * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main,
+     * and count a stretch the cached-app freezer held Ovenlight for as one tick ([tick]).
      * True if the step ended before its caller went on.
      */
     private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit): Boolean {
         val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycle.withLock {
                 val watch = scope.launch {
-                    delay(stuckAfterMillis)
+                    tick(stuckAfterMillis)
                     send(NodeEvent.Error(ConnectionCopy.stuck))
                 }
                 try {
@@ -431,8 +432,30 @@ class MembershipNode(
                 }
             }
         }
-        if (withinMillis == null) step.join() else withTimeoutOrNull(withinMillis) { step.join() }
+        if (withinMillis != null) {
+            val limit = scope.launch { tick(withinMillis) }
+            select {
+                step.onJoin {}
+                limit.onJoin {}
+            }
+            limit.cancel()
+        } else {
+            step.join()
+        }
         return step.isCompleted
+    }
+
+    /**
+     * Sleeps for [millis] in half-second sleeps. A frozen process's delays come due all at once
+     * when it thaws, with the phone awake all along, so a stretch frozen counts as one of them.
+     */
+    private suspend fun tick(millis: Long) {
+        var waited = 0L
+        while (waited < millis) {
+            val step = minOf(500L, millis - waited)
+            delay(step)
+            waited += step
+        }
     }
 
     /** [stop]'s work, in its turn. */
