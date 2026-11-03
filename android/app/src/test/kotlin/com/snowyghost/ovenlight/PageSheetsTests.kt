@@ -119,6 +119,21 @@ class PageSheetsTests {
         }
     }
 
+    /** Shows the camera question and reads whether its window drops touches through another app's overlay. */
+    private fun promptGuarded(): Boolean {
+        val window = showPrompt { PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) {}) }
+        return composeRule.runOnIdle { window().filterTouchesWhenObscured }
+    }
+
+    /** Android only: a page's prompt is Ovenlight's own, which an overlay can't tap. */
+    @Test
+    fun testThePromptGuardsItsWindowFromOverlays() = assertTrue(promptGuarded())
+
+    /** Android only: as the join question, below 12 the guard would drop every tap under a screen-dimming app. */
+    @Test
+    @Config(sdk = [30])
+    fun testThePromptTakesTapsUnderADimmerOnAndroid11() = assertFalse(promptGuarded())
+
     /** Android only: a go-ahead counts once its window has focus and has waited since it showed or last took focus. */
     @Test
     fun testAGoAheadCountsAfterTheWaitWithFocus() {

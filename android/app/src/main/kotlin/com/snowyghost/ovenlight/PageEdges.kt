@@ -1134,19 +1134,22 @@ internal fun QuietChoice(checked: Boolean, modifier: Modifier = Modifier, onChan
 
 /**
  * Ovenlight's own prompt can't be tapjacked: while it shows, its window (a dialog's, or else
- * the activity's) drops touches that pass through another app's overlay, and on API 31 and up
- * other apps' overlays hide. Both end with it, so a window has one such prompt at a time.
+ * the activity's) drops touches that pass through another app's overlay, and other apps'
+ * overlays hide. Both end with it, so a window has one such prompt at a time. Only where Android
+ * hides overlays (12 and up): below that the guard would drop every tap under a screen-dimming
+ * app, as on the lock screen.
  */
 @Composable
 internal fun GuardedFromOverlays() {
+    if (Build.VERSION.SDK_INT < 31) return
     val view = LocalView.current
     DisposableEffect(view) {
         val window = view.dialogWindow() ?: view.context.componentActivity()?.window
         window?.decorView?.filterTouchesWhenObscured = true
-        if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(true)
+        window?.setHideOverlayWindows(true)
         onDispose {
             window?.decorView?.filterTouchesWhenObscured = false
-            if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(false)
+            window?.setHideOverlayWindows(false)
         }
     }
 }
