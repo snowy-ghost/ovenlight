@@ -381,7 +381,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
         }
         val message = when (removal) {
             is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name) +
-                SharingCopy.invitesCanceled(machine?.guests, page.personID, removal.app.slug)
+                SharingCopy.invitesCanceled(machine?.guests, page.personID, removal.app.slug, removal.app.name)
             is Removal.Device -> stringResource(SharingCopy.removalOfDevice(SharingCopy.keepsCopies(person.guests.filter { it.deviceId == removal.id }, machine?.apps.orEmpty())), name)
             Removal.Everything -> stringResource(SharingCopy.removal(SharingCopy.keepsCopies(person.guests, machine?.apps.orEmpty())), name) +
                 SharingCopy.invitesCanceled(machine?.guests, page.personID)

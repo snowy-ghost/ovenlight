@@ -60,6 +60,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -109,6 +110,8 @@ class PageDownloads(
     private val reads = mutableMapOf<String, Read>()
     /** Each download under way, with its name for a failure (see [track]). */
     private val jobs = mutableMapOf<Job, () -> String?>()
+    /** Downloads whose file is on the shelf: the job's end still waits a turn of the page's thread (see [underWay]). */
+    private val shelved: MutableSet<Job> = ConcurrentHashMap.newKeySet()
 
     /** The refetches under way, which [cancel] ends at once: a blocked read never sees its job end. */
     private val calls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
@@ -194,7 +197,7 @@ class PageDownloads(
      * One the person is still waiting on as the page goes says so ([saying]).
      */
     fun cancel(saying: Boolean = false) {
-        if (saying) jobs.values.forEach { failed(it()) }
+        if (saying) underWay().forEach { failed(it()) }
         jobs.keys.toList().forEach { it.cancel() }
         calls.forEach { it.cancel() }
         started.clear()
@@ -202,9 +205,12 @@ class PageDownloads(
         reads.clear()
     }
 
+    /** The names of the downloads still running: one that ended or made its file waits a turn of the page's thread to leave [jobs]. */
+    private fun underWay() = jobs.filterKeys { it.isActive && it !in shelved }.values
+
     /** Ovenlight left: its downloads stop as [cancel] stops them, and each says so once its page is back on screen ([returned]). */
     fun left() {
-        endedAway += jobs.values.map { it() }
+        endedAway += underWay().map { it() }
         cancel()
     }
 
@@ -310,6 +316,7 @@ class PageDownloads(
             return failed(name())
         }
         val job = scope.launch {
+            val self = coroutineContext.job
             try {
                 if (!first()) return@launch
                 withContext(Dispatchers.IO) {
@@ -320,6 +327,7 @@ class PageDownloads(
                         return@withContext
                     }
                     if (!DownloadShelf.add(appID, file)) throw IOException("$WAITING_FILES files already wait")
+                    shelved += self
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -335,6 +343,7 @@ class PageDownloads(
         job.invokeOnCompletion {
             scope.launch {
                 jobs.remove(job)
+                shelved -= job
                 busy(jobs.isNotEmpty())
             }
         }

@@ -57,7 +57,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -204,10 +208,15 @@ class SharingViewTests {
         val feedback = listOf(
             AdminFeedback("f1", now.minusSeconds(1_800), "book-club", "you", "guest", note = "The chapter list stops scrolling."),
             AdminFeedback("f2", now.minusSeconds(7_200), "book-club", "Dimitri", "owner", note = "The cover is blurry."),
+            // As the connector reads names: a hidden character doesn't tell it apart.
+            AdminFeedback("f3", now.minusSeconds(10_800), "book-club", "You\u200B", "guest", note = "The search misses authors."),
+            AdminFeedback("f4", now.minusSeconds(14_400), "book-club", "Y\uFE0Fou\n", "guest", note = "The list forgets my place."),
         )
         show(state(listOf(machine.copy(feedback = feedback))))
         composeRule.onNodeWithText("Feedback").performClick()
         text("you (guest) · Book Club · 30 minutes ago").assertIsDisplayed()
+        text("You\u200B (guest) · Book Club · 3 hours ago").assertIsDisplayed()
+        text("Y\uFE0Fou\n (guest) · Book Club · 4 hours ago").assertIsDisplayed()
         text("You · Book Club · 2 hours ago").assertIsDisplayed()
     }
 
@@ -310,6 +319,19 @@ class SharingViewTests {
         assertEquals(listOf("DELETE /v1/guests/p1?app=book-club&by=person"), requests.map { it.line() })
         assertEquals("1", requests.single().header(AdminAPI.header))
         assertEquals(1, refreshes)
+    }
+
+    /** An app that leaves the list while its removal asks is "the app", as on the iPhone: its slug is no name people know. */
+    @Test
+    fun testARemovalFromAnAppThatWentSaysTheApp() {
+        val flow = MutableStateFlow(listOf(machine))
+        show(state(flow = flow), SharingPage.App(machine.id, "book-club"))
+        composeRule.onNodeWithContentDescription("Sam options").performClick()
+        composeRule.onNodeWithText("Remove Sam").performClick()
+        flow.value = listOf(machine.copy(apps = machine.apps.filter { it.slug != "book-club" }))
+        composeRule.waitForIdle()
+        inDialog("Sam can’t open the app anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.")
+            .assertIsDisplayed()
     }
 
     @Test
@@ -1027,6 +1049,35 @@ class SharingViewTests {
         field.performTextReplacement("Sam")
         composeRule.onNode(hasText("Sam is already in the list below.", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+    }
+
+    /**
+     * A Create that fails after its name or form changed while it worked says nothing: the error
+     * was for what it was asked with, which the change already let go. Unchanged, it says why.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAFailedCreateChangedWhileItWorkedSaysNothing() = runTest {
+        var gate = CompletableDeferred<Unit>()
+        val sharing = SharingState(MutableStateFlow(listOf(groupMachine)), client = {
+            AdminClient(it.adminHost) { gate.await(); FetchResponse(400, """{"error":"that name is taken","code":"bad_request"}""".toByteArray()) }
+        })
+        val composer = InviteComposer(groupMachine, club)
+        suspend fun failsAfter(change: () -> Unit): String? {
+            gate = CompletableDeferred()
+            composer.name.setTextAndPlaceCursorAtEnd("Quinn")
+            composer.grouping = false
+            val create = launch { composer.create(null, sharing) { it } }
+            runCurrent()
+            assertTrue("under way", composer.working)
+            change()
+            gate.complete(Unit)
+            create.join()
+            return composer.error
+        }
+        assertNull("the name edited", failsAfter { composer.name.setTextAndPlaceCursorAtEnd("Quinn L") })
+        assertNull("the group form opened", failsAfter { composer.grouping = true })
+        assertEquals("That name is taken", failsAfter {})
     }
 
     /** Android only: a Create that failed on the group form says why there only, and one that failed for a person doesn't follow onto the group form. */

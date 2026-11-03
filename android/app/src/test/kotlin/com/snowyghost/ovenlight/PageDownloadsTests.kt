@@ -1,9 +1,15 @@
 package com.snowyghost.ovenlight
 
+import android.os.Looper
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -20,6 +26,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 
 /**
  * Which blob and data downloads make a file: WebView's start and the page script's report must
@@ -57,6 +65,21 @@ class PageDownloadsTests {
             app, URI("https://$host/"), folder, scope, mayStart = { onScreen && !locked },
             client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
         )
+    }
+
+    /** The page's thread, run a task at a time. */
+    private val queued = object : CoroutineDispatcher() {
+        val tasks = LinkedBlockingQueue<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) { tasks.add(block) }
+    }
+
+    /** Runs the page's thread a task at a time until [done] holds (or for 5 seconds). */
+    private fun runUntil(done: () -> Boolean) {
+        repeat(500) {
+            if (done()) return
+            queued.tasks.poll()?.run() ?: Thread.sleep(10)
+        }
+        assertTrue(done())
     }
 
     @After
@@ -196,6 +219,35 @@ class PageDownloadsTests {
         assertEquals(0, folder.listFiles()!!.size)
     }
 
+    /**
+     * Android only: a download keeps Ovenlight's window on until it ends, wherever its page is:
+     * one whose view left the screen, as the person went back to the apps, would die at the
+     * screen's timeout.
+     */
+    @Test
+    fun testADownloadKeepsTheWindowOnUntilItEnds() {
+        held = java.util.concurrent.CountDownLatch(1)
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val downloading = DownloadingPages().also { it.keepOn(activity) }
+        // A page with no view on screen.
+        val page = Any()
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, scope, mayStart = { true },
+            client = { server }, freeBytes = { free }, busy = { downloading.busy(page, it) }, now = { clock },
+        )
+        fun keptOn(): Boolean {
+            shadowOf(Looper.getMainLooper()).idle()
+            return activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+        }
+        assertFalse(keptOn())
+        downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+        assertTrue("on while it runs", keptOn())
+        held!!.countDown()
+        assertEquals(1, shelf().size)
+        repeat(200) { if (keptOn()) Thread.sleep(10) }
+        assertFalse("and off once it ends", keptOn())
+    }
+
     /** A page whose renderer goes on screen is replaced, and the download it can't carry on says it stopped, under its name. */
     @Test
     fun testADownloadEndedWithItsPageSaysSo() {
@@ -204,6 +256,54 @@ class PageDownloadsTests {
         downloads.cancel(saying = true)
         held!!.countDown()
         assertEquals(listOf<String?>("export.csv"), failures.toList())
+    }
+
+    /**
+     * A download that has just finished says nothing as its page goes, or as Ovenlight leaves,
+     * while the page's thread has yet to let go of it: it didn't stop.
+     */
+    @Test
+    fun testADownloadThatJustFinishedDoesntSayItStopped() {
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
+            client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
+        )
+        downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+        runUntil { DownloadShelf.waiting.value[app].orEmpty().isNotEmpty() }
+        // Back from the file's work, the job ends, and its letting go waits its turn.
+        runUntil { queued.tasks.isNotEmpty() }
+        queued.tasks.poll()!!.run()
+        assertEquals("only the letting go waits", 1, queued.tasks.size)
+        downloads.left()
+        downloads.returned()
+        downloads.cancel(saying = true)
+        assertEquals(emptyList<String?>(), failures.toList())
+    }
+
+    /**
+     * One whose file is on the shelf says nothing either, while its job's end has yet to reach
+     * the page's thread: the file is made.
+     */
+    @Test
+    fun testADownloadOnTheShelfDoesntSayItStopped() {
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
+            client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
+        )
+        held = java.util.concurrent.CountDownLatch(1)
+        // Named already, so the job's first turn goes straight to the file's work.
+        downloads.clicked("https://$host/export.csv", "export.csv")
+        downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+        queued.tasks.poll()!!.run()
+        assertTrue("the rest is off the page's thread", queued.tasks.isEmpty())
+        held!!.countDown()
+        // The page's thread runs nothing more, so the job's end can't reach it.
+        repeat(200) { if (DownloadShelf.waiting.value[app].orEmpty().isEmpty()) Thread.sleep(10) }
+        assertEquals(1, shelf().size)
+        downloads.left()
+        downloads.returned()
+        downloads.cancel(saying = true)
+        assertEquals(emptyList<String?>(), failures.toList())
     }
 
     /** Android only: a download that leaving Ovenlight ended says so, under its name, once its page is back on screen. */
