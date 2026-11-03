@@ -7,6 +7,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -591,6 +592,25 @@ class GuestManagerTests {
         val fresh = posted.receive()
         assertNotEquals(first, fresh)
         assertEquals(fresh, keys.key(app.host, owner = false, create = false)?.let(keys::publicKey))
+    }
+
+    /** The same invite accepted while a leave logs the node out joins again: the leave's end takes only the membership it left. */
+    @Test
+    fun testAnInviteAcceptedWhileALeaveEndsKeepsItsMembership() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.guests.accept(echoInvite)
+        runCurrent()
+        val left = s.nodes.memberships.memberships.single().id
+        var again: Job? = null
+        s.clients.onLogout = { if (again == null) again = backgroundScope.launch { s.guests.accept(echoInvite) } }
+        s.guests.leave(left)
+        again!!.join()
+        runCurrent()
+        val joined = s.nodes.memberships.all.single()
+        assertNotEquals(left, joined.id)
+        assertEquals(listOf(joined.id), s.registry.apps.map { it.membershipID })
     }
 
     /**

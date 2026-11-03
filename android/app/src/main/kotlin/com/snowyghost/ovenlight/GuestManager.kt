@@ -563,7 +563,9 @@ class GuestManager(
         mutablePhases.value -= invites
         store.update(membershipID) { it.copy(pendingClaims = emptyList()) }
         for (app in registry.apps.filter { it.membershipID == membershipID }) registry.remove(app.id)
-        if (owesRemoval(membershipID)) store.update(membershipID) { it.copy(leaving = true) } else nodes.removeGuest(membershipID)
+        // Leaving at once too, so the same invite accepted before its node is gone makes a membership of its own.
+        store.update(membershipID) { it.copy(leaving = true) }
+        if (!owesRemoval(membershipID)) nodes.removeGuest(membershipID)
     }
 
     /**
