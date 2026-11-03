@@ -120,12 +120,26 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     @Synchronized
     fun all(): List<AppKey> = read().orEmpty().mapNotNull { (host, saved) -> opened(host, saved)?.let { AppKey(host, saved.owner, it) } }
 
-    /** Every app's key, or null unless the file reads and each one opens: what's counted from them leaves out none that won't open just now. */
+    /**
+     * The keys of [hosts] that open, or null unless the file reads and none of them won't open
+     * just now: what's counted from them leaves out none that will open later. One that's broken
+     * is left out, as nothing sealed to it opens here.
+     */
     @Synchronized
-    fun allOrNull(): List<AppKey>? = read()?.map { (host, saved) -> AppKey(host, saved.owner, opened(host, saved) ?: return null) }
+    fun keysOf(hosts: Set<String>): List<AppKey>? = (read() ?: return null).filterKeys { it in hosts }.mapNotNull { (host, saved) ->
+        try {
+            AppKey(host, saved.owner, open(host, saved))
+        } catch (e: Exception) {
+            if (e.broken()) null else return null
+        }
+    }
 
     /** The mailbox slot of every key, or null unless each one opens, so a key that won't open just now keeps its ledger record. */
-    fun slots(): Set<String>? = allOrNull()?.map { sealing.slotName(sealing.publicKey(it.key)) }?.toSet()
+    @Synchronized
+    fun slots(): Set<String>? {
+        val saved = read() ?: return null
+        return saved.map { (host, found) -> opened(host, found) ?: return null }.map { sealing.slotName(sealing.publicKey(it)) }.toSet()
+    }
 
     /** The public half, as connectors take it: its raw 32 bytes in standard base64. */
     fun publicKey(key: ByteArray): String = Base64.getEncoder().encodeToString(sealing.publicKey(key))
@@ -186,15 +200,9 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         }
     }
 
-    /** Keeps [binding] in place of the one before, or keeps none for null. False when it couldn't be kept. */
+    /** Keeps [binding] in place of the one before. False when it couldn't be kept. */
     @Synchronized
-    fun bind(binding: Binding?): Boolean = runCatching {
-        if (binding == null) {
-            if (bindingFile.exists() && !bindingFile.delete()) error("not deleted")
-        } else {
-            CopyStore.write(bindingFile, sealed(json.encodeToString(binding).toByteArray(), BINDING))
-        }
-    }.isSuccess
+    fun bind(binding: Binding): Boolean = runCatching { CopyStore.write(bindingFile, sealed(json.encodeToString(binding).toByteArray(), BINDING)) }.isSuccess
 
     private fun open(host: String, saved: Saved): ByteArray = seal.open(Base64.getDecoder().decode(saved.key), host)
 
