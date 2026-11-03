@@ -204,7 +204,7 @@ class GuestManager(
 
     /**
      * Runs the join, or, for a group invite's claim waiting for those before it ([Claim.waits]),
-     * starts those: it follows them (see [run]).
+     * starts those: it follows them (see [run]), and one waiting for another name follows its rename.
      */
     private suspend fun start(inviteID: String, membershipID: String) {
         val membership = store[membershipID]
@@ -212,7 +212,7 @@ class GuestManager(
         if (ahead.isNotEmpty()) {
             setPhase(inviteID, JoinPhase.Joining)
             val started = ahead.filter { resume(it.invite.invite, membershipID) }
-            if (started.isNotEmpty() || ahead.any { it.invite.invite in inFlight }) return
+            if (started.isNotEmpty() || ahead.any { it.invite.invite in inFlight || it.nameTaken == true }) return
         }
         run(inviteID, membershipID)
     }
