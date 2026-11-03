@@ -434,11 +434,14 @@ class MembershipNode(
         }
         if (withinMillis != null) {
             val limit = scope.launch { tick(withinMillis) }
-            select {
-                step.onJoin {}
-                limit.onJoin {}
+            try {
+                select {
+                    step.onJoin {}
+                    limit.onJoin {}
+                }
+            } finally {
+                limit.cancel()
             }
-            limit.cancel()
         } else {
             step.join()
         }
