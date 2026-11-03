@@ -60,6 +60,7 @@ type appNode struct {
 	logs   *restartingFile // backend.log, which close() closes so the node's directory can go
 	lc     *local.Client
 	whoIs  func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // lc.WhoIs; tests stub it
+	lcStat func(ctx context.Context) (*ipnstate.Status, error)                          // lc.Status, for peers; tests stub it
 	proxy  *httputil.ReverseProxy
 	copies *copies.Store // Keep Warm copies of the app (see copies.go)
 	ctx    context.Context
@@ -290,7 +291,7 @@ func (n *appNode) start() error {
 		n.close()
 		return err
 	}
-	n.lc, n.whoIs = lc, lc.WhoIs
+	n.lc, n.whoIs, n.lcStat = lc, lc.WhoIs, lc.Status
 	go n.watch()
 	go n.serve(443, n, func(up bool, errText string) { n.setServing(up, errText) })
 	go n.serve(policy.DefaultAdminPort, n.adminHandler(), func(up bool, _ string) {
@@ -705,19 +706,21 @@ type peerInfo struct {
 	Online bool     `json:"online"`
 	Login  string   `json:"login,omitempty"` // empty for tagged devices
 	Tags   []string `json:"tags,omitempty"`
+	// expired is whether its key has expired, as a logout leaves it (see leftNetmaps).
+	expired bool
 }
 
 func (n *appNode) peers(ctx context.Context) ([]peerInfo, error) {
-	if n.lc == nil {
+	if n.lcStat == nil {
 		return nil, errors.New("node not started")
 	}
-	st, err := n.lc.Status(ctx)
+	st, err := n.lcStat(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []peerInfo
 	for _, p := range st.Peer {
-		pi := peerInfo{ID: string(p.ID), Name: strings.TrimSuffix(p.DNSName, "."), Online: p.Online}
+		pi := peerInfo{ID: string(p.ID), Name: strings.TrimSuffix(p.DNSName, "."), Online: p.Online, expired: p.Expired}
 		if p.Tags != nil && p.Tags.Len() > 0 {
 			pi.Tags = p.Tags.AsSlice()
 		} else {

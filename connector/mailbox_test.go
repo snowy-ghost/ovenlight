@@ -29,6 +29,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/seal"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
 	tsviews "tailscale.com/types/views"
 )
 
@@ -5588,5 +5589,100 @@ func TestMailboxPacesCopiesToTheDaysWrites(t *testing.T) {
 		if !slices.Contains(puts, slotOf(t, g.device)) {
 			t.Errorf("%s took no copy in the day's last two hours", g.name)
 		}
+	}
+}
+
+// An owner's phone that signed out while a computer slept through its removal leaves that
+// computer's app nodes' network maps, or stays in them with its key expired, as a logout
+// leaves it. Once every running node's map has let it go for relistAfter, the sync forgets
+// its registrations with no admin API, and the phone registers again at its next look. A
+// phone one map still holds, one gone for less, or one only offline is kept.
+func TestSyncForgetsAnOwnerPhoneTheMapsLetGo(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.addApp("gym")
+	if err := os.Remove(credentialsPath(s.d.configPath)); err != nil {
+		t.Fatal(err)
+	}
+	alexPhone := Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nAlexPhone", DeviceName: "alex-iphone"}
+	maps := map[string]map[key.NodePublic]*ipnstate.PeerStatus{}
+	phoneKey, macKey := key.NewNode().Public(), key.NewNode().Public()
+	for _, slug := range []string{"coach", "gym"} {
+		maps[slug] = map[key.NodePublic]*ipnstate.PeerStatus{macKey: {ID: tailcfg.StableNodeID(ownerID.DeviceID), Online: true}}
+		s.d.node(slug).lcStat = func(context.Context) (*ipnstate.Status, error) {
+			return &ipnstate.Status{BackendState: "Running", Peer: maps[slug]}, nil
+		}
+	}
+	// as is the phone in a map: online, offline, expired, or (nil) not there
+	as := func(slug string, ps *ipnstate.PeerStatus) {
+		if ps == nil {
+			delete(maps[slug], phoneKey)
+			return
+		}
+		ps.ID = tailcfg.StableNodeID(alexPhone.DeviceID)
+		maps[slug][phoneKey] = ps
+	}
+	registered := func() int {
+		n := 0
+		for _, reg := range s.d.pilot.reg.All() {
+			if reg.Device == alexPhone.DeviceID {
+				n++
+			}
+		}
+		return n
+	}
+	sync := func(after time.Duration) {
+		s.clock.add(after)
+		if err := s.d.syncOnce(); !strings.Contains(err, "credential") {
+			t.Fatalf("the sync had a credential: %q", err)
+		}
+	}
+	dv := newDevice(t, "a1")
+	for _, slug := range []string{"coach", "gym"} {
+		if rec := s.send(slug, alexPhone, http.MethodPost, pushPath, dv.body(true)); rec.Code != 200 {
+			t.Fatalf("registering with %s: %d %s", slug, rec.Code, rec.Body)
+		}
+		as(slug, &ipnstate.PeerStatus{Online: true})
+	}
+	if registered() != 2 {
+		t.Fatalf("%d registrations of the phone", registered())
+	}
+	// Offline for days, in both maps: kept.
+	as("coach", &ipnstate.PeerStatus{})
+	as("gym", &ipnstate.PeerStatus{})
+	for range 4 {
+		sync(24 * time.Hour)
+	}
+	if registered() != 2 {
+		t.Fatalf("a phone offline for days in both maps: %d registrations left", registered())
+	}
+	// Gone from coach's map only: kept.
+	as("coach", nil)
+	sync(0)
+	sync(2 * relistAfter)
+	if registered() != 2 {
+		t.Fatalf("a phone gone from one map, still in the other: %d registrations left", registered())
+	}
+	// Gone from coach's and expired in gym's, for less than relistAfter: kept.
+	as("gym", &ipnstate.PeerStatus{Expired: true})
+	sync(0)
+	sync(relistAfter - time.Second)
+	if registered() != 2 {
+		t.Fatalf("a phone gone from every map for less than relistAfter: %d registrations left", registered())
+	}
+	// For relistAfter: forgotten.
+	sync(time.Second)
+	if registered() != 0 {
+		t.Fatalf("a phone gone from every map for relistAfter: %d registrations left", registered())
+	}
+	// Signed in again, it's in the maps and registers at its next look, and stays.
+	as("coach", &ipnstate.PeerStatus{Online: true})
+	as("gym", &ipnstate.PeerStatus{Online: true})
+	if rec := s.send("coach", alexPhone, http.MethodPost, pushPath, dv.body(true)); rec.Code != 200 {
+		t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+	}
+	sync(0)
+	sync(2 * relistAfter)
+	if registered() != 1 {
+		t.Fatalf("the phone back in the maps, registered again: %d registrations", registered())
 	}
 }

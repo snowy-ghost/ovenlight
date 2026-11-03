@@ -1137,8 +1137,10 @@ func (d *daemon) syncOnce() string {
 	// guests its reconcile removes go too.
 	defer d.sweepCopies()
 	// No credential isn't a failed sync: status says there is none, and a fresh install
-	// has none until sharing is set up.
+	// has none until sharing is set up. A sync that stops short still sweeps, for the owner
+	// devices the app nodes' maps let go (see leftMaps).
 	setErr := func(err error) string {
+		d.sweepPush(nil)
 		msg := withAuthHint(err).Error()
 		none, kept := errors.Is(err, tsapi.ErrNoCredentials), msg
 		if none {
