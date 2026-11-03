@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -5201,8 +5202,6 @@ func TestMailboxOwedAcrossInviteBack(t *testing.T) {
 	}
 }
 
-// A removal's wake still owed when the guest is invited back goes no more, though the off
-// that takes its place hasn't landed: the phone has the app again.
 // A ledger lost while the relay holds copies knows none of the bodies they name, so no
 // index goes, which would delete them, until every slot that should hold a copy has
 // landed one since: then the first deletes only what no copy names. A slot whose node is
@@ -5496,6 +5495,8 @@ func TestMailboxWakeCountsFromWhenItGoes(t *testing.T) {
 	}
 }
 
+// A removal's wake still owed when the guest is invited back goes no more, though the off
+// that takes its place hasn't landed: the phone has the app again.
 func TestMailboxRemovedWakeAfterInviteBack(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	s.addApp("zeta")
@@ -6630,6 +6631,7 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 			}
 			s.d.pilot.box = box
 			s.clock.add(time.Second) // a restart takes at least that
+			restart := s.clock.now().UnixMilli()
 			indexes := len(s.relay.calls("/v1/box/index"))
 			s.write("coach")
 			s.round(mailboxAfterWrite)
@@ -6637,7 +6639,11 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 				s.round(10 * time.Second)
 			}
 			if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 1 || !s.current(owner) {
-				t.Errorf("after the restart: %d indexes, the owner's copy %q", got, s.start(owner))
+				t.Fatalf("after the restart: %d indexes, the owner's copy %q", got, s.start(owner))
+			}
+			// From the clock, not from a stale refusal's jump.
+			if seq, _ := strconv.ParseInt(s.relay.calls("/v1/box/index")[indexes].Seq, 10, 64); seq < restart {
+				t.Errorf("the index after the restart went at seq %d, below the clock's %d", seq, restart)
 			}
 		})
 	}
