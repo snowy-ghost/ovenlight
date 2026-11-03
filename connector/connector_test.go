@@ -197,6 +197,21 @@ func TestProxyRewriteSetsIdentityAndTheTailnetHost(t *testing.T) {
 	}
 }
 
+// The access log shows a response's final code, not an informational one before it.
+func TestStatusRecorderSkipsInformationalCodes(t *testing.T) {
+	rec := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	rec.WriteHeader(http.StatusEarlyHints)
+	rec.WriteHeader(http.StatusNotFound)
+	if rec.code() != http.StatusNotFound {
+		t.Errorf("code = %d", rec.code())
+	}
+	rec = &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	rec.WriteHeader(http.StatusSwitchingProtocols)
+	if rec.code() != http.StatusSwitchingProtocols {
+		t.Errorf("upgrade code = %d", rec.code())
+	}
+}
+
 // A guest's body can't pass for a request of its own, with forged identity headers, to
 // an app that answers without reading it, and bodiless requests keep their connection.
 func TestProxyClosesAfterABody(t *testing.T) {

@@ -278,8 +278,9 @@ type statusRecorder struct {
 	status int
 }
 
+// WriteHeader notes the final code: the reverse proxy passes on a 100 or 103 first.
 func (s *statusRecorder) WriteHeader(code int) {
-	if s.status == 0 {
+	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}
 	s.ResponseWriter.WriteHeader(code)
