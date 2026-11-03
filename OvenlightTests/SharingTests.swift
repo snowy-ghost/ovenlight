@@ -440,7 +440,7 @@ final class MembershipTests: XCTestCase {
     /// A node whose loopback died while Ovenlight was suspended, as during a Sign Out's wait at
     /// the Home Screen, starts again for its logout, so the device doesn't stay listed.
     @MainActor
-    func testALogoutOnADeadLoopbackGoesThroughANewNode() async throws {
+    func testASignOutsLogoutGoesThroughAFreshNodeWhenTheOldOneIsGone() async throws {
         let id = "log-out-test-\(UUID().uuidString)"
         let directory = try NodeManager.makeStateDirectory(for: id)
         defer { try? FileManager.default.removeItem(at: directory) }
