@@ -1673,15 +1673,37 @@ final class PushGrantTests: XCTestCase {
     }
 
     /// The grant is HKDF-SHA256 of the app's push key's raw bytes, as the relay and the
-    /// Android app derive it.
+    /// Android app derive it, and the relay keeps the SHA-256 of its 16 bytes. The shared
+    /// vector in docs/protocol.md.
     func testTheGrantMatchesTheSharedVector() throws {
         let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(UInt8(1)...32))
         XCTAssertEqual(key.rawRepresentation, Data(UInt8(1)...32), "the key's raw bytes aren't as given")
-        let grant = PushRegistration.grant(of: key)
-        // Pending the shared vector, which the relay engineer puts in docs/protocol.md.
-        let expected = "<PLACEHOLDER>"
-        try XCTSkipIf(expected == "<PLACEHOLDER>", "pending the shared vector: this code computes \(grant)")
-        XCTAssertEqual(grant, expected)
+        XCTAssertEqual(PushRegistration.grant(of: key), "EuthPyuOWDx37c7miVWazQ")
+        XCTAssertEqual(PushRegistration.grantHash(of: key), "ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0")
+    }
+
+    /// A guest who only takes the app's Keep Warm copies, with notifications off, still needs
+    /// its grant at the relay: the computer's wakes, which bring each new copy, are sent with
+    /// it, and come back refused without it. Its connector answers `notifies` from its Pilot
+    /// Light alone, whatever the registration's switches.
+    func testACopiesOnlyRegistrationsHostIsInTheGrantSet() async throws {
+        let registration = try registration()
+        await bind(registration)
+        registration.authorizationRead(.denied)
+        var app = Self.chores
+        app.membershipID = "m1"
+        registration.setOn(false, for: app)
+        let first = try registered(app, at: registration)
+        XCTAssertEqual(first["alerts"] as? Bool, false)
+        XCTAssertEqual(first["sleep"] as? Bool, false)
+        XCTAssertEqual(first["wakes"] as? Bool, true)
+        try await hearPilotLight(app, at: registration)
+        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: false))
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [PushRegistration.grantHash(of: key)])
+        let confirmed = try registered(app, at: registration)
+        XCTAssertEqual(confirmed["to"] as? NSDictionary, Self.address)
+        XCTAssertEqual(confirmed["grant"] as? String, PushRegistration.grant(of: key))
+        XCTAssertEqual(confirmed["alerts"] as? Bool, false)
     }
 
     /// A 401 says the relay holds no binding for this secret: the grants are withheld from
