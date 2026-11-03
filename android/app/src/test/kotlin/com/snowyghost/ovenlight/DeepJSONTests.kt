@@ -10,6 +10,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -87,6 +88,22 @@ class DeepJSONTests {
         store.writeBody(body, CopyManifest.sha256(body), id)
         onAndroidStack { assertThrows(IllegalArgumentException::class.java) { store.commit(manifest.toByteArray(), Instant.now(), id) } }
         assertNull(onAndroidStack { store.copy(id) })
+        store.root.deleteRecursively()
+    }
+
+    /** `copy.json` holds the manifest one level down, so one as deep as the cap allows opens, and reads back after a relaunch. */
+    @Test
+    fun testAManifestAsDeepAsTheCapOpens() {
+        val body = recipeBox.first().body.toByteArray()
+        val manifest = """{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","x":${arrays(MAX_JSON_DEPTH - 2)}},""" +
+            """"entries":[{"path":"/","status":200,"headers":{},"body":"${CopyManifest.sha256(body)}","size":${body.size}}]}"""
+        val seal = KeySeal.random()
+        val store = CopyStore(Files.createTempDirectory("copies").toFile(), seal)
+        val id = UUID.randomUUID()
+        store.writeBody(body, CopyManifest.sha256(body), id)
+        store.commit(manifest.toByteArray(), Instant.now(), id)
+        assertNotNull(store.copy(id))
+        assertNotNull("after a relaunch", CopyStore(store.root, seal).readStamp(id))
         store.root.deleteRecursively()
     }
 
