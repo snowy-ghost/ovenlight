@@ -133,6 +133,11 @@ func unfence(s string) string {
 	return m[2]
 }
 
+// unfenced is out with the connector's fences for agents taken off.
+func unfenced(out string) string {
+	return regexp.MustCompile(`</?untrusted-[0-9a-f]+>`).ReplaceAllString(out, "")
+}
+
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (r *rig) svOK(args ...string) string {
@@ -685,7 +690,7 @@ func TestSharingEndToEnd(t *testing.T) {
 		t.Fatalf("Sam is %s on notes, %s on echo", id, samID)
 	}
 	out = r.svOK("revoke", "Sam", "--app", "notes")
-	if !strings.Contains(out, "Removed Sam from notes") || !strings.Contains(out, "keeps your other apps") {
+	if !strings.Contains(unfenced(out), "Removed Sam from notes") || !strings.Contains(out, "keeps your other apps") {
 		t.Fatalf("revoke notes:\n%s", out)
 	}
 	if tags := samTags(); strings.Contains(tags, "notes") || !strings.Contains(tags, "tag:ovenlight-guest-echo") {
@@ -722,7 +727,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	revokedAt := time.Now()
 	out = r.svOK("revoke", "Sam")
-	if !strings.Contains(out, "Removed Sam from echo") || !strings.Contains(out, "Deleted device") {
+	if !strings.Contains(unfenced(out), "Removed Sam from echo") || !strings.Contains(out, "Deleted device") {
 		t.Fatalf("revoke:\n%s", out)
 	}
 	select {
