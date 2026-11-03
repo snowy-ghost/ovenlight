@@ -131,6 +131,11 @@ extension ShareHandoff {
     func sweep(now: Date = .now) {
         guard let file, let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
               now.timeIntervalSince(written) >= Self.maxAge else { return }
+        discard()
+    }
+
+    /// The share goes, with the notification that leads to it.
+    func discard() {
         delete()
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.notification])
     }
