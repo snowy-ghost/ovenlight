@@ -52,6 +52,7 @@ type sim struct {
 	failing map[string][]byte // state files that can't be saved, each with what it held as last saved
 	mode    string            // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
 	back    time.Duration     // how far the clock was set back in all: real time is the clock's plus this
+	spent   time.Time         // the end of the relay's last day spent, which no write's answer brings back
 	lost    map[string]bool   // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
 	made    int                    // devices made, for fresh names
@@ -306,6 +307,9 @@ func (m *sim) restore(path string, saved []byte) {
 
 func (m *sim) setRelay(mode string) {
 	m.note("relay %q", mode)
+	if m.mode == "spent" {
+		m.spent = dayEnd(m.clock.now())
+	}
 	m.mode = mode
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
@@ -487,6 +491,10 @@ func (m *sim) settle() {
 		m.disk(name)
 	}
 	m.setRelay("")
+	if wait := m.spent.Sub(m.clock.now()); wait > 0 {
+		m.note("the relay's day ends")
+		m.live(wait)
+	}
 	for _, p := range m.phones {
 		if p.gone < 0 {
 			m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
