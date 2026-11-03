@@ -208,7 +208,30 @@ func sameOriginPath(base *url.URL, ref string) (string, bool) {
 	if u.RawQuery != "" {
 		p += "?" + u.RawQuery
 	}
-	return p, true
+	return strictURI(p), true
+}
+
+// strictURI percent-encodes each byte RFC 3986 doesn't allow in a path or query, and a %
+// that starts no escape. Go's parser keeps them as written, and Android's java.net.URI
+// refuses them (a space or a brace), so the phone couldn't use the path.
+func strictURI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '%' && i+2 < len(s) && ishex(s[i+1]) && ishex(s[i+2]),
+			'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9',
+			strings.IndexByte("-._~!$&'()*+,;=:@/?", c) >= 0:
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func ishex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // shareTarget turns the manifest's share_target into what a phone can use. Without one

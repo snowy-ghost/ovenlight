@@ -402,6 +402,9 @@ func TestShareTarget(t *testing.T) {
 		{"numeric param", `{"action": "/share", "params": {"url": 1, "text": "t"}}`, nil, "its params' url isn't a string"},
 		{"upper-case keys", `{"ACTION": "/share", "Method": "POST", "Params": {"URL": "u"}}`, nil, "no title, text or url"},
 		{"padded action", `{"action": " /share ", "params": {"text": "t"}}`, &ShareTarget{"/share", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
+		// Encoded as RFC 3986 asks, so Android's java.net.URI parses it.
+		{"loose query", `{"action": "/share?tag=a b&x={y}&p=100%&e=%41&é=[1]", "params": {"text": "t"}}`,
+			&ShareTarget{"/share?tag=a%20b&x=%7By%7D&p=100%25&e=%41&%C3%A9=%5B1%5D", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
 	}
 	for _, c := range cases {
 		var m webManifest
