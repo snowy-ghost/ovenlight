@@ -5961,6 +5961,43 @@ func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
 	}
 }
 
+// A guest's copy that doesn't go, its person removed while its bodies upload, leaves the
+// pace's guest floor to the next guest's.
+func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
+	s, owner, guests, people := shortDay(t, 60, "Sam", "Kim")
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	rec := s.d.pilot.box.ledger.Read()
+	first, next := 0, 1 // the guest whose last copy is oldest goes first
+	if rec.Slots[slotOf(t, guests[1].device)].Sent.Before(rec.Slots[slotOf(t, guests[0].device)].Sent) {
+		first, next = 1, 0
+	}
+	ownerSlot, armed := slotOf(t, owner.device), false
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		s.relay.mu.Lock()
+		armed = armed || name == ownerSlot
+		remove := armed && strings.HasPrefix(name, push.BoxBody+"/")
+		if remove {
+			s.relay.putHook = nil
+		}
+		s.relay.mu.Unlock()
+		if remove {
+			s.remove(people[first])
+		}
+	}
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	puts := s.manifestPuts(from)
+	if !slices.Contains(puts, ownerSlot) || slices.Contains(puts, slotOf(t, guests[first].device)) {
+		t.Fatalf("the round's manifests: %v", puts)
+	}
+	if !slices.Contains(puts, slotOf(t, guests[next].device)) {
+		t.Errorf("%s's copy waited a pace behind %s's that didn't go", guests[next].name, guests[first].name)
+	}
+}
+
 // Once the budget is spent, the owner's copies go round their devices too, the one whose
 // last copy is oldest first, so none waits past two paces while writes keep coming.
 func TestMailboxBudgetGoesRoundTheOwnersDevices(t *testing.T) {

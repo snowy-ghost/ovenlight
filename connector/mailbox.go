@@ -1298,17 +1298,19 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	queue := append(revocations, due...)
 	probed := false
 	for i, t := range queue {
+		var now time.Time // a copy's turn by the relay's clock, which may come well into the round
+		asGuest := false
 		if !t.revocation() {
-			at := p.now() // this copy's turn, which may come well into the round
-			now := p.relayTime(at)
+			at := p.now()
+			now = p.relayTime(at)
 			// A copy may spend past the pace's budget, which the paces after it take up, but
 			// not past the day's writes left, since the relay lets a small manifest into the
 			// room it keeps for revocations. Once the budget is spent, revocations' writes
 			// counted, the pace's first copy of the owner's still goes, and so does its first
 			// of guests'. With no word for today, one goes alone, and its answer gives the word.
 			budget, left, known := p.box.budget(now, r.proof)
-			guest := guest(t) == 1
-			goes := known && writes(t) <= left && (budget > 0 || p.box.floor(now, guest))
+			asGuest = guest(t) == 1
+			goes := known && writes(t) <= left && (budget > 0 || p.box.floor(now, asGuest))
 			if !known && !probed {
 				goes, probed = true, true
 			}
@@ -1317,13 +1319,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				r.hold(t, r.now) // until the next round, which knows
 				continue
 			case !goes:
-				if guest {
+				if asGuest {
 					p.box.short(now)
 				}
 				r.hold(t, at.Add(nextPace(now).Sub(now)))
 				continue
 			}
-			p.box.went(now, guest)
 		}
 		var err error
 		taken := false
@@ -1353,6 +1354,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			continue
 		}
 		if err == nil {
+			if !t.revocation() {
+				p.box.went(now, asGuest) // only one that goes takes the pace's floor
+			}
 			err = r.put(ctx, conn, t)
 			if relayCode(err) == push.CodeStale && strings.HasPrefix(t.key, push.BoxManifest+"/") {
 				// The relay holds a seq never noted, sent before a restart that lost it, then the
