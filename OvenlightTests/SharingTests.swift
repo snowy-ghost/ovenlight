@@ -1845,15 +1845,23 @@ final class AdminAPITests: XCTestCase {
         XCTAssertTrue(move.offersMove)
         let older = try list(#"{"guests":[],"invites":[]}"#)
         XCTAssertFalse(older.offersGroupInvites || older.offersMove, "an older connector gets neither")
-        // A device that joined through a review invite can't be moved: the connector refuses it.
-        let reviewed = try list(#"{"guests":[],"invites":[{"id":"r1","to":"App Review","person":"p1","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","review":true},{"id":"i2","to":"Sam","person":"p2","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z"}],"can":["move"]}"#)
-        func guest(joinedWith invite: String?) throws -> AdminGuest {
-            try AdminAPI.decoder.decode(AdminGuest.self, from: Data(#"{"deviceId":"d1","person":"p1","app":"coach","claimedAt":"2026-10-01T12:00:00Z","inviteId":\#(invite.map { "\"\($0)\"" } ?? "null")}"#.utf8))
+    }
+
+    /// The connector refuses to move a device that joined through a review invite, and says so on
+    /// the guest, since the invite list holds open invites only.
+    func testAMoveIsNotOfferedForAGuestWhoseInviteIsUnderReview() throws {
+        let list = try AdminAPI.decoder.decode(AdminGuestList.self, from: Data(#"{"guests":[],"invites":[],"can":["move"]}"#.utf8))
+        let older = AdminGuestList()
+        func guest(_ fields: String) throws -> AdminGuest {
+            try AdminAPI.decoder.decode(AdminGuest.self, from: Data(#"{"deviceId":"d1","person":"p1","app":"coach","claimedAt":"2026-10-01T12:00:00Z",\#(fields)}"#.utf8))
         }
-        XCTAssertFalse(reviewed.canMove(try [guest(joinedWith: "r1")]))
-        XCTAssertTrue(reviewed.canMove(try [guest(joinedWith: "i2")]))
-        XCTAssertTrue(reviewed.canMove(try [guest(joinedWith: nil)]))
-        XCTAssertFalse(older.canMove(try [guest(joinedWith: "i2")]), "an older connector can't move anyone")
+        let reviewed = try guest(#""inviteId":"r1","review":true"#)
+        XCTAssertFalse(list.canMove([reviewed]))
+        XCTAssertFalse(list.canMove([try guest(#""inviteId":"i2""#), reviewed]), "one reviewed device holds back the person's move")
+        XCTAssertTrue(list.canMove([try guest(#""inviteId":"i2""#)]))
+        XCTAssertTrue(list.canMove([try guest(#""inviteId":"i2","review":false"#)]))
+        XCTAssertTrue(list.canMove([try guest(#""inviteId":null"#)]))
+        XCTAssertFalse(older.canMove([try guest(#""inviteId":"i2""#)]), "an older connector can't move anyone")
     }
 
     /// Group links list apart from people's invites, open ones and those the connector canceled.
