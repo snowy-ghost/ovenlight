@@ -1313,7 +1313,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   a reverse --remove tcp:$RELAYPORT >/dev/null
   n=$(sent_count)
   c revoke --config $D/config.json --state $D/st --app recipes Sam > $D/revoke.txt 2>&1 || fail "revoke: $(cat $D/revoke.txt)"
-  grep 'Removed Sam from recipes' $D/revoke.txt >/dev/null || fail "revoke didn't remove Sam: $(cat $D/revoke.txt)"
+  sed -E 's#</?untrusted-[^>]*>##g' $D/revoke.txt | grep 'Removed Sam from recipes' >/dev/null || fail "revoke didn't remove Sam: $(cat $D/revoke.txt)"
   revoked() { local kind seq sent; read kind seq sent <<< "$(box slot $guest_slot)"; [[ $kind == removed ]] && (( seq > guest_seq )) && [[ $(box sum $guest_slot) != "$sum" ]]; }
   start=$SECONDS
   until_ok 120 revoked || fail "no removed record reached the relay: $(box slot $guest_slot)"
