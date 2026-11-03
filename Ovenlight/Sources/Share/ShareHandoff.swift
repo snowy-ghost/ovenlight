@@ -22,7 +22,8 @@ struct ShareItem: Codable, Equatable {
         }
     }
 
-    var isEmpty: Bool { title.isEmpty && text.isEmpty && url.isEmpty }
+    /// Whether there's anything to send: a title alone lists no app.
+    var hasContent: Bool { !text.isEmpty || !url.isEmpty }
 
     static func isWebURL(_ text: String) -> Bool {
         guard !text.contains(where: \.isWhitespace), let url = URL(string: text), url.host?.isEmpty == false else { return false }
