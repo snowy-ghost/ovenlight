@@ -111,7 +111,7 @@ testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordin
 testARestartDuringTheLogoutStartsNoNode  # iPhone only: its forget hold. Android's restart during a logout waits its turn behind it, so its node starts once the old login is gone (testARestartDuringTheLogoutStartsItsNodeOnlyOnceTheOldLoginIsGone)
 testAChangeAnsweredAfterASignOutShowsNothing  # iPhone only by name: Android's late answer after ownerForgotten shows nothing in testForgettingTheOwnerForgetsTheirSleepAlerts
 testWaitsForUpOnANodeThatStaysOpenShareOneUp  # iPhone only: TailscaleKit's up() holds a thread until the node runs. Android's core hands tsnet's Up the wait's own deadline (Node.WaitUp), so no wait outlives its timeout
-testTheSentSheetWaitsForVoiceOverToFinishSpeaking  # iPhone only: VoiceOver posts when an announcement ends. TalkBack posts nothing Ovenlight can wait for, so Android's Sent closes on its timer (FeedbackSheet)
+testTheWaitForSentEndsOnlyOnceVoiceOverHasSaidIt   # iPhone only: VoiceOver posts when an announcement ends. TalkBack posts nothing Ovenlight can wait for, so Android's Sent closes on its timer (FeedbackSheet)
 testTheSignInPageWaitsForAClearUnderWay  # iPhone only, since SFSafariViewController shares one data store that a page's closing clears, while Android's page tabs are ephemeral Custom Tabs with nothing to clear (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testTheSignInSheetCountsItselfAndForgetsTheSignInAsItCloses  # iPhone only, as above: Android's sign-in is a Custom Tab in the browser's own session, which Ovenlight can't clear, and its return closes the sheet (MainActivity.returnedFromTab)
 EOF
