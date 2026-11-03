@@ -538,12 +538,12 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   no token, key, computer or purchase. It deletes the row when the push service says the
   address is gone, when the phone unbinds it (as when its token changes), or 400 days
   after its last use. A row no phone bound holds only the challenge's time and count,
-  until the end of the UTC day after the last challenge. Removing an app from Ovenlight
-  and Sign Out take the app's grant away at the relay as soon as the phone reaches it,
-  even with the computer off, and so does a removal by the app's owner once the phone
-  learns of it. A computer that kept the address then gets `not_allowed`, and its
-  connector drops the address. Someone who knows an address can spend that day's
-  challenges, holding back a phone that lost its row until the next day.
+  until the end of the UTC day of the last challenge. Removing an app from Ovenlight and
+  Sign Out take the app's grant away at the relay as soon as the phone reaches it, even
+  with the computer off, and so does a removal by the app's owner once the phone learns
+  of it. A computer that kept the address then gets `not_allowed`, and its connector
+  drops the address. Someone who knows an address can spend that day's challenges,
+  holding back a phone that lost its row until the next day.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
@@ -616,11 +616,12 @@ somewhere that isn't the owner's, so it is sealed like a message.
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy. The relay paces wakes per
   phone token, two an hour across every computer, as Apple asks, and counts only wakes
-  for apps the phone allows. The purchases waking one phone take turns: one woken there
-  more recently than another that asked in the last 2 hours waits until that one is
-  woken, so one purchase's computers asking all the time can't hold both wakes. For that
-  it keeps a hash of each purchase that asked to wake a phone, beside a hash of its
-  token, for 2 hours after its last ask. Another computer's copies and removals can
+  for apps the phone allows. When no wake reached the phone in the last hour, the next
+  goes to whichever purchase asks. Otherwise the purchases waking it take turns: one
+  woken there more recently than another that asked in the last 2 hours waits until that
+  one is woken, so one purchase's computers asking all the time can't hold both wakes.
+  For that it keeps a hash of each purchase that asked to wake a phone, beside a hash of
+  its token, for 2 hours after its last ask. Another computer's copies and removals can
   still wait for a later wake, or until the phone next opens. Nothing is exposed.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
   of that person's devices the mailbox holds a copy for, and turning copies off seals an
