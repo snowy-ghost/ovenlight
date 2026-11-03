@@ -1506,10 +1506,29 @@ class PushMessageTests {
     fun testSeenForgetsAfterADay() {
         val seen = PushSeen(MemoryStore())
         val now = Instant.ofEpochSecond(1_760_300_000)
-        assertFalse(seen.note("a", now))
-        assertTrue(seen.note("a", now.plusSeconds(60)))
-        assertFalse(seen.note("b", now))
-        assertFalse("a day on, its ID is forgotten", seen.note("a", now.plusSeconds(PushPresentation.appNews.inWholeSeconds + 120)))
+        fun note(id: String, on: Instant) = seen.note(id, now.epochSecond, until = null, on)
+        assertFalse(note("a", now))
+        assertTrue(note("a", now.plusSeconds(60)))
+        assertFalse(note("b", now))
+        assertFalse("a day on, its ID is forgotten", note("a", now.plusSeconds(PushPresentation.appNews.inWholeSeconds + 120)))
+    }
+
+    /**
+     * A sleep alert a relay sends again more than a day later, with the time it stamped a day
+     * ahead, comes quietly: an ID stays seen while its message could still be news.
+     */
+    @Test
+    fun testAnAlertReplayedWithItsTimeADayAheadComesQuietly() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
+        val t0 = 1_760_300_000L
+        val down = sealing.sealPush("""{"v":1,"kind":"down","computer":"Mac","apps":[],"key":"k","id":"x","at":${t0 + 86_400}}""", key)
+        delivery.receive(mapOf("s" to down), Instant.ofEpochSecond(t0))
+        assertFalse("the alert sounds", notices.posted.single().shown.quiet)
+        delivery.receive(mapOf("s" to down), Instant.ofEpochSecond(t0 + 86_400 + 60))
+        assertEquals(2, notices.posted.size)
+        assertTrue("its replay a day on comes quietly", notices.posted.last().shown.quiet)
     }
 
     /** The computer's own ID, which its `down` and `up` both carry. */
