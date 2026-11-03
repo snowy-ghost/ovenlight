@@ -646,6 +646,46 @@ class NodeManagerTests {
         assertFalse(nodes.ownerEnabled.value)
     }
 
+    /**
+     * A tap during a Sign Out is kept through a force quit between the end's last two writes:
+     * the mark goes first, so the launch after finds owner mode on and no Sign Out to finish.
+     */
+    @Test
+    fun testATapDuringASignOutIsKeptThroughAForceQuitAtItsEnd() = runTest {
+        val clients = FakeClients()
+        val preferences = DyingStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        nodes.onOwnerSigningOut = {
+            nodes.enableOwner()
+            preferences.dying = true
+        }
+        assertTrue("cut short", runCatching { nodes.disableOwner() }.exceptionOrNull() is ForceQuit)
+
+        // The launch after it.
+        val relaunched = FakeClients().apply { status[Membership.ownerID] = status("Running", self = ownerSelf) }
+        val after = manager(relaunched, preferences.saved)
+        after.finishSignOut()
+        assertTrue("the tap is kept", after.ownerEnabled.value)
+        assertTrue(preferences.saved.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(preferences.saved.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+    }
+
+    /** Settings a force quit cuts short: once [dying], the second of a Sign Out end's last two writes never lands. */
+    private class DyingStore(val saved: MemoryStore = MemoryStore()) : KeyValueStore by saved {
+        var dying = false
+        private var landed = 0
+
+        override fun remove(key: String) {
+            if (dying && key in setOf(NodeManager.SIGN_OUT_PENDING_KEY, NodeManager.ENABLE_AFTER_SIGN_OUT_KEY) && landed++ == 1) throw ForceQuit()
+            saved.remove(key)
+        }
+    }
+
+    private class ForceQuit : RuntimeException()
+
     /** A Sign Out after the owner's node closed, as a minute after Ovenlight leaves, logs out its saved login, and offline still forgets it. */
     @Test
     fun testSigningOutWithTheNodeClosedLogsOutItsSavedLogin() = runTest {

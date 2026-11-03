@@ -931,8 +931,10 @@ class NodeManager(
         // Owner mode is on after a Sign Out only if it was tapped on during it, which a force quit may have cut short.
         mutableOwnerEnabled.value = preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)
         if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
-        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
+        // The mark before the wish: a force quit between them leaves a wish no launch reads,
+        // not a mark whose end finds no wish and turns owner mode off.
         preferences.remove(SIGN_OUT_PENDING_KEY)
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
         if (mutableOwnerEnabled.value) owner.start()
     }
