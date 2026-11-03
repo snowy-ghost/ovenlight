@@ -1682,24 +1682,20 @@ func (b *mailboxState) saveWrites() {
 	}
 }
 
-// spend notes that none of the day's writes are left, and saves it, if a 429's Retry-After
-// at now, in the relay's time, ends with the relay's day, as only its daily cap's does (its
-// per-address limits answer a minute), and the day and proof are the ones known.
+// spend notes that none of the day's writes are left under proof, and saves it, if a 429's
+// Retry-After at now, in the relay's time, ends with the relay's day, as only its daily
+// cap's does (its per-address limits answer a minute). That holds on a day not heard of
+// yet, as when another computer on the purchase spent it.
 func (b *mailboxState) spend(now time.Time, proof string, retryAfter time.Duration) bool {
 	end := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 	if d := now.Add(retryAfter).Sub(end); retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
 		return false
 	}
 	b.mu.Lock()
-	known := b.knowsLocked(now, proof)
-	if known {
-		b.writes.Left = 0
-	}
+	b.writes.Day, b.writes.For, b.writes.Left = now.Unix()/86_400, proofSum(proof), 0
 	b.mu.Unlock()
-	if known {
-		b.saveWrites()
-	}
-	return known
+	b.saveWrites()
+	return true
 }
 
 func (b *mailboxState) wentAt(guest bool) *time.Time {

@@ -6623,6 +6623,35 @@ func TestMailboxBudgetSpentElsewhereStillFindsAnOff(t *testing.T) {
 	}
 }
 
+// A copy's 429 to 00:00 UTC spends a day this computer hasn't heard of yet too, as when
+// another computer on the purchase spent it before this one's first write: an app's
+// refusal after it still brings the guest's off.
+func TestMailboxBudgetSpentBeforeTheFirstWordStillFindsAnOff(t *testing.T) {
+	s, owner, phones, _ := shortDay(t, 60, "Sam")
+	next := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(next.Add(30 * time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.wrote[next] = s.relay.writes // by the other computer
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(2 * time.Minute) // the day's first copy, the owner's, answered a 429 to 00:00 UTC
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(2*mailboxPace + 5*time.Minute) // a spent build's pace and the refusal's 10 minutes
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Errorf("copies %q after the day's first copy's 429 to the relay's next day", got)
+	}
+	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot once the app refused Sam on a day spent before this computer's first word: %s", got)
+	}
+	if s.current(owner) {
+		t.Error("the owner's changed copy went on a spent day")
+	}
+}
+
 // The relay's word that none of its day's writes are left is saved as it comes, as the
 // day's first word is, though the pace's floor was saved already: a restart before the
 // round's settle would otherwise send one more copy on the room the relay keeps for
