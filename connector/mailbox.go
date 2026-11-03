@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -86,12 +87,26 @@ var maxManifest = push.MaxManifest
 // loads, and one to see nothing more is named. Once the paths settle, a round takes one.
 const maxStarterDepth = 4
 
+// A starter's name is the connector's on the relay from before its link exists (see
+// reserveStarter) until starterHeld past its invite's end (see holdName), but at most
+// starterDays from when it was taken, the relay's longest expiry for a starter. A link
+// carries its sign only if the relay took the name within reserveTimeout.
+const (
+	starterHeld    = 30 * 24 * time.Hour
+	starterDays    = 92 * 24 * time.Hour
+	reserveTimeout = 10 * time.Second
+)
+
 // mailboxState is the loop's. All of it but the ledger and the day's writes, which a round
 // saves in it, is in memory and only says when: losing it at a restart costs an extra
 // build, upload or wake at most.
 type mailboxState struct {
 	ledger *mailbox.Ledger
 	poke   chan struct{}
+	// naming is held by a round from when it reads the names its index carries until the
+	// index answers, and by a starter's reservation as it writes its slot ahead (see
+	// reserveStarter): an index names the slot or was applied before its PUT.
+	naming sync.Mutex
 	// The loop's own.
 	built   map[string]stamp // when each slot was last built for, by its key
 	waits   map[string]wait  // each job's wait after a failure, by its key, and each revocation's, by slot
@@ -362,6 +377,10 @@ func (t *boxTarget) revocation() bool {
 	return t.man.Kind == mailbox.KindRemoved || t.man.Kind == mailbox.KindOff
 }
 
+// placeholder is an empty starter, which keeps a name no starter should go to (see
+// holdName).
+func (t *boxTarget) placeholder() bool { return t.man.Kind == mailbox.KindStarter && t.job == nil }
+
 func (t *boxTarget) bodies() []string {
 	var out []string
 	for _, e := range t.man.Entries {
@@ -458,6 +477,12 @@ func (d *daemon) mailboxRound() bool {
 	r.fit()
 	r.writeAhead()
 	conn := p.connectorID()
+	// Until the index answers, no starter's name is reserved, and one reserved since the
+	// plan read the ledger is named (see reserveStarter).
+	box.naming.Lock()
+	named := sync.OnceFunc(box.naming.Unlock)
+	defer named()
+	r.reserved()
 	names := r.names()
 	// Builds that came out as the relay holds them, with nothing to send or take off it,
 	// leave the index to the backstop: a page that posts without changing what anyone's
@@ -507,6 +532,7 @@ func (d *daemon) mailboxRound() bool {
 			}
 		}
 	}
+	named()
 	lost := r.lost(set(missing))
 	r.send(ctx, conn, set(missing), lost)
 	r.settle(lost)
@@ -549,7 +575,9 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 		r.rebuilding = now.Before(rb.Until) && slices.ContainsFunc(r.wanted, func(key string) bool { return !rb.Slots[key] })
 	}
 	if r.paused = held; held {
-		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
+		// A rate limit holds back only copies and starters (see failed), empty ones too.
+		r.jobs = nil
+		r.targets = slices.DeleteFunc(r.targets, (*boxTarget).placeholder)
 	}
 	// A revocation's wait ends with what it owed, so the slot's next one is a first try.
 	maps.DeleteFunc(box.waits, func(key string, _ wait) bool {
@@ -675,9 +703,9 @@ func (r *boxRound) reachesAs(slot mailbox.Slot, reg keyed, isLive bool, app App,
 }
 
 // planStarters has each starter slot keep its open invite's starter, built as the person
-// invited, and drops one whose invite closed or went to someone else, or that was built
-// under a name the node no longer has: it leaves the index at once, so its new build is
-// written ahead only once the relay deleted it.
+// invited, over its own or an empty one. One whose invite closed or went to someone else,
+// or that was built under a name the node no longer has, holds its name (see holdName),
+// so its new build goes only over the empty starter that took its place.
 func (r *boxRound) planStarters(nodes map[string]*appNode) {
 	d := r.d
 	keeps := func(slug string) (App, bool) {
@@ -685,26 +713,27 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		return app, ok && app.Shareable && app.KeepWarm != keepWarmOff
 	}
 	d.sh.mu.Lock()
+	all := slices.Clone(d.sh.st.Invites)
+	d.sh.mu.Unlock()
 	var invites []Invite
-	for _, inv := range d.sh.st.Invites {
+	for _, inv := range all {
 		if inv.Signed && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) {
 			invites = append(invites, inv)
 		}
 	}
-	d.sh.mu.Unlock()
+	held := map[string]bool{}
 	for key, slot := range r.rec.Slots {
 		if !strings.HasPrefix(key, push.BoxStarter+"/") {
 			continue
 		}
-		if n := nodes[slot.App]; n != nil && n.DNSName() != "" && n.DNSName() != slot.Host {
-			r.drop[key] = true
+		n := nodes[slot.App]
+		if _, ok := keeps(slot.App); ok && (n == nil || n.DNSName() == "" || n.DNSName() == slot.Host) && slices.ContainsFunc(invites, func(inv Invite) bool {
+			return inv.App == slot.App && starterKey(inv, slot.Host) == key && (slot.As == "" || Guest{Person: inv.Person}.UserID() == slot.As)
+		}) {
 			continue
 		}
-		if _, ok := keeps(slot.App); !ok || !slices.ContainsFunc(invites, func(inv Invite) bool {
-			return inv.App == slot.App && starterKey(inv, slot.Host) == key && Guest{Person: inv.Person}.UserID() == slot.As
-		}) {
-			r.drop[key] = true
-		}
+		held[key] = true
+		r.holdName(key, slot, all)
 	}
 	for _, inv := range invites {
 		n := nodes[inv.App]
@@ -712,9 +741,33 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		if _, ok := keeps(inv.App); !ok || n == nil || n.DNSName() == "" || !r.owner.is(n.ownerLogin()) {
 			continue
 		}
-		if key := starterKey(inv, n.DNSName()); key != "" && !r.drop[key] {
+		if key := starterKey(inv, n.DNSName()); key != "" && !held[key] {
 			r.consider(&job{n: n, host: n.DNSName(), key: key, userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv})
 		}
+	}
+}
+
+// holdName has a starter slot no starter should go to keep its name until its Hold, as
+// an empty starter for its invite in place of whatever it held, so no one else can write
+// a starter there while a link may still lead a phone to it. A slot whose invite isn't
+// recorded yet, as while it's made (see reserveStarter), stays as it is. One past its Hold
+// is dropped.
+func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
+	box := r.d.pilot.box
+	if !r.now.Before(slot.Hold) {
+		r.drop[key] = true
+		return
+	}
+	i := slices.IndexFunc(invites, func(inv Invite) bool { return starterKey(inv, slot.Host) == key })
+	signer, err := r.d.pilot.signer()
+	if i < 0 || err != nil {
+		return
+	}
+	t := emptyStarter(key, slot.App, slot.Host, invites[i], slot.Hold, signer)
+	// It goes as a starter does, but for a spent day's, which the relay would refuse, and
+	// whatever the starter's job waits for until the app changes (see hold for its own).
+	if w := box.waits[key]; slot.Sum != t.sum() && (w.lasting || !box.waiting(key, slot.App, r.now)) && box.copies(r.d.pilot.relayTime(r.now), r.proof) != copiesWaiting {
+		r.targets = append(r.targets, t)
 	}
 }
 
@@ -988,11 +1041,11 @@ func (r *boxRound) buildAll(round context.Context) {
 
 // decide turns an app's builds into what goes. A person the app has no copy for, or
 // refuses their start page, gets the off record on each device that had a copy, as a
-// direct copy's 404 wipes it, and a starter it refuses goes: each waits until the app
-// changes. A build that failed fails its job, and one the round didn't get to leaves the
-// round undone. An app past maxBoxApp is left out, and so is a copy or starter whose
-// manifest passes maxManifest, which copies.Store never builds: each waits until the app
-// changes.
+// direct copy's 404 wipes it, and a starter it refuses empties (see holdName): each
+// waits until the app changes. A build that failed fails its job, and one the round
+// didn't get to leaves the round undone. An app past maxBoxApp is left out, and so is a
+// copy or starter whose manifest passes maxManifest, which copies.Store never builds:
+// each waits until the app changes.
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
 	for _, j := range jobs {
@@ -1005,7 +1058,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			if t := r.starter(j); t != nil {
 				objs = append(objs, t)
 			} else {
-				r.drop[j.key] = true
+				r.holdName(j.key, r.rec.Slots[j.key], []Invite{*j.inv})
 				r.fare(j, jobLasting)
 			}
 		case j.man == nil:
@@ -1132,13 +1185,15 @@ func (r *boxRound) fit() {
 // writeAhead records, before any PUT, what the changed copies and starters about to go
 // will have the relay hold: their recipients, kinds and persons, their bodies' names and
 // keys, and their seqs, with each slot's sum cleared until its PUT is confirmed. The
-// ledger takes it only once it's saved: if it can't be, none of them goes.
+// ledger takes it only once it's saved: if it can't be, none of them goes. An empty
+// starter names nothing new, so it isn't written ahead: the slot keeps whose content it
+// may hold until it lands.
 func (r *boxRound) writeAhead() {
 	var ahead []*boxTarget
 	for _, t := range r.targets {
 		if !t.revocation() {
 			t.changed = r.rec.Slots[t.key].Sum != t.sum()
-			if t.changed {
+			if t.changed && !t.placeholder() {
 				ahead = append(ahead, t)
 			}
 		}
@@ -1151,7 +1206,7 @@ func (r *boxRound) writeAhead() {
 		for _, t := range ahead {
 			slot := f.Slots[t.key]
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
-			slot.For = t.to
+			slot.For, slot.Hold = t.to, t.expires
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
 			t.seq = slot.Seq
 			if slot.Sent.IsZero() {
@@ -1168,7 +1223,7 @@ func (r *boxRound) writeAhead() {
 	})
 	if err != nil {
 		log.Printf("Pilot Light: the mailbox's ledger can't be saved, so no changed copy goes: %v", err)
-		r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return t.changed })
+		r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return t.changed && !t.placeholder() })
 		for _, t := range ahead {
 			r.fare(t.job, jobFailed)
 		}
@@ -1223,6 +1278,20 @@ func (r *boxRound) names() []string {
 		}
 	}
 	return names
+}
+
+// reserved adds the starter slots reserved since the round read the ledger, so its index
+// names them (see reserveStarter). box.naming is held.
+func (r *boxRound) reserved() {
+	rec := r.d.pilot.box.ledger.Read()
+	for key, slot := range rec.Slots {
+		if _, ok := r.rec.Slots[key]; !ok {
+			r.rec.Slots[key] = slot
+			if rb := r.rec.Rebuilding; rb != nil && rec.Rebuilding != nil {
+				rb.Slots[key] = rec.Rebuilding.Slots[key]
+			}
+		}
+	}
 }
 
 // named is whether the index lists the slot: it holds something the relay should keep.
@@ -1288,7 +1357,8 @@ func (r *boxRound) goes(t *boxTarget) bool {
 // (see hold). With no word for today, one goes alone, and its answer gives the word. What
 // the relay doesn't take of a copy fails its job, or waits until the app
 // changes if it was refused for what it holds, and holds back nothing else. A revocation
-// it refuses for good waits an hour. A failure of the relay itself ends the round.
+// or an empty starter it refuses for good waits an hour. A failure of the relay itself
+// ends the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
 	p := r.d.pilot
 	var revocations, due []*boxTarget
@@ -1418,7 +1488,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			delete(p.box.waits, t.key) // a revocation's next goes first (see mailboxRound)
 			continue
 		}
-		if t.revocation() {
+		if t.revocation() || t.placeholder() {
 			lost[t.key] = true // the relay may hold it
 		}
 		// Busy is the relay holding the object's name, mid-write or mid-delete: a 503 for that
@@ -1456,11 +1526,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				r.fare(t.job, jobFailed)
 			}
 			return
-		case t.revocation() && (code == push.CodeOverQuota || objectRefused(err)):
-			log.Printf("[%s] Pilot Light: the mailbox refused a revocation: %v", t.app, err)
+		case t.job == nil && (code == push.CodeOverQuota || objectRefused(err)):
+			log.Printf("[%s] Pilot Light: the mailbox refused the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
 			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: time.Hour}
-		case t.revocation():
-			log.Printf("[%s] Pilot Light: sending a revocation: %v", t.app, err)
+		case t.job == nil:
+			log.Printf("[%s] Pilot Light: sending the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
 			r.undone = true
 			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: mailboxRetry}
 		case !taken && objectRefused(err):
@@ -1491,7 +1561,7 @@ func (r *boxRound) jump() {
 func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	slot := r.rec.Slots[t.key]
 	seq := t.seq
-	if !t.changed {
+	if !t.changed || t.placeholder() {
 		seq = r.d.pilot.box.nextSeq(slot.Seq, r.now)
 	}
 	man := t.man
@@ -1509,13 +1579,13 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
 	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation()); err != nil {
-		if !t.revocation() && !errors.As(err, new(*push.Error)) {
+		if t.job != nil && !errors.As(err, new(*push.Error)) {
 			r.pace(t, false) // no answer: it may have landed
 		}
 		return err
 	}
 	t.landed = true
-	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed}
+	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Hold: t.expires}
 	if t.revocation() {
 		now.Owed = r.now // its month starts again, whatever it owed before
 	}
@@ -1523,8 +1593,13 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		now.Wake = &push.Device{To: *w, Record: base64.StdEncoding.EncodeToString(object)}
 	}
 	r.rec.Slots[t.key] = now
-	if !t.revocation() {
+	if t.job != nil {
 		r.pace(t, false)
+	} else if t.placeholder() {
+		// Its next starter is another person's, or the invite's again: it needn't wait out the
+		// pace of what the slot held before.
+		delete(r.d.pilot.box.paced, t.key)
+		delete(r.d.pilot.box.built, t.key)
 	}
 	return nil
 }
@@ -1569,8 +1644,12 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 // hold leaves a copy or starter the pace's budget has no room for until release, as
 // though it went then a pace before, but not built for, so it keeps its reason and its job
 // builds ahead of its app's others then (see buildAll). Early, it takes no copy on a write
-// before then (see mayCopy).
+// before then (see mayCopy). An empty starter waits until release.
 func (r *boxRound) hold(t *boxTarget, release time.Time) {
+	if t.job == nil {
+		r.d.pilot.box.waits[t.key] = wait{stamp: r.stamp(), wait: release.Sub(r.now)}
+		return
+	}
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
 	last := box.paced[paced]
 	box.paced[paced] = pace{stamp: stamp{release.Add(-mailboxPace), r.gen}, copied: last.copied, early: true}
@@ -2095,10 +2174,99 @@ func (r *boxRound) starter(j *job) *boxTarget {
 		return nil
 	}
 	expires := j.inv.Expires.Add(claimGrace).UTC()
-	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: expires, as: j.as, job: j,
+	hold := r.rec.Slots[j.key].Hold
+	if hold.IsZero() {
+		hold = starterHold(*j.inv, r.d.pilot.relayTime(r.now))
+	}
+	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: hold, as: j.as, job: j,
 		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Invite: j.inv.ID, Whoami: j.man.Whoami,
 			Entries: r.entries(&same, j.n.copies, j.userID)},
 		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(key, signer, plain) }}
+}
+
+// emptyStarter is a starter for the invite with no entries, which a phone opens as none:
+// it holds the name at key for the connector until hold (see holdName and reserveStarter).
+func emptyStarter(key, app, host string, inv Invite, hold time.Time, signer ed25519.PrivateKey) *boxTarget {
+	hash, _ := hex.DecodeString(inv.KeyHash) // starterKey checked it
+	_, sealKey := seal.Starter([32]byte(hash), host)
+	expires := inv.Expires.Add(claimGrace).UTC()
+	return &boxTarget{key: key, app: app, expires: hold,
+		man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: host, Expires: &expires, Invite: inv.ID, Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
+		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(sealKey, signer, plain) }}
+}
+
+// starterHold is until when an invite's starter name is held, taken at relayNow in the
+// relay's time: starterHeld past its end, or within the relay's longest expiry.
+func starterHold(inv Invite, relayNow time.Time) time.Time {
+	hold := inv.Expires.Add(starterHeld)
+	if most := relayNow.Add(starterDays - time.Hour); most.Before(hold) {
+		hold = most
+	}
+	return hold.UTC()
+}
+
+// reserveStarter takes the invite's starter name at host on the relay for this connector,
+// with an empty starter, before its link exists, and reports whether the relay holds it
+// within reserveTimeout: only then may the link carry its sign. Its slot is written ahead
+// under box.naming, so a round's index names it or was applied before its PUT, and is
+// dropped if the PUT fails.
+func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519.PrivateKey) bool {
+	p, box := d.pilot, d.pilot.box
+	key := starterKey(inv, host)
+	proof, refused := p.current()
+	now := p.now().Round(0)
+	relayNow := p.relayTime(now)
+	if until, _, _, _ := box.held(now, proof); key == "" || host == "" || proof == "" || refused || !until.IsZero() || box.copies(relayNow, proof) == copiesWaiting {
+		return false
+	}
+	hold := starterHold(inv, relayNow)
+	t := emptyStarter(key, app.Slug, host, inv, hold, signer)
+	box.naming.Lock()
+	err := box.ledger.Commit(func(f *mailbox.Record) {
+		f.Slots[key] = mailbox.Slot{App: app.Slug, Host: host, Kind: mailbox.KindStarter, Sent: now, Hold: hold}
+		if rb := f.Rebuilding; rb != nil {
+			rb.Slots[key] = true
+		}
+	})
+	box.naming.Unlock()
+	if err != nil {
+		log.Printf("[%s] Pilot Light: the mailbox's ledger can't be saved, so the invite's link carries no sign: %v", app.Slug, err)
+		return false
+	}
+	man := t.man
+	man.Seq, man.Made = now.UnixMilli(), now.UTC().Truncate(time.Second)
+	plain, err := push.Marshal(man)
+	var object []byte
+	if err == nil {
+		object, err = t.seal(plain)
+	}
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), reserveTimeout)
+		_, name, _ := strings.Cut(key, "/")
+		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, true)
+		cancel()
+	}
+	if saved := box.ledger.Edit(func(f *mailbox.Record) {
+		slot, ok := f.Slots[key]
+		switch {
+		case !ok:
+		case err == nil:
+			slot.Sum = t.sum()
+			f.Slots[key] = slot
+		default:
+			delete(f.Slots, key)
+			if rb := f.Rebuilding; rb != nil {
+				delete(rb.Slots, key)
+			}
+		}
+	}); saved != nil {
+		log.Printf("Pilot Light: saving the mailbox's ledger: %v", saved)
+	}
+	if err != nil {
+		log.Printf("[%s] Pilot Light: the relay didn't take the invite's starter name, so its link carries no sign: %v", app.Slug, err)
+		return false
+	}
+	return true
 }
 
 // starterPaths are the paths of a starter's built copy it keeps: the start page, where it

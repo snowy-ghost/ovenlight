@@ -34,7 +34,7 @@ func TestMailboxSimulator(t *testing.T) {
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := &sim{scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, lost: map[string]bool{},
-				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}}
+				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, held: map[string]time.Time{}}
 			m.relay.putHook = m.put
 			for range 40 {
 				m.step()
@@ -58,6 +58,7 @@ type sim struct {
 	seen    int                    // relay requests checked
 	copies  map[string][]time.Time // the copies each device took since the last restart
 	wakes   map[string][]time.Time // the wakes each token took since the last restart
+	held    map[string]time.Time   // each signed invite's starter name the relay held, until its hold
 	failed  bool
 }
 
@@ -71,7 +72,7 @@ type simPhone struct {
 }
 
 func (m *sim) step() {
-	switch k := m.rng.IntN(20); {
+	switch k := m.rng.IntN(22); {
 	case k < 2:
 		m.guest()
 	case k == 2:
@@ -109,10 +110,40 @@ func (m *sim) step() {
 			m.clock.add(-back)
 		}
 		m.live(time.Minute)
+	case k == 20:
+		m.invite()
+	case k == 21:
+		m.cancel()
 	default:
 		m.live(time.Duration(1+m.rng.IntN(20)) * time.Minute)
 	}
 	m.scan()
+}
+
+// invite opens an invite no one claims, whose starter the mailbox keeps.
+func (m *sim) invite() {
+	m.made++
+	name := fmt.Sprintf("I%d", m.made)
+	res, err := m.d.createInvite(guestRef{To: name}, "coach", "terminal", false)
+	m.note("invite %s: signed %v, %v", name, res.Invite.Signed, err)
+}
+
+// cancel cancels an open invite.
+func (m *sim) cancel() {
+	m.d.sh.mu.Lock()
+	var open []string
+	for _, inv := range m.d.sh.st.Invites {
+		if inv.open() {
+			open = append(open, inv.ID)
+		}
+	}
+	m.d.sh.mu.Unlock()
+	if len(open) == 0 {
+		return
+	}
+	id := open[m.rng.IntN(len(open))]
+	_, err := m.d.cancelInvite(id)
+	m.note("cancel %s: %v", id, err)
 }
 
 func (m *sim) note(format string, args ...any) {
@@ -395,6 +426,21 @@ func (m *sim) scan() {
 			if at[i].Sub(at[i-2]) < mailboxPace {
 				m.fail("three copies to %s within the pace: %v", key, at[i-2:i+1])
 			}
+		}
+	}
+	// Once the relay held a signed invite's starter name, it holds it until 30 days past the
+	// invite's end, whatever closed it: an index never drops it.
+	host := m.d.node("coach").DNSName()
+	m.d.sh.mu.Lock()
+	for _, inv := range m.d.sh.st.Invites {
+		if key := starterKey(inv, host); inv.Signed && key != "" && m.relay.object(key) != nil {
+			m.held[key] = inv.Expires.Add(30 * 24 * time.Hour)
+		}
+	}
+	m.d.sh.mu.Unlock()
+	for key, hold := range m.held {
+		if m.clock.now().Before(hold) && m.relay.object(key) == nil {
+			m.fail("the relay dropped starter %s within its hold", key)
 		}
 	}
 	for _, p := range m.phones {

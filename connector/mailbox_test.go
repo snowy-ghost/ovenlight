@@ -603,6 +603,11 @@ func (s *scene) inviteFor(slug string, ref guestRef, name string) *starter {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	return s.follow(slug, name, res)
+}
+
+// follow follows the starter copy of the invite made as res.
+func (s *scene) follow(slug, name string, res shareResult) *starter {
 	link, _ := parseInviteLink(res.Link)
 	signer, _ := base64.RawURLEncoding.DecodeString(linkField(s.t, res.Link, "sign"))
 	object, key := seal.Starter(sha256.Sum256([]byte(link.Key)), link.Host)
@@ -648,8 +653,18 @@ func (s *scene) start(p *phone) string {
 // current is whether the relay holds the phone's copy as the app answers it now.
 func (s *scene) current(p *phone) bool { return s.start(p) == s.greeting(p.app, p.name) }
 
-// starterOf opens the starter as the relay holds it, nil for none.
+// starterOf opens the starter as the relay holds it, nil for none, or for the empty one
+// that holds its name, which a phone opens as none.
 func (s *scene) starterOf(st *starter) *mailbox.Manifest {
+	s.t.Helper()
+	if man := s.heldStarter(st); man != nil && len(man.Entries) > 0 {
+		return man
+	}
+	return nil
+}
+
+// heldStarter opens whatever starter the relay holds at the name, nil for none.
+func (s *scene) heldStarter(st *starter) *mailbox.Manifest {
 	s.t.Helper()
 	sealed := s.relay.object(st.object)
 	if sealed == nil {
@@ -717,7 +732,7 @@ func (s *scene) converged() {
 	}
 	for _, st := range s.starters {
 		if st.gone {
-			if s.relay.object(st.object) != nil {
+			if s.starterOf(st) != nil {
 				s.t.Errorf("%s's starter stayed", st.name)
 			}
 		} else if !s.starterCurrent(st) {
@@ -1037,7 +1052,7 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				return nil
 			})
-			tries := func() int { return s.putsTo(slot) + s.putsTo(lee.object) }
+			tries := func() int { return s.putsTo(slot) + s.putsTo(lee.object) - 1 } // less the name's reservation
 			// Only the refused objects are held back.
 			s.write("coach")
 			s.round(mailboxPace)
@@ -2110,8 +2125,8 @@ func TestMailboxScenarios(t *testing.T) {
 				s.round(mailboxPace)
 			}
 			lee.gone = true
-			if s.relay.object(lee.object) != nil {
-				t.Fatal("a refused starter stayed")
+			if man := s.heldStarter(lee); man == nil || len(man.Entries) != 0 {
+				t.Fatal("a refused starter stayed, or its name went")
 			}
 		}},
 		{"14 an off owed while the app is written", func(t *testing.T, s *scene) {
@@ -2185,7 +2200,7 @@ func TestMailboxScenarios(t *testing.T) {
 		{"17 starter", func(t *testing.T, s *scene) {
 			// Built as the person invited, it holds only what answers them as it does the
 			// owner and no page but the start page, is signed with the key the link carries,
-			// and goes once the invite is used.
+			// and empties once the invite is used, its name still held.
 			n := s.d.nodes["coach"]
 			for _, p := range []string{"/", "/app.js", "/api/recipes", "/api/recipes?q=soup", "/notes/secret-plans"} {
 				getAs(n, ownerID, p)
@@ -2222,14 +2237,14 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Error("nothing was replayed as the person invited")
 			}
 
-			// Claimed, it goes, from the relay and from this computer.
+			// Claimed, it empties on the relay, and goes from this computer.
 			if code, out := claim(t, s.d, samDev, sam.link.Key); code != 200 {
 				t.Fatalf("claim: %d %v", code, out)
 			}
 			s.round(time.Minute)
 			sam.gone = true
-			if s.relay.object(sam.object) != nil {
-				t.Error("a claimed invite's starter stayed")
+			if man := s.heldStarter(sam); man == nil || len(man.Entries) != 0 {
+				t.Error("a claimed invite's starter stayed, or its name went")
 			}
 			if rs, _ := n.copies.Requests(starterMember(sam.invite.ID)); len(rs) != 0 {
 				t.Errorf("its pseudo-person's copy stayed: %+v", rs)
@@ -2246,8 +2261,8 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.round(time.Minute)
 			kim.gone = true
-			if s.relay.object(kim.object) != nil {
-				t.Error("a canceled invite's starter stayed")
+			if man := s.heldStarter(kim); man == nil || len(man.Entries) != 0 {
+				t.Error("a canceled invite's starter stayed, or its name went")
 			}
 		}},
 		{"17 starter redirect", func(t *testing.T, s *scene) {
@@ -2569,7 +2584,8 @@ func TestMailboxScenarios(t *testing.T) {
 	} {
 		// Eugene's only phone is Annie's, so once it's moved to her his invite is for a fresh
 		// person, and while the relay refuses the starter built as them, the one built as the
-		// old person, which holds Annie's data, is gone from the move's round on.
+		// old person, which holds Annie's data, is gone from the move's round on: the empty
+		// starter that holds the name in its place grows nothing, which the relay always takes.
 		cases = append(cases, scenario{"20 a moved starter whose new build the relay refuses, " + refused.Code, func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
@@ -2580,8 +2596,8 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.starterOf(st) == nil {
 				t.Fatal("no starter before the move")
 			}
-			s.refuseFor(func(path string) *push.Error {
-				if path == "/v1/box/"+st.object {
+			s.refusePut(func(name string, object []byte) *push.Error {
+				if plain, err := seal.OpenStarter(st.key, st.signer, object); name == st.object && (err != nil || !bytes.Contains(plain, []byte(`"entries":[]`))) {
 					return refused
 				}
 				return nil
@@ -2595,7 +2611,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.live(3 * time.Hour); s.starterOf(st) != nil {
 				t.Error("3 hours on, the relay holds a starter it refused")
 			}
-			s.refuseFor(nil)
+			s.refusePut(nil)
 			s.live(mailboxRefresh)
 			phone.name = "Annie"
 			s.send("coach", samDev, http.MethodGet, "/", "")
@@ -3133,10 +3149,10 @@ func TestMailboxScenarios(t *testing.T) {
 				if !s.tick(time.Minute) {
 					t.Fatalf("the move to %+v brought no round", to)
 				}
-				if s.relay.object(more.object) != nil {
+				if s.starterOf(more) != nil {
 					t.Fatalf("after the move to %+v the old starter stayed", to)
 				}
-				if !s.tick(0) { // the rebuild, once the old one's gone
+				if !s.tick(0) { // the rebuild, once the empty starter took the old one's place
 					t.Fatalf("the move to %+v brought no second round", to)
 				}
 				if got := userID(); got != "guest:"+fresh || fresh == eugene {
@@ -3227,6 +3243,7 @@ func TestMailboxScenarios(t *testing.T) {
 				{"Eugene", guestRef{Person: eugene}, func(string) error { _, err := s.d.moveDevice(dev.DeviceID, guestRef{To: "Annie"}); return err }},
 			} {
 				st := s.inviteFor("coach", c.ref, c.name)
+				reserved := s.putsTo(st.object)
 				var changed sync.Once
 				s.relay.mu.Lock()
 				s.relay.putHook = func(name string, _ []byte) {
@@ -3243,7 +3260,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.relay.mu.Lock()
 				s.relay.putHook = nil
 				s.relay.mu.Unlock()
-				if n := s.putsTo(st.object); n != 0 {
+				if n := s.putsTo(st.object) - reserved; n != 0 {
 					t.Errorf("%s's starter went %d times after its invite changed", c.name, n)
 				}
 				st.gone = true
@@ -5886,6 +5903,179 @@ func TestStarterNamesItsInvite(t *testing.T) {
 	}
 }
 
+// A link carries sign only once the relay holds its starter's name for this computer,
+// with an empty starter the sign opens, before any round: whoever relays the link can't
+// write a starter there first, since the relay refuses another connector's PUT to a name.
+func TestInviteSignsOnceTheRelayHoldsItsName(t *testing.T) {
+	s := newScene(t, "")
+	st := s.invite("coach", "Sam")
+	if len(st.signer) == 0 || !st.invite.Signed {
+		t.Fatalf("no sign: %+v", st.invite)
+	}
+	s.relay.mu.Lock()
+	owner := s.relay.owners[st.object]
+	s.relay.mu.Unlock()
+	if man := s.heldStarter(st); man == nil || len(man.Entries) != 0 || owner != s.d.pilot.connectorID() {
+		t.Fatalf("the relay holds %+v at the name, for %q", man, owner)
+	}
+	if n := len(s.relay.calls("/v1/box/index")); n != 0 {
+		t.Errorf("%d rounds ran", n)
+	}
+	proof, _ := s.d.pilot.current()
+	held := s.relay.object(st.object)
+	_, _, err := s.d.pilot.relay.Put(t.Context(), proof, "another-connector", push.BoxStarter, strings.TrimPrefix(st.object, push.BoxStarter+"/"),
+		[]byte("forged"), 0, s.clock.now().Add(time.Hour))
+	if relayCode(err) != push.CodeNotYours || !bytes.Equal(s.relay.object(st.object), held) {
+		t.Errorf("another connector's PUT to the name: %v", err)
+	}
+}
+
+// With the relay failing, or the mailbox held, the name isn't held, so the link carries
+// no sign and the invite isn't Signed: it has no starter, as without Pilot Light.
+func TestInviteUnsignedWithoutItsName(t *testing.T) {
+	s := newScene(t, "")
+	unsigned := func(name string) {
+		t.Helper()
+		res, err := s.d.createInvite(guestRef{To: name}, "coach", "terminal", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.d.sh.mu.Lock()
+		signed := s.d.sh.st.invite(res.Invite.ID).Signed
+		s.d.sh.mu.Unlock()
+		if got := linkField(t, res.Link, "sign"); got != "" || res.Invite.Signed || signed {
+			t.Errorf("%s's invite: sign %q, Signed %v", name, got, signed)
+		}
+	}
+	s.refuseFor(func(path string) *push.Error {
+		if strings.HasPrefix(path, "/v1/box/"+push.BoxStarter+"/") {
+			return &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
+		}
+		return nil
+	})
+	unsigned("Sam")
+	s.refuseFor(nil)
+	proof, _ := s.d.pilot.current()
+	box := s.d.pilot.box
+	box.mu.Lock()
+	box.hold, box.holdFor, box.copyOnly = s.clock.now().Add(time.Hour), proof, true
+	box.mu.Unlock()
+	unsigned("Kim")
+	if got := s.relay.objects(push.BoxStarter); len(got) != 0 {
+		t.Errorf("the relay holds starters %v", got)
+	}
+	for key := range box.ledger.Read().Slots {
+		t.Errorf("the ledger holds %s", key)
+	}
+}
+
+// Once an invite's starter landed, its name stays held, with an empty starter, until 30
+// days past the invite's end, whatever closes it: a phone whose claim waits still looks
+// there. The content leaves at once. A move's new person gets their starter after it.
+func TestStarterNameHeldAfterItCloses(t *testing.T) {
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"}
+	for _, c := range []struct {
+		name  string
+		close func(s *scene, st *starter)
+	}{
+		{"Keep Warm off", func(s *scene, _ *starter) { s.keepWarm("coach", keepWarmOff) }},
+		{"moved", func(s *scene, _ *starter) {
+			if _, err := s.d.moveDevice(dev.DeviceID, guestRef{To: "Annie"}); err != nil {
+				s.t.Fatal(err)
+			}
+		}},
+		{"canceled", func(s *scene, st *starter) {
+			if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+				s.t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newScene(t, "")
+			getAs(s.d.nodes["coach"], ownerID, "/")
+			eugene := s.guest("coach", "Eugene", dev)
+			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+			s.round(0)
+			if !s.starterCurrent(st) {
+				t.Fatal("the starter didn't land")
+			}
+			c.close(s, st)
+			s.round(0)
+			man := s.heldStarter(st)
+			if man == nil || len(man.Entries) != 0 {
+				t.Fatalf("the relay holds %+v at the name", man)
+			}
+			want := st.invite.Expires.Add(30 * 24 * time.Hour)
+			if most := s.clock.now().Add(92*24*time.Hour - time.Hour); most.Before(want) {
+				want = most
+			}
+			if puts := s.relay.calls("/v1/box/" + st.object); puts[len(puts)-1].Expires != fmt.Sprint(want.UnixMilli()) {
+				t.Errorf("its PUT's Ovenlight-Expires is %s, not %v", puts[len(puts)-1].Expires, want)
+			}
+			s.write("coach")
+			s.round(mailboxPace)
+			switch man := s.heldStarter(st); {
+			case man == nil:
+				t.Fatal("the next index dropped the name")
+			case c.name == "moved" && len(man.Entries) == 0:
+				t.Error("the invite's new person got no starter")
+			case c.name != "moved" && len(man.Entries) != 0:
+				t.Errorf("a closed invite's starter came back: %v", entryPaths(*man))
+			}
+			if c.name == "moved" {
+				return
+			}
+			s.clock.add(want.Sub(s.clock.now()))
+			s.d.pilot.pokeMailbox()
+			s.tick(0)
+			if s.relay.object(st.object) != nil {
+				t.Error("the name stayed past its hold")
+			}
+			if _, ok := s.d.pilot.box.ledger.Read().Slots[st.object]; ok {
+				t.Error("the ledger kept the slot past its hold")
+			}
+		})
+	}
+}
+
+// A starter's name reserved while a round's index is on its way stays: the reservation
+// waits for the index to answer, so the index names it or was applied before its PUT.
+func TestStarterReservedDuringAnIndex(t *testing.T) {
+	s := newScene(t, "")
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	var res shareResult
+	var err error
+	done := make(chan struct{})
+	var once sync.Once
+	s.relay.mu.Lock()
+	s.relay.indexHook = func() {
+		once.Do(func() {
+			go func() {
+				defer close(done)
+				res, err = s.d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+			}()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+			}
+		})
+	}
+	s.relay.mu.Unlock()
+	s.round(0)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := s.follow("coach", "Sam", res)
+	if len(st.signer) == 0 || s.heldStarter(st) == nil {
+		t.Fatalf("the round's index dropped the name, or it wasn't held: sign %x", st.signer)
+	}
+	s.round(time.Minute)
+	if !s.starterCurrent(st) {
+		t.Errorf("the next round's starter: %+v", s.heldStarter(st))
+	}
+}
+
 // A copy whose manifest would pass the relay's cap on one, which copies.Store never builds,
 // is left out, since the relay would refuse it, and only that copy: the owner's still goes,
 // and the app isn't left out.
@@ -5988,7 +6178,7 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	}
 	s.relay.mu.Unlock()
 	s.round(0)
-	if s.relay.object(lee.object) != nil {
+	if s.starterOf(lee) != nil {
 		t.Error("Lee's starter went up after Keep Warm turned off")
 	}
 }

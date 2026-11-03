@@ -358,16 +358,17 @@ func (d *daemon) createGroupInvite(label, slug, by string) (shareResult, error) 
 func startsWarm(inv Invite, app App) bool { return !inv.Group && app.KeepWarm != keepWarmOff }
 
 // inviteSign is the signing key the invite's link carries, or "" for none. It tells the
-// phone to look for a starter copy signed with this key, at a name derived from the link.
-// Whoever holds the link can take that name, so it goes only where this computer writes
-// the starter itself (see boxRound.plan): while Pilot Light is active, and Keep Warm isn't
-// off, for an invite that isn't a group's.
-func (d *daemon) inviteSign(inv Invite, app App) string {
+// phone to look for a starter copy signed with this key, at a name derived from the link
+// and host. Whoever holds the link could take that name first, so it goes only once the
+// relay holds the name for this computer (see reserveStarter), which writes the starter
+// itself (see boxRound.plan): while Pilot Light is active, and Keep Warm isn't off, for an
+// invite that isn't a group's.
+func (d *daemon) inviteSign(inv Invite, app App, host string) string {
 	if !startsWarm(inv, app) || !d.pilot.active() {
 		return ""
 	}
 	signer, err := d.pilot.signer()
-	if err != nil {
+	if err != nil || !d.reserveStarter(inv, app, host, signer) {
 		return ""
 	}
 	return mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
@@ -423,7 +424,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	if inv.Expires.IsZero() {
 		inv.Expires = time.Now().Add(ttl)
 	}
-	sign := d.inviteSign(inv, app)
+	sign := d.inviteSign(inv, app, n.DNSName())
 	inv.Signed = sign != ""
 	d.sh.mu.Lock()
 	// Ovenlight reuses a device the person already has in this tailnet (for another of your

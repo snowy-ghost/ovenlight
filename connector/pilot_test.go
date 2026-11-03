@@ -51,9 +51,15 @@ type fakeRelay struct {
 	box     map[string][]byte
 	seqs    map[string]int64
 	indexed int64
+	// owners is the connector each object's name is bound to, by kind/name: its first
+	// writer's, as the relay's box reserves it, so another's PUT there is not_yours and an
+	// index deletes only its own connector's.
+	owners map[string]string
 	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
-	// relay answers it.
-	putHook func(name string, object []byte)
+	// relay answers it. indexHook, when set, runs as an index arrives, before the relay
+	// applies it.
+	putHook   func(name string, object []byte)
+	indexHook func()
 	// refuseFor, when set, refuses each request it answers an error for, by path, and
 	// cuts the connection for errCut.
 	refuseFor func(path string) *push.Error
@@ -97,14 +103,15 @@ type fakeRelay struct {
 }
 
 type relayCall struct {
-	Path string
-	Body map[string]any
-	Seq  string // a box PUT's Ovenlight-Seq
+	Path    string
+	Body    map[string]any
+	Seq     string // a box PUT's Ovenlight-Seq
+	Expires string // a starter PUT's Ovenlight-Expires
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
 	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{},
-		until: map[string]time.Time{}, replaced: map[string]string{}}
+		owners: map[string]string{}, until: map[string]time.Time{}, replaced: map[string]string{}}
 	result := func(m any) push.Result {
 		apns, _ := m.(map[string]any)["to"].(map[string]any)["apns"].(map[string]any)
 		if sandbox, ok := f.issued[tokenOf(m)]; ok && apns["sandbox"] != sandbox {
@@ -120,7 +127,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		// charged to and what's left are as of then, before putHook takes upload time.
 		clock := time.Now
 		f.mu.Lock()
-		hook := f.putHook
+		hook, indexHook := f.putHook, f.indexHook
 		if f.date != nil {
 			clock = f.date
 		} else if f.now != nil {
@@ -132,17 +139,24 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
 			hook(name, raw)
 		}
+		if r.URL.Path == "/v1/box/index" && indexHook != nil {
+			indexHook()
+		}
 		var body map[string]any
 		json.Unmarshal(raw, &body)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.requests = append(f.requests, relayCall{r.URL.Path, body, r.Header.Get("Ovenlight-Seq")})
+		f.requests = append(f.requests, relayCall{r.URL.Path, body, r.Header.Get("Ovenlight-Seq"), r.Header.Get("Ovenlight-Expires")})
 		e := f.refuse
 		if f.refuseFor != nil && e == nil {
 			e = f.refuseFor(r.URL.Path)
 		}
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && f.refusePut != nil && e == nil && r.Method == http.MethodPut {
 			e = f.refusePut(name, raw)
+		}
+		conn := r.Header.Get("Ovenlight-Connector")
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && e == nil && r.Method == http.MethodPut && f.owners[name] != "" && f.owners[name] != conn {
+			e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
 		}
 		if f.spent != nil && e == nil && f.spent(r.URL.Path) && !keptFor(r, raw, body) {
 			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
@@ -228,9 +242,10 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				}
 			}
 			for name := range f.box {
-				if !listed[name] {
+				if !listed[name] && f.owners[name] == conn {
 					delete(f.box, name)
 					delete(f.seqs, name)
+					delete(f.owners, name)
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"missing": missing})
@@ -255,7 +270,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					}
 					f.seqs[name] = seq
 				}
-				f.box[name] = raw
+				f.box[name], f.owners[name] = raw, conn
 				if f.lose {
 					panic(http.ErrAbortHandler)
 				}
