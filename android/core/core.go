@@ -127,7 +127,7 @@ func ClearRoute(key string) {
 func NetworkChanged(ifName, gatewayIP, nat64Prefix string) {
 	phone.Lock()
 	phone.nat64 = parseNAT64(nat64Prefix)
-	phone.at = time.Time{}
+	phone.own, phone.at = nil, time.Time{}
 	phone.Unlock()
 	updateDefaultRoute(ifName, gatewayIP)
 	for _, n := range openNodes() {
@@ -145,7 +145,7 @@ func parseNAT64(s string) netip.Prefix {
 }
 
 // phone caches the phone's own networks for the proxy's refusals. NetworkChanged
-// marks it stale, and an interface that isn't the default network's is caught
+// drops the list, so one read on the last network never decides on the new one, and an interface that isn't the default network's is caught
 // within phoneNetsFresh.
 var phone struct {
 	sync.Mutex

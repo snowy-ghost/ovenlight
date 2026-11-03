@@ -743,11 +743,44 @@ func TestThePhonesNetworksFollowNetworkChanges(t *testing.T) {
 	if fmt.Sprint(nets.own) != "[2607:fb90:1234:5600::/56]" || nets.nat64.IsValid() {
 		t.Errorf("cellular: %v %v", nets.own, nets.nat64)
 	}
+	// A list read on the last network never decides on the new one.
 	for _, unreadable := range []string{"not json", "[]"} {
 		platform = fakePlatform{json: unreadable}
 		NetworkChanged("rmnet_data0", "", "")
-		if nets = phoneNetworks(); fmt.Sprint(nets.own) != "[2607:fb90:1234:5600::/56]" {
-			t.Errorf("%s replaced the last list: %v", unreadable, nets.own)
+		if nets = phoneNetworks(); nets.own != nil || !nets.unread {
+			t.Errorf("%s after a change kept the last list: %v", unreadable, nets.own)
+		}
+	}
+}
+
+// After a network change, a failed read of the interfaces must not leave the last
+// network's list deciding: the new network's neighbors would pass.
+func TestAFailedReadAfterANetworkChangeRefusesAllButPeers(t *testing.T) {
+	old := platform
+	defer func() {
+		platform = old
+		NetworkChanged("", "", "")
+	}()
+	phone.Lock()
+	phone.own, phone.at = nil, time.Time{}
+	phone.Unlock()
+	h, _, _ := newHarness(t)
+	h.p.phone = phoneNetworks
+	// Cellular, read and cached.
+	platform = fakePlatform{json: `[{"name":"rmnet_data0","addrs":[{"ip":"2607:fb90:1234:5678::2","prefixLen":64}]}]`}
+	NetworkChanged("rmnet_data0", "", "")
+	if code := h.status(t, "app-recipes", "[2a02:1810:4d00:1234::8]:443"); code != 200 {
+		t.Fatalf("on cellular, an internet address got %d, want 200", code)
+	}
+	// The phone joins IPv6 Wi-Fi in 2a02:1810:4d00:1234::/64, and the read fails.
+	for _, unreadable := range []string{"[]", `[{"name":"lo","addrs":[{"ip":"127.0.0.1","prefixLen":8},{"ip":"::1","prefixLen":128}]}]`} {
+		platform = fakePlatform{json: unreadable}
+		NetworkChanged("wlan0", "", "")
+		if code := h.status(t, "app-recipes", "[2a02:1810:4d00:1234::8]:443"); code != 502 {
+			t.Errorf("%s: a new Wi-Fi neighbor's global IPv6 got %d, want 502", unreadable, code)
+		}
+		if code := h.status(t, "app-recipes", "recipe-box.tailabc123.ts.net:443"); code != 200 {
+			t.Errorf("%s: a peer got %d, want 200", unreadable, code)
 		}
 	}
 }
