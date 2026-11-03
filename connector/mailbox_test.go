@@ -6099,7 +6099,7 @@ func TestMailboxBudgetCountsTheCopyThatHeardTheDay(t *testing.T) {
 func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
 	s.clock.add(5 * time.Minute)
-	end := nextPace(s.clock.now())
+	end := paceOf(s.clock.now()).Add(mailboxPace)
 	slow := true
 	s.refusePut(func(string, []byte) *push.Error {
 		if slow {

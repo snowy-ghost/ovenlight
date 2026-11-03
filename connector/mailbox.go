@@ -1322,7 +1322,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				if asGuest {
 					p.box.short(now)
 				}
-				r.hold(t, at.Add(nextPace(now).Sub(now)))
+				r.hold(t, at.Add(paceOf(now).Add(mailboxPace).Sub(now)))
 				continue
 			}
 		}
@@ -1568,7 +1568,7 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, kn
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
 // at now. b.mu is held.
 func (b *mailboxState) knowsLocked(now time.Time, proof string) bool {
-	return b.writes.For == proofSum(proof) && b.writes.Day == now.UTC().Truncate(24*time.Hour).Unix()/86_400
+	return b.writes.For == proofSum(proof) && b.writes.Day == now.Unix()/86_400
 }
 
 // proofSum is what the ledger keeps of a proof, its SHA-256 in hex: the proof is a bearer
@@ -1623,14 +1623,9 @@ func (b *mailboxState) short(now time.Time) {
 	b.mu.Unlock()
 }
 
-// paceOf is when the pace that holds t began, whole paces into its UTC day, and nextPace
-// when the next begins.
-func paceOf(t time.Time) time.Time {
-	day := t.UTC().Truncate(24 * time.Hour)
-	return day.Add(t.Sub(day).Truncate(mailboxPace))
-}
-
-func nextPace(t time.Time) time.Time { return paceOf(t).Add(mailboxPace) }
+// paceOf is when the pace that holds t began, whole paces into its UTC day: Truncate
+// counts from a UTC midnight, and a pace divides a day.
+func paceOf(t time.Time) time.Time { return t.UTC().Truncate(mailboxPace) }
 
 // copies is how the budget treats copies at now, in the relay's time, under proof:
 // copiesWaiting once the relay said none of its day's writes are left, so no copy goes,
