@@ -65,9 +65,9 @@ const (
 	// which bypasses hold. A day after the first look at a held alert the relay forgets
 	// it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
-	// relayAhead is how far ahead of the computer's clock the relay's time is taken, and
-	// stampAhead how far ahead of the relay's time a stamp goes on from the last one kept:
-	// the phones count a message more than that ahead as sent then (quietSlack).
+	// relayAhead is how far ahead of the computer's clock the relay's time is taken for a
+	// stamp, and stampAhead how far ahead of the relay's time a stamp goes on from the last
+	// one kept: the phones count a message more than that ahead as sent then (quietSlack).
 	relayAhead = 24 * time.Hour
 	stampAhead = 5 * time.Minute
 	// alertNews is how long after its stamp the phones sound a sleep alert
@@ -1402,17 +1402,12 @@ type relayClock struct {
 	boot       time.Duration
 }
 
-// dated notes the relay's time an answer carried, at most relayAhead ahead of the
-// computer's clock: further, the stamps it gives would make old messages news on the
-// phones for that long.
+// dated notes the relay's time an answer carried.
 func (p *pilot) dated(date time.Time) {
 	now := p.now().Round(0)
 	var boot time.Duration
 	if p.wake.boot != nil {
 		boot = p.wake.boot()
-	}
-	if limit := now.Add(relayAhead); date.After(limit) {
-		date = limit
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1445,11 +1440,16 @@ func (p *pilot) relayTime(now time.Time) time.Time {
 }
 
 // stampLocked is the at of a sleep alert or all-clear, in Unix seconds: the relay's time,
-// and after the last stamp kept unless that one is more than stampAhead ahead of it, as a
-// lying relay would leave it (relayAhead before the relay's first answer, while the
-// computer's clock stands in). It returns the relay's time too. p.mu is held.
+// at most relayAhead ahead of the computer's clock, as further the stamps would make old
+// messages news on the phones for that long, and after the last stamp kept unless that
+// one is more than stampAhead ahead of it, as a lying relay would leave it (relayAhead
+// before the relay's first answer, while the computer's clock stands in). It returns the
+// relay's time, so cut, too. p.mu is held.
 func (p *pilot) stampLocked(st *pilotState, now time.Time) (int64, time.Time) {
 	t, known := p.relayNowLocked(now)
+	if limit := now.Round(0).Add(relayAhead); t.After(limit) {
+		t = limit
+	}
 	ahead := relayAhead
 	if known {
 		ahead = stampAhead

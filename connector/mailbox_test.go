@@ -6538,6 +6538,22 @@ func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
 	}
 }
 
+// A computer more than relayAhead behind the relay still paces by the relay's day: once
+// the relay said none of its writes are left, copies wait for its next, as only the stamps
+// of the sleep alert take the relay's time cut to relayAhead.
+func TestMailboxBudgetFollowsARelayDaysAhead(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60)
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(48 * time.Hour) }
+	s.relay.writes = 1 // the relay's day two ahead has one write left
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace) // the day's first copy, which hears that none are left
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Errorf("copies %q once the relay two days ahead said none of its writes are left", got)
+	}
+}
+
 // A manifest the relay refuses stale spent a write all the same, as the relay counts it
 // before its seq check: the pace charges the tries of a seq climbing past one never
 // noted, so the copies after them don't go past the day's writes.
