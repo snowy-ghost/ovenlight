@@ -769,42 +769,15 @@ class NodeManagerTests {
         assertTrue(clients.nodes[1].closed)
         assertFalse(nodes.stateDirectory(Membership.ownerID).exists())
 
-        // Offline, the logout fails once its 5 s are up, and again on a node started afresh, and the state goes all the same.
+        // Offline, the logout fails once its 5 s are up, and the state goes all the same.
         nodes.enableOwner()
         advanceTimeBy(1_500)
         File(nodes.stateDirectory(Membership.ownerID), "tailscaled.state").writeText(savedLogin)
         nodes.closeAll()
         clients.logoutError = "context deadline exceeded"
         nodes.disableOwner()
-        assertEquals(5, clients.nodes.size)
+        assertEquals(4, clients.nodes.size)
         assertTrue(clients.nodes[3].closed)
-        assertTrue(clients.nodes[4].closed)
-        assertFalse(nodes.stateDirectory(Membership.ownerID).exists())
-    }
-
-    /**
-     * A Sign Out's logout that fails on the node running, as one the freezer left with its
-     * connection gone, goes once more through a node started afresh from the saved login, so
-     * the device doesn't stay listed on the network.
-     */
-    @Test
-    fun testASignOutsLogoutGoesThroughAFreshNodeWhenTheOldOneIsGone() = runTest {
-        val clients = FakeClients()
-        val nodes = manager(clients)
-        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
-        nodes.enableOwner()
-        advanceTimeBy(2_500)
-        File(nodes.stateDirectory(Membership.ownerID), "tailscaled.state").writeText(savedLogin)
-        var logouts = 0
-        clients.onLogout = {
-            logouts += 1
-            clients.logoutError = if (logouts == 1) "connection reset by peer" else null
-        }
-        nodes.disableOwner()
-        assertEquals("no fresh node logged out", 2, clients.nodes.size)
-        assertFalse(clients.nodes[0].loggedOut)
-        assertTrue(clients.nodes[1].loggedOut)
-        assertTrue(clients.nodes.all { it.closed })
         assertFalse(nodes.stateDirectory(Membership.ownerID).exists())
     }
 

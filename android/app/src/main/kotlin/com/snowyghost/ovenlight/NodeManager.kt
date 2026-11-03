@@ -552,8 +552,7 @@ class MembershipNode(
     /**
      * Logs the node out of its network, closes it and deletes its state. A node that isn't
      * running, but has a saved login, starts from it first, so the device doesn't stay listed
-     * on the network. A logout that fails goes once more through a node started afresh, and one
-     * that can't finish within its 5 s, as offline, still forgets the state.
+     * on the network. A logout that can't finish within its 5 s, as offline, still forgets the state.
      * [untilStuck] waits only until the state says it's stuck, and is false if that came first:
      * the logout goes on.
      */
@@ -566,13 +565,13 @@ class MembershipNode(
         // A start and a close, each given a step's time, and the logout its 5 seconds.
         val stuckAfter = STEP_LIMIT_MILLIS * 2 + 5_000
         inOrder(withinMillis = stuckAfter.takeIf { untilStuck }, stuckAfterMillis = stuckAfter) {
-            if (node == null) startForLogout()
-            // One the freezer or a lost connection left may fail to: once more on one started afresh from the saved login.
-            if (!logOut()) {
-                close(forget = false)
-                startForLogout()
-                logOut()
+            if (node == null) {
+                settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
+                    generation += 1
+                    launch(settings, generation, polls = false)
+                }
             }
+            node?.let { node -> withContext(io) { runCatching { node.logout() }.onFailure { log("$id: logout failed: ${it.message}") } } }
             generation += 1
             mutableStatus.value = null
             close(forget = true)
@@ -582,20 +581,6 @@ class MembershipNode(
             mutableDiscovered.value = emptyList()
             seenHosts = emptySet()
         }
-    }
-
-    /** Starts the node from its saved login, if it has one, only to log out ([logOutAndForget]). */
-    private suspend fun startForLogout() {
-        settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
-            generation += 1
-            launch(settings, generation, polls = false)
-        }
-    }
-
-    /** Logs the node out, if one runs: false if that failed. */
-    private suspend fun logOut(): Boolean {
-        val node = node ?: return true
-        return withContext(io) { runCatching { node.logout() }.onFailure { log("$id: logout failed: ${it.message}") } }.isSuccess
     }
 
     /** Logs out and forgets, as its membership goes or a Sign Out runs: no start, even one waiting on the logout, runs until [startAfresh]. */
