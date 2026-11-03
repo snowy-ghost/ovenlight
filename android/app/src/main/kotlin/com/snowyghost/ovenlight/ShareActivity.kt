@@ -39,7 +39,7 @@ class ShareActivity : Activity() {
             if (intent.data != null || intent.hasExtra(Intent.EXTRA_STREAM)) return null
             val title = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT) ?: intent.getCharSequenceExtra(Intent.EXTRA_TITLE)
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
-            return ShareItem(title?.toString().orEmpty(), text?.toString().orEmpty()).takeUnless { it.text.isEmpty() && it.url.isEmpty() }
+            return ShareItem(title?.toString().orEmpty(), text?.toString().orEmpty()).takeIf { it.hasContent }
         }
     }
 }
