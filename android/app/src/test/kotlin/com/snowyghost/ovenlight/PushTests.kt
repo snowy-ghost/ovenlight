@@ -369,6 +369,33 @@ class PushTests {
     }
 
     /**
+     * An owner app removed while a Sign Out waits on an asleep computer's removal gets its own
+     * try, before the logout, and the awake computer gets its removal once.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnAppRemovedDuringASignOutsWaitGetsItsTry() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net", "recipes.tailabc123.ts.net")
+        val (coach, recipes) = rig.apps
+        val gym = WebApp("Gym", URI("https://gym.tailabc123.ts.net/"), discovered = true)
+        val order = mutableListOf<String>()
+        val asleep = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            order += request.url.host
+            if (request.url.host == recipes.host) asleep.await()
+            FetchResponse(200, "{}".toByteArray())
+        }
+        rig.clients.onLogout = { order += "logout" }
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("asked the asleep computer") { recipes.host in order }
+        keys.key(gym.host, owner = true, create = true)!!
+        rig.push.forget(gym, apps = emptyList()).joinAll()
+        signOut.join()
+        assertTrue("the removed app's removal had no try before the logout", order.indexOf(gym.host) in 0 until order.indexOf("logout"))
+        assertEquals(1, order.count { it == coach.host })
+    }
+
+    /**
      * A Reconnect during a Sign Out, while its removals wait, closes no node under them and
      * starts none, then or after.
      */
