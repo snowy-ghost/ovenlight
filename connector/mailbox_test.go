@@ -345,28 +345,12 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 // The view says how guests' copies go as the day's writes run short, while the owner's
 // go on, and that a 429's pause holds only copies.
 func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
-	s := newScene(t, keepWarmEveryone)
-	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	s.clock.add(day.Add(30 * time.Minute).Sub(s.clock.now()))
-	s.relay.mu.Lock()
-	s.relay.date, s.relay.writes = s.clock.now, 100_000
-	s.relay.mu.Unlock()
-	s.phone("coach", ownerID, "Alex", "a1", true)
-	s.guest("coach", "Sam", samDev)
-	s.phone("coach", samDev, "Sam", "b2", true)
-	kim := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim", DeviceName: "kim-iphone"}
-	s.guest("coach", "Kim", kim)
-	s.phone("coach", kim, "Kim", "c3", true)
-	s.live(time.Hour)
-	if v := s.d.pilotView(); v.Copies != "" {
-		t.Fatalf("with the day's writes to spare: %q", v.Copies)
+	if s, _, _, _ := shortDay(t, 100_000, "Sam", "Kim"); s.d.pilotView().Copies != "" {
+		t.Fatalf("with the day's writes to spare: %q", s.d.pilotView().Copies)
 	}
 	// 50 left over the day's paces is short of both guests' copies the pace after it's heard.
-	s.relay.mu.Lock()
-	s.relay.writes = s.relay.wrote[day] + 50
-	s.relay.mu.Unlock()
-	s.write("coach")
-	s.live(mailboxPace)
+	s, _, _, _ := shortDay(t, 50, "Sam", "Kim")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
 	s.write("coach")
 	s.live(time.Minute)
 	if v := s.d.pilotView(); v.Copies != copiesThinned {
