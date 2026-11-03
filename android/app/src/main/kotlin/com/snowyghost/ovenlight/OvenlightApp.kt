@@ -196,10 +196,7 @@ class AppModel(context: Context) {
                 confirmed = push::confirmed,
             ) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
         },
-        forgetTestKey = {
-            withContext(Dispatchers.IO) { pushKeys.delete(PushKeys.SELF_HOST) }
-            push.updateGrants()
-        },
+        forgetTestKey = { if (withContext(Dispatchers.IO) { pushKeys.delete(PushKeys.SELF_HOST) }) push.updateGrants() },
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
         turnedOn = { push.registerAgain() },
         openManage = { PilotLightStore.openManage(context) },

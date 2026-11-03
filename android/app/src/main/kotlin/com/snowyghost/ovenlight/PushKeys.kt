@@ -101,9 +101,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
             val key = try {
                 open(name, found)
             } catch (e: Exception) {
-                val broken = e is AEADBadTagException || e is MissingKeyException || e is KeyPermanentlyInvalidatedException ||
-                    e is IllegalArgumentException || (e is InvalidKeyException && !e.mayPass())
-                if (broken) null else return null
+                if (e.broken()) null else return null
             }
             if (key != null) {
                 if (found.owner != owner) runCatching { write(saved + (name to Saved(owner, found.key))) }
@@ -122,12 +120,12 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     @Synchronized
     fun all(): List<AppKey> = read().orEmpty().mapNotNull { (host, saved) -> opened(host, saved)?.let { AppKey(host, saved.owner, it) } }
 
-    /** The mailbox slot of every key, or null unless each one opens, so a key that won't open just now keeps its ledger record. */
+    /** Every app's key, or null unless the file reads and each one opens: what's counted from them leaves out none that won't open just now. */
     @Synchronized
-    fun slots(): Set<String>? {
-        val saved = read() ?: return null
-        return saved.map { (host, found) -> opened(host, found) ?: return null }.map { sealing.slotName(sealing.publicKey(it)) }.toSet()
-    }
+    fun allOrNull(): List<AppKey>? = read()?.map { (host, saved) -> AppKey(host, saved.owner, opened(host, saved) ?: return null) }
+
+    /** The mailbox slot of every key, or null unless each one opens, so a key that won't open just now keeps its ledger record. */
+    fun slots(): Set<String>? = allOrNull()?.map { sealing.slotName(sealing.publicKey(it.key)) }?.toSet()
 
     /** The public half, as connectors take it: its raw 32 bytes in standard base64. */
     fun publicKey(key: ByteArray): String = Base64.getEncoder().encodeToString(sealing.publicKey(key))
@@ -135,31 +133,58 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     /**
      * An app removed from Ovenlight: what its connector still seals no longer opens. While the
      * file can't be written, the key stays for the next launch's sweep (see PushRegistration).
+     * True when a key went.
      */
     @Synchronized
-    fun delete(host: String) {
-        val saved = read() ?: return
+    fun delete(host: String): Boolean {
+        val saved = read() ?: return false
         val name = Discovery.normalizedHost(host)
-        if (name in saved) runCatching { write(saved - name) }
+        return name in saved && runCatching { write(saved - name) }.isSuccess
     }
 
     /**
-     * This phone's binding at the relay: the address it claimed, the secret it made for that
-     * claim, the relay's last seq, and the grant hashes in the set the relay last confirmed
-     * (see PushRegistration.syncGrants). It's sealed as the keys are, in its own file beside
-     * them, so no backup takes it, and an uninstall takes it with the Keystore key it's sealed
-     * under: a new install has none, and claims afresh.
+     * This phone's binding at the relay (see PushRegistration.syncGrants), sealed as the keys
+     * are, in its own file beside them, so no backup takes it, and an uninstall takes it with the
+     * Keystore key it's sealed under: a new install has none, and claims afresh.
      */
     @Serializable
-    data class Binding(val to: String, val secret: String, val seq: Long, val grants: List<String>)
+    data class Binding(
+        /** This phone's address, as the binding was last brought up to date for it. */
+        val to: String?,
+        /** The secret this phone made for its claim of [to], once the relay took it: null while unbound. */
+        val secret: String? = null,
+        /** The relay's last seq. */
+        val seq: Long = 0,
+        /** The grant hashes in the set the relay last confirmed. */
+        val grants: List<String> = emptyList(),
+        /** When the relay last confirmed them, in milliseconds since 1970. */
+        val confirmed: Long = 0,
+        /** The relay's last challenge for [to] while unbound, and when it came, answered again while it's fresh. */
+        val challenge: String? = null,
+        val challenged: Long = 0,
+        /** The addresses this phone had before, each with its secret, until a DELETE reaches the relay. */
+        val retired: List<Retired> = emptyList(),
+    )
+
+    @Serializable
+    data class Retired(val to: String, val secret: String)
 
     private val bindingFile = File(file.absoluteFile.parentFile, "push-binding.json")
 
-    /** The binding, or null for none, as while it won't open: the next claim makes a new one. */
+    /**
+     * The binding, or null for none, as for one its key never sealed. A failure while it's there
+     * but won't open just now, or the file can't be read, so nothing is taken from it.
+     */
     @Synchronized
-    fun binding(): Binding? = runCatching {
-        if (bindingFile.exists()) json.decodeFromString<Binding>(seal.open(bindingFile.readBytes(), BINDING).decodeToString()) else null
-    }.getOrNull()
+    fun binding(): Result<Binding?> = runCatching {
+        if (!bindingFile.exists()) return@runCatching null
+        try {
+            json.decodeFromString<Binding>(seal.open(bindingFile.readBytes(), BINDING).decodeToString())
+        } catch (e: Exception) {
+            // One that doesn't parse is broken too: an IllegalArgumentException.
+            if (e.broken()) null else throw e
+        }
+    }
 
     /** Keeps [binding] in place of the one before, or keeps none for null. False when it couldn't be kept. */
     @Synchronized
@@ -172,6 +197,10 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     }.isSuccess
 
     private fun open(host: String, saved: Saved): ByteArray = seal.open(Base64.getDecoder().decode(saved.key), host)
+
+    /** Broken for good: sealed under another key, one that's gone or invalid, or one Keystore refuses without saying it may pass, as a key blob KeyMint refuses for good. */
+    private fun Exception.broken(): Boolean = this is AEADBadTagException || this is MissingKeyException || this is KeyPermanentlyInvalidatedException ||
+        this is IllegalArgumentException || (this is InvalidKeyException && !mayPass())
 
     private fun opened(host: String, saved: Saved): ByteArray? = runCatching { open(host, saved) }.getOrNull()
 
