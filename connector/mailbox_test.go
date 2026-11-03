@@ -139,7 +139,7 @@ func TestMailboxRound(t *testing.T) {
 	n := d.nodes["coach"]
 	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
 	register(n, ownerID, phone.body(true))
-	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`}`)
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "grant": "`+tablet.grant+`"}`)
 	for _, p := range []string{"/", "/app.js"} {
 		getAs(n, ownerID, p)
 	}
@@ -1724,7 +1724,7 @@ func TestMailboxScenarios(t *testing.T) {
 			sam := s.guest("coach", "Sam", samDev)
 			dv := newDevice(t, "b2")
 			dv.token = "cR_8x-Q2zF0aB1cD2eF3gH" // an installation ID
-			pixel := s.phoneWith("coach", samDev, "Sam", dv, `{"key": "`+dv.key+`", "to": {"fcm": {"fid": "`+dv.token+`"}}, "alerts": true, "wakes": true}`)
+			pixel := s.phoneWith("coach", samDev, "Sam", dv, `{"key": "`+dv.key+`", "to": {"fcm": {"fid": "`+dv.token+`"}}, "grant": "`+dv.grant+`", "alerts": true, "wakes": true}`)
 			s.round(0)
 			// FCM fails each way the relay says may pass, a 429 and a 504 with no FCM code
 			// among them, then takes the wake.
@@ -4838,7 +4838,7 @@ func TestGoneForgetsOnlyTheAddressSentTo(t *testing.T) {
 			s.relay.mu.Unlock()
 			s.guest("coach", "Eve", samDev)
 			eve := newDevice(t, "e5")
-			posing := fmt.Sprintf(`{"key": %q, "to": {"apns": {"token": %q, "sandbox": false}}, "alerts": true, "wakes": true}`, eve.key, alex.token)
+			posing := fmt.Sprintf(`{"key": %q, "to": {"apns": {"token": %q, "sandbox": false}}, "grant": %q, "alerts": true, "wakes": true}`, eve.key, alex.token, eve.grant)
 			if rec := s.send("coach", samDev, http.MethodPost, pushPath, posing); rec.Code != 200 {
 				t.Fatalf("Eve's registration: %d %s", rec.Code, rec.Body)
 			}
@@ -5584,6 +5584,104 @@ func TestMailboxWakeCountsFromWhenItGoes(t *testing.T) {
 	}
 }
 
+// A wake carries its registration's grant, a copy's and a revocation's, and one the relay
+// answers not_allowed takes the address from the registrations holding that grant alone.
+func TestMailboxWakesCarryTheirGrant(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	alex := s.phone("coach", ownerID, "Alex", "a1", true)
+	ipad := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "b2", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "c3", true)
+	woke := func(p *phone, from int, revocation bool) (grants []string) {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		for _, c := range s.relay.requests[from:] {
+			if c.Path != "/v1/wake" {
+				continue
+			}
+			for _, dv := range c.Body["devices"].([]any) {
+				if record, _ := dv.(map[string]any)["record"].(string); tokenOf(dv) == p.token && (record != "") == revocation {
+					grants = append(grants, grantOf(dv))
+				}
+			}
+		}
+		return grants
+	}
+	s.round(0)
+	for _, p := range []*phone{alex, ipad, tablet} {
+		if got := woke(p, 0, false); !slices.Equal(got, []string{p.grant}) {
+			t.Errorf("%s's copy wakes carried %q", p.token[:2], got)
+		}
+	}
+	from := s.requests()
+	s.remove(sam)
+	tablet.want = mailbox.KindRemoved
+	s.round(time.Second)
+	if got := woke(tablet, from, true); !slices.Equal(got, []string{tablet.grant}) {
+		t.Errorf("the removal's wake carried %q", got)
+	}
+
+	s.relay.mu.Lock()
+	s.relay.notAllowed[alex.grant] = true
+	s.relay.mu.Unlock()
+	from = s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if got := woke(alex, from, false); len(got) != 1 {
+		t.Fatalf("Alex's phone was asked %d wakes, not 1", len(got))
+	}
+	var addressed []string
+	for _, reg := range s.d.pilot.reg.All() {
+		if reg.To != nil {
+			addressed = append(addressed, reg.Device)
+		}
+	}
+	if !slices.Equal(addressed, []string{"nIPad"}) {
+		t.Errorf("after a wake's not_allowed, addresses for %v", addressed)
+	}
+}
+
+// A revocation's wake owed to a phone the ledger holds no grant for ends without a
+// request, as on gone, and the other phones' wakes still go.
+func TestMailboxRevocationWithNoGrantWakesNothing(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam, kim := s.guest("coach", "Sam", samDev), s.guest("coach", "Kim", kimDev)
+	tablet, kimPhone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", kimDev, "Kim", "c3", true)
+	s.round(0)
+	// Both wakes are paced the first time, so they're still owed with the next round.
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
+	s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusPaced})
+	s.remove(sam)
+	s.remove(kim)
+	tablet.want, kimPhone.want = mailbox.KindRemoved, mailbox.KindRemoved
+	s.round(time.Second)
+	key := slotOf(t, tablet.device)
+	s.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+		slot := f.Slots[key]
+		if slot.Wake == nil || slot.For == nil {
+			t.Fatalf("no wake owed to Sam's tablet: %+v", slot)
+		}
+		to, wake := *slot.For, *slot.Wake
+		to.Grant, wake.Grant = "", ""
+		slot.For, slot.Wake = &to, &wake
+		f.Slots[key] = slot
+	})
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
+	s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusSent})
+	from := s.requests()
+	s.round(time.Hour)
+	if got := s.wakesOf(tablet, from); len(got) != 0 {
+		t.Errorf("woke the tablet with no grant %d times", len(got))
+	}
+	if got := s.wakesOf(kimPhone, from); len(got) != 1 || got[0] == "" {
+		t.Errorf("Kim's removal woke %d times", len(got))
+	}
+	if slot := s.d.pilot.box.ledger.Read().Slots[key]; slot.Wake != nil {
+		t.Errorf("the tablet's wake is still owed: %+v", slot.Wake)
+	}
+}
+
 // A removal's wake still owed when the guest is invited back goes no more, though the off
 // that takes its place hasn't landed: the phone has the app again.
 func TestMailboxRemovedWakeAfterInviteBack(t *testing.T) {
@@ -5728,9 +5826,9 @@ func TestPilotCounts(t *testing.T) {
 
 	// Misses come with a registration: missing and old for a copy the app keeps, copiesOff
 	// for one it doesn't. A device counts at most maxMisses a day, however often it registers.
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 2, "old": 1}}`)
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 1000}}`)
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"old": 50}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"none": 2, "old": 1}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"none": 1000}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"old": 50}}`)
 
 	// A claim counts its wait from a minute up, at most 8 days.
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
@@ -5740,7 +5838,7 @@ func TestPilotCounts(t *testing.T) {
 	link2, _ := parseInviteLink(res2.Link)
 	claimWaited(t, d, kimDev, link2.Key, 30)
 	tablet := newDevice(t, "b2")
-	register(n, samDev, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "alerts": true, "misses": {"none": 3}}`)
+	register(n, samDev, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "grant": "`+tablet.grant+`", "alerts": true, "misses": {"none": 3}}`)
 
 	v := d.pilotView()
 	if len(v.Apps) != 1 {
@@ -5761,7 +5859,7 @@ func TestPilotCounts(t *testing.T) {
 
 	// The next day it counts again.
 	clock.add(24 * time.Hour)
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 1}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"none": 1}}`)
 	if a = d.pilotView().Apps[0]; a.Missing != maxMisses {
 		t.Fatalf("the next day: %+v", a)
 	}
@@ -6414,7 +6512,7 @@ func TestSyncForgetsAnOwnerPhoneWithoutTheSleepAlert(t *testing.T) {
 	}
 	dv := newDevice(t, "a1")
 	for slug, body := range map[string]string{
-		"coach": fmt.Sprintf(`{"key": %q, "to": %s, "alerts": true, "wakes": true, "sleep": false}`, dv.key, dv.to()),
+		"coach": fmt.Sprintf(`{"key": %q, "to": %s, "grant": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key, dv.to(), dv.grant),
 		"gym":   fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key),
 	} {
 		if rec := s.send(slug, alexPhone, http.MethodPost, pushPath, body); rec.Code != 200 {

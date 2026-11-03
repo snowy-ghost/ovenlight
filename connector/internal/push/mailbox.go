@@ -22,10 +22,12 @@ const MaxManifest = 1<<20 - 1<<10
 // StatusPaced is a wake the relay held back: the device was woken twice in the last hour.
 const StatusPaced = "paced"
 
-// Device is one phone to wake, with the revocation it carries, if any: a sealed removed
-// or off manifest, the same bytes as its m/ object, in standard base64.
+// Device is one phone to wake, with its grant, as an Outgoing's, and the revocation it
+// carries, if any: a sealed removed or off manifest, the same bytes as its m/ object, in
+// standard base64.
 type Device struct {
 	To     Address `json:"to"`
+	Grant  string  `json:"grant"`
 	Record string  `json:"record,omitempty"`
 }
 
@@ -80,7 +82,7 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 
 // Wake asks the relay for a background push to each device, MaxBatch at a time, so it
 // checks its mailbox, and returns what became of each, in order: StatusSent, StatusGone,
-// StatusFailed or StatusPaced. It stops at the first batch the relay refuses.
+// StatusNotAllowed, StatusFailed or StatusPaced. It stops at the first batch the relay refuses.
 func (r *Relay) Wake(ctx context.Context, proof, connector string, devices []Device) ([]Result, error) {
 	if len(devices) == 0 {
 		return nil, nil

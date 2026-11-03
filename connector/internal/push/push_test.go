@@ -382,6 +382,48 @@ func TestOwnersBySleep(t *testing.T) {
 	}
 }
 
+// A grant the relay refused takes the address from the registrations holding it alone,
+// which keep their keys, and from disk too.
+func TestDropGrants(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "push.json")
+	r, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: "g1", Key: "k1", Alerts: true})
+	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: "g2", Key: "k2", Alerts: true})
+	r.Set(Registration{App: "chores", Device: "tablet", UserID: "guest:kim", Key: "k3"})
+	if err := r.DropGrants([]string{"g1", ""}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := again.All()
+	if len(got) != 3 || got[0].To != nil || got[0].Grant != "" || got[0].Key != "k1" || got[1].To == nil || got[1].Grant != "g2" || got[2].Key != "k3" {
+		t.Fatalf("after dropping g1: %+v", got)
+	}
+}
+
+// A registration saved with an address and no grant loads without the address, as
+// DropGrants leaves one: the relay would refuse every push sent beside it.
+func TestRegistryLoadsNoAddressWithoutAGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "push.json")
+	os.WriteFile(path, []byte(`{"devices": [
+		{"app": "chores", "device": "old", "userId": "me", "owner": true, "to": {"apns": {"token": "`+apns("01").APNs.Token+`", "sandbox": false}}, "key": "k1", "alerts": true},
+		{"app": "chores", "device": "new", "userId": "me", "owner": true, "to": {"apns": {"token": "`+apns("02").APNs.Token+`", "sandbox": false}}, "grant": "g2", "key": "k2", "alerts": true}
+	]}`), 0o600)
+	r, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.All()
+	if len(got) != 2 || got[0].To != nil || got[0].Key != "k1" || !got[0].Alerts || got[1].To == nil || got[1].Grant != "g2" {
+		t.Fatalf("loaded %+v", got)
+	}
+}
+
 // One person's registration never replaces another's, whatever key it claims.
 func TestRegistryKeepsPeopleApart(t *testing.T) {
 	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
