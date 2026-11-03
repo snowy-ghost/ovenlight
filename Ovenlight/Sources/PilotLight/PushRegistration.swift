@@ -141,7 +141,8 @@ final class PushRegistration: NSObject, ObservableObject {
     func guestPrompt(apps: [WebApp]) async -> String? {
         guard !defaults.bool(forKey: Self.guestAskedKey),
               await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .provisional else { return nil }
-        let keys = PushKeys.all()
+        // Keys that can't be read yet name no app, and the line waits for a later look.
+        let keys = PushKeys.all() ?? []
         for delivered in await UNUserNotificationCenter.current().deliveredNotifications() {
             guard let host = PushRendering.target(of: delivered.request.content.userInfo, keys: keys)?.host,
                   let app = apps.first(where: { $0.isShared && PushKeys.normalized($0.host) == PushKeys.normalized(host) }) else { continue }
@@ -259,10 +260,10 @@ final class PushRegistration: NSObject, ObservableObject {
     /// remembered as having Pilot Light (`notifies`), the only kind with this iPhone's token
     /// or copies in the mailbox. A guest's key is told through the membership of its
     /// network, if one is left.
-    func sweep(keeping apps: [WebApp], memberships: [Membership]) {
+    func sweep(keeping apps: [WebApp], memberships: [Membership], ledger: MailboxLedger = Mailbox.shared.ledger) {
         let hosts = Set(apps.map { PushKeys.normalized($0.host) })
         let kept = Set(hosts.union([PushKeys.selfHost]).map(PushKeys.account))
-        for key in PushKeys.all() where !kept.contains(key.account) {
+        for key in PushKeys.all() ?? [] where !kept.contains(key.account) {
             guard let host = notifies.first(where: { PushKeys.account($0) == key.account }) else {
                 PushKeys.delete(account: key.account)
                 continue
@@ -270,7 +271,8 @@ final class PushRegistration: NSObject, ObservableObject {
             let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: host) }
             forget(host: host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
         }
-        Mailbox.shared.ledger.keep(slots: Set(PushKeys.all().map { MailboxSeal.slot(for: $0.key.publicKey) }))
+        // Only keys read say which slots are gone: a read that failed would drop every record.
+        if let left = PushKeys.all() { ledger.keep(slots: Set(left.map { MailboxSeal.slot(for: $0.key.publicKey) })) }
         // A host can have misses and no key left.
         CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
         remember(notifies: notifies.intersection(hosts))
@@ -292,7 +294,7 @@ final class PushRegistration: NSObject, ObservableObject {
             let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
             center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
         }
-        let key = PushKeys.all().first { $0.account == PushKeys.account(host) }?.key
+        let key = PushKeys.all()?.first { $0.account == PushKeys.account(host) }?.key
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
         var all = pending
@@ -581,10 +583,12 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// The keys whose grants the relay should hold: the self key's, for the test, then those
     /// of the computers that have Pilot Light, the only ones given this iPhone's address, up to
-    /// the relay's limit.
-    private var grantKeys: [Curve25519.KeyAgreement.PrivateKey] {
+    /// the relay's limit. Nil while the Keychain can't read the keys, even when it read the
+    /// binding: a set read without them would be smaller than it is.
+    private var grantKeys: [Curve25519.KeyAgreement.PrivateKey]? {
+        guard let all = PushKeys.all() else { return nil }
         var keys: [String: Curve25519.KeyAgreement.PrivateKey] = [:]
-        for key in PushKeys.all() { keys[key.account] = key.key }
+        for key in all { keys[key.account] = key.key }
         let hosts = [PushKeys.selfHost] + notifies.subtracting([PushKeys.selfHost]).sorted()
         return Array(hosts.compactMap { keys.removeValue(forKey: PushKeys.account($0)) }.prefix(Self.grantsLimit))
     }
@@ -628,8 +632,8 @@ final class PushRegistration: NSObject, ObservableObject {
             let look = queuedAtLook
             guard let session = relaySession() else { return }
             defer { session.finishTasksAndInvalidate() }
-            guard !untrusted, let token = token ?? binding?.token else { return }
-            if let held = binding, held.token != token || (held.secret != nil && grantKeys.isEmpty) {
+            guard !untrusted, let token = token ?? binding?.token, let keys = grantKeys else { return }
+            if let held = binding, held.token != token || (held.secret != nil && keys.isEmpty) {
                 binding = Binding(token: token, retired: held.retired + (held.secret.map { [Retired(token: held.token, secret: $0)] } ?? []))
             }
             for old in binding?.retired ?? [] {
@@ -637,7 +641,7 @@ final class PushRegistration: NSObject, ObservableObject {
                 guard let (status, _) = await relay("DELETE", ["to": Self.address(token: old.token), "secret": old.secret], session: session),
                       status == 204 || (400..<500).contains(status) && status != 429, var held = binding else { continue }
                 held.retired.removeAll { $0 == old }
-                binding = held.secret == nil && held.challenge == nil && held.retired.isEmpty && grantKeys.isEmpty ? nil : held
+                binding = held.secret == nil && held.challenge == nil && held.retired.isEmpty && grantKeys?.isEmpty == true ? nil : held
             }
             if binding?.secret != nil { await put(session, atLook: look) } else { await claim(token, session: session) }
         }
@@ -649,7 +653,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// only this iPhone gets, and paces them. A challenge whose answer didn't get through is
     /// answered again while the relay still takes it, with no new claim.
     private func claim(_ token: String, session: URLSession) async {
-        guard !grantKeys.isEmpty else { return }
+        guard grantKeys?.isEmpty == false else { return }
         var held = binding ?? Binding(token: token)
         if let challenge = held.challenge, let at = held.challenged, Date.now.timeIntervalSince(at) < Self.challengeFor {
             return await sendAnswer(challenge, session: session)
@@ -678,7 +682,7 @@ final class PushRegistration: NSObject, ObservableObject {
 
     private func sendAnswer(_ challenge: String, session: URLSession) async {
         let keys = grantKeys
-        guard !untrusted, let held = binding, held.secret == nil, !keys.isEmpty else { return }
+        guard !untrusted, let held = binding, held.secret == nil, let keys, !keys.isEmpty else { return }
         let bytes = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let secret = MailboxSeal.name(bytes), grants = Self.grants(of: keys, secret: bytes)
         let fields: [String: Any] = ["to": Self.address(token: held.token), "c": challenge, "newSecret": secret,
@@ -706,8 +710,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// does one refused otherwise, as at a 429 or 400, but never again at a look (`due`).
     private func put(_ session: URLSession, atLook look: Bool) async {
         for _ in 0..<4 {
-            guard var held = binding, let secret = held.secret, let bytes = MailboxSeal.decodeBase64URL(secret) else { return }
-            let grants = Self.grants(of: grantKeys, secret: bytes)
+            guard var held = binding, let secret = held.secret, let bytes = MailboxSeal.decodeBase64URL(secret), let keys = grantKeys else { return }
+            let grants = Self.grants(of: keys, secret: bytes)
             let due = held.confirmed.map { Date.now.timeIntervalSince($0) > Self.putAgainAfter } ?? true
             guard grants != held.grants || due, !look || grants != refused else { return }
             let fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]
@@ -893,9 +897,9 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         // Documents/push-log.txt, since a simulated push skips the notification extension:
         // title, subtitle, body, the page a tap opens and "quiet" for one with no banner.
         if UserDefaults.standard.bool(forKey: "pushLog") {
-            let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all(),
+            let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all() ?? [],
                                               seen: PushSeen(defaults: .standard), now: .now)
-            let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all())?.path ?? "",
+            let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all() ?? [])?.path ?? "",
                         shown.interruptionLevel == .passive ? "quiet" : ""].joined(separator: "\t") + "\n"
             SavedJSON.appendToDocuments(line, file: "push-log.txt")
         }
@@ -907,7 +911,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let tap = Self.tap(of: response.notification.request.content.userInfo,
-                                 remote: response.notification.request.trigger is UNPushNotificationTrigger, keys: PushKeys.all()) else { return }
+                                 remote: response.notification.request.trigger is UNPushNotificationTrigger, keys: PushKeys.all() ?? []) else { return }
         await MainActor.run {
             guard let router else { return pendingTap = tap }
             open(tap, with: router)

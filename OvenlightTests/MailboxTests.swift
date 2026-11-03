@@ -1105,7 +1105,7 @@ final class PilotLightActivationTests: XCTestCase {
             XCTAssertNotNil(PushKeys.key(for: keyHost, owner: owner, create: true))
         }
         PilotLightStore.shared.sweepTestKey()
-        XCTAssertEqual(PushKeys.all().map(\.account), [PushKeys.account(host)])
+        XCTAssertEqual(PushKeys.all()?.map(\.account), [PushKeys.account(host)])
     }
 
     /// Every released connector before Pilot Light answers its route with a 404 `not_found`.

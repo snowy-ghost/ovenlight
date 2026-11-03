@@ -73,15 +73,27 @@ enum PushKeys {
         return find(account)?.key
     }
 
-    /// Every app's key, for the extension to try.
-    static func all() -> [AppKey] {
+    #if DEBUG
+    /// For tests: each read of every key fails, as the Keychain's may for something other
+    /// than the lock.
+    static var readsFail = false
+    #endif
+
+    /// Every app's key, for the extension to try, or nil when the Keychain couldn't be read, as
+    /// before the first unlock. A read that failed is never taken for no keys: what's kept for
+    /// each key would go with it.
+    static func all() -> [AppKey]? {
+        #if DEBUG
+        if readsFail { return nil }
+        #endif
         var lookup: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                      kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true,
                                      kSecReturnData as String: true]
         if let accessGroup { lookup[kSecAttrAccessGroup as String] = accessGroup }
         var items: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &items) == errSecSuccess, let found = items as? [[String: Any]] else { return [] }
-        return found.compactMap(appKey)
+        let status = SecItemCopyMatching(lookup as CFDictionary, &items)
+        guard status == errSecSuccess else { return status == errSecItemNotFound ? [] : nil }
+        return (items as? [[String: Any]])?.compactMap(appKey)
     }
 
     /// One app's key, by its account, read alone.
