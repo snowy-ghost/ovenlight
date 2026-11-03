@@ -1391,6 +1391,33 @@ func TestMailboxScenarios(t *testing.T) {
 				s.isRecord(leePhone, wakes[0])
 			}
 		}},
+		{"3 a revocation turned back for the minute", func(t *testing.T, s *scene) {
+			// The relay's per-IP limit answers a removal with a minute's Retry-After: that's
+			// no word on the purchase's room, so it's an ordinary pause, and the removal
+			// goes after it.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}
+				}
+				return nil
+			})
+			s.remove(sam)
+			s.round(10 * time.Second)
+			if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.MailboxRemovalsHeld {
+				t.Errorf("a removal's minute 429: held until %v, copies only %v, removals held %v", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.MailboxRemovalsHeld)
+			}
+			s.refuseFor(nil)
+			s.round(time.Minute)
+			tablet.want = mailbox.KindRemoved
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+				t.Errorf("Sam's slot after the minute: %+v", got)
+			}
+		}},
 		{"4 manifests that don't land", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
