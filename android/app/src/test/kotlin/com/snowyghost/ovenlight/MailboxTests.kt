@@ -42,6 +42,7 @@ import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -424,9 +425,13 @@ class MailboxTests {
     /**
      * A wake's record is taken while the copy is on screen: its pages close first, as when access
      * ends, rather than the record waiting for a fetch that may never come while the phone is offline.
+     * A late one, older than the copy this phone took since, leaves it open, and so does an `off`
+     * made before a copy brought direct.
      */
     @Test
     fun testAWakesRevocationClosesTheOpenCopy() = runTest {
+        val ledger = MailboxLedger(File(root, "open.json"))
+        val mailbox = Mailbox(relay, relayStub.send, store, ledger, File(root, "staged"), sealing)
         val host = "wake.tailabc123.ts.net"
         val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
         val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
@@ -443,16 +448,21 @@ class MailboxTests {
             },
         )
         val key = keys.key(host, owner = false, create = true)!!
-        val record = sealing.seal(
+        fun off(seq: Int, made: String) = sealing.seal(
             JsonObject(
                 mapOf(
-                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(1),
-                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
+                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(seq),
+                    "made" to JsonPrimitive(made), "entries" to JsonArray(emptyList()),
                 ),
             ).toString().toByteArray(),
             key,
         )
-        assertEquals(Mailbox.Outcome.Off, refresh.revoke(record))
+        ledger.set(MailboxLedger.Record(2, null, app.dataStoreID.toString()), refresh.target(app)!!.slot)
+        assertNotEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 1, made = "2026-10-23T18:45:00Z")))
+        assertEquals("a late wake leaves the copy open", emptyList<String>(), closed)
+        assertNotEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:35:00Z")))
+        assertEquals("an off made before the direct copy leaves it open", emptyList<String>(), closed)
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:45:00Z")))
         assertEquals(listOf("Chores"), closed)
         assertNull("the copy is gone", store.copy(app.dataStoreID, now))
     }
