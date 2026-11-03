@@ -1295,8 +1295,10 @@ final class NodeManager: ObservableObject {
         } else {
             UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
         }
-        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        // The mark goes first. With the tap gone first, a force quit between the two would leave
+        // the mark to a launch that ends off and loses the tap.
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
         await owner.startAfresh(starting: ownerEnabled)
     }
 

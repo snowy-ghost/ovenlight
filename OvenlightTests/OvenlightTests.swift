@@ -1900,6 +1900,54 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.ownerEnabled)
     }
 
+    /// Use My Own Computers tapped during a Sign Out survives a force quit between the end's
+    /// writes: the launch after it keeps owner mode on.
+    func testAForceQuitAsASignOutEndsKeepsTheTap() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var ending = false
+        nodes.onOwnerForgotten = {
+            nodes.enableOwner()
+            ending = true
+        }
+        // What a force quit would leave once the first of the mark and the tap is gone.
+        var cut: [Any?]?
+        let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard ending, cut == nil else { return }
+                if !defaults.bool(forKey: NodeManager.signOutPendingKey) || !defaults.bool(forKey: NodeManager.enableAfterSignOutKey) {
+                    cut = keys.map { defaults.object(forKey: $0) }
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        await nodes.disableOwner()
+        let left = try XCTUnwrap(cut)
+
+        // The launch after that force quit.
+        nodes.onOwnerForgotten = {}
+        ending = false
+        for (key, value) in zip(keys, left) { defaults.set(value, forKey: key) }
+        nodes.pretend(ownerEnabled: defaults.bool(forKey: "ownTailnetEnabled"))
+        await nodes.finishSignOut()
+        XCTAssertTrue(nodes.ownerEnabled, "the tap is lost")
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
+        await nodes.disableOwner()
+        XCTAssertFalse(nodes.ownerEnabled)
+    }
+
     /// Use My Own Computers tapped during a Sign Out ends with the owner's node started: one
     /// tapped while the computers are told, and one tapped with a Sign Out left unfinished
     /// (Ovenlight launched before the first unlock), which the tap finishes first.
