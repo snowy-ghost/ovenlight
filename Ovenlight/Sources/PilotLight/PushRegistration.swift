@@ -177,10 +177,22 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Whether the app's computer has Pilot Light, as its connector last answered.
     func hasPilotLight(_ host: String) -> Bool { notifies.contains(PushKeys.normalized(host)) }
 
-    /// Ovenlight came to the front: each registration goes again at the next look, with the
-    /// apps muted as saved, which a launch prewarmed before the first unlock couldn't read.
-    /// The relay catches up on what it missed (`syncRelay`).
+    /// Ovenlight came to the front, so past the first unlock, where defaults read what they
+    /// hold: a binding the Keychain and this install's folder both have, with no mark in
+    /// defaults, lost only that write (`binding`), and is trusted again. Then each
+    /// registration goes again (`registerAgain`).
     func cameToFront() {
+        if case .item = PushKeys.binding(), FileManager.default.fileExists(atPath: bindingMark.path),
+           !defaults.bool(forKey: Self.bindingKey) {
+            defaults.set(true, forKey: Self.bindingKey)
+        }
+        registerAgain()
+    }
+
+    /// Each registration goes again at the next look, with the apps muted as saved, which a
+    /// launch prewarmed before the first unlock couldn't read. The relay catches up on what it
+    /// missed (`syncRelay`).
+    func registerAgain() {
         sent = [:]
         let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         if saved != off { off = saved }
@@ -465,9 +477,11 @@ final class PushRegistration: NSObject, ObservableObject {
     /// made anew under a host already known (`AppRegistry.addShared`). Due each time Ovenlight
     /// comes to the front and again whenever it changes, as when the relay takes the grant.
     /// Nil while none is due.
+    /// None while the binding can't be trusted, as one without its address would clear the
+    /// connector's.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
-        guard sending[slot] == nil, pending[slot] == nil,
+        guard sending[slot] == nil, pending[slot] == nil, !untrusted,
               let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
         let to = notifies.contains(host) ? address(for: key) : nil
         if notifies.contains(host), to == nil, binding?.secret != nil { syncRelay(atLook: true) }
@@ -513,7 +527,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// The relay drops an address with no PUT in 400 days.
     static let putAgainAfter: TimeInterval = 300 * 24 * 3600
     /// The most grants the relay holds for an address.
-    static let grantsLimit = 256
+    static let grantsLimit = 64
 
     /// Marks this install's folder once it has a binding (`binding`). Not backed up, as the
     /// binding isn't.
@@ -546,15 +560,18 @@ final class PushRegistration: NSObject, ObservableObject {
             return try? JSONDecoder().decode(Binding.self, from: data)
         }
         set {
-            // Marked only once the Keychain took it.
-            guard PushKeys.setBinding(newValue.flatMap { try? JSONEncoder().encode($0) }) else { return }
+            // Marked in defaults first, so a write lost there can't leave it untrusted, and
+            // cleared only once the Keychain let it go. Marked in the folder once it took it.
+            let data = newValue.flatMap { try? JSONEncoder().encode($0) }
+            if data != nil { defaults.set(true, forKey: Self.bindingKey) }
+            guard PushKeys.setBinding(data) else { return }
             if newValue != nil, !FileManager.default.fileExists(atPath: bindingMark.path) {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 FileManager.default.createFile(atPath: bindingMark.path, contents: Data())
                 var mark = bindingMark
                 mark.excludeFromBackup()
             }
-            defaults.set(newValue != nil, forKey: Self.bindingKey)
+            if data == nil { defaults.set(false, forKey: Self.bindingKey) }
         }
     }
 
@@ -581,6 +598,8 @@ final class PushRegistration: NSObject, ObservableObject {
     private var queuedAtLook = false
     /// The grants of the last PUT the relay refused, which a look doesn't send again.
     private var refused: [String]?
+    /// Called once a claim binds: the test after a purchase waits for that (`PilotLightTest`).
+    var onBound: () -> Void = { if !NodeManager.isRunningTests { Task { await PilotLightTest.sendIfDue() } } }
 
     @discardableResult
     private func onRelay(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
@@ -630,7 +649,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// The address and grant a connector may have for the key: only once the relay has taken
     /// a set that holds the grant, since until then a push sent with it would be refused.
     private func address(for key: Curve25519.KeyAgreement.PrivateKey) -> (token: String, grant: String)? {
-        guard let binding, binding.token == token, let secret = binding.secret.flatMap(MailboxSeal.decodeBase64URL),
+        guard let binding, binding.token == token ?? binding.token, let secret = binding.secret.flatMap(MailboxSeal.decodeBase64URL),
               binding.grants.contains(Self.grantHash(of: key, secret: secret)) else { return nil }
         return (binding.token, Self.grant(of: key))
     }
@@ -670,9 +689,10 @@ final class PushRegistration: NSObject, ObservableObject {
                 guard let now = binding, now.token == token, now.secret == nil else { return }
             }
             for old in binding?.retired ?? [] {
-                // Done at the relay's 204, and at any 4xx but a 429, which would only come again.
+                // Done only at the relay's 204: any other answer, as a 403 from the edge in front of
+                // it, could hide one that never reached it.
                 guard let (status, _) = await relay("DELETE", ["to": Self.address(token: old.token), "secret": old.secret], session: session),
-                      status == 204 || (400..<500).contains(status) && status != 429, var held = binding else { continue }
+                      status == 204, var held = binding else { continue }
                 held.retired.removeAll { $0 == old }
                 binding = held.secret == nil && held.challenge == nil && held.retired.isEmpty && grantKeys?.isEmpty == true ? nil : held
             }
@@ -724,6 +744,7 @@ final class PushRegistration: NSObject, ObservableObject {
         case let (200, seq)?:
             binding = Binding(token: held.token, secret: secret, seq: seq ?? held.seq + 1, grants: grants, confirmed: .now, retired: held.retired)
             NodeManager.shared.registerForNotifications()
+            onBound()
         case (401, _)?:
             // Too old a challenge: the claim goes again.
             if var now = binding, now.challenge == challenge {
