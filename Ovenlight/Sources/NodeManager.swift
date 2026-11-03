@@ -1300,17 +1300,14 @@ final class NodeManager: ObservableObject {
     /// call while one runs waits for it, and goes again if it marked a Sign Out after that one
     /// cleared its mark.
     private func forgetOwner() async {
-        // Gone to the Home Screen meanwhile, Ovenlight has iOS's time to tell the computers and log out.
-        var background = UIBackgroundTaskIdentifier.invalid
-        background = UIApplication.shared.beginBackgroundTask(withName: "Sign Out") {
-            UIApplication.shared.endBackgroundTask(background)
-            background = .invalid
-        }
-        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
         repeat {
             if signOut == nil {
                 signOut = Task {
+                    // Gone to the Home Screen meanwhile, Ovenlight has iOS's time to tell the
+                    // computers and log out.
+                    signOutTime = UIApplication.shared.beginBackgroundTask(withName: "Sign Out") { [weak self] in self?.endSignOutTime() }
                     await forgetOwnerSteps()
+                    endSignOutTime()
                     signOut = nil
                 }
             }
@@ -1319,6 +1316,14 @@ final class NodeManager: ObservableObject {
     }
 
     private var signOut: Task<Void, Never>?
+    /// The background time the Sign Out under way holds.
+    private var signOutTime = UIBackgroundTaskIdentifier.invalid
+
+    private func endSignOutTime() {
+        guard signOutTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(signOutTime)
+        signOutTime = .invalid
+    }
 
     private func forgetOwnerSteps() async {
         // While the node still reaches the computers, which would otherwise go on notifying
