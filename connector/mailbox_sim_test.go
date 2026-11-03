@@ -43,6 +43,7 @@ func TestMailboxSimulator(t *testing.T) {
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
 			m.relay.mu.Lock()
 			m.relay.putHook, m.relay.date, m.relay.writes = m.put, m.relayNow, 30+m.rng.IntN(300)
+			m.relay.refuseFor = m.gate("")
 			m.relay.mu.Unlock()
 			for range 40 {
 				m.step()
@@ -86,6 +87,8 @@ type sim struct {
 	probing    bool                 // whether the round now running sent a probe
 	heard      bool                 // whether one of its writes was answered
 	probeDay   time.Time            // its relay day
+	crash      int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
+	atProbe    simReading           // the day's writes left as the probe's answer said
 	holds      map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
 	ahead      bool                 // whether the relay holds an index seq more than a day ahead
 	slow       time.Duration        // how long each body takes to upload
@@ -223,7 +226,7 @@ func (m *sim) fail(format string, args ...any) {
 	m.t.Helper()
 	msg := fmt.Sprintf(format, args...)
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -498,12 +501,10 @@ func (m *sim) setRelay(mode string) {
 	m.mode = mode
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
-	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent = nil, nil, false, 0, nil
+	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent = nil, m.gate(mode), false, 0, nil
 	switch mode {
 	case "down":
 		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
-	case "cut":
-		m.relay.refuseFor = func(string) *push.Error { return errCut }
 	case "lose":
 		m.relay.lose = true
 	case "full":
@@ -559,6 +560,19 @@ func (m *sim) restart(lost bool) {
 	m.sync() // the mailbox's first round waits for it
 }
 
+// cut restarts the connector from the ledger as the probe's answer left it, the round's
+// settle lost: it keeps the day's word, as conn-m saves it on the answer (the probe
+// invariant), and the copies that landed after it go again.
+func (m *sim) cut() {
+	m.crash = 0
+	m.note("the connector stops between the probe's answer and the round's settle")
+	m.restore(filepath.Join(m.d.stateDir, "mailbox.json"), m.failing["mailbox.json"])
+	delete(m.failing, "mailbox.json")
+	reading := m.atProbe
+	m.restart(false)
+	m.reading, m.restarts = reading, append(m.restarts, m.relayNow())
+}
+
 // live runs the loop for d, a minute at a time, with the guest sync every 3 minutes, and
 // checks what the relay holds after each round.
 func (m *sim) live(d time.Duration) {
@@ -572,6 +586,9 @@ func (m *sim) live(d time.Duration) {
 		}
 		m.scan()
 		m.watch()
+		if m.crash == 2 {
+			m.cut()
+		}
 		if !ran {
 			continue
 		}
@@ -591,6 +608,14 @@ func (m *sim) live(d time.Duration) {
 // day with no reading of it, so none is 429'd for them or lands on the room kept for
 // revocations (invariant 4).
 func (m *sim) put(name string, object []byte) {
+	// The connector stops between the probe's answer and the round's settle: what the
+	// round saves from here on is lost.
+	if m.crash == 1 && m.probing && m.heard {
+		path := filepath.Join(m.d.stateDir, "mailbox.json")
+		saved, _ := os.ReadFile(path)
+		m.crash, m.failing["mailbox.json"] = 2, saved
+		m.unsave(path)
+	}
 	at := m.relayNow()
 	day := at.UTC().Truncate(24 * time.Hour)
 	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), slow: m.slow > 0}
@@ -661,6 +686,12 @@ func (m *sim) put(name string, object []byte) {
 			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger and %d probes unanswered (probe invariant)",
 				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day])
 		}
+		if _, failing := m.failing["mailbox.json"]; !failing && (m.seed+int64(len(m.puts)))%3 == 0 {
+			m.crash = 1
+		}
+	}
+	if m.probing && !m.heard && answered {
+		m.atProbe = m.reading
 	}
 	m.heard = m.heard || m.probing && answered
 	m.puts = append(m.puts, w)
@@ -845,6 +876,9 @@ func (m *sim) watch() {
 		m.unanswered[m.probeDay]++
 	}
 	m.probing = false
+	if m.crash == 1 {
+		m.crash = 0 // nothing came after the answer
+	}
 	// A copy held for the budget waits for the relay's next pace (ruling 5). One held with
 	// no word of the day's writes waits only for the next round, and one held soon after
 	// the relay's clock drifted may be off by the drift, until an answer's date says.
@@ -1017,5 +1051,48 @@ func (m *sim) paced() {
 			m.fail("pace %s, slot %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and a guest copy %d (invariant 4); its copies: %s",
 				paceName(at), s.who[len(s.who)-1], s.writes, share(at, s.left), s.left, s.most, s.guest, strings.Join(s.who, ", "))
 		}
+	}
+}
+
+// gate is the relay's refuseFor in mode: a cut breaks every request, and an index the
+// relay would apply must keep every body a manifest it keeps names (the index invariant).
+// It runs under the relay's lock, with the request last in its log.
+func (m *sim) gate(mode string) func(string) *push.Error {
+	return func(path string) *push.Error {
+		if mode == "cut" {
+			return errCut
+		}
+		f := m.relay
+		c := f.requests[len(f.requests)-1]
+		names, _ := c.Body["names"].([]any)
+		seq, err := strconv.ParseInt(c.Seq, 10, 64)
+		if path != "/v1/box/index" || mode == "spent" || len(names) > maxBoxObjects || err == nil && seq <= f.indexed {
+			return nil
+		}
+		listed := map[string]bool{}
+		for _, n := range names {
+			listed[n.(string)] = true
+		}
+		privs := map[string][]byte{}
+		for _, p := range m.phones {
+			privs[slotOf(m.t, p.device)] = p.priv
+		}
+		for slot, dv := range m.denied {
+			privs[slot] = dv.priv
+		}
+		for slot, priv := range privs {
+			var man mailbox.Manifest
+			plain, err := seal.OpenManifest(priv, f.box[slot])
+			if f.box[slot] == nil || !listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindCopy {
+				continue
+			}
+			for _, e := range man.Entries {
+				if name := push.BoxBody + "/" + e.Chunk; f.box[name] != nil && !listed[name] {
+					m.fail("an index drops body %s, which the copy kept in slot %s names for %s (index invariant)", e.Chunk, slot, e.Path)
+					return nil
+				}
+			}
+		}
+		return nil
 	}
 }
