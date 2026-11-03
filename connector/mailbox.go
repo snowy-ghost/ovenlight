@@ -1561,7 +1561,8 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 // doesn't, unless more is left than the pace began with: the relay counts a purchase's
 // writes across its renewals, and a smaller pool of another purchase only holds copies to
 // the next pace. The first answer for a day or proof is saved at once (see saveWrites), and
-// so is the first that says none are left, which holds copies for the rest of the day.
+// so are the writes left once they fall to 0, by an answer or a refusal charged, which
+// holds copies for the rest of the day.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time, copying bool) error {
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
@@ -1586,10 +1587,15 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		// charged as the write it was.
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
+		zero := false
 		if p.box.knowsLocked(now, r.proof) {
+			zero = p.box.writes.Left == 1
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
 		p.box.mu.Unlock()
+		if zero {
+			p.box.saveWrites()
+		}
 	}
 	return err
 }

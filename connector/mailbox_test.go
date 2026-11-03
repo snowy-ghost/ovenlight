@@ -6552,6 +6552,48 @@ func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
 	}
 }
 
+// A refusal the relay counted, which charges the last of the day's writes, is saved as an
+// answer of none left is.
+func TestMailboxBudgetSavesAChargedZero(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	manifests := 0
+	var disk mailbox.Writes
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day] + 2 // the copy's body leaves one
+	s.relay.putHook = func(name string, _ []byte) {
+		if !strings.HasPrefix(name, push.BoxManifest+"/") {
+			return
+		}
+		if manifests++; manifests == 2 { // the try after the one refused stale
+			raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
+			var rec mailbox.Record
+			if err == nil {
+				err = json.Unmarshal(raw, &rec)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			disk = rec.Writes
+		}
+	}
+	s.relay.refusePut = func(name string, _ []byte) *push.Error {
+		if strings.HasPrefix(name, push.BoxManifest+"/") && manifests == 1 {
+			return &push.Error{Status: http.StatusConflict, Code: push.CodeStale}
+		}
+		return nil
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(3 * time.Minute)
+	if manifests < 2 {
+		t.Fatalf("%d manifest PUTs", manifests)
+	}
+	if disk.Left != 0 {
+		t.Errorf("the ledger on disk once a stale refusal charged the last write: %d left", disk.Left)
+	}
+}
+
 // A computer more than relayAhead behind the relay still paces by the relay's day: once
 // the relay said none of its writes are left, copies wait for its next, as only the stamps
 // of the sleep alert take the relay's time cut to relayAhead.
