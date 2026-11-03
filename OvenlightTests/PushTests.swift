@@ -1772,8 +1772,9 @@ final class PushGrantTests: XCTestCase {
         XCTAssertNil(try registered(Self.chores, at: registration)["to"], "the old address's grant still handed out")
     }
 
-    /// The relay answers a DELETE 204 whatever it held, so only one that didn't get through
-    /// keeps the old address, which goes again at each return to the front until it does.
+    /// The relay answers a well-formed DELETE 204 whatever it held, so only one that didn't get
+    /// through, or was told to wait (429), keeps the old address, which goes again at each
+    /// return to the front until it does. Another 4xx would only come again.
     func testARetiredAddressIsDeletedOnceItGetsThrough() async throws {
         let registration = try registration()
         try await bind(registration)
@@ -1784,12 +1785,17 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(registration.binding?.retired, [PushRegistration.Retired(token: "ab12", secret: secret)])
         XCTAssertEqual(relay.requests.last?.path, "/v1/phone/claim", "the new address waited on the old one")
 
-        relay.answer = StubRelay.honest
+        relay.answer = { request in request.method == "DELETE" ? (429, "") : StubRelay.honest(request) }
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(registration.binding?.retired.count, 1, "dropped at a 429")
+
+        relay.answer = { request in request.method == "DELETE" ? (404, "") : StubRelay.honest(request) }
         var before = relay.requests.count
         registration.cameToFront()
         await settle(registration)
         XCTAssertEqual(relay.requests.dropFirst(before).filter { $0.method == "DELETE" }.map(\.body), [["to": Self.address, "secret": secret]])
-        XCTAssertEqual(registration.binding?.retired, [])
+        XCTAssertEqual(registration.binding?.retired, [], "kept past a 404")
         before = relay.requests.count
         registration.cameToFront()
         await settle(registration)
@@ -1814,6 +1820,8 @@ final class PushGrantTests: XCTestCase {
     /// sign of a new install: the binding stays, and goes untrusted, and no step reaches the
     /// relay, which would otherwise take a set with no app in it.
     func testABindingReadWithoutItsDefaultsIsKeptAndPutsNothing() async throws {
+        // A purchase made the self key, a grant even with no computer read.
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
         let installed = try registration("\(#function).installed")
         try await bind(installed)
         let held = try XCTUnwrap(installed.binding)
@@ -1827,6 +1835,86 @@ final class PushGrantTests: XCTestCase {
         await prewarmed.answer("c9").value
         XCTAssertEqual(relay.requests.count, before, "a relay step with defaults unread")
         XCTAssertEqual(installed.binding, held)
+    }
+
+    /// A binding gone from the Keychain while defaults say there is one (a move to a new
+    /// iPhone carries defaults, never the item) is none: the claim goes afresh, and the
+    /// relay's answer replaces the row.
+    func testABindingLostFromItsStoreClaimsAgain() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        PushKeys.setBinding(nil)
+        let before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(before).map(\.path), ["/v1/phone/claim"])
+        await registration.answer("c2").value
+        XCTAssertNotNil(registration.binding?.secret, "not bound again")
+    }
+
+    /// A PUT the relay refused (as 429 or 400) isn't sent again at each look: the same set
+    /// waits for the next return to the front.
+    func testARefusedPutWaitsForTheFront() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        relay.answer = { request in request.method == "PUT" ? (429, "") : StubRelay.honest(request) }
+        try await hearPilotLight(Self.guide, at: registration)
+        var before = puts.count
+        for _ in 0..<3 {
+            _ = registration.due(Self.guide)
+            await settle(registration)
+        }
+        XCTAssertEqual(puts.count, before, "a refused set sent again at a look")
+        relay.answer = StubRelay.honest
+        before = puts.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(puts.count, before + 1)
+        XCTAssertNotNil(try registered(Self.guide, at: registration)["to"])
+    }
+
+    /// The relay holds at most 256 grants for an address: a set past that keeps the self
+    /// key's, which the test after a purchase needs, and the hosts that sort first.
+    func testTheSelfKeysGrantStaysInAFullSet() async throws {
+        let registration = try registration()
+        let own = try XCTUnwrap(PushKeys.key(for: PushKeys.selfHost, owner: false, create: true))
+        try await bind(registration)
+        let hosts = (0..<256).map { String(format: "app%03d.example.ts.net", $0) }
+        for host in hosts {
+            _ = PushKeys.key(for: host, owner: true, create: true)
+            registration.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
+        }
+        await settle(registration)
+        let sent = try XCTUnwrap(puts.last?.body["grants"] as? [String])
+        XCTAssertEqual(sent.count, PushRegistration.grantsLimit)
+        XCTAssertEqual(sent.first, try grantHash(own, at: registration))
+        let kept = Array((hosts + [Self.chores.host]).sorted().prefix(255))
+        XCTAssertEqual(Array(sent.dropFirst()), try kept.map { try grantHash($0, at: registration) })
+        XCTAssertEqual(registration.binding?.grants, sent)
+    }
+
+    /// A phone whose last app with Pilot Light went, and that has no self key, holds no row
+    /// at the relay: its address is unbound, until the DELETE gets through, rather than kept
+    /// alive with an empty set.
+    func testAPhoneWithNoGrantsLeftDeletesItsRow() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let secret = try XCTUnwrap(registration.binding?.secret)
+        relay.answer = { request in request.method == "DELETE" ? (503, "") : StubRelay.honest(request) }
+        var before = relay.requests.count
+        registration.forget(Self.chores)
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(before).map(\.method), ["DELETE"], "an empty set put")
+        XCTAssertEqual(registration.binding?.retired, [PushRegistration.Retired(token: "ab12", secret: secret)])
+        XCTAssertNil(registration.binding?.secret)
+
+        relay.answer = StubRelay.honest
+        before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(before).map(\.body), [["to": Self.address, "secret": secret]])
+        XCTAssertNil(registration.binding)
+        XCTAssertNil(PushKeys.binding())
     }
 
     /// The test after a purchase is sealed to the self key, whose grant the relay must hold

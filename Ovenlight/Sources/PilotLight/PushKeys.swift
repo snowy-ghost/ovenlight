@@ -127,19 +127,20 @@ enum PushKeys {
         return item as? Data
     }
 
-    /// Nil deletes it.
-    static func setBinding(_ data: Data?) {
+    /// Nil deletes it. Whether the Keychain took it.
+    @discardableResult
+    static func setBinding(_ data: Data?) -> Bool {
         let item = query("binding", service: bindingService)
         guard let data else {
             SecItemDelete(item as CFDictionary)
-            return
+            return true
         }
-        if SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
-            var added = item
-            added[kSecValueData as String] = data
-            added[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(added as CFDictionary, nil)
-        }
+        let updated = SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated == errSecSuccess }
+        var added = item
+        added[kSecValueData as String] = data
+        added[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(added as CFDictionary, nil) == errSecSuccess
     }
 
     #if DEBUG
