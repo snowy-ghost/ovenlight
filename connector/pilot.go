@@ -1193,11 +1193,13 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 	if !read {
 		return func(push.Registration) bool { return false }
 	}
-	regs := d.pilot.reg.Owners()
+	// Every owner registration, not only the sleep alert's (see Owners): app notifications
+	// and copies go to the rest too.
+	regs := d.pilot.reg.All()
 	gone, missed := map[string]bool{}, map[string]time.Time{}
 	d.pilot.mu.Lock()
 	for _, reg := range regs {
-		if held[reg.Device] || reg.Updated.After(now) {
+		if !reg.Owner || held[reg.Device] || reg.Updated.After(now) {
 			continue
 		}
 		if first, seen := d.pilot.mapMissed[reg.Device]; seen && now.Sub(first) >= relistAfter {
