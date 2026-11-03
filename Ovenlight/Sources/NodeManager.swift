@@ -1376,14 +1376,17 @@ final class NodeManager: ObservableObject {
     func didBecomeActive() async {
         guard !isRunningTests else { return }
         // A prewarmed launch before the first unlock after a restart reads no defaults, so the
-        // Sign Out its `finishSignOut` couldn't see ends before owner mode is read again.
-        if signingOut, signOut == nil { await finishSignOut() }
-        if !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
+        // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
+        // reads owner mode, and starts the owner's node if it's on.
+        let finishing = signingOut
+        if !finishing, !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
             // Read as the nodes start, for their first look, and again for a copy a launch
             // before the first unlock couldn't read.
             group.addTask { await self.warmCopies() }
-            if ownerEnabled {
+            if finishing {
+                if signOut == nil { group.addTask { await self.finishSignOut() } }
+            } else if ownerEnabled {
                 group.addTask { await self.owner.ensureRunning() }
             }
             for node in guests.values {
