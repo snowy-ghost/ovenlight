@@ -708,6 +708,7 @@ enum class ConnectorError(val code: String) {
     RateLimited("rate_limited"),
     TooLarge("too_large"),
     Unavailable("unavailable"),
+    UnknownCaller("unknown_caller"),
     ;
 
     companion object {

@@ -320,6 +320,17 @@ class PushTests {
         assertNull("nothing left owed", owed)
     }
 
+    /**
+     * A removal its connector answers `unknown_caller`, not knowing this phone's node yet, stays
+     * owed, as one the connector failed does: that code is worth another try.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnUnknownCallerRemovalStaysOwed() = runTest {
+        val (_, _, owed) = signOut(answering = 403, body = """{"error":"unknown caller","code":"unknown_caller"}""")
+        assertNotNull("the removal was dropped", owed)
+    }
+
     /** A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -357,11 +368,11 @@ class PushTests {
 
     /**
      * Signs out with one app found on the owner's computer, whose connector answers its removal
-     * with [answering]: what was posted to it and when the node logged out, the removal, and what's
-     * still owed there.
+     * with [answering] and [body]: what was posted to it and when the node logged out, the
+     * removal, and what's still owed there.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun TestScope.signOut(answering: Int): Triple<List<String>, String, JsonElement?> {
+    private suspend fun TestScope.signOut(answering: Int, body: String = "{}"): Triple<List<String>, String, JsonElement?> {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -375,7 +386,7 @@ class PushTests {
         val order = mutableListOf<String>()
         clients.respond = { request ->
             order += "${request.url} ${okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()}"
-            FetchResponse(answering, "{}".toByteArray())
+            FetchResponse(answering, body.toByteArray())
         }
         clients.onLogout = { order += "logout" }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
