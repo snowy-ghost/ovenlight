@@ -1502,11 +1502,11 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 	if left >= 0 {
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
-		pool := day != p.box.writes.Day || r.proof != p.box.writes.For
+		pool := day != p.box.writes.Day || proofSum(r.proof) != p.box.writes.For
 		if pool {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
-		p.box.writes.Left, p.box.writes.Day, p.box.writes.For = left, day, r.proof
+		p.box.writes.Left, p.box.writes.Day, p.box.writes.For = left, day, proofSum(r.proof)
 		p.box.mu.Unlock()
 		if pool {
 			p.box.saveWrites()
@@ -1538,7 +1538,14 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, kn
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
 // at now. b.mu is held.
 func (b *mailboxState) knowsLocked(now time.Time, proof string) bool {
-	return b.writes.For == proof && b.writes.Day == now.UTC().Truncate(24*time.Hour).Unix()/86_400
+	return b.writes.For == proofSum(proof) && b.writes.Day == now.UTC().Truncate(24*time.Hour).Unix()/86_400
+}
+
+// proofSum is what the ledger keeps of a proof, its SHA-256 in hex: the proof is a bearer
+// credential, and mailbox.json outlives the purchase.
+func proofSum(proof string) string {
+	sum := sha256.Sum256([]byte(proof))
+	return hex.EncodeToString(sum[:])
 }
 
 // floor is whether none of the owner's copies, or none of guests' copies and starters,

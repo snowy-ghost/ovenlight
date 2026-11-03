@@ -6025,6 +6025,23 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	}
 }
 
+// The ledger keeps the day's word on the relay's writes by the proof's SHA-256, never the
+// proof, a bearer credential that would outlive the purchase there.
+func TestMailboxLedgerKeepsNoProof(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam")
+	proof, _ := s.d.pilot.current()
+	raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), proof) {
+		t.Error("mailbox.json holds the purchase's proof")
+	}
+	if !strings.Contains(string(raw), proofSum(proof)) {
+		t.Error("mailbox.json holds no word on the day's writes under the proof")
+	}
+}
+
 // A connector whose clock runs ahead of the relay's takes the writes left in the relay's
 // day before its midnight for the old day's, not the new one's.
 func TestMailboxBudgetKeepsTheRelaysDay(t *testing.T) {
