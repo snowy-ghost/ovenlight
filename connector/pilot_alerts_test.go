@@ -704,7 +704,7 @@ func TestWakeAfterALostAnswer(t *testing.T) {
 func TestALyingDateBoundsTheAlert(t *testing.T) {
 	d, relay, clock, phone, awake := alertTest(t)
 	relay.mu.Lock()
-	relay.date = func() time.Time { return clock.now().Add(30 * time.Hour) }
+	relay.date = func() time.Time { return clock.now().Add(240 * time.Hour) }
 	relay.mu.Unlock()
 	d.pilot.loc = time.UTC
 	from := clock.now().Add(24 * time.Hour).UTC()
