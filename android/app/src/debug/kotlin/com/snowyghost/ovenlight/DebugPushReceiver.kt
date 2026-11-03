@@ -13,12 +13,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  *   adb shell am broadcast -n com.snowyghost.ovenlight/.DebugPushReceiver --es s <sealed>
  *   adb shell am broadcast -n com.snowyghost.ovenlight/.DebugPushReceiver --es w 1 [--es r <record>]
+ *   adb shell am broadcast -n com.snowyghost.ovenlight/.DebugPushReceiver --es ovenlight-claim <challenge>
  *
  * Logs "debugPush: done" under OvenlightLab once it has run.
  */
 class DebugPushReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val data = listOf("s", "w", "r").mapNotNull { key -> intent.getStringExtra(key)?.let { key to it } }.toMap()
+        val data = listOf("s", "w", "r", PushRegistration.CLAIM_FIELD).mapNotNull { key -> intent.getStringExtra(key)?.let { key to it } }.toMap()
         val result = goAsync()
         val model = OvenlightApp.model
         model.scope.launch {
