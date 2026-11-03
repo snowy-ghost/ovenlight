@@ -1386,6 +1386,31 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// The same invite accepted while a leave logs the node out joins again: the leave's end
+    /// takes only the membership it left.
+    @MainActor
+    func testAnInviteAcceptedWhileALeaveEndsKeepsItsMembership() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        await guests.accept(invite)
+        let left = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        _ = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: left, sharedBy: "Riley"))
+        let leave = Task { await guests.leave(left) }
+        await Task.yield()
+        XCTAssertNotNil(NodeManager.shared.memberships[left], "the leave hasn't ended")
+        await guests.accept(invite)
+        await leave.value
+        let joined = try XCTUnwrap(guests.membershipID(for: invite.invite), "the new claim stays")
+        XCTAssertNotEqual(joined, left)
+        XCTAssertEqual(MembershipStore()[joined]?.pendingClaims.map(\.invite.invite), [invite.invite])
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(joined)
+    }
+
     /// A link naming the address of another owner's app on this iPhone is refused before
     /// joining: one host belongs to one membership.
     @MainActor

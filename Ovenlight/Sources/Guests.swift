@@ -313,6 +313,8 @@ final class GuestManager: ObservableObject {
     var shownJoins: Set<String> = []
 
     private var inFlight: Set<String> = []
+    /// Memberships whose leave is under way.
+    private var leaving: Set<String> = []
     /// The last join queued for each membership; each waits for the one before.
     private var joins: [String: Task<Void, Never>] = [:]
     private var verifying: Set<UUID> = []
@@ -466,10 +468,11 @@ final class GuestManager: ObservableObject {
         store.memberships.first { $0.matches(invite) && !isLeaving($0) }
     }
 
-    /// A membership kept only to send a removal it owes (see `collectOrphans`): a new invite
-    /// to its network makes a new one, and it finishes the removal from its own node.
+    /// A membership being left, or kept only to send a removal it owes (see `collectOrphans`):
+    /// a new invite to its network makes a new one, and it finishes the removal from its own node.
     private func isLeaving(_ membership: Membership) -> Bool {
-        membership.pendingClaims.isEmpty && !(registry?.apps ?? []).contains { $0.membershipID == membership.id }
+        leaving.contains(membership.id)
+            || membership.pendingClaims.isEmpty && !(registry?.apps ?? []).contains { $0.membershipID == membership.id }
             && PushRegistration.shared.owes(through: membership.id)
     }
 
@@ -887,6 +890,9 @@ final class GuestManager: ObservableObject {
     /// their computers have been told to forget this iPhone (see `collectOrphans`). Its
     /// invites still waiting are withdrawn, as Cancel withdraws one.
     func leave(_ membershipID: String) async {
+        // Leaving at once, so the same invite accepted before its node is gone makes a membership of its own.
+        leaving.insert(membershipID)
+        defer { leaving.remove(membershipID) }
         for claim in store[membershipID]?.pendingClaims ?? [] { phases[claim.invite.invite] = nil }
         store.update(membershipID) { $0.pendingClaims = [] }
         for app in (registry?.apps ?? []) where app.membershipID == membershipID {
