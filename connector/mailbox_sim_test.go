@@ -1096,3 +1096,83 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		return nil
 	}
 }
+
+// A ledger lost while an app's node is down: the connector's rebuild finishes without
+// that node's slots, so an index may drop the bodies their copies name, but none that a
+// slot of a node that's up names (the index invariant). Once the node is back, its slot's
+// next copy puts what's missing again, and after it lands no copy the relay keeps names a
+// body it doesn't hold.
+func TestMailboxSimulatorNodeDownAtALostLedger(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.addApp("zeta")
+	s.keepWarm("zeta", keepWarmEveryone)
+	coach, zeta := s.phone("coach", ownerID, "Alex", "a1", true), s.phone("zeta", ownerID, "Alex", "b2", true)
+	s.converged()
+	missing := func(p *phone) (out []string) {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		var man mailbox.Manifest
+		plain, err := seal.OpenManifest(p.priv, s.relay.box[slotOf(t, p.device)])
+		if err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindCopy {
+			return nil
+		}
+		for _, e := range man.Entries {
+			if s.relay.box[push.BoxBody+"/"+e.Chunk] == nil {
+				out = append(out, e.Chunk)
+			}
+		}
+		return out
+	}
+	s.refuseFor(func(path string) *push.Error {
+		if path != "/v1/box/index" {
+			return nil
+		}
+		c := s.relay.requests[len(s.relay.requests)-1]
+		seq, err := strconv.ParseInt(c.Seq, 10, 64)
+		if err == nil && seq <= s.relay.indexed {
+			return nil
+		}
+		listed := map[string]bool{}
+		for _, n := range c.Body["names"].([]any) {
+			listed[n.(string)] = true
+		}
+		var man mailbox.Manifest
+		slot := slotOf(t, coach.device)
+		if plain, err := seal.OpenManifest(coach.priv, s.relay.box[slot]); err == nil && listed[slot] && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindCopy {
+			for _, e := range man.Entries {
+				if name := push.BoxBody + "/" + e.Chunk; s.relay.box[name] != nil && !listed[name] {
+					t.Errorf("an index drops body %s, which coach's copy names, its node up (index invariant)", e.Chunk)
+				}
+			}
+		}
+		return nil
+	})
+	host := nodeDown(s.d.nodes["zeta"])
+	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+		t.Fatal(err)
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.clock.add(time.Second) // a restart takes at least that
+	s.write("coach")
+	s.live(3 * mailboxPace)
+	if !s.current(coach) {
+		t.Fatalf("coach's copy after the restart: %q", s.start(coach))
+	}
+	t.Logf("while zeta's node is down, the relay holds its slot %v, which names %d bodies it doesn't hold", s.relay.object(slotOf(t, zeta.device)) != nil, len(missing(zeta)))
+	nodeUp(s.d.nodes["zeta"], host)
+	puts := s.putsTo(slotOf(t, zeta.device))
+	s.live(3 * mailboxPace)
+	if s.putsTo(slotOf(t, zeta.device)) == puts {
+		t.Fatal("zeta's slot took no copy once its node was back")
+	}
+	for _, p := range []*phone{coach, zeta} {
+		if gone := missing(p); len(gone) > 0 {
+			t.Errorf("%s's copy names bodies the relay doesn't hold: %v", p.app, gone)
+		}
+	}
+	s.converged()
+}
