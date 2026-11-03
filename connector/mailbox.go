@@ -735,8 +735,14 @@ func (r *boxRound) consider(j *job) {
 	if w := box.waits[j.key]; !owed && (!w.lasting || w.cut) && !r.tooLarge[app] {
 		r.wanted = append(r.wanted, j.slots()...) // what the relay won't take holds no index off
 	}
-	if owed || box.waiting(j.key, app, r.now) || box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting {
-		return // a spent day's copies and starters wait for the relay's next, with no build each pace
+	// A spent day's copies and starters wait for the relay's next, with no build each pace,
+	// but for a person whose slot holds a copy: built at the pace all the same, to find an
+	// off, which goes on the room kept for revocations.
+	j.probe = box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting
+	if owed || box.waiting(j.key, app, r.now) || j.probe && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
+		return r.rec.Slots[key].Kind == mailbox.KindCopy
+	})) {
+		return
 	}
 	_, reason := box.waits[j.key]
 	box.mu.Lock()
@@ -828,13 +834,15 @@ func (r *boxRound) finish() {
 			}
 			o, ended := r.outcome[j.key]
 			for _, key := range j.to {
-				box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
+				if !j.probe { // a probe's copy didn't go (see consider)
+					box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
+				}
 				// One that sent nothing leaves a copy this round sent, and an early copy within
 				// its pace, as they are.
 				paced := j.paced(key)
 				last := box.paced[paced]
 				kept := last.copied.Equal(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
-				if ended && o <= jobNoCopy && !kept {
+				if (ended && o <= jobNoCopy || j.probe && !ended) && !kept {
 					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied}
 				}
 			}
@@ -889,6 +897,7 @@ type job struct {
 	owner   *copies.Manifest // a starter's: the owner's copy, which it holds only what matches of
 	err     error
 	tried   bool
+	probe   bool // built on a spent day only to find an off (see consider)
 }
 
 func (j *job) kind() string {
@@ -993,6 +1002,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 					r.revoke(key, slot, mailbox.KindOff)
 				}
 			}
+		case j.probe: // its copy waits for the relay's next day, and so does its wait
 		default:
 			for _, key := range j.to {
 				reg := j.reg(key)

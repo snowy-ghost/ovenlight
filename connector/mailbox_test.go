@@ -6454,6 +6454,44 @@ func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// A spent day still builds once a pace for a person whose slot holds a copy, so an app
+// that now refuses them their start page has their copy wiped on the room the relay keeps
+// for revocations, not on its next day.
+func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
+	s, owner, phones, people := shortDay(t, 60, "Sam", "Kim")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.remove(people[1]) // which hears none left
+	s.round(0)
+	s.round(10 * time.Second)
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("copies %q after the day's writes were spent", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace + 10*time.Minute)
+	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot once the app refused Sam on a spent day: %s", got)
+	}
+	if s.current(owner) {
+		t.Error("the owner's changed copy went on a spent day")
+	}
+	a.mu.Lock()
+	asked := len(a.asked)
+	a.mu.Unlock()
+	s.live(mailboxPace)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.asked) > asked+1 {
+		t.Errorf("built more than once a pace on a spent day: %q", a.asked[asked:])
+	}
+}
+
 // A manifest the relay refuses stale spent a write all the same, as the relay counts it
 // before its seq check: the pace charges the tries of a seq climbing past one never
 // noted, so the copies after them don't go past the day's writes.
