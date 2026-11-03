@@ -918,6 +918,9 @@ class InviteComposer(
             error = AdminError.Unreachable.message
             return
         }
+        // The form and the words it's asked for: a failure for others, which a change already let go, says nothing.
+        fun form() = grouping to (if (group) groupName else name).text.toString()
+        val askedFor = form()
         working = true
         val made = try {
             when {
@@ -926,7 +929,7 @@ class InviteComposer(
                 else -> client.createInvite(to = trimmed, app = app.slug)
             }
         } catch (failure: AdminError) {
-            error = failure.message
+            if (form() == askedFor) error = failure.message
             null
         } finally {
             working = false

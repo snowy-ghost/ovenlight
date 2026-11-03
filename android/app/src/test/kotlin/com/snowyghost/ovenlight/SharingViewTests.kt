@@ -57,7 +57,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -1030,6 +1034,35 @@ class SharingViewTests {
         field.performTextReplacement("Sam")
         composeRule.onNode(hasText("Sam is already in the list below.", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         inDialog(ConnectionCopy.notConnected).assertDoesNotExist()
+    }
+
+    /**
+     * A Create that fails after its name or form changed while it worked says nothing: the error
+     * was for what it was asked with, which the change already let go. Unchanged, it says why.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAFailedCreateChangedWhileItWorkedSaysNothing() = runTest {
+        var gate = CompletableDeferred<Unit>()
+        val sharing = SharingState(MutableStateFlow(listOf(groupMachine)), client = {
+            AdminClient(it.adminHost) { gate.await(); FetchResponse(400, """{"error":"that name is taken","code":"bad_request"}""".toByteArray()) }
+        })
+        val composer = InviteComposer(groupMachine, club)
+        suspend fun failsAfter(change: () -> Unit): String? {
+            gate = CompletableDeferred()
+            composer.name.setTextAndPlaceCursorAtEnd("Quinn")
+            composer.grouping = false
+            val create = launch { composer.create(null, sharing) { it } }
+            runCurrent()
+            assertTrue("under way", composer.working)
+            change()
+            gate.complete(Unit)
+            create.join()
+            return composer.error
+        }
+        assertNull("the name edited", failsAfter { composer.name.setTextAndPlaceCursorAtEnd("Quinn L") })
+        assertNull("the group form opened", failsAfter { composer.grouping = true })
+        assertEquals("That name is taken", failsAfter {})
     }
 
     /** Android only: a Create that failed on the group form says why there only, and one that failed for a person doesn't follow onto the group form. */
