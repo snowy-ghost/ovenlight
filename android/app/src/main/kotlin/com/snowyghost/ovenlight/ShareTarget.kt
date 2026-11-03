@@ -33,6 +33,9 @@ data class ShareTarget(
         data object Unusable : Send
     }
 
+    /** Its characters, which [OvenlightManifest.parse] holds to [maxSaved]. */
+    val size: Int get() = action.length + method.length + enctype.length + listOf(params.title, params.text, params.url).sumOf { it?.length ?: 0 }
+
     /** Text and links, as a GET or an urlencoded POST, to the app's own origin. This comes from the app's manifest as saved, so nothing it says is taken on trust. */
     fun canSend(app: WebApp): Boolean = page(app) != null
 
@@ -77,6 +80,9 @@ data class ShareTarget(
         const val urlencoded = "application/x-www-form-urlencoded"
         const val maxURL = 8 * 1024
         const val maxBody = 64 * 1024
+
+        /** The longest share target a connector's ovenlight.json saves, as a manifest's links are held to 2 KB ([resolving]). */
+        const val maxSaved = 2 * 1024
 
         /**
          * Tells the app's connector this request is a share, so it keeps no copy of the answer and

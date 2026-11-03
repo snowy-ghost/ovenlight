@@ -401,6 +401,21 @@ class AppRegistryTests {
         assertNull(registry.apps.single().shareTarget)
     }
 
+    /** A share target past 2 KB, which no app's manifest declares, isn't saved: a sharer's connector could fill the guest's apps.json with one. */
+    @Test
+    fun testAnOversizedShareTargetIsNotSaved() = runTest {
+        val app = WebApp(name = "Coach", startURL = URI("https://coach.tailabc123.ts.net/"), discovered = true, iconFile = "coach.png")
+        var action = "/share"
+        val registry = answering(listOf(app), mutableListOf()) {
+            """{"name":"Coach","version":1,"icon":"/icon.png","shareTarget":{"action":"$action","method":"GET","enctype":"application/x-www-form-urlencoded","params":{"text":"t"}}}"""
+        }
+        registry.refreshMetadata(app.id)
+        assertEquals("/share", registry.apps.single().shareTarget?.action)
+        action = "/" + "a".repeat(ShareTarget.maxSaved)
+        registry.refreshMetadata(app.id)
+        assertNull(registry.apps.single().shareTarget)
+    }
+
     /** The picker reads each app again for its share target, and an icon the app has stays as it is, with no fetch. */
     @Test
     fun testThePickerKeepsAnIconItHas() = runTest {

@@ -30,7 +30,8 @@ data class OvenlightManifest(
 
         /**
          * The name is cleaned like an invite's labels (see [InviteLink.label]): it names the app
-         * on its tile, and a shared app's comes from someone else's computer.
+         * on its tile, and a shared app's comes from someone else's computer. A share target past
+         * [ShareTarget.maxSaved] is none, as no app's manifest declares one that long.
          */
         fun parse(data: ByteArray): OvenlightManifest? {
             val (manifest, tree) = try {
@@ -41,7 +42,8 @@ data class OvenlightManifest(
             }
             if (manifest.version < 1) return null
             val name = InviteLink.label(manifest.name) ?: return null
-            return manifest.copy(name = name, readShareTarget = "shareTarget" in tree)
+            val target = manifest.shareTarget?.takeIf { it.size <= ShareTarget.maxSaved }
+            return manifest.copy(name = name, shareTarget = target, readShareTarget = "shareTarget" in tree)
         }
     }
 }
