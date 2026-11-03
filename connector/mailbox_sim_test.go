@@ -1173,7 +1173,12 @@ func TestMailboxSimulatorNodeDownAtALostLedger(t *testing.T) {
 			if !s.current(coach) {
 				t.Fatalf("coach's copy after the restart: %q", s.start(coach))
 			}
-			t.Logf("while zeta's node is down, the relay holds its slot %v, which names %d bodies it doesn't hold", s.relay.object(slotOf(t, zeta.device)) != nil, len(missing(zeta)))
+			// The residual bound: a down node's slot is kept whole or dropped whole, never left
+			// naming bodies the relay dropped.
+			t.Logf("while zeta's node is down, the relay holds its slot: %v", s.relay.object(slotOf(t, zeta.device)) != nil)
+			if gone := missing(zeta); len(gone) > 0 {
+				t.Errorf("while zeta's node is down, its slot names bodies the relay doesn't hold: %v", gone)
+			}
 			nodeUp(s.d.nodes["zeta"], host)
 			puts := s.putsTo(slotOf(t, zeta.device))
 			s.live(3 * mailboxPace)
