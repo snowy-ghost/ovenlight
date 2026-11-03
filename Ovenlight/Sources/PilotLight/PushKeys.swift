@@ -113,6 +113,35 @@ enum PushKeys {
     /// A key by its account, as the launch's sweep finds one whose app is gone.
     static func delete(account: String) { SecItemDelete(query(account) as CFDictionary) }
 
+    /// The item that holds this iPhone's binding at the relay (`PushRegistration.Binding`): in
+    /// the keys' group, readable after the first unlock, as a background push needs it, and
+    /// on this device only, so no backup brings its secret to another iPhone.
+    private static let bindingService = service + ".binding"
+
+    static func binding() -> Data? {
+        var lookup = query("binding", service: bindingService)
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        lookup[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess else { return nil }
+        return item as? Data
+    }
+
+    /// Nil deletes it.
+    static func setBinding(_ data: Data?) {
+        let item = query("binding", service: bindingService)
+        guard let data else {
+            SecItemDelete(item as CFDictionary)
+            return
+        }
+        if SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
+            var added = item
+            added[kSecValueData as String] = data
+            added[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(added as CFDictionary, nil)
+        }
+    }
+
     #if DEBUG
     /// Tests start without keys.
     static func deleteAll() {
@@ -127,7 +156,7 @@ enum PushKeys {
                                                        kSecAttrComment as String: muted ? mutedComment : ""] as CFDictionary)
     }
 
-    private static func query(_ account: String) -> [String: Any] {
+    private static func query(_ account: String, service: String = service) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
