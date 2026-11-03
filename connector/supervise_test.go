@@ -1830,7 +1830,10 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	// Two owners show in status with Pilot Light off, and once with it on.
 	two := &twoOwners{First: "alex@example.com", Others: []appLogin{{"notes", "sam@work.example"}}}
 	reply.Store(&controlReply{OK: true, Processes: map[string]ProcessStatus{}, PilotLight: &pilotView{TwoOwners: two}})
-	if text := status(); strings.Count(text, twoOwnersLine(two)) != 1 || strings.Contains(text, "Pilot Light:") {
+	text := status()
+	// The logins are others' choice, so the line carries them in the answer's fence.
+	tag := regexp.MustCompile(`<(untrusted-[0-9a-f]{8,})>`).FindStringSubmatch(text)
+	if tag == nil || strings.Count(text, twoOwnersLine(two.fenced(&fence{tag: tag[1]}))) != 1 || strings.Contains(text, "Pilot Light:") {
 		t.Errorf("status text, two owners, Pilot Light off:\n%s", text)
 	}
 	reply.Store(&controlReply{OK: true, Processes: map[string]ProcessStatus{}, PilotLight: &pilotView{TwoOwners: two, Active: true}})
