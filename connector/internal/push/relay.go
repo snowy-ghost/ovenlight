@@ -47,7 +47,7 @@ const (
 	StatusFailed = "failed"
 	// StatusNotAllowed is a push the relay didn't send: the phone at that address doesn't
 	// allow its grant (it removed the app, or has no binding at the relay), so the
-	// registrations holding that grant go without their address (see Registry.DropGrants).
+	// registrations at that address with that grant go without it (see Registry.DropGrants).
 	StatusNotAllowed = "not_allowed"
 	// StatusPhoneLimit is an alert the relay didn't send: the connector sent alerts to
 	// as many phones as it may in the last 30 days, and this one isn't among them.

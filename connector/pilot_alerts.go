@@ -473,7 +473,7 @@ func (d *daemon) allClear(ctx context.Context) {
 	var again []string
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
 	var gone []push.Address
-	var denied []string
+	var denied []push.Outgoing
 	for i, out := range outs {
 		switch {
 		case i >= len(results):
@@ -481,7 +481,7 @@ func (d *daemon) allClear(ctx context.Context) {
 		case results[i].Status == push.StatusGone:
 			gone = append(gone, out.To)
 		case results[i].Status == push.StatusNotAllowed:
-			denied = append(denied, out.Grant)
+			denied = append(denied, out)
 		case results[i].Status == push.StatusFailed && results[i].Passing:
 			again = append(again, out.To.ID())
 		}

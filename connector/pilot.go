@@ -1068,7 +1068,7 @@ func sealable(regs []push.Registration) []keyed {
 func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
 	var out notified
 	var gone []push.Address
-	var denied []string
+	var denied []push.Outgoing
 	for i, res := range results {
 		switch res.Status {
 		case push.StatusSent:
@@ -1078,7 +1078,7 @@ func (p *pilot) settle(slug string, regs []push.Registration, results []push.Res
 		case push.StatusGone:
 			gone = append(gone, *regs[i].To)
 		case push.StatusNotAllowed:
-			denied = append(denied, regs[i].Grant)
+			denied = append(denied, push.Outgoing{To: *regs[i].To, Grant: regs[i].Grant})
 		}
 	}
 	p.counts.phoneLimit(slug, out.PhoneLimit)
@@ -1631,10 +1631,10 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	watching, held := beat.Watching, beat.Refused
 	// The down messages whose phone doesn't allow their grant: the relay doesn't watch
 	// them, and their registrations go without the address.
-	var denied []string
+	var denied []push.Outgoing
 	for _, i := range beat.NotAllowed {
 		if err == nil && i >= 0 && i < len(down) {
-			denied = append(denied, down[i].Grant)
+			denied = append(denied, down[i])
 		}
 	}
 	if len(denied) > 0 {

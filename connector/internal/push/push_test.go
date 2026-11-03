@@ -382,8 +382,8 @@ func TestOwnersBySleep(t *testing.T) {
 	}
 }
 
-// A grant the relay refused takes the address from the registrations holding it alone,
-// which keep their keys, and from disk too.
+// A grant the relay refused takes the address from the registrations at that address
+// holding it alone, which keep their keys, and from disk too.
 func TestDropGrants(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "push.json")
 	r, err := OpenRegistry(path)
@@ -393,7 +393,7 @@ func TestDropGrants(t *testing.T) {
 	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: "g1", Key: "k1", Alerts: true})
 	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: "g2", Key: "k2", Alerts: true})
 	r.Set(Registration{App: "chores", Device: "tablet", UserID: "guest:kim", Key: "k3"})
-	if err := r.DropGrants([]string{"g1", ""}); err != nil {
+	if err := r.DropGrants([]Outgoing{{To: *apns("01"), Grant: "g1"}, {To: *apns("02"), Grant: "g2"}, {To: *apns("01")}}); err != nil {
 		t.Fatal(err)
 	}
 	again, err := OpenRegistry(path)

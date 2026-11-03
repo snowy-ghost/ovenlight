@@ -196,15 +196,18 @@ func (r *Registry) DropAddresses(gone []Address) error {
 	return err
 }
 
-// DropGrants forgets the addresses of the registrations holding these grants, which the
-// relay answered not_allowed: the phone no longer allows them, or has no binding there.
-// Each keeps its key, as with DropAddresses, so the phone's copies still go, and takes no
-// push until the phone registers again with a grant the relay confirmed.
-func (r *Registry) DropGrants(grants []string) error {
+// DropGrants forgets the addresses of the registrations these pushes went to, which the
+// relay answered not_allowed: the phone no longer allows the grant, or has no binding
+// there. Only a registration still at that exact address with that grant loses it: the
+// grant stays the same when the phone's address changes, so a push still on its way to
+// the old address mustn't take the new one. Each keeps its key, as with DropAddresses, so
+// the phone's copies still go, and takes no push until the phone registers again with a
+// grant the relay confirmed.
+func (r *Registry) DropGrants(denied []Outgoing) error {
 	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
 		changed := false
 		for i, reg := range regs {
-			if reg.Grant != "" && slices.Contains(grants, reg.Grant) {
+			if reg.To != nil && reg.Grant != "" && slices.ContainsFunc(denied, func(o Outgoing) bool { return o.Grant == reg.Grant && reg.To.is(o.To) }) {
 				regs[i].To, regs[i].Grant, changed = nil, "", true
 			}
 		}

@@ -1986,13 +1986,13 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		results = append(results, copies...)
 	}
 	var gone []push.Address
-	var denied []string
+	var denied []push.Outgoing
 	for i, res := range results {
 		switch res.Status {
 		case push.StatusGone:
 			gone = append(gone, devices[i].To)
 		case push.StatusNotAllowed:
-			denied = append(denied, devices[i].Grant)
+			denied = append(denied, push.Outgoing{To: devices[i].To, Grant: devices[i].Grant})
 		}
 		switch {
 		case owed[i] == "":

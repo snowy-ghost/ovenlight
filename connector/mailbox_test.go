@@ -5641,6 +5641,39 @@ func TestMailboxWakesCarryTheirGrant(t *testing.T) {
 	}
 }
 
+// A phone whose push address changed, with the same key and grant, keeps its new address
+// when an owed wake to its old one comes back not_allowed.
+func TestMailboxStaleNotAllowedKeepsTheNewAddress(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	// Keep Warm turns off for guests: Sam's tablet owes an off, whose wake is paced.
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
+	s.keepWarm("coach", keepWarmOwner)
+	tablet.want = mailbox.KindOff
+	s.round(time.Second)
+	key := slotOf(t, tablet.device)
+	if w := s.d.pilot.box.ledger.Read().Slots[key].Wake; w == nil {
+		t.Fatal("no wake owed")
+	}
+	// The tablet's token changes: it unbinds the old address at the relay and registers
+	// the new one with the same key and grant.
+	moved := tablet.device
+	moved.token = newDevice(t, "c3").token
+	if rec := s.send("coach", samDev, "POST", pushPath, moved.body(true)); rec.Code != 200 {
+		t.Fatalf("registering the new address: %d %s", rec.Code, rec.Body)
+	}
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusNotAllowed})
+	s.round(time.Hour + time.Minute)
+	for _, reg := range s.d.pilot.reg.All() {
+		if reg.Device == samDev.DeviceID && reg.To == nil {
+			t.Fatalf("the tablet's new address went for its old one's not_allowed: %+v", reg)
+		}
+	}
+}
+
 // A revocation's wake owed to a phone the ledger holds no grant for ends without a
 // request, as on gone, and the other phones' wakes still go.
 func TestMailboxRevocationWithNoGrantWakesNothing(t *testing.T) {
