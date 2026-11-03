@@ -1406,6 +1406,41 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNotEqual(store.lastLook, before, "a read")
     }
 
+    /// A purchase the Pilot Light screen began keeps the plans up over a covering answer there
+    /// alone: once that screen goes with its purchase still under way, never hearing it end, the
+    /// next one shows Pilot Light on.
+    @MainActor
+    func testAPurchaseTheScreenNeverHearsEndGoesWithIt() async throws {
+        let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        addTeardownBlock { @MainActor in
+            ComputersProtocol.reset()
+            await node.stop()
+            node.pretend(sessionsThrough: nil)
+            nodes.pretend(ownerEnabled: enabled)
+            store.ownerForgotten()
+            sharing.forget()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        let host = "mac.tailabc123.ts.net"
+        store.ownerForgotten()
+        sharing.forget()
+        nodes.pretend(ownerEnabled: true)
+        node.pretend(sessionsThrough: [ComputersProtocol.self])
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","OS":"linux","Online":true,"UserID":1,"Tags":["tag:ovenlight-app-chores"]}}}"#.utf8)))
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        ComputersProtocol.set(host, .covered(proof: nil))
+        await store.look(apps: [])
+        XCTAssertEqual(store.coverage, .elsewhere)
+        XCTAssertEqual(store.offer(purchasing: true), .plans(looking: false), "the screen whose purchase is under way")
+        XCTAssertEqual(store.offer(), .status, "the next screen")
+    }
+
     /// A computer whose listing answers while its people or feedback don't is still read, and
     /// its covering answer replaces the plans. Sharing keeps it, saying why.
     @MainActor
