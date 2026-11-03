@@ -682,6 +682,21 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    /// A step that ends as its watch's last sleep does (here holding the main actor past it)
+    /// doesn't say it's stuck afterwards.
+    @MainActor
+    func testAStepEndingAsItsWatchWakesIsntStuck() async throws {
+        var holds = true
+        let node = MembershipNode(id: "late-watch-test-\(UUID().uuidString)") {
+            if holds { holds = false; Thread.sleep(forTimeInterval: 0.6) }
+            return nil
+        }
+        node.stepLimit = .milliseconds(100)
+        await node.start()
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertFalse(node.state.isStuck, "the start said it was stuck after it ended")
+    }
+
     /// A Create that failed says why under the name until the name changes: then the footer is
     /// the name's again, with any namesake warning that says why Create waits. Editing back to
     /// the name doesn't bring the error back, and a group's failed Create says why on its own

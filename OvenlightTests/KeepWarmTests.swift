@@ -285,6 +285,7 @@ final class StubProtocol: URLProtocol {
     private static var _delay: TimeInterval = 0
     private static var _dribbled: Set<String> = []
     private static var _onRequest: ((URLRequest) -> Void)?
+    private static var _asleep: Set<String> = []
 
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] {
         get { lock.withLock { _answers } }
@@ -310,6 +311,11 @@ final class StubProtocol: URLProtocol {
         get { lock.withLock { _onRequest } }
         set { lock.withLock { _onRequest = newValue } }
     }
+    /// Hosts that never answer, as a computer asleep.
+    static var asleep: Set<String> {
+        get { lock.withLock { _asleep } }
+        set { lock.withLock { _asleep = newValue } }
+    }
     private var dribble: Timer?
 
     static func session() -> URLSession {
@@ -327,6 +333,7 @@ final class StubProtocol: URLProtocol {
         let url = request.url!
         Self.lock.withLock { Self._seen.append(request) }
         Self.onRequest?(request)
+        if Self.asleep.contains(url.host ?? "") { return }
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)

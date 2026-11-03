@@ -867,32 +867,130 @@ final class PushRegistrationTests: XCTestCase {
     /// Sign Out tells the computers of the apps found on them to forget this iPhone before the
     /// owner's node logs out, since a node logged out sends nothing.
     func testSigningOutTellsTheConnectors() async throws {
-        let (posted, removal, owed) = try await signOut(answering: 200)
-        XCTAssertEqual(posted, [removal], "the computer wasn't told")
-        XCTAssertNil(owed, "the removal is still owed")
+        let out = try await signOut(answering: 200)
+        XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]], "the computer wasn't told")
+        XCTAssertNil(out.owed[Self.coach], "the removal is still owed")
     }
 
     /// A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in.
     func testSigningOutTriesAFailingRemovalOnce() async throws {
-        let (posted, removal, owed) = try await signOut(answering: 503)
-        XCTAssertEqual(posted, [removal], "the removal was tried again")
-        XCTAssertNotNil(owed, "the removal isn't owed")
+        let out = try await signOut(answering: 503)
+        XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]], "the removal was tried again")
+        XCTAssertNotNil(out.owed[Self.coach], "the removal isn't owed")
     }
 
-    /// Signs out with one app found on the owner's computer, whose connector answers its
-    /// removal with `status`. What was posted to it, the removal, and what's still owed there.
-    private func signOut(answering status: Int) async throws -> (posted: [Data?], removal: Data, owed: PushRegistration.Pending?) {
-        let nodes = NodeManager.shared
+    /// A registration on its way as Sign Out starts ends first, and then its removal goes.
+    func testSigningOutSendsTheRemovalAfterARegistrationUnderWay() async throws {
+        let out = try await signOut(answering: 200, registering: [Self.coach], cap: .seconds(5))
+        XCTAssertEqual(out.posted[Self.coach]?.count, 2, "the registration and its removal")
+        XCTAssertEqual(out.posted[Self.coach]?.last ?? nil, out.removals[Self.coach], "the removal didn't go last")
+        XCTAssertNil(out.owed[Self.coach], "the removal is still owed")
+    }
+
+    /// A computer that never answers holds Sign Out only until the cap, and holds no other
+    /// back: the awake one's removal goes after its registration, and the asleep one's stays owed.
+    func testSigningOutGivesUpOnAnAsleepComputerAtTheCap() async throws {
+        let out = try await signOut(answering: 200, hosts: [Self.coach, Self.recipes], registering: [Self.coach],
+                                    asleep: [Self.recipes], cap: .seconds(5))
+        XCTAssertEqual(out.posted[Self.coach]?.last ?? nil, out.removals[Self.coach])
+        XCTAssertNil(out.owed[Self.coach], "the awake computer's removal is still owed")
+        XCTAssertNotNil(out.owed[Self.recipes], "the asleep computer's removal isn't owed")
+        XCTAssertLessThan(out.took, .seconds(15), "Sign Out waited past the cap")
+    }
+
+    /// A registration answered once its app's removal is owed, as after Sign Out's forget, isn't
+    /// taken: its computer isn't counted as having Pilot Light, and the removal goes after it.
+    @MainActor
+    func testARegistrationAnsweredDuringASignOutIsNotTaken() async throws {
+        let registration = PushRegistration.shared, nodes = NodeManager.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = UserDefaults.standard
+        let keys = [PushRegistration.pendingKey, PushRegistration.notifiesKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        keys.forEach(defaults.removeObject)
+        StubProtocol.answers = ["/__ovenlight/push": (200, [:], Data(#"{"notifies":true}"#.utf8))]
+        StubProtocol.delay = 0.5
+        defer {
+            StubProtocol.answers = [:]
+            StubProtocol.delay = 0
+            StubProtocol.seen = []
+        }
+        nodes.owner.pretend(sessionsThrough: [StubProtocol.self])
+        defer { nodes.owner.pretend(sessionsThrough: nil) }
+        nodes.owner.pretend(readyWith: StubProtocol.session())
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        await registry.mergeDiscovered([DiscoveredApp(host: Self.coach, manifest: OvenlightManifest(name: "Coach", version: 1))])
+        let app = try XCTUnwrap(registry.apps.first)
+        registration.cameToFront()
+        registration.registerIfDue(app, node: nodes.owner)
+        registration.forget(app, now: false)
+        // The removal goes only once the registration's answer is in.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while StubProtocol.seen.count < 2, ContinuousClock.now < deadline {
+            registration.retryPending()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(StubProtocol.seen.count, 2, "the registration and then its removal")
+        XCTAssertFalse(registration.hasPilotLight(Self.coach), "the answer was taken")
+    }
+
+    /// Use My Own Computers tapped during a Sign Out, once its removals went, registers nothing
+    /// through the node about to log out, and nor does a notifications switch: the next node's
+    /// removal wouldn't forget it.
+    @MainActor
+    func testATapDuringASignOutRegistersNothingThroughTheOldNode() async throws {
+        let nodes = NodeManager.shared, copies = nodes.appsForCopies
+        defer { nodes.appsForCopies = copies }
+        let defaults = UserDefaults.standard, off = defaults.object(forKey: PushRegistration.offKey)
+        defer {
+            defaults.set(off, forKey: PushRegistration.offKey)
+            PushRegistration.shared.cameToFront()
+        }
+        let out = try await signOut(answering: 200) { registry in
+            nodes.enableOwner()
+            // As a look would while the logout closes the node.
+            nodes.owner.pretend(readyWith: StubProtocol.session(), answering: [Self.coach: true])
+            nodes.appsForCopies = { registry.apps }
+            guard let app = registry.apps.first else { return XCTFail("no app found") }
+            nodes.registerForNotifications()
+            // And a notifications switch flipped meanwhile.
+            PushRegistration.shared.setOn(false, for: app)
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        nodes.pretend(ownerEnabled: false)
+        await nodes.owner.stop(untilClosed: true)
+        XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]], "it registered through the node signing out")
+    }
+
+    private static let coach = "coach.tailabc123.ts.net", recipes = "recipes.tailabc123.ts.net"
+
+    /// Signs out with an app found on the owner's computer at each of `hosts`, whose connectors
+    /// answer with `status`, but never for `asleep`, with a registration on its way to each of
+    /// `registering`, and the removals given `cap`. `meanwhile` runs once the node is forgotten.
+    /// What was posted to each host, its removal, what's still owed, and how long it took.
+    @MainActor
+    private func signOut(answering status: Int, hosts: [String] = [PushRegistrationTests.coach], registering: Set<String> = [],
+                         asleep: Set<String> = [], cap: Duration = .seconds(20),
+                         meanwhile: @escaping @MainActor (AppRegistry) async -> Void = { _ in })
+        async throws -> (posted: [String: [Data?]], removals: [String: Data], owed: [String: PushRegistration.Pending], took: Duration) {
+        let nodes = NodeManager.shared, registration = PushRegistration.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
         let defaults = UserDefaults.standard
         let keys = [PushRegistration.pendingKey, "ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey,
-                    NodeManager.hostNameKey]
+                    NodeManager.hostNameKey, NodeManager.enableAfterSignOutKey]
         let saved = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
         defaults.removeObject(forKey: PushRegistration.pendingKey)
+        let wait = registration.removalsWait
+        registration.removalsWait = cap
+        defer { registration.removalsWait = wait }
         // Signing out deletes the owner's node state: the test host's own waits aside.
         let state = NodeManager.stateDirectory(for: Membership.ownerID)
         let aside = dir.appendingPathComponent("owner")
@@ -900,7 +998,10 @@ final class PushRegistrationTests: XCTestCase {
         defer { try? FileManager.default.moveItem(at: aside, to: state) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let hook = nodes.onOwnerForgotten, apps = nodes.owner.launcherApps
-        nodes.onOwnerForgotten = { await registry.removeDiscovered() }
+        nodes.onOwnerForgotten = {
+            await meanwhile(registry)
+            await registry.removeDiscovered()
+        }
         nodes.owner.launcherApps = { registry.apps }
         defer {
             nodes.onOwnerForgotten = hook
@@ -908,18 +1009,28 @@ final class PushRegistrationTests: XCTestCase {
         }
         StubProtocol.seen = []
         StubProtocol.answers = ["/__ovenlight/push": (status, [:], Data("{}".utf8))]
+        StubProtocol.asleep = asleep
+        StubProtocol.delay = registering.isEmpty ? 0 : 0.3
         defer {
             StubProtocol.answers = [:]
             StubProtocol.seen = []
+            StubProtocol.asleep = []
+            StubProtocol.delay = 0
         }
         nodes.owner.pretend(sessionsThrough: [StubProtocol.self])
         defer { nodes.owner.pretend(sessionsThrough: nil) }
         nodes.owner.pretend(readyWith: StubProtocol.session())
 
-        let host = "coach.tailabc123.ts.net"
-        await registry.mergeDiscovered([DiscoveredApp(host: host, manifest: OvenlightManifest(name: "Coach", version: 1))])
-        let key = try XCTUnwrap(PushKeys.key(for: host, owner: true, create: true))
+        await registry.mergeDiscovered(hosts.map { DiscoveredApp(host: $0, manifest: OvenlightManifest(name: $0, version: 1)) })
+        var removals: [String: Data] = [:]
+        for host in hosts {
+            removals[host] = PushRegistration.removal(key: PushKeys.publicKey(of: try XCTUnwrap(PushKeys.key(for: host, owner: true, create: true))))
+        }
+        registration.cameToFront()
+        for app in registry.apps where registering.contains(app.host) { registration.registerIfDue(app, node: nodes.owner) }
+        let started = ContinuousClock.now
         await nodes.disableOwner()
+        let took = ContinuousClock.now - started
         func body(of request: URLRequest) -> Data? {
             guard let stream = request.httpBodyStream else { return request.httpBody }
             stream.open()
@@ -928,10 +1039,13 @@ final class PushRegistrationTests: XCTestCase {
             while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
             return data
         }
-        let posted = StubProtocol.seen.filter { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" }.map(body)
+        var posted: [String: [Data?]] = [:]
+        for host in hosts {
+            posted[host] = StubProtocol.seen.filter { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" }.map(body)
+        }
         let owed = defaults.data(forKey: PushRegistration.pendingKey)
             .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
-        return (posted, PushRegistration.removal(key: PushKeys.publicKey(of: key)), owed[host])
+        return (posted, removals, owed, took)
     }
 
     /// Leaving tells the app's connector to forget this iPhone even with its computer
