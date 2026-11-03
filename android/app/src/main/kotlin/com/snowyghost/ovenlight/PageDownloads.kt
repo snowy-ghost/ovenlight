@@ -134,7 +134,7 @@ class PageDownloads(
                 fetch(url, userAgent, contentDisposition, mimetype, contentLength)
             }
             "blob", "data" -> {
-                if (url.length > HREF_LIMIT && url.startsWith("data:", ignoreCase = true)) return log("refused a data URL over the limit")
+                if (url.length > HREF_LIMIT) return log("refused a download URL over the limit")
                 started.remove(url)
                 started[url] = Started(mimetype.orEmpty(), now())
                 keepPendingSmall()
@@ -180,16 +180,13 @@ class PageDownloads(
     }
 
     /**
-     * What waits to be paired stays small, the oldest going first. Not the blob read: one waits at
-     * a time, already held to [BLOB_LIMIT], and counting it would drop the start it waits for.
+     * What waits to be paired stays small, the oldest going first: each click and start is held to
+     * [HREF_LIMIT] as it comes, so the count bounds the bytes. The one blob read waits apart, held
+     * to [BLOB_LIMIT].
      */
     private fun keepPendingSmall() {
-        fun bytes() = clicks.keys.sumOf { it.length.toLong() } + started.keys.sumOf { it.length.toLong() }
         while (clicks.size > PENDING_CLICKS) clicks.remove(clicks.keys.first())
         while (started.size > PENDING_CLICKS) started.remove(started.keys.first())
-        while (bytes() > PENDING_BYTES && (clicks.isNotEmpty() || started.isNotEmpty())) {
-            if (clicks.isNotEmpty()) clicks.remove(clicks.keys.first()) else started.remove(started.keys.first())
-        }
     }
 
     /**
@@ -389,8 +386,8 @@ class PageDownloads(
 
     companion object {
         // What one page can make Ovenlight hold, run or write: the largest blob over the bridge, the
-        // longest URL a click report or data download may carry, the reports and bytes waiting to
-        // be paired with WebView's start (and how long they wait), downloads at once, how long one
+        // longest URL a click report or a blob or data download may carry, the reports waiting to be
+        // paired with WebView's start (and how long they wait), downloads at once, how long one
         // may take, the free space a download must leave on the phone (checked every
         // SPACE_CHECK_BYTES), and the files that may wait for an app's sheet.
         const val BLOB_LIMIT = 32 * 1024 * 1024
@@ -400,7 +397,6 @@ class PageDownloads(
         /** How many times, and how long each, an http download waits for the click report that names it. */
         const val CLICK_WAITS = 10
         const val CLICK_WAIT_MILLIS = 50L
-        const val PENDING_BYTES = BLOB_LIMIT.toLong()
         const val PAIR_MILLIS = 5_000L
         const val CONCURRENT = 3
         const val READ_TIMEOUT_SECONDS = 30L
