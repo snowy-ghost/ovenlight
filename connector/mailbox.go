@@ -1525,9 +1525,13 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 
 // pace counts a copy that landed, or that the relay refused, against its device's pace
 // from that answer, which slow bodies can bring minutes after the round began. A refusal
-// counts as early, so the next try waits the pace out.
+// counts as early, so the next try waits the pace out. An answer is never stamped before
+// its round: after a clock set back mid-round, the next round's setBack moves the stamp.
 func (r *boxRound) pace(t *boxTarget, refused bool) {
 	box, paced, now := r.d.pilot.box, t.job.paced(t.key), r.d.pilot.now().Round(0)
+	if now.Before(r.now) {
+		now = r.now
+	}
 	last := box.paced[paced]
 	box.paced[paced] = pace{stamp: stamp{now, r.gen}, copied: now, early: refused || now.Sub(last.copied) < mailboxPace}
 }

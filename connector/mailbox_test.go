@@ -6568,6 +6568,51 @@ func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
 	}
 }
 
+// An early copy that lands after the wall clock was set back during its round keeps its
+// pace from the landing: past a pace back, finish would otherwise count it as not sent,
+// and a little back, the next round's setBack would move it back a second time.
+func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
+	for _, back := range []time.Duration{20 * time.Minute, 2 * time.Minute} {
+		t.Run(back.String(), func(t *testing.T) {
+			s := newScene(t, "")
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			slot := slotOf(t, owner.device)
+			s.relay.mu.Lock()
+			s.relay.putHook = func(name string, _ []byte) {
+				s.relay.mu.Lock()
+				body := strings.HasPrefix(name, push.BoxBody+"/")
+				if body {
+					s.relay.putHook = nil
+				}
+				s.relay.mu.Unlock()
+				if body {
+					s.clock.step(-back)
+				}
+			}
+			s.relay.mu.Unlock()
+			s.write("coach")
+			s.round(mailboxAfterWrite) // an early copy, the clock set back as its bodies upload
+			landed, from := s.clock.now(), s.requests()
+			copies := func() int {
+				return len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot }))
+			}
+			for s.clock.now().Before(landed.Add(mailboxPace - time.Minute)) {
+				s.write("coach")
+				s.live(time.Minute)
+			}
+			if got := copies(); got != 0 {
+				t.Errorf("%d copies within a pace of the last one's landing, the app written each minute", got)
+			}
+			s.write("coach")
+			s.live(3 * time.Minute)
+			if copies() == 0 {
+				t.Error("no copy a pace after the last one's landing")
+			}
+		})
+	}
+}
+
 // A guest's copy held to the next pace for the budget goes at that pace's start all the
 // same once the wall clock is set back, not a pace from the set back.
 func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
