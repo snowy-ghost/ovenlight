@@ -661,16 +661,15 @@ somewhere that isn't the owner's, so it is sealed like a message.
   forgets the names of invites already closed. Someone holding the link could then upload
   a starter signed with a key of their own: until the claim lands, the phone shows their
   pages at the app's real address, under the owner's name. A starter copy opens no other
-  site or app on either phone (a link, `window.open` or a form to another site is
-  refused, since the phone's browser would load it over the phone's own internet), but
-  the pages can say anything. Their scripts can still send what the pages show, or what
-  the person types, to a server the forger picks: on both phones through the WebRTC gap
-  in a frame's first document (see [On the phone](#on-the-phone)), on iOS 26 also through
-  WebTransport, and on Android also through DNS prefetch. That is no more than the same
-  person gets by sending their own invite in its place. The claimed app then starts in a
-  fresh data store.
-  The phone derives the starter's name and key from the link's auth key, and opens a
-  starter only when that key signed it and it names the link's host and invite, so a
+  site or app on either phone (a link, `window.open` or a form to another site is refused,
+  since the phone's browser would load it over the phone's own internet), but the pages
+  can say anything. Their scripts can still send what the pages show, or what the person
+  types, to a server the forger picks: on both phones through the WebRTC gap in a frame's
+  first document (see [On the phone](#on-the-phone)), on iOS 26 also through WebTransport,
+  and on Android also through DNS prefetch. That is no more than the same person gets by
+  sending their own invite in its place. The claimed app then starts in a fresh data
+  store. The phone derives the starter's name and key from the link's auth key, and opens
+  a starter only when that key signed it and it names the link's host and invite, so a
   starter sealed again under another invite's key opens nowhere. A starter is built as the
   person invited, and the app is asked, as them, only for the start page, where it
   redirects, and the owner's paths without a query that the answers kept so far name word
@@ -680,10 +679,12 @@ somewhere that isn't the owner's, so it is sealed like a message.
   pages never reach them, nor the path of any page the owner opened, nor an owner's path
   that merely answers everyone alike, such as a search in a path segment or an upload's
   unguessable URL, unless the app's own answers to the person invited name it. A leaked
-  link opens the starter until the invite is claimed, canceled or expires, as it can
-  already join. Once the subscription has ended, a claim or cancel no longer empties it,
-  and the relay keeps it as Retention says. A group invite has no starter: it belongs to
-  no one, so there's no one to build it as.
+  link opens the starter until the invite is claimed or canceled, as it can already join,
+  since either empties it in the same round. Past the invite's expiry Ovenlight no longer
+  opens it, but other software holding the link still can, until the owner's computer next
+  reaches the relay or the name's hold ends (see Retention). Once the subscription has
+  ended, a claim or cancel no longer empties it, and the relay keeps it as Retention says.
+  A group invite has no starter: it belongs to no one, so there's no one to build it as.
 - **Retention.** A phone opens a starter only until the expiry the connector signs into
   it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
   hour after its name's hold ends, which is 30 days after the invite expires and at most
