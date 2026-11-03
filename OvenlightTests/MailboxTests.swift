@@ -1121,7 +1121,7 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// A phone with no purchase of its own hands one a computer holds, whatever store sold it,
-    /// to the computers with none the relay takes, once a launch, and one whose purchase the
+    /// to the computers with none the relay takes, at most hourly, and one whose purchase the
     /// relay takes keeps it, so two phones don't take turns replacing it.
     @MainActor
     func testAProofOnOneComputerGoesToTheOthers() throws {
@@ -1140,7 +1140,12 @@ final class PilotLightActivationTests: XCTestCase {
         let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:], online: online))
         XCTAssertEqual(handed.proof, "play:token")
         XCTAssertEqual(handed.hosts, ["b.ts.net", "c.ts.net"])
-        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": "play:token", "c.ts.net": "play:token"], online: online))
+        let now = Date.now
+        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": ("play:token", now - 60), "c.ts.net": ("play:token", now - 60)],
+                                              online: online, now: now))
+        // As a Play purchase back from account hold, which keeps its token, for a computer that refused it.
+        XCTAssertEqual(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": ("play:token", now - 60), "c.ts.net": ("play:token", now - 3601)],
+                                                online: online, now: now)?.hosts, ["c.ts.net"], "an hour on, the refused computer is handed it again")
         XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: ["a.ts.net": try status(active: true), "b.ts.net": try status(active: false)], sent: [:], online: online),
                      "a computer that doesn't show its purchase has none to hand on")
         let own = try XCTUnwrap(PilotLightStore.handOffs(own: "apple:jws", computers: ["a.ts.net": try status(active: true, proof: "play:token"),

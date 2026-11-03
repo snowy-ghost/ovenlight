@@ -60,11 +60,15 @@ final class PilotLightStore: ObservableObject {
 
     private var updates: Task<Void, Never>?
     private var statusUpdates: Task<Void, Never>?
-    /// Each computer's admin host, and the purchase it was handed this launch.
-    private var sent: [String: String] = [:]
+    /// Each computer's admin host, and the purchase it was handed and when.
+    private var sent: [String: (proof: String, at: Date)] = [:]
     /// When one of the owner's computers last answered a read. Readable for tests.
     private(set) var lastLook: Date?
     static let lookEvery: TimeInterval = 60
+    /// How long a computer that took a purchase but doesn't have Pilot Light on waits to be
+    /// handed it again: a Play purchase back from account hold keeps its token, and the
+    /// computer's connector asks the relay about a refused one again only once it's handed.
+    static let handAgainEvery: TimeInterval = 3600
     /// Each computer's read under way, by admin host: another look waits on it rather than ask again.
     private var reading: [String: Task<Void, Never>] = [:]
     /// Sign-outs so far: an answer to a read begun before one is dropped.
@@ -264,6 +268,8 @@ final class PilotLightStore: ObservableObject {
                   transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
             if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
         }
+        // A purchase found again, as a restore finds one, goes to every computer again.
+        if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
         willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
         isLapsing = await Self.isLapsing()
@@ -423,13 +429,13 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// The computers' answers to a hand-off, sent when the change counts were `asked`. One
-    /// that took it isn't handed it again this launch; one that didn't is tried again as the
-    /// computers next answer. Once one has Pilot Light on, every app registers again, as at a
+    /// that took it isn't handed it again for an hour (`handAgainEvery`); one that didn't is
+    /// tried again as the computers next answer. Once one has Pilot Light on, every app registers again, as at a
     /// return to the front, and its connector's answer says `notifies`, which the mailbox and
     /// background refresh go by.
     func took(_ answers: [String: Computer], proof: String, asked: [String: Int]) {
         for (host, computer) in answers {
-            if case .status = computer { sent[host] = proof }
+            if case .status = computer { sent[host] = (proof, .now) }
             computers[host] = newer(computer, on: host, asked: asked)
         }
         guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
@@ -439,16 +445,19 @@ final class PilotLightStore: ObservableObject {
 
     /// What to hand on, and to which computers: this iPhone's own purchase or, with none here,
     /// one a computer holds that the relay takes, whatever store sold it, to each computer
-    /// with none the relay takes that wasn't handed it this launch. A computer whose purchase
+    /// with none the relay takes that wasn't handed it in the last hour. A computer whose purchase
     /// the relay takes keeps it, so two phones with a purchase each don't take turns replacing it.
     /// One listed offline (`online` lacks it) is handed nothing until it's back.
-    static func handOffs(own: String?, computers: [String: Computer], sent: [String: String],
-                         online: Set<String>) -> (proof: String, hosts: [String])? {
+    static func handOffs(own: String?, computers: [String: Computer], sent: [String: (proof: String, at: Date)],
+                         online: Set<String>, now: Date = .now) -> (proof: String, hosts: [String])? {
         let statuses = computers.compactMap { host, computer in
             if case .status(let status) = computer { (host: host, status: status) } else { nil }
         }.sorted { $0.host < $1.host }
         guard let proof = own ?? statuses.lazy.filter(\.status.active).compactMap(\.status.proof).first else { return nil }
-        let hosts = statuses.filter { !$0.status.active && sent[$0.host] != proof && online.contains($0.host) }.map(\.host)
+        let hosts = statuses.filter { status in
+            let handed = sent[status.host].map { $0.proof == proof && now.timeIntervalSince($0.at) < handAgainEvery } ?? false
+            return !status.status.active && !handed && online.contains(status.host)
+        }.map(\.host)
         return hosts.isEmpty ? nil : (proof, hosts)
     }
 }
