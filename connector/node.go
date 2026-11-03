@@ -45,10 +45,6 @@ type devOptions struct {
 	HeadscaleConfig string
 }
 
-// adminPort is the tailnet port of the owner's admin API on every app node. The policy
-// that setup-sharing writes lets guests reach only :443, so they never get here.
-const adminPort = 8443
-
 // appNode is one published app: its own tsnet node, named after the slug, serving
 // HTTPS on :443 (proxying to the app on 127.0.0.1) and the admin API on :8443.
 type appNode struct {
@@ -297,7 +293,7 @@ func (n *appNode) start() error {
 	n.lc, n.whoIs = lc, lc.WhoIs
 	go n.watch()
 	go n.serve(443, n, func(up bool, errText string) { n.setServing(up, errText) })
-	go n.serve(adminPort, n.adminHandler(), func(up bool, _ string) {
+	go n.serve(policy.DefaultAdminPort, n.adminHandler(), func(up bool, _ string) {
 		n.mu.Lock()
 		n.adminUp = up
 		n.mu.Unlock()
@@ -841,7 +837,7 @@ func (n *appNode) status() NodeStatus {
 		s.URL = "https://" + n.dnsName + "/"
 	}
 	if n.dnsName != "" && n.adminUp {
-		s.AdminURL = fmt.Sprintf("https://%s:%d/", n.dnsName, adminPort)
+		s.AdminURL = fmt.Sprintf("https://%s:%d/", n.dnsName, policy.DefaultAdminPort)
 	}
 	return s
 }

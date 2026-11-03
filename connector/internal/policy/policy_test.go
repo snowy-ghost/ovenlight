@@ -261,7 +261,7 @@ func TestProposedPolicySemantics(t *testing.T) {
 			var ownerRules []string
 			d, _ := parseDoc(proposed)
 			for _, r := range d.rules {
-				if isOwnRule(r, cfg.withDefaults()) {
+				if isOwnRule(r, cfg.sorted()) {
 					var hosts []string
 					for _, dst := range r.dst {
 						host, _ := hostOf(r.section, dst)
@@ -270,7 +270,7 @@ func TestProposedPolicySemantics(t *testing.T) {
 					ownerRules = append(ownerRules, fmt.Sprintf("%s %v", r.src[0].value, hosts))
 				}
 			}
-			want := fmt.Sprintf("%s %v", owner, cfg.withDefaults().appTags())
+			want := fmt.Sprintf("%s %v", owner, cfg.sorted().appTags())
 			if len(ownerRules) != 1 || ownerRules[0] != want {
 				t.Errorf("%s: owner rules %q, want [%q]", c.name, ownerRules, want)
 			}
@@ -553,7 +553,7 @@ func TestOtherUsersOwnerShapedRulesStay(t *testing.T) {
 			}
 		}
 		added := slices.ContainsFunc(report.Changes, func(ch string) bool { return strings.HasPrefix(ch, "Add one rule to grants: "+c.cfg.Owner) })
-		if want := ownerRule(c.cfg.withDefaults()); added != c.added || (added && !strings.Contains(string(proposed), want)) {
+		if want := ownerRule(c.cfg.sorted()); added != c.added || (added && !strings.Contains(string(proposed), want)) {
 			t.Errorf("%s: changes %q, want an owner rule added: %v:\n%s", c.name, report.Changes, c.added, proposed)
 		}
 	}
