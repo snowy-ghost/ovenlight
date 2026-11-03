@@ -1805,6 +1805,14 @@ final class FeedbackTests: XCTestCase {
         XCTAssertEqual(keys, ["note": "hi", "pageUrl": ""], "no screenshot key at all")
     }
 
+    /// A note of only what the connector strips is empty, as the connector would find it.
+    func testAFeedbackNoteOfStrippedCharactersIsEmpty() {
+        XCTAssertThrowsError(try FeedbackPayload.make(note: "\u{202A}", pageURL: nil, png: nil)) {
+            XCTAssertEqual($0 as? FeedbackPayload.Problem, .empty)
+        }
+        XCTAssertEqual(try FeedbackPayload.make(note: " \u{2066}Soup\u{0}\n\tbowls\u{2069}", pageURL: nil, png: nil).note, "Soup\n\tbowls")
+    }
+
     /// A fragment can hold what the page keeps from its server, such as a share link's key. The
     /// query goes too, as the connector drops it, so a long one doesn't lose the page.
     func testTheAddressGoesWithoutItsFragment() throws {
