@@ -6193,6 +6193,33 @@ func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// A manifest the relay refuses stale spent a write all the same, as the relay counts it
+// before its seq check: the pace charges the tries of a seq climbing past one never
+// noted, so the copies after them don't go past the day's writes.
+func TestMailboxBudgetChargesStaleTries(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60, "Sam")
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	// Four writes left, which the owner's body, its manifest's two tries and Sam's body
+	// would spend: Sam's manifest would go on the room kept for revocations.
+	s.relay.writes = s.relay.wrote[day] + 4
+	s.relay.seqs[slotOf(t, owner.device)] = s.clock.now().Add(10 * 24 * time.Hour).UnixMilli()
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if len(s.manifestPuts(from)) < 2 {
+		t.Fatalf("the owner's manifest went %d times, want a stale try and its retry", len(s.manifestPuts(from)))
+	}
+	s.relay.mu.Lock()
+	wrote, writes := s.relay.wrote[day], s.relay.writes
+	s.relay.mu.Unlock()
+	if wrote > writes {
+		t.Errorf("the round wrote %d past the day's writes after the stale tries", wrote-writes)
+	}
+}
+
 // The relay's word on the day's writes outlasts a restart with the ledger, so no copy goes
 // alone to hear it again: one does only once the ledger is lost.
 func TestMailboxBudgetKeepsTheDaysWordAcrossARestart(t *testing.T) {

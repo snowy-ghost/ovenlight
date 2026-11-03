@@ -1537,6 +1537,17 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 			p.box.saveWrites()
 		}
 	}
+	switch relayCode(err) {
+	case push.CodeStale, push.CodeBusy, push.CodeOverQuota, push.CodeNotYours:
+		// The box refused it after the relay counted it, with no word of what's left: it's
+		// charged as the write it was.
+		now := p.relayTime(p.now())
+		p.box.mu.Lock()
+		if p.box.knowsLocked(now, r.proof) {
+			p.box.writes.Left = max(p.box.writes.Left-1, 0)
+		}
+		p.box.mu.Unlock()
+	}
 	return err
 }
 
