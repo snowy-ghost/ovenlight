@@ -187,7 +187,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 for (line in PilotLightCopy.pitch) Text(line, style = MaterialTheme.typography.bodyLarge)
             }
-            if (state.looking && !state.pending && !state.onHold && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
+            if (state.looking && !state.pending && !state.active) Footer(ConnectionCopy.lookingFor(owner = null))
             when {
                 state.pending -> Footer(PilotLightCopy.PENDING)
                 state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -203,7 +203,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                         }
                     }
                 }
-                state.onHold -> Footer(PilotLightCopy.ON_HOLD)
+                // Off only once the computers have answered: another purchase may still cover.
+                state.onHold -> if (!state.looking) Footer(PilotLightCopy.ON_HOLD)
                 state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
                 state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
                 state.plansProblem != null -> Column {

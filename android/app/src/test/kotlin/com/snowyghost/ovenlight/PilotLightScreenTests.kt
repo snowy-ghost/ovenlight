@@ -127,7 +127,7 @@ class PilotLightScreenTests {
     @Test
     fun testAHeldSubscriptionAsksToFixThePaymentInPlaceOfThePlans() {
         var managed = 0
-        show(PilotLightScreenState(onHold = true, looking = true, plans = listOf(yearly, monthly), manage = { managed++ }))
+        show(PilotLightScreenState(onHold = true, plans = listOf(yearly, monthly), manage = { managed++ }))
         inEveryLook {
             assertShows(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGE, PilotLightCopy.RESTORE)
             assertLacks("Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.ON, ConnectionCopy.lookingFor(owner = null))
@@ -146,6 +146,16 @@ class PilotLightScreenTests {
         inEveryLook {
             assertShows(PilotLightCopy.ON, PilotLightCopy.ON_HOLD_COVERED, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE)
             assertLacks(PilotLightCopy.ON_HOLD, "Yearly", PilotLightCopy.SUBSCRIBE)
+        }
+    }
+
+    /** Held, while this opening's reads of the computers are out: the line that says so, not that Pilot Light is off, since another purchase may cover. */
+    @Test
+    fun testAHeldSubscriptionWaitsForTheComputersBeforeSayingOff() {
+        show(PilotLightScreenState(onHold = true, looking = true, plans = listOf(yearly, monthly)))
+        inEveryLook {
+            assertShows(ConnectionCopy.lookingFor(owner = null), PilotLightCopy.MANAGE)
+            assertLacks(PilotLightCopy.ON_HOLD, PilotLightCopy.ON, "Yearly", PilotLightCopy.SUBSCRIBE)
         }
     }
 
