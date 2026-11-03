@@ -210,6 +210,14 @@ class InviteLinkTests {
         assertEquals("the slug stands in for a missing name", "echo-board", link.name)
     }
 
+    /** A label shows on one line: Unicode's line and paragraph separators would break it. */
+    @Test
+    fun testAnInviteLabelTurnsLineAndParagraphSeparatorsIntoSpaces() {
+        assertEquals("Riley Chen", InviteLink.label("Riley\u2028Chen"))
+        assertEquals("Book Club", InviteLink.label("Book\u2029Club"))
+        assertEquals("trimmed as spaces are", "Sam", InviteLink.label("\u2028Sam\u2029"))
+    }
+
     /** Counted in grapheme clusters with java.text.BreakIterator, as Swift counts characters. */
     @Test
     fun testLabelsKeepTheJoinersEmojiAndScriptsNeed() {
