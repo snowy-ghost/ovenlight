@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func TestMailboxSimulator(t *testing.T) {
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := &sim{scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, lost: map[string]bool{},
-				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}}
+				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, held: map[string]time.Time{}}
 			m.relay.putHook = m.put
 			for range 40 {
 				m.step()
@@ -52,13 +53,18 @@ type sim struct {
 	failing map[string][]byte // state files that can't be saved, each with what it held as last saved
 	mode    string            // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
 	back    time.Duration     // how far the clock was set back in all: real time is the clock's plus this
+	spent   time.Time         // the end of the relay's last day spent, which no write's answer brings back
 	lost    map[string]bool   // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
 	made    int                    // devices made, for fresh names
 	seen    int                    // relay requests checked
 	copies  map[string][]time.Time // the copies each device took since the last restart
 	wakes   map[string][]time.Time // the wakes each token took since the last restart
+	held    map[string]time.Time   // each signed invite's starter name the relay held, until its hold
 	failed  bool
+	// mu is held by put, which runs on the relay's goroutine and may outlive its request,
+	// and by the steps where they change phones, copies or back.
+	mu sync.Mutex
 }
 
 // simPhone is a registered phone, its person, and whether it still reaches the app.
@@ -71,7 +77,7 @@ type simPhone struct {
 }
 
 func (m *sim) step() {
-	switch k := m.rng.IntN(20); {
+	switch k := m.rng.IntN(22); {
 	case k < 2:
 		m.guest()
 	case k == 2:
@@ -105,14 +111,46 @@ func (m *sim) step() {
 		} else {
 			m.note("clock set back")
 			back := time.Duration(1+m.rng.IntN(10)) * time.Minute
+			m.mu.Lock()
 			m.back += back
+			m.mu.Unlock()
 			m.clock.add(-back)
 		}
 		m.live(time.Minute)
+	case k == 20:
+		m.invite()
+	case k == 21:
+		m.cancel()
 	default:
 		m.live(time.Duration(1+m.rng.IntN(20)) * time.Minute)
 	}
 	m.scan()
+}
+
+// invite opens an invite no one claims, whose starter the mailbox keeps.
+func (m *sim) invite() {
+	m.made++
+	name := fmt.Sprintf("I%d", m.made)
+	res, err := m.d.createInvite(guestRef{To: name}, "coach", "terminal", false)
+	m.note("invite %s: signed %v, %v", name, res.Invite.Signed, err)
+}
+
+// cancel cancels an open invite.
+func (m *sim) cancel() {
+	m.d.sh.mu.Lock()
+	var open []string
+	for _, inv := range m.d.sh.st.Invites {
+		if inv.open() {
+			open = append(open, inv.ID)
+		}
+	}
+	m.d.sh.mu.Unlock()
+	if len(open) == 0 {
+		return
+	}
+	id := open[m.rng.IntN(len(open))]
+	_, err := m.d.cancelInvite(id)
+	m.note("cancel %s: %v", id, err)
 }
 
 func (m *sim) note(format string, args ...any) {
@@ -145,7 +183,9 @@ func (m *sim) register(dev Identity, name, person string) {
 		return
 	}
 	m.send("coach", dev, http.MethodGet, "/", "")
+	m.mu.Lock()
 	m.phones = append(m.phones, &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1})
+	m.mu.Unlock()
 }
 
 // pick is a phone that still reaches the app, a guest's or the owner's, or nil.
@@ -275,6 +315,9 @@ func (m *sim) restore(path string, saved []byte) {
 
 func (m *sim) setRelay(mode string) {
 	m.note("relay %q", mode)
+	if m.mode == "spent" {
+		m.spent = dayEnd(m.clock.now())
+	}
 	m.mode = mode
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
@@ -297,7 +340,9 @@ func (m *sim) setRelay(mode string) {
 func (m *sim) restart() {
 	m.note("restart")
 	m.scan()
+	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
+	m.mu.Unlock()
 	for name, saved := range m.failing {
 		m.restore(filepath.Join(m.d.stateDir, name), saved)
 	}
@@ -343,6 +388,8 @@ func (m *sim) live(d time.Duration) {
 }
 
 func (m *sim) put(name string, object []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, p := range m.phones {
 		if name == slotOf(m.t, p.device) {
 			if man, ok := m.openAs(p, object); ok && man.Kind == mailbox.KindCopy {
@@ -390,11 +437,28 @@ func (m *sim) scan() {
 			}
 		}
 	}
+	m.mu.Lock()
 	for key, at := range m.copies {
 		for i := 2; i < len(at); i++ {
 			if at[i].Sub(at[i-2]) < mailboxPace {
 				m.fail("three copies to %s within the pace: %v", key, at[i-2:i+1])
 			}
+		}
+	}
+	m.mu.Unlock()
+	// Once the relay held a signed invite's starter name, it holds it until 30 days past the
+	// invite's end, whatever closed it: an index never drops it.
+	host := m.d.node("coach").DNSName()
+	m.d.sh.mu.Lock()
+	for _, inv := range m.d.sh.st.Invites {
+		if key := starterKey(inv, host); inv.Signed && key != "" && m.relay.object(key) != nil {
+			m.held[key] = inv.Expires.Add(30 * 24 * time.Hour)
+		}
+	}
+	m.d.sh.mu.Unlock()
+	for key, hold := range m.held {
+		if m.clock.now().Before(hold) && m.relay.object(key) == nil {
+			m.fail("the relay dropped starter %s within its hold", key)
 		}
 	}
 	for _, p := range m.phones {
@@ -441,6 +505,10 @@ func (m *sim) settle() {
 		m.disk(name)
 	}
 	m.setRelay("")
+	if wait := m.spent.Sub(m.clock.now()); wait > 0 {
+		m.note("the relay's day ends")
+		m.live(wait)
+	}
 	for _, p := range m.phones {
 		if p.gone < 0 {
 			m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))

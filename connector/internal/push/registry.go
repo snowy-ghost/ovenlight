@@ -16,15 +16,18 @@ import (
 )
 
 // Registration is one phone's push key for one app, the owner's or a guest's while
-// they're a guest, with where it takes pushes, if anywhere. Copies are sealed for every
-// registration, address or not.
+// they're a guest, with where it takes pushes, if anywhere, and the grant the relay
+// checks on every push there. Copies are sealed for every registration, address or not.
 type Registration struct {
 	App    string   `json:"app"`
 	Device string   `json:"device"` // the tailnet's stable ID for the device
 	UserID string   `json:"userId"` // as the app sees the person in Ovenlight-User-Id
 	Owner  bool     `json:"owner,omitempty"`
 	To     *Address `json:"to,omitempty"`
-	Key    string   `json:"key"` // the phone's public key for the app, base64
+	// Grant is the phone's push grant for the app, base64url, which the relay confirmed
+	// it allows for To before the phone handed it out: set with To, and only with it.
+	Grant string `json:"grant,omitempty"`
+	Key   string `json:"key"` // the phone's public key for the app, base64
 	// Alerts is the app's notifications, Wakes a push when the phone's copy changes, and
 	// Sleep (the owner's only) the sleep alert, which is about the computer, not the app.
 	// Each needs an address.
@@ -139,6 +142,14 @@ func OpenRegistry(path string) (*Registry, error) {
 		os.Rename(path, path+".damaged") // the next save writes a new one, kept aside or not
 		return r, nil
 	}
+	// An address saved without a grant loses it, as DropGrants takes one: the relay
+	// refuses a whole batch for one item with no grant. The phone hands its address on
+	// again once the relay confirms its grant.
+	for i, reg := range f.Devices {
+		if reg.To != nil && reg.Grant == "" {
+			f.Devices[i].To = nil
+		}
+	}
 	r.regs = f.Devices
 	return r, nil
 }
@@ -177,7 +188,27 @@ func (r *Registry) DropAddresses(gone []Address) error {
 		changed := false
 		for i, reg := range regs {
 			if reg.To != nil && slices.ContainsFunc(gone, reg.To.is) {
-				regs[i].To, changed = nil, true
+				regs[i].To, regs[i].Grant, changed = nil, "", true
+			}
+		}
+		return regs, changed
+	})
+	return err
+}
+
+// DropGrants forgets the addresses of the registrations these pushes went to, which the
+// relay answered not_allowed: the phone no longer allows the grant, or has no binding
+// there. Only a registration still at that exact address with that grant loses it: the
+// grant stays the same when the phone's address changes, so a push still on its way to
+// the old address mustn't take the new one. Each keeps its key, as with DropAddresses, so
+// the phone's copies still go, and takes no push until the phone registers again with a
+// grant the relay confirmed.
+func (r *Registry) DropGrants(denied []Outgoing) error {
+	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
+		changed := false
+		for i, reg := range regs {
+			if reg.To != nil && reg.Grant != "" && slices.ContainsFunc(denied, func(o Outgoing) bool { return o.Grant == reg.Grant && reg.To.is(o.To) }) {
+				regs[i].To, regs[i].Grant, changed = nil, "", true
 			}
 		}
 		return regs, changed

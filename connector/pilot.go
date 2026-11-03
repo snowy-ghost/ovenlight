@@ -34,7 +34,7 @@ import (
 // Light's relay (see internal/push), and the sleep alert. Ovenlight registers each
 // phone with each app's connector:
 //
-//	POST /__ovenlight/push  {"key", "to", "alerts", "wakes", "sleep"} -> {"push", "notifies"}
+//	POST /__ovenlight/push  {"key", "to", "grant", "alerts", "wakes", "sleep"} -> {"push", "notifies"}
 //
 // and gives the owner's purchase, a proof from the store that sold it, to the admin API
 // (/v1/pilot-light). Apps notify through `ovenlight notify`, or through
@@ -761,10 +761,12 @@ func (p *pilot) pokeHeartbeat() {
 	}
 }
 
-// handlePush registers the calling phone's push key for this app, with its address and
-// switches, or with "remove" forgets it. Only Ovenlight itself registers: a web page,
-// even the app's own, sends Origin or Sec-Fetch-Site, and one that could register a
-// device could send someone's notifications to it.
+// handlePush registers the calling phone's push key for this app, with its address, the
+// grant the relay checks on every push there, and switches, or with "remove" forgets it.
+// Only Ovenlight itself registers: a web page, even the app's own, sends Origin or
+// Sec-Fetch-Site, and one that could register a device could send someone's
+// notifications to it. A phone hands out an address and its grant only once the relay
+// has confirmed it allows that grant there, so an address without one is refused.
 //
 // A registration's answer is {"push": bool, "notifies": bool}. notifies: this computer has
 // Pilot Light, so the app can notify the phone. push: it has, and the registration would
@@ -785,6 +787,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	var body struct {
 		Key    string        `json:"key"`
 		To     *push.Address `json:"to"`
+		Grant  string        `json:"grant"`
 		Alerts bool          `json:"alerts"`
 		Wakes  bool          `json:"wakes"`
 		Sleep  bool          `json:"sleep"`
@@ -798,7 +801,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// An FCM token alone runs to 4,096 characters.
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"key", "to", "alerts", "wakes", "sleep"}, or {"key", "remove": true}`)
+		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"key", "to", "grant", "alerts", "wakes", "sleep"}, or {"key", "remove": true}`)
 		return
 	}
 	if _, err := push.ParseKey(body.Key); err != nil {
@@ -829,8 +832,14 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 			return
 		}
+		if g, err := base64.RawURLEncoding.Strict().DecodeString(body.Grant); err != nil || len(g) != 16 {
+			writeError(w, http.StatusBadRequest, codeBadRequest, `"to" needs "grant": the phone's push grant for this app, 16 bytes in base64url with no padding`)
+			return
+		}
+	} else {
+		body.Grant = ""
 	}
-	reg := push.Registration{App: slug, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Key: body.Key,
+	reg := push.Registration{App: slug, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Grant: body.Grant, Key: body.Key,
 		Alerts: body.Alerts, Wakes: body.Wakes, Sleep: body.Sleep && c.Role == RoleOwner, Updated: p.now()}
 	// A phone registers again each time Ovenlight starts: an unchanged registration
 	// written in the last day isn't written again, unless the last save failed.
@@ -1018,7 +1027,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 			log.Printf("[%s] notifications: sealing for a device: %v", slug, err)
 			continue
 		}
-		outs, sentTo = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed}), append(sentTo, reg.Registration)
+		outs, sentTo = append(outs, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed}), append(sentTo, reg.Registration)
 	}
 	if len(outs) == 0 {
 		return notified{}, nil
@@ -1053,12 +1062,13 @@ func sealable(regs []push.Registration) []keyed {
 	return out
 }
 
-// settle drops the registrations whose address their push service no longer takes,
-// counts the alerts the relay's line of push.LinePhones didn't deliver, and says where the
-// message went.
+// settle drops the registrations whose address their push service no longer takes, or
+// whose grant the phone no longer allows, counts the alerts the relay's line of
+// push.LinePhones didn't deliver, and says where the message went.
 func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
 	var out notified
 	var gone []push.Address
+	var denied []push.Outgoing
 	for i, res := range results {
 		switch res.Status {
 		case push.StatusSent:
@@ -1067,12 +1077,19 @@ func (p *pilot) settle(slug string, regs []push.Registration, results []push.Res
 			out.PhoneLimit++
 		case push.StatusGone:
 			gone = append(gone, *regs[i].To)
+		case push.StatusNotAllowed:
+			denied = append(denied, push.Outgoing{To: *regs[i].To, Grant: regs[i].Grant})
 		}
 	}
 	p.counts.phoneLimit(slug, out.PhoneLimit)
 	if len(gone) > 0 {
 		if err := p.reg.DropAddresses(gone); err != nil {
 			log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
+		}
+	}
+	if len(denied) > 0 {
+		if err := p.reg.DropGrants(denied); err != nil {
+			log.Printf("notifications: forgetting the addresses of phones that no longer allow them: %v", err)
 		}
 	}
 	return out
@@ -1435,7 +1452,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 				log.Printf("Pilot Light: sealing the sleep alert for a device: %v", err)
 				continue
 			}
-			down = append(down, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: key})
+			down = append(down, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed, Collapse: key})
 		}
 		return down
 	}
@@ -1612,6 +1629,19 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	p.mu.Unlock()
 	beat, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, quietUntil, down, heard)
 	watching, held := beat.Watching, beat.Refused
+	// The down messages whose phone doesn't allow their grant: the relay doesn't watch
+	// them, and their registrations go without the address.
+	var denied []push.Outgoing
+	for _, i := range beat.NotAllowed {
+		if err == nil && i >= 0 && i < len(down) {
+			denied = append(denied, down[i])
+		}
+	}
+	if len(denied) > 0 {
+		if err := p.reg.DropGrants(denied); err != nil {
+			log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow the sleep alert: %v", err)
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var bad *push.Error
@@ -1646,7 +1676,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if len(down) > 0 {
 			to := []string{}
 			for i, out := range down {
-				if !slices.Contains(held, i) {
+				if !slices.Contains(held, i) && !slices.Contains(beat.NotAllowed, i) {
 					to = append(to, out.To.ID())
 				}
 			}

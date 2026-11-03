@@ -296,6 +296,53 @@ func TestProxyClosesAfterABody(t *testing.T) {
 	}
 }
 
+// The connector's own namespace never reaches the app, however the path is spelled: the
+// guard looks at it raw and cleaned, reads a backslash as a slash, ignores ASCII case and
+// takes /__ovenlight with a ; parameter or a dot after it for itself.
+func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
+	var hits atomic.Int32
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		io.WriteString(w, "app")
+	}))
+	t.Cleanup(app.Close)
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.app.Port = app.Listener.Addr().(*net.TCPAddr).Port
+	n.setOwner(d.cfg.Owner)
+	whoIsAs(n, ownerID)
+	for _, c := range []struct {
+		path    string
+		reached bool
+	}{
+		{"/__ovenlight/x", false},
+		{"/__ovenlight/", false},
+		{"/__ovenlight", false},
+		{"//__ovenlight/whoami", false},
+		{"/./__ovenlight/x", false},
+		{"/x/../__ovenlight/x", false},
+		{"/x/%2e%2e/__ovenlight/x", false},
+		{"/__OVENLIGHT/x", false},
+		{"/__ovenlight\\whoami", false},
+		{"/__ovenlight/../x", false},
+		{"/__ovenlight/..", false},
+		{"/__OVENLIGHT\\..\\x", false},
+		{"/__ovenlight;x/whoami", false},
+		{"/__ovenlight./x", false},
+		{"/__ovenlight%2e/x", false},
+		{"/__ovenlightx", true},
+		{"/app/__ovenlight/", true},
+	} {
+		before := hits.Load()
+		rec := httptest.NewRecorder()
+		n.ServeHTTP(rec, httptest.NewRequest("GET", "https://coach.tail1.ts.net"+c.path, nil))
+		reached := hits.Load() != before
+		if reached != c.reached || (!c.reached && rec.Code != http.StatusNotFound) {
+			t.Errorf("GET %s: %d, reached the app = %v, want reached = %v", c.path, rec.Code, reached, c.reached)
+		}
+	}
+}
+
 func TestParsePageAndManifest(t *testing.T) {
 	page := parsePage(strings.NewReader(`<html><head>
 	  <meta name="theme-color" content="#eef2f4" media="(prefers-color-scheme: light)">

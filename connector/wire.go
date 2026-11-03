@@ -158,21 +158,12 @@ func (r moveResult) view() moveView {
 	return moveView{From: r.From, To: r.To, Person: r.Person, Guests: views(r.Guests, Guest.view), Errors: r.Errors}
 }
 
-// groupRef names a group invite: its ID and the owner's label for it.
-type groupRef struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
-
 type revokeView struct {
-	Removed []guestView `json:"removed"`
-	// OpenGroups are the open group links removed devices joined through, which the owner
-	// may want to stop too.
-	OpenGroups []groupRef   `json:"openGroups,omitempty"`
-	Deleted    []string     `json:"deletedDevices"`
-	Retagged   []string     `json:"retaggedDevices,omitempty"`
-	Canceled   []inviteView `json:"canceledInvites,omitempty"`
-	Errors     []string     `json:"errors,omitempty"`
+	Removed  []guestView  `json:"removed"`
+	Deleted  []string     `json:"deletedDevices"`
+	Retagged []string     `json:"retaggedDevices,omitempty"`
+	Canceled []inviteView `json:"canceledInvites,omitempty"`
+	Errors   []string     `json:"errors,omitempty"`
 }
 
 type feedbackView struct {
@@ -268,9 +259,6 @@ func (r revokeResult) view() revokeView {
 	}
 	if len(r.Canceled) > 0 {
 		v.Canceled = views(r.Canceled, Invite.view)
-	}
-	for _, inv := range r.OpenGroups {
-		v.OpenGroups = append(v.OpenGroups, groupRef{ID: inv.ID, Label: inv.To})
 	}
 	return v
 }

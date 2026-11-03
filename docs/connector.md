@@ -399,12 +399,11 @@ It prints a link, a QR code and a message to send. The other sharing commands:
 - `ovenlight share recipe-box --group "Family chat"`: one link for a group chat, which
   works on up to 10 phones for 3 days. Each person types their name as they join and
   becomes their own guest, under a name no one here goes by yet; a phone that already
-  holds another of your apps joins as the person it belongs to, and someone you removed
-  from the app can't join again with it on a phone still in your tailnet (on any other,
-  they can join as someone new). Anyone who sees the link can join until it's
-  full, so cancel it once everyone's in. If more strangers' phones join your tailnet with
-  it than it has places left, the connector cancels it for you
-  ([security.md](security.md#invites)).
+  holds another of your apps joins as the person it belongs to. Anyone who sees the link
+  can join until it's full, so cancel it once everyone's in. Removing someone who joined
+  with it cancels it, and `revoke` says how to make a new one for whoever hasn't joined
+  yet. If more strangers' phones join your tailnet with it than it has places left, the
+  connector cancels it for you ([security.md](security.md#invites)).
 - `ovenlight guests --move <device ID> --to "Annie"`: when an invite was opened on
   someone else's phone (a link for Eugene that Annie tapped first), puts that phone, with
   every app it holds, under someone new, or with `--existing` (or `--person <ID>`

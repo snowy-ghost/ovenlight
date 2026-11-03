@@ -242,7 +242,7 @@ which a web page sends, gets 403 `bad_request`. Registers the calling phone's pu
 this app (Pilot Light):
 
 ```json
-{"key": "<the phone's X25519 public key for this app, base64>", "to": {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}, "alerts": true, "wakes": true, "sleep": true, "misses": {"none": 1, "old": 2}}
+{"key": "<the phone's X25519 public key for this app, base64>", "to": {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}, "grant": "<the phone's push grant for this app, base64url>", "alerts": true, "wakes": true, "sleep": true, "misses": {"none": 1, "old": 2}}
 ```
 
 `to` is where the phone takes pushes, an object naming exactly one transport: `apns` for
@@ -250,11 +250,15 @@ an iPhone's APNs device token, or an Android phone's Firebase installation ID (F
 `{"fcm": {"fid": "<FID>"}}`, 22 letters, digits, `_` and `-`, or on a phone whose Play
 services predate FID registration `{"fcm": {"token": "<FCM registration token>"}}`, 32 to
 4,096 letters, digits and `_:.-`: exactly one of the two, kept as given since its case
-matters. A phone sends `to` only to a computer whose last answer said `notifies` (an
-iPhone) or `push` (an Android phone), so it goes only to a computer that says it has
-Pilot Light (a modified connector can say so without a purchase), and the phone registers
-again at once when an answer changes that. Without `to`, as before such an answer
-or on an iPhone whose push registration failed, a phone still gets mailbox copies. `alerts`
+matters. `grant` is the phone's push grant for this app, 16 bytes in base64url without
+padding ([Push grants](#push-grants)): a `to` without one is 400 `bad_request`, and one
+without `to` isn't kept. A phone sends `to` and `grant` only once the relay has confirmed
+a set of grants holding this one at that address, and only to a computer whose last
+answer said `notifies` (an iPhone) or `push` (an Android phone), so they go only to a
+computer that says it has Pilot Light (a modified connector can say so without a
+purchase), and the phone registers again at once when an answer changes that. Without
+`to`, as before such an answer or on an iPhone whose push registration failed, a phone
+still gets mailbox copies. `alerts`
 sends it this app's notifications, `wakes` a push when its mailbox copy changes, and
 `sleep` the computer's sleep alert, honored only from the owner. Each needs `to`. On
 iPhone, `alerts` is notifications allowed and the app not muted, `sleep` is notifications
@@ -281,7 +285,7 @@ purchase that turns its Pilot Light on.
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the
 same person's with that key. It answers `{}`. Both answer 400 `bad_request` for a
-malformed body, key (one nothing can be sealed for included) or `to`, and 405
+malformed body, key (one nothing can be sealed for included), `to` or `grant`, and 405
 `bad_request` for a method other than POST. Ovenlight registers when the app's computer
 answers, once each time Ovenlight comes to the front and again whenever it changes (a new
 address, key or switch), at once when the person turns the app's notifications on or off
@@ -289,15 +293,22 @@ in its menu, and sends `remove: true` when they remove the app, at each look unt
 connector takes it, for 30 days at most. For a guest, the phone keeps its device on the
 owner's tailnet logged in until then, even after Leave. That device holds nothing else and
 logs out once no removal is owed through it. One the owner removed owes none, since the
-connector forgot its registrations with it, and logs out at once. The connector keeps one registration for each app and device, and for each
-app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
-two, with or without an address. It forgets one once the device no longer reaches the app
-(as once its sync with the tailnet finds the device deleted) or the push service no
-longer takes its address. For the owner's devices it also reads the network maps of the
-running app nodes, and forgets a device's registration once the maps have shown it gone
-for 90 seconds or more. A device is gone when the maps lack it or hold it only with its
-key expired, as a phone's Sign Out leaves it. An offline device stays in the maps and is
-kept. How messages are sealed: [security.md](security.md#pilot-light).
+connector forgot its registrations with it, and logs out at once. The connector keeps one
+registration for each app and device, and for each app and person's key, since one phone
+can reach it as two tailnet devices. Two phones keep two, with or without an address.
+Every push to an address (an app's notification, a sleep alert or its all-clear, and a
+mailbox wake) carries its registration's `grant`. The connector forgets a registration
+once the device no longer reaches the app (as once its sync with the tailnet finds the
+device deleted). It forgets only the address and `grant`, keeping the key for copies, from
+every registration at an address the push service no longer takes, and from each
+registration still holding both the address and the grant of a push the relay refuses
+because the phone there doesn't allow that grant (`not_allowed` for a send or a wake, or a
+sleep alert's index in a check-in answer's `notAllowed`). For the owner's devices it also
+reads the network maps of the running app nodes, and forgets a device's registration once
+the maps have shown it gone for 90 seconds or more. A device is gone when the maps lack it
+or hold it only with its key expired, as a phone's Sign Out leaves it. An offline device
+stays in the maps and is kept. How messages are sealed:
+[security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
 
@@ -347,7 +358,7 @@ CORS preflight the API never grants.
 | `DELETE /v1/invites/{id}` | cancel an open invite: an unused one, or a review or group invite with places left (devices that claimed it keep the app) |
 | `GET /v1/guests` | `can` (what this connector does beyond the first release's sharing, which the phone offers only when listed: `group` invites and `move`), `guests` (removed ones too, with `removedAt`; `lastOpened`, the day the device last opened the app, as `2026-10-13` on the computer's calendar, from `openedSince` on. `review` marks a device that joined through a review invite: it can't be moved), `invites` (open invites to one person each), `unclaimed`, `openedSince`, `taggedDevices` (`apps`, `guests` and every tagged device in the tailnet, `tailnet`, as of `lastSync`), `lastSync`, `syncError`, `policyWarning` (one sentence while the tailnet policy lets guest devices reach more than their apps), `groupInvites` (below); `ovenlight guests --json` prints the same view, but fences in `<untrusted-...>` tags each guest's `name` and `deviceName`, each unclaimed device's `name`, `hostname` and `os`, and the `to` of each invite in `invites`. This API sends them unfenced |
 | `POST /v1/guests/{deviceId}/move` | puts a guest device, with every app it holds, under another person: someone new, `{"to": "Annie"}`, whose name must be free, or someone already shared with, `{"to": "Annie", "existing": true}` or `{"person": "<ID>"}`. Answers `{"from", "to", "person", "guests"}`: the old and new names, the person ID the device now has and its records, with `errors` too when the move was made but something after it failed (saving it, or the device's tags in the tailnet), each a sentence to show. See [Moving a phone](#moving-a-phone). 404 `not_found` for a device with no current app, 400 `bad_request` for a move to the device's own person, a name taken or unknown, someone the owner took off an app the device holds (naming the apps), or a device that joined through a review invite |
-| `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review or group invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID. The answer's `openGroups`, present when any, lists as `{"id", "label"}` each group invite still open that a removed device joined through: the person can't come back with it on a phone still in the tailnet, but on any other phone, as anyone else holding the link, they still can, so the phone offers to cancel it too (`ovenlight revoke` prints `ovenlight share --cancel <id>`) |
+| `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review or group invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID. Each group invite still open that a removed device joined with is canceled too, with `canceledWhy` (see [security.md](security.md#invites)). The answer's `canceledInvites` lists every invite it canceled |
 | `GET /v1/feedback` | the inbox, newest first; `?app=<slug>`, `?limit=<n>`. `ovenlight feedback --json`, the MCP server's `feedback_list`, and `status` (MCP and `--json`, `sharing.latestFeedback`) use the same view, but fence what guests wrote and every `pageUrl` in `<untrusted-...>` tags. This API sends them unfenced |
 | `GET /v1/feedback/{id}/screenshot` | the PNG |
 | `GET /v1/pilot-light` | `active` (a purchase is stored and the relay didn't turn it down at its last answer. Only the relay ends it: past `expires` it stays `true` while the relay asks the store whether it renewed, which the connector has it do once `expires` passes, or at once while there's no `expires`, and hourly after until an answer gives a later one, and a 402 from the relay turns it `false`), `refused` (present and `true` when the relay turned the stored purchase down, the last time it was asked: for a day and 15 minutes from the first refusal, which neither a failure nor a restart starts over, the connector checks in every minute while the relay may hold this computer's sleep watch, or else asks the relay about the purchase hourly, and after that, until one of the owner's phones hands a proof on, it sends nothing under it but the stop for a watch it holds, again hourly while that stop fails, and about one request after a restart, which forgets the refusal until the relay answers it again; a 402 under an older purchase than the stored one leaves all of this as it is), `expires` (when the stored purchase stops counting, as Pilot Light's relay last answered, for any store; left out before its first answer), `alerts` (whether this computer's sleep alert is on), `alertsDefault` (`true` while that's its default: on, unless the computer runs on a battery and sleeps when its lid closes, checked hourly; `false` once the owner set it), `quiet` (the alert's quiet hours, `{"from": "23:00", "to": "07:00"}` in the computer's local time, crossing midnight when `to` is earlier; absent when off), `utcOffset` (the computer's offset from UTC now, in minutes, so a phone elsewhere can label quiet hours as the computer's time), `computer` (the computer's name, as its sleep alert names it), `devices` (devices registered for any app's notifications or copies), `sleepPhoneLimit` (how many of the owner's phones the sleep alert can't reach, past the relay's 20 phones (15, and 5 more kept for the owner's, which the sleep alert can take but a notification can't; the all-clear reaches the phones the alert did), as of the last check-in; present when any), `sleepWatchedElsewhere` (present and `true` while the relay answers the check-ins 403 `not_yours`: another purchase is watching this computer, so it takes none under this one, and the connector asks again hourly), `checkedIn` (when the relay last took a check-in that watches this computer for the sleep alert, kept across restarts; present while the alert is on and the relay watches), `lastRefusal` and `lastRefusalAt` (the relay's last refusal, since the connector started, of a request from this computer under the purchase then stored, by its code (up to 40 lowercase letters and underscores), or its HTTP status for an answer with no such code, and when: `too_many_connectors` is a computer past its purchase's 10, whose every request the relay refuses while `active` stays `true`), `mailboxHeldUntil`, `mailboxHeldFor`, `mailboxCopiesOnly` and `mailboxRemovalsHeld` (while the mailbox holds back, because the relay asked for a pause or refused this computer: until when and the relay's code. A pause after an index's or a copy's 429 holds only copies and starters, while revocations go on, and sets `mailboxCopiesOnly` present and `true`. A day with none of the relay's writes left (`copies` is `waiting`) shows the same way, held until 00:00 UTC for `rate_limited`. One after a revocation's own 429, once the relay's room for revocations is spent, holds revocations too until its Retry-After, and sets `mailboxRemovalsHeld` present and `true`. A refusal holds back everything and sets neither. Each holds only under the purchase it came under), `copies` (`thinned` while a round of this 15-minute pace or the last held a guest's copy back to stay within the pace's share of the writes the relay says are left. The owner's copies go first, then guests' by the longest waiting, at least one a pace. `waiting` once the relay said none of its day's writes are left, or answered a copy with a 429 whose wait ends at 00:00 UTC: no copy goes until then, the owner's included. Removals still go on the room the relay keeps for them, and a 429 once that's spent shows as `mailboxRemovalsHeld` instead. Absent otherwise, while the mailbox is held for another reason, and before the relay answers a write of its day), `twoOwners` (present while two people's untagged app nodes leave this computer no owner, so its notifications and sleep alert reach no phone: `{"first": "<account>", "firstApps": ["<app>"], "others": [{"slug": "<app>", "login": "<account>"}]}`, `first` the account most apps are signed in as (the earliest in the config, of a tie), `firstApps` the apps signed in as `first`, and `others` the apps signed in as anyone else; the admin API's 403 `two_owners` is the same state). `proof` is the stored proof as kept, there for the owner's phones to hand on to another of the owner's computers that lacks one: it's a bearer credential, so it appears here and nowhere else, never in `ovenlight status`, `ovenlight pilot-light` (`--json` included), the logs or the MCP server. `apps` has each app's counts over the last 7 days: `slug`, `refused` (notifications not sent for want of Pilot Light), `phoneLimit` (notifications the relay didn't deliver, to phones past the 15 a computer may send notifications to in 30 days), `waits` (claims that waited for this computer, a minute or more, for an invite a starter copy could have helped, so never a group invite's or one to an app whose Keep Warm is off: `name`, `seconds`, `at`), `missing` and `old` (openings that found no copy, or an old one, while this computer couldn't be reached), `copiesOff` (openings that found none because Keep Warm keeps no copy for that person) and `tooLarge` (present and `true` for an app whose copies pass 64 MiB, or would take the mailbox past the 155,000 objects the relay holds for a computer, which the mailbox leaves out) |
@@ -462,7 +473,7 @@ sorts them by name.
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
 | `owner` | no | how the owner calls themself |
 | `name` | no | the app's name |
-| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite); without it the phone fetches no starter copy ([Starter copies](#starter-copies)) |
+| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite), and only once the relay holds the starter's name for this connector; without it the phone fetches no starter copy ([Starter copies](#starter-copies)) |
 | `to` | no | the name the owner gave the person invited; never on a group invite |
 | `group` | with `v=2` | `1`: a group invite, where each person joining types their name |
 
@@ -478,11 +489,21 @@ A link with `sign` has a starter copy in Pilot Light's mailbox, under a name and
 derived from the SHA-256 of the link's `key` and its `host`, and sealed with the
 signature first, then the manifest's JSON. The manifest is a copy's, with `kind`
 `starter`, `expires` (the invite's expiry, claim grace included) and `invite`, the ID of
-the invite it was made for. The phone opens a starter only when the signature checks
-with `sign`, and `kind`, `host` and `invite` are the link's: anyone holding two links to
-one app could seal one's signed starter again under the other's key, and only `invite`
-tells them apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one
-and one sealed again under another invite's key, which the phone refuses.
+the invite it was made for. The phone opens a starter only when the link's `host` is
+among its tailnet peers, the signature checks with `sign`, and `kind`, `host` and
+`invite` are the link's. A guest's tag reaches only the owner's app nodes, so a `host`
+made up by someone relaying the link gets no starter. Anyone holding two links to one
+app could seal one's signed starter again under the other's key, and only `invite` tells
+them apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one and
+one sealed again under another invite's key, which the phone refuses.
+
+Before the link exists, the connector writes an empty starter at the name, with no
+entries, which the phone opens as none. The relay gives a name to the first connector
+that writes it, and the link gets `sign` only if the relay took this one. A starter's
+`Ovenlight-Expires` is its name's hold: 30 days after the invite's expiry, and at most
+92 days after the name was taken. Once the invite closes, goes to someone else or loses
+Keep Warm, the connector writes the empty starter there at its next round, and the name
+holds it until the hold ends.
 
 ## Joining, on the phone
 
@@ -680,6 +701,48 @@ On Android:
   `sleep`) as false at the next registration.
 - **A tap** opens the app at the message's `path`, under the same rule, once Ovenlight is
   unlocked.
+
+### Push grants
+
+On both phones, the relay sends to an address only for an app the phone there allows. An
+app's grant `g` is HKDF-SHA256 of the phone's push private key for the app as raw bytes,
+with an empty salt and the info `ovenlight push grant v1`: 16 bytes, in base64url without
+padding. Pilot Light's test notification uses the grant of the phone's own key for it. The
+connector sends `g` with each push. The phone tells the relay only `gh`, the SHA-256 of
+the 64 raw bytes SHA-256(`g`) followed by SHA-256(`S`), in base64url without padding,
+where `S` is the 32-byte secret the phone made for that address. A new `S` comes with each
+claim, so no two of the relay's rows hold the same hash, even one phone's before and after
+its address changes. For the key of bytes 0x01 to 0x20, `g` is `EuthPyuOWDx37c7miVWazQ`
+and SHA-256(`g`) is `ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0`. With `S` of bytes 0x21
+to 0x40, SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
+`yFER6D2F8h37TRCO9VCZV46XfixsGqwnzoA2Ev2CdNI`.
+
+- **Claiming:** `POST /v1/phone/claim` with `{"to": <address>}`, `to` as in
+  [`POST /__ovenlight/push`](#post-__ovenlightpush), answers 202 `{}` whether or not
+  anything was pushed. The relay pushes the address a challenge `c` at most once in each
+  10-minute window and 6 times a day, whoever claims it: to APNs a background push,
+  `{"aps": {"content-available": 1}, "ovenlight-claim": "<c>"}`, and to FCM the data
+  `{"ovenlight-claim": "<c>"}` at normal priority, each kept 10 minutes. `c` holds in its
+  window and the next.
+- **Binding:** the phone answers with `PUT /v1/phone`, `{"to", "c", "newSecret", "seq",
+  "grants"}`, where `newSecret` is its new `S` in base64url without padding. That
+  replaces any binding before. Later PUTs carry `"secret"`, the same value, in place of
+  `c` and `newSecret`, each with a `seq` above the last. `grants` is the whole set, at
+  most 256 `gh`. Any other shape, or more grants, is 400 `bad_request`. A PUT answers 200
+  `{"seq"}`. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
+  phone claims again. When `seq` isn't above the relay's, it answers 409 `stale` with the
+  relay's `seq`, and the phone sends again above that. `DELETE /v1/phone` with `{"to",
+  "secret"}` forgets the address, answering 204 either way.
+- **When:** a phone claims only once it has an app whose computer says it has Pilot
+  Light, or its own purchase makes the test notification's key, so a phone with no Pilot
+  Light computer never sends the relay its address. Its set holds a grant for each such
+  app, and the test notification's. It PUTs the set whenever that changes: an app added
+  or removed (by the person, or by the owner removing them), Sign Out, and the test key
+  made, before the test notification. A bound phone also PUTs at a return to the front
+  once its last confirmed PUT is over 300 days old, since the relay deletes an address's
+  row 400 days after its last use. When its token or FID changes, it deletes the old
+  address's row, keeping that address and its secret until the relay answers 204 (it
+  tries at each return to the front), and claims the new one.
 
 ## When sharing ends, on the phone
 

@@ -83,8 +83,8 @@ type Slot struct {
 	// For is the phone a manifest slot is for, nil for a starter.
 	For *Recipient `json:"for,omitempty"`
 	// Kind is what the relay may hold there, and As whose it is, by user ID: who a copy or
-	// starter was built as, empty for a revocation. A slot whose copy went unnamed has no
-	// Kind and keeps As: the phone may still hold that person's copy.
+	// starter was built as, empty for a revocation or an empty starter. A slot whose copy
+	// went unnamed has no Kind and keeps As: the phone may still hold that person's copy.
 	Kind string `json:"kind"`
 	As   string `json:"as,omitempty"`
 	// Sum is the SHA-256 of what the relay was last confirmed to hold, seq and made aside,
@@ -102,6 +102,9 @@ type Slot struct {
 	// Owed is when the slot came to owe its phone a revocation, or when its last one landed,
 	// zero while it owes none.
 	Owed time.Time `json:"owed,omitzero"`
+	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
+	// there: the relay's expiry for it.
+	Hold time.Time `json:"hold,omitzero"`
 }
 
 // Recipient is the phone a manifest slot is for, recorded before its first copy goes, so
@@ -112,6 +115,7 @@ type Recipient struct {
 	Key    string        `json:"key"`    // its push key for the app, standard base64
 	Owner  bool          `json:"owner,omitempty"`
 	To     *push.Address `json:"to,omitempty"`
+	Grant  string        `json:"grant,omitempty"` // its push grant for the app, with To
 	Wakes  bool          `json:"wakes,omitempty"` // whether it takes wakes at To
 }
 

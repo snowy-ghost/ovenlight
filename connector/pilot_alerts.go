@@ -465,7 +465,7 @@ func (d *daemon) allClear(ctx context.Context) {
 			log.Printf("Pilot Light: sealing the all-clear for a device: %v", err)
 			continue
 		}
-		outs = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: key})
+		outs = append(outs, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed, Collapse: key})
 	}
 	if len(outs) == 0 {
 		return // no phone owed it is reachable yet: tried again next tick, within its day
@@ -473,12 +473,15 @@ func (d *daemon) allClear(ctx context.Context) {
 	var again []string
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
 	var gone []push.Address
+	var denied []push.Outgoing
 	for i, out := range outs {
 		switch {
 		case i >= len(results):
 			again = append(again, out.To.ID())
 		case results[i].Status == push.StatusGone:
 			gone = append(gone, out.To)
+		case results[i].Status == push.StatusNotAllowed:
+			denied = append(denied, out)
 		case results[i].Status == push.StatusFailed && results[i].Passing:
 			again = append(again, out.To.ID())
 		}
@@ -489,6 +492,11 @@ func (d *daemon) allClear(ctx context.Context) {
 	if len(gone) > 0 {
 		if err := p.reg.DropAddresses(gone); err != nil {
 			log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
+		}
+	}
+	if len(denied) > 0 {
+		if err := p.reg.DropGrants(denied); err != nil {
+			log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow the all-clear: %v", err)
 		}
 	}
 	p.mu.Lock()

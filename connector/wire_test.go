@@ -159,8 +159,9 @@ func TestWireFiles(t *testing.T) {
 	}
 	canceled := Invite{ID: "b3c4d5e6f7", To: "Sam", Person: "7c2e91a4d0", App: "coach", State: inviteCanceled, RequestedBy: "ovenlight",
 		Created: wireT0.Add(3 * 24 * time.Hour), Expires: wireT0.Add(3*24*time.Hour + inviteTTL)}
+	group.State, group.CanceledWhy = inviteCanceled, "you removed someone who joined with it"
 	got["guest-removed"] = encoded(revokeResult{Removed: removed, Deleted: []string{"nSamPhone"}, Retagged: []string{"nSamPad"},
-		Canceled: []Invite{canceled}, OpenGroups: []Invite{group}}.view())
+		Canceled: []Invite{canceled, group}}.view())
 	got["guest-removed-with-errors"] = encoded(revokeResult{Removed: removed[:1], Errors: []string{
 		"blocked here, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"}}.view())
 

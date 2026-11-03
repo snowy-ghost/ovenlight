@@ -139,7 +139,7 @@ func TestMailboxRound(t *testing.T) {
 	n := d.nodes["coach"]
 	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
 	register(n, ownerID, phone.body(true))
-	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`}`)
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "grant": "`+tablet.grant+`"}`)
 	for _, p := range []string{"/", "/app.js"} {
 		getAs(n, ownerID, p)
 	}
@@ -603,6 +603,11 @@ func (s *scene) inviteFor(slug string, ref guestRef, name string) *starter {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	return s.follow(slug, name, res)
+}
+
+// follow follows the starter copy of the invite made as res.
+func (s *scene) follow(slug, name string, res shareResult) *starter {
 	link, _ := parseInviteLink(res.Link)
 	signer, _ := base64.RawURLEncoding.DecodeString(linkField(s.t, res.Link, "sign"))
 	object, key := seal.Starter(sha256.Sum256([]byte(link.Key)), link.Host)
@@ -648,8 +653,18 @@ func (s *scene) start(p *phone) string {
 // current is whether the relay holds the phone's copy as the app answers it now.
 func (s *scene) current(p *phone) bool { return s.start(p) == s.greeting(p.app, p.name) }
 
-// starterOf opens the starter as the relay holds it, nil for none.
+// starterOf opens the starter as the relay holds it, nil for none, or for the empty one
+// that holds its name, which a phone opens as none.
 func (s *scene) starterOf(st *starter) *mailbox.Manifest {
+	s.t.Helper()
+	if man := s.heldStarter(st); man != nil && len(man.Entries) > 0 {
+		return man
+	}
+	return nil
+}
+
+// heldStarter opens whatever starter the relay holds at the name, nil for none.
+func (s *scene) heldStarter(st *starter) *mailbox.Manifest {
 	s.t.Helper()
 	sealed := s.relay.object(st.object)
 	if sealed == nil {
@@ -717,7 +732,7 @@ func (s *scene) converged() {
 	}
 	for _, st := range s.starters {
 		if st.gone {
-			if s.relay.object(st.object) != nil {
+			if s.starterOf(st) != nil {
 				s.t.Errorf("%s's starter stayed", st.name)
 			}
 		} else if !s.starterCurrent(st) {
@@ -1037,7 +1052,7 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				return nil
 			})
-			tries := func() int { return s.putsTo(slot) + s.putsTo(lee.object) }
+			tries := func() int { return s.putsTo(slot) + s.putsTo(lee.object) - 1 } // less the name's reservation
 			// Only the refused objects are held back.
 			s.write("coach")
 			s.round(mailboxPace)
@@ -1709,7 +1724,7 @@ func TestMailboxScenarios(t *testing.T) {
 			sam := s.guest("coach", "Sam", samDev)
 			dv := newDevice(t, "b2")
 			dv.token = "cR_8x-Q2zF0aB1cD2eF3gH" // an installation ID
-			pixel := s.phoneWith("coach", samDev, "Sam", dv, `{"key": "`+dv.key+`", "to": {"fcm": {"fid": "`+dv.token+`"}}, "alerts": true, "wakes": true}`)
+			pixel := s.phoneWith("coach", samDev, "Sam", dv, `{"key": "`+dv.key+`", "to": {"fcm": {"fid": "`+dv.token+`"}}, "grant": "`+dv.grant+`", "alerts": true, "wakes": true}`)
 			s.round(0)
 			// FCM fails each way the relay says may pass, a 429 and a 504 with no FCM code
 			// among them, then takes the wake.
@@ -2110,8 +2125,8 @@ func TestMailboxScenarios(t *testing.T) {
 				s.round(mailboxPace)
 			}
 			lee.gone = true
-			if s.relay.object(lee.object) != nil {
-				t.Fatal("a refused starter stayed")
+			if man := s.heldStarter(lee); man == nil || len(man.Entries) != 0 {
+				t.Fatal("a refused starter stayed, or its name went")
 			}
 		}},
 		{"14 an off owed while the app is written", func(t *testing.T, s *scene) {
@@ -2185,7 +2200,7 @@ func TestMailboxScenarios(t *testing.T) {
 		{"17 starter", func(t *testing.T, s *scene) {
 			// Built as the person invited, it holds only what answers them as it does the
 			// owner and no page but the start page, is signed with the key the link carries,
-			// and goes once the invite is used.
+			// and empties once the invite is used, its name still held.
 			n := s.d.nodes["coach"]
 			for _, p := range []string{"/", "/app.js", "/api/recipes", "/api/recipes?q=soup", "/notes/secret-plans"} {
 				getAs(n, ownerID, p)
@@ -2222,14 +2237,14 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Error("nothing was replayed as the person invited")
 			}
 
-			// Claimed, it goes, from the relay and from this computer.
+			// Claimed, it empties on the relay, and goes from this computer.
 			if code, out := claim(t, s.d, samDev, sam.link.Key); code != 200 {
 				t.Fatalf("claim: %d %v", code, out)
 			}
 			s.round(time.Minute)
 			sam.gone = true
-			if s.relay.object(sam.object) != nil {
-				t.Error("a claimed invite's starter stayed")
+			if man := s.heldStarter(sam); man == nil || len(man.Entries) != 0 {
+				t.Error("a claimed invite's starter stayed, or its name went")
 			}
 			if rs, _ := n.copies.Requests(starterMember(sam.invite.ID)); len(rs) != 0 {
 				t.Errorf("its pseudo-person's copy stayed: %+v", rs)
@@ -2246,8 +2261,8 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.round(time.Minute)
 			kim.gone = true
-			if s.relay.object(kim.object) != nil {
-				t.Error("a canceled invite's starter stayed")
+			if man := s.heldStarter(kim); man == nil || len(man.Entries) != 0 {
+				t.Error("a canceled invite's starter stayed, or its name went")
 			}
 		}},
 		{"17 starter redirect", func(t *testing.T, s *scene) {
@@ -2569,7 +2584,8 @@ func TestMailboxScenarios(t *testing.T) {
 	} {
 		// Eugene's only phone is Annie's, so once it's moved to her his invite is for a fresh
 		// person, and while the relay refuses the starter built as them, the one built as the
-		// old person, which holds Annie's data, is gone from the move's round on.
+		// old person, which holds Annie's data, is gone from the move's round on: the empty
+		// starter that holds the name in its place grows nothing, which the relay always takes.
 		cases = append(cases, scenario{"20 a moved starter whose new build the relay refuses, " + refused.Code, func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
@@ -2580,8 +2596,8 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.starterOf(st) == nil {
 				t.Fatal("no starter before the move")
 			}
-			s.refuseFor(func(path string) *push.Error {
-				if path == "/v1/box/"+st.object {
+			s.refusePut(func(name string, object []byte) *push.Error {
+				if plain, err := seal.OpenStarter(st.key, st.signer, object); name == st.object && (err != nil || !bytes.Contains(plain, []byte(`"entries":[]`))) {
 					return refused
 				}
 				return nil
@@ -2595,7 +2611,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.live(3 * time.Hour); s.starterOf(st) != nil {
 				t.Error("3 hours on, the relay holds a starter it refused")
 			}
-			s.refuseFor(nil)
+			s.refusePut(nil)
 			s.live(mailboxRefresh)
 			phone.name = "Annie"
 			s.send("coach", samDev, http.MethodGet, "/", "")
@@ -3133,10 +3149,10 @@ func TestMailboxScenarios(t *testing.T) {
 				if !s.tick(time.Minute) {
 					t.Fatalf("the move to %+v brought no round", to)
 				}
-				if s.relay.object(more.object) != nil {
+				if s.starterOf(more) != nil {
 					t.Fatalf("after the move to %+v the old starter stayed", to)
 				}
-				if !s.tick(0) { // the rebuild, once the old one's gone
+				if !s.tick(0) { // the rebuild, once the empty starter took the old one's place
 					t.Fatalf("the move to %+v brought no second round", to)
 				}
 				if got := userID(); got != "guest:"+fresh || fresh == eugene {
@@ -3227,6 +3243,7 @@ func TestMailboxScenarios(t *testing.T) {
 				{"Eugene", guestRef{Person: eugene}, func(string) error { _, err := s.d.moveDevice(dev.DeviceID, guestRef{To: "Annie"}); return err }},
 			} {
 				st := s.inviteFor("coach", c.ref, c.name)
+				reserved := s.putsTo(st.object)
 				var changed sync.Once
 				s.relay.mu.Lock()
 				s.relay.putHook = func(name string, _ []byte) {
@@ -3243,7 +3260,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.relay.mu.Lock()
 				s.relay.putHook = nil
 				s.relay.mu.Unlock()
-				if n := s.putsTo(st.object); n != 0 {
+				if n := s.putsTo(st.object) - reserved; n != 0 {
 					t.Errorf("%s's starter went %d times after its invite changed", c.name, n)
 				}
 				st.gone = true
@@ -4821,7 +4838,7 @@ func TestGoneForgetsOnlyTheAddressSentTo(t *testing.T) {
 			s.relay.mu.Unlock()
 			s.guest("coach", "Eve", samDev)
 			eve := newDevice(t, "e5")
-			posing := fmt.Sprintf(`{"key": %q, "to": {"apns": {"token": %q, "sandbox": false}}, "alerts": true, "wakes": true}`, eve.key, alex.token)
+			posing := fmt.Sprintf(`{"key": %q, "to": {"apns": {"token": %q, "sandbox": false}}, "grant": %q, "alerts": true, "wakes": true}`, eve.key, alex.token, eve.grant)
 			if rec := s.send("coach", samDev, http.MethodPost, pushPath, posing); rec.Code != 200 {
 				t.Fatalf("Eve's registration: %d %s", rec.Code, rec.Body)
 			}
@@ -5567,6 +5584,137 @@ func TestMailboxWakeCountsFromWhenItGoes(t *testing.T) {
 	}
 }
 
+// A wake carries its registration's grant, a copy's and a revocation's, and one the relay
+// answers not_allowed takes the address from the registrations holding that grant alone.
+func TestMailboxWakesCarryTheirGrant(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	alex := s.phone("coach", ownerID, "Alex", "a1", true)
+	ipad := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "b2", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "c3", true)
+	woke := func(p *phone, from int, revocation bool) (grants []string) {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		for _, c := range s.relay.requests[from:] {
+			if c.Path != "/v1/wake" {
+				continue
+			}
+			for _, dv := range c.Body["devices"].([]any) {
+				if record, _ := dv.(map[string]any)["record"].(string); tokenOf(dv) == p.token && (record != "") == revocation {
+					grants = append(grants, grantOf(dv))
+				}
+			}
+		}
+		return grants
+	}
+	s.round(0)
+	for _, p := range []*phone{alex, ipad, tablet} {
+		if got := woke(p, 0, false); !slices.Equal(got, []string{p.grant}) {
+			t.Errorf("%s's copy wakes carried %q", p.token[:2], got)
+		}
+	}
+	from := s.requests()
+	s.remove(sam)
+	tablet.want = mailbox.KindRemoved
+	s.round(time.Second)
+	if got := woke(tablet, from, true); !slices.Equal(got, []string{tablet.grant}) {
+		t.Errorf("the removal's wake carried %q", got)
+	}
+
+	s.relay.mu.Lock()
+	s.relay.notAllowed[alex.grant] = true
+	s.relay.mu.Unlock()
+	from = s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if got := woke(alex, from, false); len(got) != 1 {
+		t.Fatalf("Alex's phone was asked %d wakes, not 1", len(got))
+	}
+	var addressed []string
+	for _, reg := range s.d.pilot.reg.All() {
+		if reg.To != nil {
+			addressed = append(addressed, reg.Device)
+		}
+	}
+	if !slices.Equal(addressed, []string{"nIPad"}) {
+		t.Errorf("after a wake's not_allowed, addresses for %v", addressed)
+	}
+}
+
+// A phone whose push address changed, with the same key and grant, keeps its new address
+// when an owed wake to its old one comes back not_allowed.
+func TestMailboxStaleNotAllowedKeepsTheNewAddress(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	// Keep Warm turns off for guests: Sam's tablet owes an off, whose wake is paced.
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
+	s.keepWarm("coach", keepWarmOwner)
+	tablet.want = mailbox.KindOff
+	s.round(time.Second)
+	key := slotOf(t, tablet.device)
+	if w := s.d.pilot.box.ledger.Read().Slots[key].Wake; w == nil {
+		t.Fatal("no wake owed")
+	}
+	// The tablet's token changes: it unbinds the old address at the relay and registers
+	// the new one with the same key and grant.
+	moved := tablet.device
+	moved.token = newDevice(t, "c3").token
+	if rec := s.send("coach", samDev, "POST", pushPath, moved.body(true)); rec.Code != 200 {
+		t.Fatalf("registering the new address: %d %s", rec.Code, rec.Body)
+	}
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusNotAllowed})
+	s.round(time.Hour + time.Minute)
+	for _, reg := range s.d.pilot.reg.All() {
+		if reg.Device == samDev.DeviceID && reg.To == nil {
+			t.Fatalf("the tablet's new address went for its old one's not_allowed: %+v", reg)
+		}
+	}
+}
+
+// A revocation's wake owed to a phone the ledger holds no grant for ends without a
+// request, as on gone, and the other phones' wakes still go.
+func TestMailboxRevocationWithNoGrantWakesNothing(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam, kim := s.guest("coach", "Sam", samDev), s.guest("coach", "Kim", kimDev)
+	tablet, kimPhone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", kimDev, "Kim", "c3", true)
+	s.round(0)
+	// Both wakes are paced the first time, so they're still owed with the next round.
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
+	s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusPaced})
+	s.remove(sam)
+	s.remove(kim)
+	tablet.want, kimPhone.want = mailbox.KindRemoved, mailbox.KindRemoved
+	s.round(time.Second)
+	key := slotOf(t, tablet.device)
+	s.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+		slot := f.Slots[key]
+		if slot.Wake == nil || slot.For == nil {
+			t.Fatalf("no wake owed to Sam's tablet: %+v", slot)
+		}
+		to, wake := *slot.For, *slot.Wake
+		to.Grant, wake.Grant = "", ""
+		slot.For, slot.Wake = &to, &wake
+		f.Slots[key] = slot
+	})
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
+	s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusSent})
+	from := s.requests()
+	s.round(time.Hour)
+	if got := s.wakesOf(tablet, from); len(got) != 0 {
+		t.Errorf("woke the tablet with no grant %d times", len(got))
+	}
+	if got := s.wakesOf(kimPhone, from); len(got) != 1 || got[0] == "" {
+		t.Errorf("Kim's removal woke %d times", len(got))
+	}
+	if slot := s.d.pilot.box.ledger.Read().Slots[key]; slot.Wake != nil {
+		t.Errorf("the tablet's wake is still owed: %+v", slot.Wake)
+	}
+}
+
 // A removal's wake still owed when the guest is invited back goes no more, though the off
 // that takes its place hasn't landed: the phone has the app again.
 func TestMailboxRemovedWakeAfterInviteBack(t *testing.T) {
@@ -5711,9 +5859,9 @@ func TestPilotCounts(t *testing.T) {
 
 	// Misses come with a registration: missing and old for a copy the app keeps, copiesOff
 	// for one it doesn't. A device counts at most maxMisses a day, however often it registers.
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 2, "old": 1}}`)
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 1000}}`)
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"old": 50}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"none": 2, "old": 1}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"none": 1000}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"old": 50}}`)
 
 	// A claim counts its wait from a minute up, at most 8 days.
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
@@ -5723,7 +5871,7 @@ func TestPilotCounts(t *testing.T) {
 	link2, _ := parseInviteLink(res2.Link)
 	claimWaited(t, d, kimDev, link2.Key, 30)
 	tablet := newDevice(t, "b2")
-	register(n, samDev, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "alerts": true, "misses": {"none": 3}}`)
+	register(n, samDev, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "grant": "`+tablet.grant+`", "alerts": true, "misses": {"none": 3}}`)
 
 	v := d.pilotView()
 	if len(v.Apps) != 1 {
@@ -5744,7 +5892,7 @@ func TestPilotCounts(t *testing.T) {
 
 	// The next day it counts again.
 	clock.add(24 * time.Hour)
-	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 1}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"none": 1}}`)
 	if a = d.pilotView().Apps[0]; a.Missing != maxMisses {
 		t.Fatalf("the next day: %+v", a)
 	}
@@ -5886,6 +6034,265 @@ func TestStarterNamesItsInvite(t *testing.T) {
 	}
 }
 
+// A link carries sign only once the relay holds its starter's name for this computer,
+// with an empty starter the sign opens, before any round: whoever relays the link can't
+// write a starter there first, since the relay refuses another connector's PUT to a name.
+func TestInviteSignsOnceTheRelayHoldsItsName(t *testing.T) {
+	s := newScene(t, "")
+	st := s.invite("coach", "Sam")
+	if len(st.signer) == 0 || !st.invite.Signed {
+		t.Fatalf("no sign: %+v", st.invite)
+	}
+	s.relay.mu.Lock()
+	owner := s.relay.owners[st.object]
+	s.relay.mu.Unlock()
+	if man := s.heldStarter(st); man == nil || len(man.Entries) != 0 || owner != s.d.pilot.connectorID() {
+		t.Fatalf("the relay holds %+v at the name, for %q", man, owner)
+	}
+	if n := len(s.relay.calls("/v1/box/index")); n != 0 {
+		t.Errorf("%d rounds ran", n)
+	}
+	proof, _ := s.d.pilot.current()
+	held := s.relay.object(st.object)
+	_, _, err := s.d.pilot.relay.Put(t.Context(), proof, "another-connector", push.BoxStarter, strings.TrimPrefix(st.object, push.BoxStarter+"/"),
+		[]byte("forged"), 0, s.clock.now().Add(time.Hour))
+	if relayCode(err) != push.CodeNotYours || !bytes.Equal(s.relay.object(st.object), held) {
+		t.Errorf("another connector's PUT to the name: %v", err)
+	}
+}
+
+// With the relay failing, or the mailbox held, the name isn't held, so the link carries
+// no sign and the invite isn't Signed: it has no starter, as without Pilot Light.
+func TestInviteUnsignedWithoutItsName(t *testing.T) {
+	s := newScene(t, "")
+	unsigned := func(name string) {
+		t.Helper()
+		res, err := s.d.createInvite(guestRef{To: name}, "coach", "terminal", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.d.sh.mu.Lock()
+		signed := s.d.sh.st.invite(res.Invite.ID).Signed
+		s.d.sh.mu.Unlock()
+		if got := linkField(t, res.Link, "sign"); got != "" || res.Invite.Signed || signed {
+			t.Errorf("%s's invite: sign %q, Signed %v", name, got, signed)
+		}
+	}
+	s.refuseFor(func(path string) *push.Error {
+		if strings.HasPrefix(path, "/v1/box/"+push.BoxStarter+"/") {
+			return &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
+		}
+		return nil
+	})
+	unsigned("Sam")
+	s.refuseFor(nil)
+	proof, _ := s.d.pilot.current()
+	box := s.d.pilot.box
+	box.mu.Lock()
+	box.hold, box.holdFor, box.copyOnly = s.clock.now().Add(time.Hour), proof, true
+	box.mu.Unlock()
+	unsigned("Kim")
+	if got := s.relay.objects(push.BoxStarter); len(got) != 0 {
+		t.Errorf("the relay holds starters %v", got)
+	}
+	for key := range box.ledger.Read().Slots {
+		t.Errorf("the ledger holds %s", key)
+	}
+}
+
+// Once an invite's starter landed, its name stays held, with an empty starter, until 30
+// days past the invite's end, whatever closes it: a phone whose claim waits still looks
+// there. The content leaves at once. A move's new person gets their starter after it.
+func TestStarterNameHeldAfterItCloses(t *testing.T) {
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"}
+	for _, c := range []struct {
+		name  string
+		close func(s *scene, st *starter)
+	}{
+		{"Keep Warm off", func(s *scene, _ *starter) { s.keepWarm("coach", keepWarmOff) }},
+		{"moved", func(s *scene, _ *starter) {
+			if _, err := s.d.moveDevice(dev.DeviceID, guestRef{To: "Annie"}); err != nil {
+				s.t.Fatal(err)
+			}
+		}},
+		{"canceled", func(s *scene, st *starter) {
+			if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+				s.t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newScene(t, "")
+			getAs(s.d.nodes["coach"], ownerID, "/")
+			eugene := s.guest("coach", "Eugene", dev)
+			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+			s.round(0)
+			if !s.starterCurrent(st) {
+				t.Fatal("the starter didn't land")
+			}
+			c.close(s, st)
+			s.round(0)
+			man := s.heldStarter(st)
+			if man == nil || len(man.Entries) != 0 {
+				t.Fatalf("the relay holds %+v at the name", man)
+			}
+			want := st.invite.Expires.Add(30 * 24 * time.Hour)
+			if most := s.clock.now().Add(92*24*time.Hour - time.Hour); most.Before(want) {
+				want = most
+			}
+			if puts := s.relay.calls("/v1/box/" + st.object); puts[len(puts)-1].Expires != fmt.Sprint(want.UnixMilli()) {
+				t.Errorf("its PUT's Ovenlight-Expires is %s, not %v", puts[len(puts)-1].Expires, want)
+			}
+			s.write("coach")
+			s.round(mailboxPace)
+			switch man := s.heldStarter(st); {
+			case man == nil:
+				t.Fatal("the next index dropped the name")
+			case c.name == "moved" && len(man.Entries) == 0:
+				t.Error("the invite's new person got no starter")
+			case c.name != "moved" && len(man.Entries) != 0:
+				t.Errorf("a closed invite's starter came back: %v", entryPaths(*man))
+			}
+			if c.name == "moved" {
+				return
+			}
+			s.clock.add(want.Sub(s.clock.now()))
+			s.d.pilot.pokeMailbox()
+			s.tick(0)
+			if s.relay.object(st.object) != nil {
+				t.Error("the name stayed past its hold")
+			}
+			if _, ok := s.d.pilot.box.ledger.Read().Slots[st.object]; ok {
+				t.Error("the ledger kept the slot past its hold")
+			}
+		})
+	}
+}
+
+// A canceled invite's starter content leaves the relay in the round it closes, as a
+// revocation would, though the pace's budget for guests is spent, a rate limit pauses
+// copies or the day's writes are spent, and its name stays held.
+func TestStarterContentLeavesWithTheRevocations(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		short func(s *scene)
+	}{
+		{"the pace's budget spent", func(s *scene) {
+			box, now := s.d.pilot.box, s.d.pilot.relayTime(s.clock.now())
+			box.mu.Lock()
+			box.writes.PaceAt, box.writes.PaceLeft, box.writes.GuestAt = paceOf(now), box.writes.Left+1000, paceOf(now)
+			box.mu.Unlock()
+		}},
+		{"a rate limit's pause", func(s *scene) {
+			proof, _ := s.d.pilot.current()
+			box := s.d.pilot.box
+			box.mu.Lock()
+			box.hold, box.holdCode, box.holdFor, box.copyOnly = s.clock.now().Add(time.Hour), push.CodeRateLimited, proof, true
+			box.mu.Unlock()
+		}},
+		{"a spent day", func(s *scene) {
+			day := s.clock.now().UTC().Truncate(24 * time.Hour)
+			s.relay.mu.Lock()
+			s.relay.writes = s.relay.wrote[day]
+			s.relay.mu.Unlock()
+			s.write("coach")
+			s.live(mailboxPace) // which hears none left
+			if got := s.d.pilotView().Copies; got != copiesWaiting {
+				s.t.Fatalf("copies %q", got)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, _, _ := shortDay(t, 60, "Sam")
+			getAs(s.d.nodes["coach"], ownerID, "/")
+			st := s.invite("coach", "Kim")
+			s.live(mailboxPace)
+			if s.starterOf(st) == nil {
+				t.Fatal("the starter didn't land")
+			}
+			c.short(s)
+			if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+				t.Fatal(err)
+			}
+			s.round(0)
+			if man := s.starterOf(st); man != nil {
+				t.Errorf("a canceled invite's starter is still on the relay with %d entries", len(man.Entries))
+			}
+			if s.heldStarter(st) == nil {
+				t.Error("the name went")
+			}
+		})
+	}
+}
+
+// A canceled invite's starter content leaves the relay in the next round, even on a day
+// whose writes are spent.
+func TestStarterContentLeavesOnASpentDay(t *testing.T) {
+	s, _, _, people := shortDay(t, 60, "Sam")
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	st := s.invite("coach", "Kim")
+	s.live(mailboxPace)
+	if s.starterOf(st) == nil {
+		t.Fatal("the starter didn't land")
+	}
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.remove(people[0]) // which hears none left
+	s.round(0)
+	s.round(10 * time.Second)
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("copies %q", got)
+	}
+	if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.round(0)
+	s.round(time.Minute)
+	if man := s.starterOf(st); man != nil {
+		t.Errorf("a canceled invite's starter, built as %s, is still on the relay with %d entries", st.name, len(man.Entries))
+	}
+}
+
+// A starter's name reserved while a round's index is on its way stays: the reservation
+// waits for the index to answer, so the index names it or was applied before its PUT.
+func TestStarterReservedDuringAnIndex(t *testing.T) {
+	s := newScene(t, "")
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	var res shareResult
+	var err error
+	done := make(chan struct{})
+	var once sync.Once
+	s.relay.mu.Lock()
+	s.relay.indexHook = func() {
+		once.Do(func() {
+			go func() {
+				defer close(done)
+				res, err = s.d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+			}()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+			}
+		})
+	}
+	s.relay.mu.Unlock()
+	s.round(0)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := s.follow("coach", "Sam", res)
+	if len(st.signer) == 0 || s.heldStarter(st) == nil {
+		t.Fatalf("the round's index dropped the name, or it wasn't held: sign %x", st.signer)
+	}
+	s.round(time.Minute)
+	if !s.starterCurrent(st) {
+		t.Errorf("the next round's starter: %+v", s.heldStarter(st))
+	}
+}
+
 // A copy whose manifest would pass the relay's cap on one, which copies.Store never builds,
 // is left out, since the relay would refuse it, and only that copy: the owner's still goes,
 // and the app isn't left out.
@@ -5988,7 +6395,7 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	}
 	s.relay.mu.Unlock()
 	s.round(0)
-	if s.relay.object(lee.object) != nil {
+	if s.starterOf(lee) != nil {
 		t.Error("Lee's starter went up after Keep Warm turned off")
 	}
 }
@@ -6224,7 +6631,7 @@ func TestSyncForgetsAnOwnerPhoneWithoutTheSleepAlert(t *testing.T) {
 	}
 	dv := newDevice(t, "a1")
 	for slug, body := range map[string]string{
-		"coach": fmt.Sprintf(`{"key": %q, "to": %s, "alerts": true, "wakes": true, "sleep": false}`, dv.key, dv.to()),
+		"coach": fmt.Sprintf(`{"key": %q, "to": %s, "grant": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key, dv.to(), dv.grant),
 		"gym":   fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": false}`, dv.key),
 	} {
 		if rec := s.send(slug, alexPhone, http.MethodPost, pushPath, body); rec.Code != 200 {

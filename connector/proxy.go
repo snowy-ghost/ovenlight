@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httputil"
+	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -214,7 +215,7 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n.handleCopy(rec, r, c)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/__ovenlight/") {
+	if inOwnNamespace(r.URL.Path) {
 		textError(rec, http.StatusNotFound, codeNotFound, "404 page not found") // the connector's own namespace never reaches the app
 		return
 	}
@@ -235,6 +236,19 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c.share = r.Header.Get(shareHeader) != ""
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+}
+
+// inOwnNamespace reports whether an app that routes on the raw path or the cleaned one,
+// reads a backslash as a slash or ignores ASCII case would take it for one under
+// /__ovenlight/, or for /__ovenlight with a ; parameter or a dot after it.
+func inOwnNamespace(p string) bool {
+	p = strings.ToLower(strings.ReplaceAll(p, `\`, "/"))
+	for _, p := range []string{p, path.Clean(p)} {
+		if rest, ok := strings.CutPrefix(p, "/__ovenlight"); ok && (rest == "" || strings.ContainsRune("/;.", rune(rest[0]))) {
+			return true
+		}
+	}
+	return false
 }
 
 // whoami is who the caller is to this app.
