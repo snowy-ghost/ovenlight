@@ -2411,6 +2411,27 @@ func TestCancelGroupLinkCountsThoseWhoKeepTheApp(t *testing.T) {
 	}
 }
 
+// Revoking someone who joined with a group link says it closed, and how to share again.
+func TestRevokeSaysGroupLinkClosed(t *testing.T) {
+	d, _ := testDaemon(t)
+	d.sh.mu.Lock()
+	d.sh.st.Groups = append(d.sh.st.Groups, Invite{ID: "g1", To: "Family chat", App: "coach", Group: true, State: inviteSent, Expires: time.Now().Add(time.Hour)})
+	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach", InviteID: "g1", ClaimedAt: time.Now()})
+	d.sh.mu.Unlock()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	state := serveCLI(t, d)
+	out, _, err := captureOutput(t, func() error {
+		return cmdRevoke([]string{"--config", d.configPath, "--state", state, "nSam"})
+	})
+	want := "Canceled invite g1 for Family chat to coach; its key no longer works.\n" +
+		`Anyone who hasn't joined yet needs a new link: ovenlight share coach --group "Family chat" (send it only where the person you removed isn't).` + "\n"
+	if err != nil || !strings.Contains(out, want) {
+		t.Errorf("revoke: %q, %v", out, err)
+	}
+}
+
 // The CLI's JSON and the plain guests list fence what others chose, each with a notice on
 // stderr naming its tag, and leave the recorded owner's login as it is.
 func TestCLIFencesWhatOthersChose(t *testing.T) {
@@ -3271,17 +3292,6 @@ func TestGroupInvite(t *testing.T) {
 		return reflect.DeepEqual(f.Devices[1].Tags, []string{guestTag, policy.GuestTag("notes")})
 	}, "Noor's phone to be tagged for coach")
 
-	// Taking Sam off coach says the link he came through is still open, and he can't use
-	// it to come back.
-	rr, err := d.revoke("nSam", "coach", false)
-	if err != nil || len(rr.Removed) != 1 || len(rr.OpenGroups) != 1 || rr.OpenGroups[0].ID != id {
-		t.Fatalf("revoke Sam: %+v %v", rr, err)
-	}
-	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"},
-		link.Key, "", notes); code != http.StatusForbidden || out["code"] != codeNotInvited {
-		t.Errorf("Sam again: %d %v", code, out)
-	}
-
 	// Canceled: no one new joins, the key goes, and those who joined keep the app.
 	rec = adminCall(n, "DELETE", "/v1/invites/"+id, "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"joined":3`) || !f.Keys[0].Deleted {
@@ -3293,9 +3303,76 @@ func TestGroupInvite(t *testing.T) {
 	if d.sh.guestFor("nAnnie", "coach") == nil {
 		t.Error("the cancel removed those who joined")
 	}
-	// A canceled link isn't named as open.
-	if rr, err := d.revoke(id, "", false); err != nil || len(rr.Removed) != 2 || len(rr.OpenGroups) != 0 {
+
+	// Taking Sam off coach leaves the canceled link as it is, and he can't use it to come
+	// back (see TestRevokeClosesGroupLink for a link still open).
+	rr, err := d.revoke("nSam", "coach", false)
+	if err != nil || len(rr.Removed) != 1 || len(rr.Canceled) != 0 {
+		t.Fatalf("revoke Sam: %+v %v", rr, err)
+	}
+	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"},
+		link.Key, "", notes); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("Sam again: %d %v", code, out)
+	}
+	if rr, err := d.revoke(id, "", false); err != nil || len(rr.Removed) != 2 || len(rr.Canceled) != 0 {
 		t.Errorf("revoke by the invite's ID: %+v %v", rr, err)
+	}
+}
+
+// Removing someone who joined with a group link closes it: from a reset phone or any
+// other, they could join with it again as someone new, and nothing tells them apart.
+// Those who joined keep the app, and the phones list the link as canceled, with why.
+func TestRevokeClosesGroupLink(t *testing.T) {
+	d, f := wireDaemon(t)
+	n := d.nodes["coach"]
+	rec := adminCall(n, "POST", "/v1/invites", `{"group": "Family chat", "app": "coach"}`)
+	var res struct {
+		Invite struct{ ID string } `json:"invite"`
+		Link   string              `json:"link"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); rec.Code != 200 || err != nil {
+		t.Fatalf("POST /v1/invites: %d %s", rec.Code, rec.Body)
+	}
+	link, err := parseInviteLink(res.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nAnnie", Tags: []string{guestTag}, Authorized: true},
+		{ID: "2", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}
+	f.Mu.Unlock()
+	for device, name := range map[string]string{"nAnnie": "Annie", "nSam": "Sam"} {
+		if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: device, DeviceName: device}, link.Key, name, d.cfg.Apps[0]); code != 200 {
+			t.Fatalf("%s's claim: %d %v", name, code, out)
+		}
+	}
+
+	const why = "you removed someone who joined with it"
+	rr, err := d.revoke("nSam", "coach", false)
+	if err != nil || len(rr.Removed) != 1 || len(rr.Canceled) != 1 || rr.Canceled[0].ID != res.Invite.ID || rr.Canceled[0].CanceledWhy != why || rr.Canceled[0].KeyID != "" {
+		t.Fatalf("revoke Sam: %+v %v", rr, err)
+	}
+	d.sh.mu.Lock()
+	inv := *d.sh.st.invite(res.Invite.ID)
+	d.sh.mu.Unlock()
+	f.Mu.Lock()
+	deleted := f.Keys[0].Deleted
+	f.Mu.Unlock()
+	if inv.State != inviteCanceled || inv.CanceledWhy != why || inv.KeyID != "" || !deleted {
+		t.Errorf("the link after: %+v, key deleted %v", inv, deleted)
+	}
+	// Sam on a reset phone, under another name, is someone new.
+	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nStranger", DeviceName: "iphone"},
+		link.Key, "Sam2", d.cfg.Apps[0]); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("Sam on a reset phone: %d %v", code, out)
+	}
+	if d.sh.guestFor("nAnnie", "coach") == nil {
+		t.Error("closing the link removed Annie")
+	}
+	var list struct{ GroupInvites []inviteView }
+	if rec := adminCall(n, "GET", "/v1/guests", ""); json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.GroupInvites) != 1 ||
+		list.GroupInvites[0].ID != res.Invite.ID || list.GroupInvites[0].State != inviteCanceled || list.GroupInvites[0].CanceledWhy != why {
+		t.Errorf("GET /v1/guests: %s", rec.Body)
 	}
 }
 

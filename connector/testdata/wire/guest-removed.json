@@ -24,12 +24,6 @@
       "removedWhy": "removed by the owner"
     }
   ],
-  "openGroups": [
-    {
-      "id": "a7b8c9d0e1",
-      "label": "Family chat"
-    }
-  ],
   "deletedDevices": [
     "nSamPhone"
   ],
@@ -46,6 +40,20 @@
       "requestedBy": "ovenlight",
       "created": "2026-10-01T12:04:05.123456789-07:00",
       "expires": "2026-10-08T12:04:05.123456789-07:00"
+    },
+    {
+      "id": "a7b8c9d0e1",
+      "to": "Family chat",
+      "person": "",
+      "app": "coach",
+      "state": "canceled",
+      "requestedBy": "ovenlight",
+      "created": "2026-10-01T12:04:05.123456789-07:00",
+      "expires": "2026-10-04T12:04:05.123456789-07:00",
+      "group": true,
+      "joined": 0,
+      "places": 10,
+      "canceledWhy": "you removed someone who joined with it"
     }
   ]
 }

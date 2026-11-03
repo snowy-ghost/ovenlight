@@ -742,20 +742,21 @@ func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDev
 }
 
 type revokeResult struct {
-	Removed []Guest `json:"removed"`
-	// OpenGroups are the group invites still open that removed devices joined through:
-	// whoever was removed may join again with the link until it's canceled.
-	OpenGroups []Invite `json:"openGroups,omitempty"`
-	Deleted    []string `json:"deletedDevices"`
-	Retagged   []string `json:"retaggedDevices,omitempty"` // kept for another app, minus this app's tag
-	Canceled   []Invite `json:"canceledInvites,omitempty"` // the person's open invites when removed by person, or the invite named by its ID; keyId stays while the key couldn't be deleted
-	Errors     []string `json:"errors,omitempty"`
+	Removed  []Guest  `json:"removed"`
+	Deleted  []string `json:"deletedDevices"`
+	Retagged []string `json:"retaggedDevices,omitempty"` // kept for another app, minus this app's tag
+	// Canceled are the person's open invites when removed by person, the invite named by
+	// its ID, and the open group links removed devices joined with; keyId stays while the
+	// key couldn't be deleted.
+	Canceled []Invite `json:"canceledInvites,omitempty"`
+	Errors   []string `json:"errors,omitempty"`
 }
 
 // revoke removes guests as matchGuests finds them, and a person's open invites, or the
 // open invite named by its ID: the connector refuses them at once and ends their open
 // connections, then their devices are deleted from the tailnet, or, if they still hold
-// another of the owner's apps, lose only this app's tag.
+// another of the owner's apps, lose only this app's tag. Each open group link a removed
+// device joined with closes too.
 func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	var res revokeResult
 	d.sh.mu.Lock()
@@ -796,8 +797,12 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	for _, i := range idx {
 		g := d.sh.st.Guests[i]
 		res.Removed = append(res.Removed, g)
-		if inv := d.sh.st.invite(g.InviteID); inv != nil && inv.Group && inv.open() && !slices.ContainsFunc(res.OpenGroups, func(o Invite) bool { return o.ID == inv.ID }) {
-			res.OpenGroups = append(res.OpenGroups, *inv)
+		// The group link they joined with closes: from a reset phone or another, they would
+		// join with it again as someone new, and nothing tells them apart. Those who joined
+		// keep the app.
+		if inv := d.sh.st.invite(g.InviteID); inv != nil && inv.Group && inv.open() {
+			inv.State, inv.CanceledWhy = inviteCanceled, "you removed someone who joined with it"
+			canceled = append(canceled, d.sh.st.counted(*inv))
 		}
 	}
 	res.Canceled = canceled
