@@ -121,6 +121,15 @@ class InviteLinkTests {
         assertThrows(InviteLink.ParseError::class.java) { InviteLink.parse(text = "no link here", allowLocalHTTP = false) }
     }
 
+    /** A sentence's punctuation after the link isn't read as part of its version. */
+    @Test
+    fun testALinkEndingASentenceKeepsItsVersion() {
+        for (end in listOf(".", ",", ";", ":", "!", "?", ")", "]", "}", ").", "!)")) {
+            assertEquals(end, "3f9a1c2b7e", InviteLink.parse(text = "Open this link ($connectorLink$end on your phone", allowLocalHTTP = false).invite)
+            assertEquals(end, "3f9a1c2b7e", InviteLink.parse(text = "Open $universalLink$end", allowLocalHTTP = false).invite)
+        }
+    }
+
     @Test
     fun testChecksVersionControlAndRequiredFields() {
         assertEquals(InviteLink.ParseError.NotAnInvite, error("ovenlight://open?app=Coach"))
@@ -208,6 +217,14 @@ class InviteLinkTests {
         assertEquals("Riley", link.owner)
         assertEquals(InviteLink.maxLabel, link.to.graphemeCount())
         assertEquals("the slug stands in for a missing name", "echo-board", link.name)
+    }
+
+    /** A label shows on one line: Unicode's line and paragraph separators would break it. */
+    @Test
+    fun testAnInviteLabelTurnsLineAndParagraphSeparatorsIntoSpaces() {
+        assertEquals("Riley Chen", InviteLink.label("Riley\u2028Chen"))
+        assertEquals("Book Club", InviteLink.label("Book\u2029Club"))
+        assertEquals("trimmed as spaces are", "Sam", InviteLink.label("\u2028Sam\u2029"))
     }
 
     /** Counted in grapheme clusters with java.text.BreakIterator, as Swift counts characters. */

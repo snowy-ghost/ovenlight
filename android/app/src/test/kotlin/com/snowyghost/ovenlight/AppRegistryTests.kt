@@ -71,6 +71,27 @@ class AppRegistryTests {
         assertEquals(app.dataStoreID, second.apps[0].dataStoreID)
     }
 
+    /**
+     * A shared app that couldn't be saved isn't added, so its claim can wait for a save that
+     * works, and one already listed is saved again when its claim comes back.
+     */
+    @Test
+    fun testAFailedRegistrySaveFailsTheAdd() {
+        val registry = offlineRegistry(dir)
+        assertNotNull(registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley"))
+        dir.setWritable(false)
+        try {
+            assertNull("the add says it wasn't saved", registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m1", "Riley"))
+            assertEquals("nor is it listed", listOf("Echo Board"), registry.apps.map { it.name })
+            assertNull("one already listed is saved too", registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley"))
+        } finally {
+            dir.setWritable(true)
+        }
+        assertEquals(listOf("Echo Board"), offlineRegistry(dir).apps.map { it.name })
+        assertNotNull(registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m1", "Riley"))
+        assertEquals(listOf("Echo Board", "Notes"), offlineRegistry(dir).apps.map { it.name })
+    }
+
     @Test
     fun testDiscoveredAppsPersistAndRemovedOnesStayRemoved() = runTest {
         val coach = DiscoveredApp(
@@ -380,6 +401,40 @@ class AppRegistryTests {
         assertEquals("#336699", refreshed.themeColorHex)
         assertEquals("the page's icon", listOf(OvenlightManifest.path, "/", "/manifest.json", "/icon.png"), fetched)
         assertTrue(refreshed.iconFile != null)
+    }
+
+    /**
+     * A connector that couldn't read its app's manifest leaves shareTarget out of ovenlight.json,
+     * and the target saved from an earlier read stays. One that read no target says null.
+     */
+    @Test
+    fun testAFailedShareTargetReadKeepsTheSavedTarget() = runTest {
+        val saved = ShareTarget("/share", "GET", ShareTarget.urlencoded, ShareTarget.Params(text = "t"))
+        val app = WebApp(name = "Coach", startURL = URI("https://coach.tailabc123.ts.net/"), discovered = true, iconFile = "coach.png", shareTarget = saved)
+        var target = ""
+        val registry = answering(listOf(app), mutableListOf()) { """{"name":"Coach","version":1,"icon":"/icon.png"$target}""" }
+        registry.refreshMetadata(app.id)
+        assertEquals(saved, registry.apps.single().shareTarget)
+        val found = DiscoveredApp("coach.tailabc123.ts.net", OvenlightManifest.parse("""{"name":"Coach","version":1}""".toByteArray())!!)
+        assertEquals("nor does discovery drop it", saved, DiscoveryMerge.merge(listOf(found), registry.apps, emptySet()).single().shareTarget)
+        target = ""","shareTarget":null"""
+        registry.refreshMetadata(app.id)
+        assertNull(registry.apps.single().shareTarget)
+    }
+
+    /** A share target past 2 KB, which no app's manifest declares, isn't saved: a sharer's connector could fill the guest's apps.json with one. */
+    @Test
+    fun testAnOversizedShareTargetIsNotSaved() = runTest {
+        val app = WebApp(name = "Coach", startURL = URI("https://coach.tailabc123.ts.net/"), discovered = true, iconFile = "coach.png")
+        var action = "/share"
+        val registry = answering(listOf(app), mutableListOf()) {
+            """{"name":"Coach","version":1,"icon":"/icon.png","shareTarget":{"action":"$action","method":"GET","enctype":"application/x-www-form-urlencoded","params":{"text":"t"}}}"""
+        }
+        registry.refreshMetadata(app.id)
+        assertEquals("/share", registry.apps.single().shareTarget?.action)
+        action = "/" + "a".repeat(ShareTarget.maxSaved)
+        registry.refreshMetadata(app.id)
+        assertNull(registry.apps.single().shareTarget)
     }
 
     /** The picker reads each app again for its share target, and an icon the app has stays as it is, with no fetch. */

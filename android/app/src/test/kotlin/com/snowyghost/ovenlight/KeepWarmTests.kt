@@ -1252,6 +1252,25 @@ class KeepWarmTests {
     }
 
     /**
+     * The look that finds Annie drops Sam's copy as her ID comes, and its refresh, still seeing
+     * Sam's stamp, asks for a drop too. Annie's copy is asked for once: on Android the second drop
+     * can only cut a fetch's settle short, never one that has asked, so dropCopy needs no guard.
+     */
+    @Test
+    fun testAMoveDropsTheOldPersonsCopyOnce() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        phone.copy = mapOf("/__ovenlight/copy" to FetchResponse(200, manifest(recipeBox, made = "2026-10-11T14:00:00Z", person = "guest:p-annie"))) +
+            recipeBox.associate { "/__ovenlight/copy/" + sha(it.body) to FetchResponse(200, it.body.toByteArray()) }
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertTrue("the look that found Annie fetched nothing", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
+        assertEquals("guest:p-annie", shared.stamp(id)?.person)
+        assertFalse("a second drop asked again", phone.asked())
+    }
+
+    /**
      * A move while the app on the computer is down: the look whose whoami gives this phone another
      * person's ID deletes the copy built for the person before, though its fetch of the new
      * person's then gets the 503 such a computer answers. Annie's openings then find no copy of

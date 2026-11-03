@@ -261,12 +261,15 @@ class SavedList<Element>(private val file: File, private val serializer: KSerial
         null
     }
 
-    fun save(elements: List<Element>) {
-        if (loadFailed) return
-        try {
+    /** Whether the list is on disk now: not after a failed load, which holds every save back, or a failed write. */
+    fun save(elements: List<Element>): Boolean {
+        if (loadFailed) return false
+        return try {
             SavedJSON.write(SavedJSON.encode(serializer, elements, unread), file)
+            true
         } catch (e: Exception) {
             SavedJSON.problem("$label: couldn't save: $e")
+            false
         }
     }
 }

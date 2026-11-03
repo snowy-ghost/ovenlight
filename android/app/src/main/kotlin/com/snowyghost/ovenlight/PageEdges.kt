@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -567,18 +568,18 @@ class PageEdges(
         }
         val request = PickVisualMediaRequest.Builder().setMediaType(type).build()
         if (multiple) {
-            pick(activity, ActivityResultContracts.PickMultipleVisualMedia(), request, answer) { it.toTypedArray().ifEmpty { null } }
+            pick(activity, ActivityResultContracts.PickMultipleVisualMedia(), request, answer) { activity.othersDocuments(it) }
         } else {
-            pick(activity, ActivityResultContracts.PickVisualMedia(), request, answer) { it?.let { uri -> arrayOf(uri) } }
+            pick(activity, ActivityResultContracts.PickVisualMedia(), request, answer) { activity.othersDocuments(listOfNotNull(it)) }
         }
     }
 
     private fun documents(activity: ComponentActivity, documents: FileChoice.Kind.Documents, multiple: Boolean, answer: DialogAnswer<Array<Uri>?>) {
         val types = documents.types.toTypedArray()
         if (multiple) {
-            pick(activity, ActivityResultContracts.OpenMultipleDocuments(), types, answer) { it.toTypedArray().ifEmpty { null } }
+            pick(activity, ActivityResultContracts.OpenMultipleDocuments(), types, answer) { activity.othersDocuments(it) }
         } else {
-            pick(activity, ActivityResultContracts.OpenDocument(), types, answer) { it?.let { uri -> arrayOf(uri) } }
+            pick(activity, ActivityResultContracts.OpenDocument(), types, answer) { activity.othersDocuments(listOfNotNull(it)) }
         }
     }
 
@@ -784,6 +785,22 @@ internal suspend fun afterReturnAndUnlock(activity: ComponentActivity, isLocked:
     activity.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) || it == Lifecycle.State.DESTROYED }
     isLocked.first { !it }
 }
+
+/**
+ * Whether a picker's answer is a document another app serves: a content URI on an authority
+ * Ovenlight's package doesn't hold. A file URI, or one of Ovenlight's own providers, would have
+ * Ovenlight read or write its own files. A user id before the authority (`0@`) still opens that
+ * authority's provider, so it's the authority after it that counts. The camera's answer is
+ * Ovenlight's own URI, which it made itself, and doesn't come through here.
+ */
+internal fun Context.isAnotherAppsDocument(uri: Uri): Boolean {
+    val authority = uri.authority?.substringAfterLast('@') ?: return false
+    return uri.scheme == ContentResolver.SCHEME_CONTENT && packageManager.resolveContentProvider(authority, 0)?.packageName != packageName
+}
+
+/** What the page may have from a picker's answer: all of it when each is another app's document ([isAnotherAppsDocument]), else nothing. */
+private fun Context.othersDocuments(uris: List<Uri>): Array<Uri>? =
+    uris.takeIf { it.isNotEmpty() && it.all { uri -> isAnotherAppsDocument(uri) } }?.toTypedArray()
 
 /**
  * Launches [contract] once, on the activity's own registry without a lifecycle, so the result
@@ -1134,19 +1151,22 @@ internal fun QuietChoice(checked: Boolean, modifier: Modifier = Modifier, onChan
 
 /**
  * Ovenlight's own prompt can't be tapjacked: while it shows, its window (a dialog's, or else
- * the activity's) drops touches that pass through another app's overlay, and on API 31 and up
- * other apps' overlays hide. Both end with it, so a window has one such prompt at a time.
+ * the activity's) drops touches that pass through another app's overlay, and other apps'
+ * overlays hide. Both end with it, so a window has one such prompt at a time. Only where Android
+ * hides overlays (12 and up): below that the guard would drop every tap under a screen-dimming
+ * app, as on the lock screen.
  */
 @Composable
 internal fun GuardedFromOverlays() {
+    if (Build.VERSION.SDK_INT < 31) return
     val view = LocalView.current
     DisposableEffect(view) {
         val window = view.dialogWindow() ?: view.context.componentActivity()?.window
         window?.decorView?.filterTouchesWhenObscured = true
-        if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(true)
+        window?.setHideOverlayWindows(true)
         onDispose {
             window?.decorView?.filterTouchesWhenObscured = false
-            if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(false)
+            window?.setHideOverlayWindows(false)
         }
     }
 }

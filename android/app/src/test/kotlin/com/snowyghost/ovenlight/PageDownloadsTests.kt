@@ -377,6 +377,15 @@ class PageDownloadsTests {
         assertEquals("one blob read waits at a time", 1, shelf(2).size)
     }
 
+    /** Android only: a blob as large as one may be still meets WebView's start, which came first. */
+    @Test
+    fun testABlobAtTheLimitMeetsItsStart() {
+        val url = "blob:https://$host/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"
+        start(url)
+        downloads.blob(PageBlob(url, "big.bin", "application/octet-stream", ByteArray(PageDownloads.BLOB_LIMIT)))
+        assertEquals(PageDownloads.BLOB_LIMIT.toLong(), shelf().single().length())
+    }
+
     @Test
     fun testOnlySoManyFilesWaitForTheSheet() {
         repeat(PageDownloads.WAITING_FILES + 1) {

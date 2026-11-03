@@ -1288,8 +1288,9 @@ class AppPage(
             // The copy's own 404 and 503 are its answers, not the computer's.
             if (!request.isForMainFrame || copyMade.value != null) return
             val header = response.responseHeaders?.entries?.firstOrNull { it.key.equals(ConnectorError.header, ignoreCase = true) }?.value
-            if (AppLoadGate.appIsDown(response.statusCode, header)) shareLoadFailed()
-            if (!loaded.value && AppLoadGate.appIsDown(response.statusCode, header)) {
+            val down = AppLoadGate.appIsDown(response.statusCode, header)
+            if (down) shareLoadFailed()
+            if (!loaded.value && down) {
                 // The page's script found it first.
                 if (navigationFailed) return
                 navigationFailed = true

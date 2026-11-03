@@ -137,7 +137,7 @@ class PageDownloads(
                 fetch(url, userAgent, contentDisposition, mimetype, contentLength)
             }
             "blob", "data" -> {
-                if (url.length > HREF_LIMIT && url.startsWith("data:", ignoreCase = true)) return log("refused a data URL over the limit")
+                if (url.length > HREF_LIMIT) return log("refused a download URL over the limit")
                 started.remove(url)
                 started[url] = Started(mimetype.orEmpty(), now())
                 keepPendingSmall()
@@ -182,14 +182,14 @@ class PageDownloads(
         match(blob.href)
     }
 
-    /** What waits to be paired stays small, the oldest going first. */
+    /**
+     * What waits to be paired stays small, the oldest going first: each click and start is held to
+     * [HREF_LIMIT] as it comes, so the count bounds the bytes. The one blob read waits apart, held
+     * to [BLOB_LIMIT].
+     */
     private fun keepPendingSmall() {
-        fun bytes() = reads.values.sumOf { it.blob.bytes.size.toLong() } + clicks.keys.sumOf { it.length.toLong() } + started.keys.sumOf { it.length.toLong() }
         while (clicks.size > PENDING_CLICKS) clicks.remove(clicks.keys.first())
         while (started.size > PENDING_CLICKS) started.remove(started.keys.first())
-        while (bytes() > PENDING_BYTES && (clicks.isNotEmpty() || started.isNotEmpty())) {
-            if (clicks.isNotEmpty()) clicks.remove(clicks.keys.first()) else started.remove(started.keys.first())
-        }
     }
 
     /**
@@ -395,8 +395,8 @@ class PageDownloads(
 
     companion object {
         // What one page can make Ovenlight hold, run or write: the largest blob over the bridge, the
-        // longest URL a click report or data download may carry, the reports and bytes waiting to
-        // be paired with WebView's start (and how long they wait), downloads at once, how long one
+        // longest URL a click report or a blob or data download may carry, the reports waiting to be
+        // paired with WebView's start (and how long they wait), downloads at once, how long one
         // may take, the free space a download must leave on the phone (checked every
         // SPACE_CHECK_BYTES), and the files that may wait for an app's sheet.
         const val BLOB_LIMIT = 32 * 1024 * 1024
@@ -406,7 +406,6 @@ class PageDownloads(
         /** How many times, and how long each, an http download waits for the click report that names it. */
         const val CLICK_WAITS = 10
         const val CLICK_WAIT_MILLIS = 50L
-        const val PENDING_BYTES = BLOB_LIMIT.toLong()
         const val PAIR_MILLIS = 5_000L
         const val CONCURRENT = 3
         const val READ_TIMEOUT_SECONDS = 30L
@@ -683,7 +682,7 @@ private fun DownloadSheet(model: AppModel, page: AppPage, download: DownloadShel
             canOpen = canOpen,
             onSave = {
                 done {
-                    SaveDocument.launch(context, download.file, model)
+                    SaveDocument.launch(context, download.file, model.lifecycle, model.scope, model.lock.isLocked)
                 }
             },
             // The Sharesheet and Open take the person to another app, so they are leaving. Each
@@ -712,25 +711,26 @@ private fun DownloadSheet(model: AppModel, page: AppPage, download: DownloadShel
  * composition, so the picker's answer reaches the file it was opened for even after the sheet
  * has gone, or the lock came meanwhile; then the file is written after the unlock.
  */
-private object SaveDocument {
-    fun launch(context: Context, file: File, model: AppModel) {
+internal object SaveDocument {
+    fun launch(context: Context, file: File, lifecycle: AppLifecycle, scope: CoroutineScope, isLocked: StateFlow<Boolean>) {
         val activity = context.componentActivity() ?: return
         val failed = activity.getString(R.string.download_save_failed, file.name)
         // The type its name says, which the picker leaves the name alone for: a type sniffed from
         // the bytes would turn report.csv into report.csv.txt.
         val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: DownloadFiles.ANY
         // The picker hands its answer back: an excursion, not leaving.
-        model.lifecycle.beginExcursion()
-        activity.launchOnce(ActivityResultContracts.CreateDocument(type), file.name, failed = model.lifecycle::excursionEnded) { target ->
-            model.lifecycle.excursionEnded()
+        lifecycle.beginExcursion()
+        activity.launchOnce(ActivityResultContracts.CreateDocument(type), file.name, failed = lifecycle::excursionEnded) { target ->
+            lifecycle.excursionEnded()
             target ?: return@launchOnce
+            if (!activity.isAnotherAppsDocument(target)) return@launchOnce Toast.makeText(activity.applicationContext, failed, Toast.LENGTH_LONG).show()
             // The picker's grant ends with this activity, which may go before the unlock; a
             // persisted one lasts until the file is written.
             val resolver = activity.applicationContext.contentResolver
             val write = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             runCatching { resolver.takePersistableUriPermission(target, write) }
-            model.scope.launch {
-                afterReturnAndUnlock(activity, model.lock.isLocked)
+            scope.launch {
+                afterReturnAndUnlock(activity, isLocked)
                 val saved = withContext(Dispatchers.IO) {
                     runCatching { resolver.openOutputStream(target)?.use { out -> file.inputStream().use { it.copyTo(out) } } != null }.getOrDefault(false)
                 }

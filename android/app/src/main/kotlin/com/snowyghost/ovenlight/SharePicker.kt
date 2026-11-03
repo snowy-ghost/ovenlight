@@ -1,7 +1,6 @@
 package com.snowyghost.ovenlight
 
 import android.graphics.Bitmap
-import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -185,9 +184,7 @@ internal fun ShareConfirmation(app: WebApp, onDismiss: () -> Unit, onSend: () ->
         title = { Text(ShareCopy.confirmTitle(app)) },
         text = {
             // Any app can send the share, so while the question asks, an overlay can't tap Send.
-            // Only where Android hides overlays (12 and up): below that the guard would drop every
-            // tap under a screen-dimming app, as on the lock screen.
-            if (Build.VERSION.SDK_INT >= 31) GuardedFromOverlays()
+            GuardedFromOverlays()
             DialogText(ShareCopy.confirmMessage(app))
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(ShareCopy.dontSend) } },

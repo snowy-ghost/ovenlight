@@ -150,6 +150,8 @@ data class AdminGuest(
     val lastOpened: Instant? = null,
     /** The invite the device joined with. */
     val inviteId: String? = null,
+    /** Joined through a review invite ([AdminInvite.review]), whatever its state now. */
+    val review: Boolean = false,
 ) {
     val id: String get() = "$deviceId/$app"
     val isActive: Boolean get() = removedAt == null
@@ -165,6 +167,7 @@ data class AdminGuest(
                 removedAt = fields.date("removedAt"),
                 lastOpened = fields.string("lastOpened")?.let { AdminAPI.parseDay(it) },
                 inviteId = fields.string("inviteId"),
+                review = fields.boolean("review") ?: false,
             )
         }
     }
@@ -463,8 +466,7 @@ data class AdminGuestList(
     val offersMove: Boolean get() = "move" in can
 
     /** Whether these guests' device can move to another person: not one that joined through a review invite, which the connector refuses. */
-    fun canMove(guests: List<AdminGuest>): Boolean =
-        offersMove && guests.none { guest -> invites.any { it.id == guest.inviteId && it.review == true } }
+    fun canMove(guests: List<AdminGuest>): Boolean = offersMove && guests.none { it.review }
 
     /** The open group links these guests joined through, which removing them leaves open. */
     fun openGroups(of: List<AdminGuest>): List<AdminRevokeResult.Group> {

@@ -479,7 +479,8 @@ class AppModel(context: Context) {
         scope.launch {
             merge(lock.isLocked, guests.notice, notificationPrompt, rating.shown, composer.filter { it == null }, router.openApp.filter { it == null }).collect { shareMayShow() }
         }
-        scope.launch(Dispatchers.IO) { shareHandoff.sweep() }
+        // On the main thread, where ShareActivity writes a share, so a sweep can't delete one written meanwhile.
+        scope.launch { shareHandoff.sweep() }
         // An app a link asked for while locked opens once Ovenlight unlocks.
         scope.launch { lock.isLocked.drop(1).collect { locked -> if (!locked) router.appsChanged(registry.apps) } }
         // And once WebView is ready, so a notification's page opens in it.

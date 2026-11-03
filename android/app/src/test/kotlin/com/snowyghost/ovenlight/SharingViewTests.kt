@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -21,8 +22,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
@@ -835,6 +838,34 @@ class SharingViewTests {
         composeRule.runOnIdle { locked = true }
         composeRule.runOnIdle { locked = false }
         inDialog("Who uses Kim’s device?").assertIsDisplayed()
+    }
+
+    /** Android only: what the move sheet held, a chosen person or a typed name, comes back through the lock as the root keeps it. */
+    @Test
+    fun testTheMoveSheetKeepsItsChoiceThroughTheLock() {
+        val place = SharingPlace(SharingPage.List).apply { pages += SharingPage.Person(machine.id, "p2") }
+        var locked by mutableStateOf(false)
+        composeRule.setContent {
+            OvenlightTheme {
+                val saved = rememberSaveableStateHolder()
+                if (!locked) {
+                    saved.SaveableStateProvider("root") {
+                        SharingScreen(state(flow = MutableStateFlow(listOf(groupMachine))), place, onClose = {}, scope = rememberCoroutineScope())
+                    }
+                }
+            }
+        }
+        fun lock() {
+            composeRule.runOnIdle { locked = true }
+            composeRule.runOnIdle { locked = false }
+        }
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Sam").performClick()
+        lock()
+        inDialog("Move").assertIsEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Lea")
+        lock()
+        composeRule.onNode(hasSetTextAction()).assertTextContains("Lea")
     }
 
     /** Android only: a move that went with errors comes back through the lock as it was, with what went wrong and Done, never Move again. */

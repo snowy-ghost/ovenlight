@@ -34,6 +34,22 @@ private const val ownerSelf = """"Self":{"HostName":"phone","DNSName":"pixel-ab1
 private const val savedLogin = """{"_machinekey":"bWs=","_profiles":"e30="}"""
 private const val laptop = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","OS":"macOS","Online":true,"UserID":1}"""
 
+/** An io dispatcher that, [holding], runs nothing: the core's next call never returns, until [release]. */
+class WedgingDispatcher(private val running: CoroutineDispatcher) : CoroutineDispatcher() {
+    var holding = false
+    private val held = mutableListOf<Pair<CoroutineContext, Runnable>>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (holding) held += context to block else running.dispatch(context, block)
+    }
+
+    fun release() {
+        holding = false
+        held.forEach { (context, block) -> running.dispatch(context, block) }
+        held.clear()
+    }
+}
+
 // Android only: iOS doesn't unit test its managers, and the plan asks for these.
 @OptIn(ExperimentalCoroutinesApi::class)
 class NodeManagerTests {
@@ -49,22 +65,6 @@ class NodeManagerTests {
         clients, preferences, MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
         backgroundScope, io, { testScheduler.currentTime }, {},
     )
-
-    /** An io dispatcher that, [holding], runs nothing: the core's next call never returns, until [release]. */
-    private class WedgingDispatcher(private val running: CoroutineDispatcher) : CoroutineDispatcher() {
-        var holding = false
-        private val held = mutableListOf<Pair<CoroutineContext, Runnable>>()
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            if (holding) held += context to block else running.dispatch(context, block)
-        }
-
-        fun release() {
-            holding = false
-            held.forEach { (context, block) -> running.dispatch(context, block) }
-            held.clear()
-        }
-    }
 
     /** A close that never returns holds up no caller and says so. No second node opens; the start asked meanwhile runs if the close ever ends. */
     @Test

@@ -103,10 +103,12 @@ class AppRegistry(
         apps = loaded
     }
 
-    private fun save() {
-        if (loadFailed) return
-        savedApps.save(apps)
+    /** Whether the apps are on disk now ([SavedList.save]). */
+    private fun save(): Boolean {
+        if (loadFailed) return false
+        val saved = savedApps.save(apps)
         savedDismissed.save(dismissedHosts.sorted())
+        return saved
     }
 
     /** The app's cached icon on disk, if one was fetched. Decoding it for the launcher is Android's. */
@@ -137,7 +139,9 @@ class AppRegistry(
      * becomes the claimed app: it takes the claim's names in place of the link's, stops being a
      * starter and starts in a fresh data store, since the starter's page came through a link anyone
      * could have relayed. Every app of the membership takes the owner's name as this claim gave it,
-     * the same one its membership keeps. A host another membership holds is refused: null.
+     * the same one its membership keeps. A host another membership holds is refused, and an app
+     * that couldn't be saved isn't added, so its claim can stay until it is: null. A new one goes
+     * from the list again.
      */
     fun addShared(
         name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = null,
@@ -150,17 +154,17 @@ class AppRegistry(
             save()
         }
         apps.firstOrNull { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == normalized }?.let { listed ->
-            if (!listed.isStarter || starterExpires != null) return listed
+            if (!listed.isStarter || starterExpires != null) return listed.takeIf { save() }
             webData.discard(listed.id)
             DownloadShelf.drop(listed.id)
-            update(listed.id) {
+            val saved = update(listed.id) {
                 it.copy(
                     name = if (it.hasDefaultName) name else it.name, manifestName = name, slug = slug, starterExpires = null, starterInvite = null,
                     dataStoreID = UUID.randomUUID(),
                 )
             }
             scope.launch { withContext(NonCancellable) { removeDataStore(listed.dataStoreID) } }
-            return apps.first { it.id == listed.id }
+            return apps.first { it.id == listed.id }.takeIf { saved }
         }
         val app = WebApp(
             name = name, startURL = URI("https://$normalized/"), manifestName = name, slug = slug,
@@ -168,7 +172,10 @@ class AppRegistry(
             starterExpires = starterExpires, starterInvite = starterInvite,
         )
         apps = apps + app
-        save()
+        if (!save()) {
+            apps = apps.filter { it.id != app.id }
+            return null
+        }
         scope.launch { refreshMetadata(app.id) }
         return app
     }
@@ -321,7 +328,7 @@ class AppRegistry(
                         manifestName = manifest.name,
                         themeColorHex = manifest.themeColor ?: it.themeColorHex,
                         slug = it.slug ?: manifest.slug,
-                        shareTarget = manifest.shareTarget,
+                        shareTarget = manifest.shareTarget(it.shareTarget),
                     )
                 }
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL
@@ -396,11 +403,11 @@ class AppRegistry(
         }
     }
 
-    /** Saves only a change: refreshes repeat on every return to the front. */
-    private fun update(id: UUID, change: (WebApp) -> WebApp) {
+    /** Saves only a change, as refreshes repeat on every return to the front. True once it's on disk ([save]), and for no change. */
+    private fun update(id: UUID, change: (WebApp) -> WebApp): Boolean {
         val updated = apps.map { if (it.id == id) change(it) else it }
-        if (updated == apps) return
+        if (updated == apps) return true
         apps = updated
-        save()
+        return save()
     }
 }

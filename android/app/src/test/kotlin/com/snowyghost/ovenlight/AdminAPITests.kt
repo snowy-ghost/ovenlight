@@ -68,7 +68,8 @@ class AdminAPITests {
                     assertTrue(list.offersGroupInvites && list.offersMove)
                     assertEquals(listOf(false, true), list.groupInvites.map { it.canceledWhy != null })
                     assertEquals("Annie joined through the open link", listOf("Family chat"), list.openGroups(list.guests).map { it.label })
-                    assertEquals(listOf(true, false, false, false), list.guests.map { it.lastOpened != null })
+                    assertEquals(listOf(true, false, false, false, false), list.guests.map { it.lastOpened != null })
+                    assertEquals("App Review joined through a review invite", listOf(false, false, false, false, true), list.guests.map { it.review })
                     assertNotNull(list.openedSince)
                     assertEquals(AdminTaggedDevices(apps = 1, guests = 3, tailnet = 5), list.taggedDevices)
                 }
@@ -186,16 +187,22 @@ class AdminAPITests {
         assertTrue(move.offersMove)
         val older = list("""{"guests":[],"invites":[]}""")
         assertFalse("an older connector gets neither", older.offersGroupInvites || older.offersMove)
-        // A device that joined through a review invite can't be moved: the connector refuses it.
-        val reviewed = list(
-            """{"guests":[],"invites":[{"id":"r1","to":"App Review","person":"p1","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","review":true},""" +
-                """{"id":"i2","to":"Sam","person":"p2","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z"}],"can":["move"]}""",
+        val guest = AdminGuest("d1", "p1", "", "coach", Instant.parse("2026-10-01T12:00:00Z"), inviteId = "i2")
+        assertTrue(move.canMove(listOf(guest)))
+        assertFalse("an older connector can't move anyone", older.canMove(listOf(guest)))
+    }
+
+    /** The connector refuses to move a device that joined through a review invite, whose invite no longer lists once claimed. */
+    @Test
+    fun testAMoveIsNotOfferedForAGuestWhoseInviteIsUnderReview() {
+        val list = AdminAPI.decode(
+            AdminGuestList.decoder,
+            ("""{"guests":[{"deviceId":"d1","person":"p1","name":"App Review","app":"coach","claimedAt":"2026-10-01T12:00:00Z","inviteId":"r1","review":true},""" +
+                """{"deviceId":"d2","person":"p1","name":"App Review","app":"coach","claimedAt":"2026-10-01T12:00:00Z","inviteId":"i2"}],"invites":[],"can":["move"]}""").toByteArray(),
         )
-        fun guest(joinedWith: String?) = AdminGuest("d1", "p1", "", "coach", Instant.parse("2026-10-01T12:00:00Z"), inviteId = joinedWith)
-        assertFalse(reviewed.canMove(listOf(guest("r1"))))
-        assertTrue(reviewed.canMove(listOf(guest("i2"))))
-        assertTrue(reviewed.canMove(listOf(guest(null))))
-        assertFalse("an older connector can't move anyone", older.canMove(listOf(guest("i2"))))
+        assertFalse(list.canMove(list.guests.take(1)))
+        assertTrue(list.canMove(list.guests.drop(1)))
+        assertFalse("one reviewed device holds the person back", list.canMove(list.guests))
     }
 
     /** Group links list apart from people's invites, open ones and those the connector canceled. */

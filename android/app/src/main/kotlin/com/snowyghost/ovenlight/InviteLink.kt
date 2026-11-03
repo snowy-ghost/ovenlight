@@ -216,20 +216,25 @@ data class InviteLink(
         private fun decodeSigningKey(text: String): ByteArray? =
             if ('=' in text) null else runCatching { Base64.getUrlDecoder().decode(text) }.getOrNull()?.takeIf { it.size == 32 }
 
-        /** Finds an invite in pasted text, for example the whole message the owner sent. */
+        /**
+         * Finds an invite in pasted text, for example the whole message the owner sent. Punctuation
+         * after the link ends the sentence, not the link, whose last field is the version number.
+         */
         fun parse(text: String, allowLocalHTTP: Boolean = isDebugBuild): InviteLink {
             val match = linkInText.find(text) ?: throw ParseError.NotAnInvite
-            return parse(uri(match.value) ?: throw ParseError.NotAnInvite, allowLocalHTTP)
+            val link = match.value.trimEnd { it in ".,;:!?)]}" }
+            return parse(uri(link) ?: throw ParseError.NotAnInvite, allowLocalHTTP)
         }
 
         /**
-         * A display label: trimmed, without control characters, at most 64 characters as people see them. A
-         * character can carry any number of combining marks, so only 16 code points a character are read.
+         * A display label: trimmed, without control characters, its line and paragraph separators
+         * spaces, at most 64 characters as people see them. A character can carry any number of
+         * combining marks, so only 16 code points a character are read.
          */
         fun label(text: String?): String? {
             if (text == null) return null
             val visible = StringBuilder()
-            text.codePoints().filter { !isHidden(it) }.limit(maxLabel * 16L).forEach { visible.appendCodePoint(it) }
+            text.codePoints().filter { !isHidden(it) }.limit(maxLabel * 16L).forEach { visible.appendCodePoint(if (it == 0x2028 || it == 0x2029) ' '.code else it) }
             val cleaned = visible.toString().trimmingWhitespaceAndNewlines()
             return if (cleaned.isEmpty()) null else cleaned.graphemePrefix(maxLabel)
         }
