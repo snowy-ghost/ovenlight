@@ -554,7 +554,7 @@ class PushTests {
 
     /** The owner's node up with an app found at each of [hosts], each with a key, and Sign Out wired to tell their connectors. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun TestScope.ownerRig(vararg hosts: String, removalsWait: Long = 20_000L, relay: FakeRelay? = null): OwnerRig {
+    private fun TestScope.ownerRig(vararg hosts: String, removalsWait: Long = 20_000L, relay: FakeRelay? = null, keys: PushKeys = this@PushTests.keys): OwnerRig {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -1665,6 +1665,70 @@ class PushTests {
         assertEquals(relay.grants(own, guideKey, keys.key(rig.apps[0].host, owner = true, create = false)!!), relay.puts.last()["grants"])
         rig.push.ownerSigningOut(rig.apps)
         assertEquals("the Sign Out ended before its PUT", relay.grants(own, guideKey), relay.puts.last()["grants"])
+    }
+
+    /**
+     * An app removed while Keystore refuses its key, in a refusal that may pass, is owed its
+     * removal at once, and its key stays: once the keys read, the next return to the
+     * front puts the smaller set, tells its connector to forget this phone, and deletes the key.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalDuringAKeyReadFailureGoesOnceReadsRecover() = runTest {
+        unreadAtFirst { rig, coach -> rig.push.forget(coach, apps = emptyList()).joinAll() }
+    }
+
+    /** As [testARemovalDuringAKeyReadFailureGoesOnceReadsRecover], for an app a Sign Out forgets. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASignOutDuringAKeyReadFailureGoesOnceReadsRecover() = runTest {
+        unreadAtFirst { rig, _ -> rig.push.ownerSigningOut(rig.apps) }
+    }
+
+    /**
+     * The owner's app, with Pilot Light and its grant in the set beside a guest's app, [removed]
+     * while no key reads, then the keys reading again before a return to the front.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.unreadAtFirst(removed: suspend (OwnerRig, WebApp) -> Unit) {
+        val seal = FlakySeal()
+        val keys = PushKeys(File(temp.root, "flaky.json"), seal, sealing)
+        val relay = FakeRelay()
+        val rig = ownerRig("coach.tailabc123.ts.net", removalsWait = 2_000, relay = relay, keys = keys)
+        val coach = rig.apps.single()
+        val removals = mutableListOf<String>()
+        rig.clients.respond = { request ->
+            okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8().takeIf { "remove" in it }?.let { removals += it }
+            FetchResponse(200, "{}".toByteArray())
+        }
+        val own = keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        val key = keys.key(coach.host, owner = true, create = false)!!
+        val guideKey = keys.key(guide.host, owner = false, create = true)!!
+        rig.push.replied(coach.host, push = true, notifies = true)
+        // A guest's app, which keeps the address.
+        rig.push.replied(guide.host, push = true)
+        runCurrent()
+        assertEquals(relay.grants(own, guideKey, key), relay.puts.last()["grants"])
+        val puts = relay.puts.size
+
+        // Keystore busy: not a refusal that says the key is broken.
+        seal.failure = GeneralSecurityException("Keystore busy")
+        removed(rig, coach)
+        rig.push.cameToFront()
+        runCurrent()
+        val owed = rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[coach.host] }
+        assertNotNull("its removal is owed from the start", owed)
+        assertEquals("nothing went unread", listOf<String>(), removals)
+        assertEquals("no set went unread", puts, relay.puts.size)
+
+        seal.failure = null
+        assertArrayEquals("the key stays until its removal is made", key, keys.key(coach.host, owner = true, create = false))
+        rig.push.cameToFront()
+        until("the removal went and the smaller set") { removals.isNotEmpty() && relay.puts.size > puts }
+        assertEquals(relay.grants(own, guideKey), relay.puts.last()["grants"])
+        assertEquals(listOf(PushRegistration.removal(keys.publicKey(key))), removals)
+        assertNull("the key went", keys.key(coach.host, owner = true, create = false))
+        assertNull("its connector answered", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[coach.host] })
     }
 
     /**
