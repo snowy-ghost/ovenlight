@@ -502,7 +502,7 @@ func (d *daemon) pilotView() pilotView {
 		if v.Copies == copiesWaiting {
 			// A spent day holds copies and starters to the relay's next, as its 429 did:
 			// the phones read the hold.
-			until := now.Add(relayNow.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(relayNow))
+			until := now.Add(dayEnd(relayNow).Sub(relayNow))
 			v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, push.CodeRateLimited, true
 		}
 	}

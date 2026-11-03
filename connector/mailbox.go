@@ -849,8 +849,14 @@ func (r *boxRound) finish() {
 				kept := !last.copied.Before(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
 				if (ended && o <= jobNoCopy || j.spent && !ended) && !kept {
 					// A spent day's build counts as early, so a write doesn't bring the next within
-					// the pace (see mayCopy).
-					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied, early: j.spent && !ended}
+					// the pace (see mayCopy), and its pace ends by the relay's day's end, so the
+					// next day's first copy doesn't wait for it.
+					st := r.stamp()
+					relayNow := r.d.pilot.relayTime(r.now)
+					if last := r.now.Add(dayEnd(relayNow).Add(-mailboxPace).Sub(relayNow)); j.spent && !ended && last.Before(st.at) {
+						st.at = last
+					}
+					box.paced[paced] = pace{stamp: st, copied: last.copied, early: j.spent && !ended}
 				}
 			}
 		}
@@ -1525,9 +1531,13 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 
 // pace counts a copy that landed, or that the relay refused, against its device's pace
 // from that answer, which slow bodies can bring minutes after the round began. A refusal
-// counts as early, so the next try waits the pace out.
+// counts as early, so the next try waits the pace out. An answer is never stamped before
+// its round: after a clock set back mid-round, the next round's setBack moves the stamp.
 func (r *boxRound) pace(t *boxTarget, refused bool) {
 	box, paced, now := r.d.pilot.box, t.job.paced(t.key), r.d.pilot.now().Round(0)
+	if now.Before(r.now) {
+		now = r.now
+	}
 	last := box.paced[paced]
 	box.paced[paced] = pace{stamp: stamp{now, r.gen}, copied: now, early: refused || now.Sub(last.copied) < mailboxPace}
 }
@@ -1633,7 +1643,7 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, kn
 		// left still bounds the day.
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
-	paces := int(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(b.writes.PaceAt) / mailboxPace)
+	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace)
 	return (b.writes.PaceLeft+paces-1)/paces - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, true
 }
 
@@ -1682,24 +1692,19 @@ func (b *mailboxState) saveWrites() {
 	}
 }
 
-// spend notes that none of the day's writes are left, and saves it, if a 429's Retry-After
-// at now, in the relay's time, ends with the relay's day, as only its daily cap's does (its
-// per-address limits answer a minute), and the day and proof are the ones known.
+// spend notes that none of the day's writes are left under proof, and saves it, if a 429's
+// Retry-After at now, in the relay's time, ends with the relay's day, as only its daily
+// cap's does (its per-address limits answer a minute). That holds on a day not heard of
+// yet, as when another computer on the purchase spent it.
 func (b *mailboxState) spend(now time.Time, proof string, retryAfter time.Duration) bool {
-	end := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	if d := now.Add(retryAfter).Sub(end); retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
+	if d := now.Add(retryAfter).Sub(dayEnd(now)); retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
 		return false
 	}
 	b.mu.Lock()
-	known := b.knowsLocked(now, proof)
-	if known {
-		b.writes.Left = 0
-	}
+	b.writes.Day, b.writes.For, b.writes.Left = now.Unix()/86_400, proofSum(proof), 0
 	b.mu.Unlock()
-	if known {
-		b.saveWrites()
-	}
-	return known
+	b.saveWrites()
+	return true
 }
 
 func (b *mailboxState) wentAt(guest bool) *time.Time {
@@ -1718,6 +1723,9 @@ func (b *mailboxState) short(now time.Time) {
 // paceOf is when the pace that holds t began, whole paces into its UTC day: Truncate
 // counts from a UTC midnight, and a pace divides a day.
 func paceOf(t time.Time) time.Time { return t.UTC().Truncate(mailboxPace) }
+
+// dayEnd is the UTC midnight that ends t's day: the relay's day's end, for t in its time.
+func dayEnd(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour) }
 
 // copies is how the budget treats copies at now, in the relay's time, under proof:
 // copiesWaiting once the relay said none of its day's writes are left, so no copy goes,

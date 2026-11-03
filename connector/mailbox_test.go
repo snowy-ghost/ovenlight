@@ -6447,6 +6447,31 @@ func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// A spent day's last build, early as it is, keeps no pace past the relay's day's end: an
+// owner's copy changed just before 00:00 UTC goes as the next day starts.
+func TestMailboxBudgetSpentDaysLastBuildEndsWithTheDay(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60, "Sam")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(2 * time.Minute) // which hears none left
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("copies %q after the day's writes were spent", got)
+	}
+	s.clock.add(day.Add(24*time.Hour - 10*time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.live(2 * time.Minute) // a spent build at 23:50 UTC
+	s.clock.add(day.Add(24*time.Hour - 2*time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.clock.add(day.Add(24*time.Hour + 30*time.Second).Sub(s.clock.now()))
+	s.live(time.Minute + 20*time.Second)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy changed at 23:58 UTC, at 00:01:50: %q", s.start(owner))
+	}
+}
+
 // A spent day still builds once a pace for a person whose slot holds a copy, so an app
 // that now refuses them their start page has their copy wiped on the room the relay keeps
 // for revocations, not on its next day.
@@ -6530,24 +6555,73 @@ func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
 	if copies() == 0 {
 		t.Error("no copy a pace after the last one's landing")
 	}
-	// A copy that isn't early, slow too, keeps the pace from its landing past the round.
+	// A slow copy that isn't early counts from its landing too: written every 30 seconds,
+	// so the app is never a quiet minute, the next waits that pace out.
 	s.live(mailboxPace)
 	s.relay.mu.Lock()
 	s.relay.putHook = slowBody
 	s.relay.mu.Unlock()
 	s.write("coach")
 	s.round(mailboxAfterWrite)
-	box, found := s.d.pilot.box, false
-	for key, p := range box.paced {
-		if p.copied.Equal(s.clock.now()) {
-			found = true
-			if !p.at.Equal(p.copied) || p.early {
-				t.Errorf("%s's pace after a copy that landed 4 minutes into its round: at %v, landed %v, early %v", key, p.at, p.copied, p.early)
-			}
-		}
+	landed, from = s.clock.now(), s.requests()
+	for s.clock.now().Before(landed.Add(mailboxPace - time.Minute)) {
+		s.write("coach")
+		s.tick(30 * time.Second)
 	}
-	if !found {
-		t.Error("no pace stamped as the copy landed")
+	if got := copies(); got != 0 {
+		t.Errorf("%d copies within a pace of a copy that isn't early landing, the app written each 30 seconds", got)
+	}
+	for range 4 {
+		s.write("coach")
+		s.tick(30 * time.Second)
+	}
+	if copies() == 0 {
+		t.Error("no copy a pace after that one's landing")
+	}
+}
+
+// An early copy that lands after the wall clock was set back during its round keeps its
+// pace from the landing: past a pace back, finish would otherwise count it as not sent,
+// and a little back, the next round's setBack would move it back a second time.
+func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
+	for _, back := range []time.Duration{20 * time.Minute, 2 * time.Minute} {
+		t.Run(back.String(), func(t *testing.T) {
+			s := newScene(t, "")
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			slot := slotOf(t, owner.device)
+			s.relay.mu.Lock()
+			s.relay.putHook = func(name, _ string, _ []byte) {
+				s.relay.mu.Lock()
+				body := strings.HasPrefix(name, push.BoxBody+"/")
+				if body {
+					s.relay.putHook = nil
+				}
+				s.relay.mu.Unlock()
+				if body {
+					s.clock.step(-back)
+				}
+			}
+			s.relay.mu.Unlock()
+			s.write("coach")
+			s.round(mailboxAfterWrite) // an early copy, the clock set back as its bodies upload
+			landed, from := s.clock.now(), s.requests()
+			copies := func() int {
+				return len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot }))
+			}
+			for s.clock.now().Before(landed.Add(mailboxPace - time.Minute)) {
+				s.write("coach")
+				s.live(time.Minute)
+			}
+			if got := copies(); got != 0 {
+				t.Errorf("%d copies within a pace of the last one's landing, the app written each minute", got)
+			}
+			s.write("coach")
+			s.live(3 * time.Minute)
+			if copies() == 0 {
+				t.Error("no copy a pace after the last one's landing")
+			}
+		})
 	}
 }
 
@@ -6600,6 +6674,35 @@ func TestMailboxBudgetSpentElsewhereStillFindsAnOff(t *testing.T) {
 	}
 	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
 		t.Errorf("Sam's slot once the app refused Sam on a day spent elsewhere: %s", got)
+	}
+	if s.current(owner) {
+		t.Error("the owner's changed copy went on a spent day")
+	}
+}
+
+// A copy's 429 to 00:00 UTC spends a day this computer hasn't heard of yet too, as when
+// another computer on the purchase spent it before this one's first write: an app's
+// refusal after it still brings the guest's off.
+func TestMailboxBudgetSpentBeforeTheFirstWordStillFindsAnOff(t *testing.T) {
+	s, owner, phones, _ := shortDay(t, 60, "Sam")
+	next := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(next.Add(30 * time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.wrote[next] = s.relay.writes // by the other computer
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(2 * time.Minute) // the day's first copy, the owner's, answered a 429 to 00:00 UTC
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(2*mailboxPace + 5*time.Minute) // a spent build's pace and the refusal's 10 minutes
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Errorf("copies %q after the day's first copy's 429 to the relay's next day", got)
+	}
+	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot once the app refused Sam on a day spent before this computer's first word: %s", got)
 	}
 	if s.current(owner) {
 		t.Error("the owner's changed copy went on a spent day")
