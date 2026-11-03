@@ -732,6 +732,28 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
+    /// A removal its connector answers `unknown_caller`, not knowing this iPhone's node yet,
+    /// stays owed, as one the connector failed does: that code is worth another try.
+    @MainActor
+    func testAnUnknownCallerRemovalStaysOwed() async throws {
+        let defaults = UserDefaults.standard, saved = defaults.data(forKey: PushRegistration.pendingKey)
+        defer { defaults.set(saved, forKey: PushRegistration.pendingKey) }
+        let host = "chores.tailabc123.ts.net", membershipID = UUID().uuidString
+        let slot = PushRegistration.slot(host, through: membershipID)
+        let owed = PushRegistration.Pending(body: Data("{}".utf8), membershipID: membershipID, since: .now)
+        defaults.set(try JSONEncoder().encode([slot: owed]), forKey: PushRegistration.pendingKey)
+        let unknown = try JSONSerialization.data(withJSONObject: ["error": "unknown caller", "code": "unknown_caller"])
+        StubProtocol.answers = ["/__ovenlight/push": (403, ["Content-Type": "application/json"], unknown)]
+        defer { StubProtocol.answers = [:] }
+        let outcome = await PushRegistration.post(Data("{}".utf8), to: host, session: StubProtocol.session())
+        XCTAssertEqual(outcome, .refused(403, .unknownCaller))
+        let registration = PushRegistration.shared
+        registration.removalAnswered(outcome, at: slot)
+        XCTAssertTrue(registration.owes(through: membershipID), "the removal was dropped")
+        registration.removalAnswered(.refused(403, .notInvited), at: slot)
+        XCTAssertFalse(registration.owes(through: membershipID), "a refusal for good is the last")
+    }
+
     /// The relay's mailbox is asked for an app only while its connector's last answer to a
     /// registration said its computer has Pilot Light, remembered across launches: else the
     /// relay would see, for every app, when its computer is down. Removing the app forgets it.
@@ -1011,6 +1033,41 @@ final class PushRegistrationTests: XCTestCase {
         // All at once: the asleep computer's went while the awake one's waited for its registration.
         XCTAssertEqual(out.order, [Self.coach, Self.recipes, Self.coach], "the removals went one at a time")
         XCTAssertLessThan(out.took, .seconds(15), "Sign Out waited past the cap")
+    }
+
+    /// An owner app removed while a Sign Out waits on an asleep computer gets its removal's try
+    /// before the logout, as the apps found before the Sign Out do.
+    @MainActor
+    func testAnAppRemovedDuringASignOutsWaitGetsItsTry() async throws {
+        let gym = "gym.tailabc123.ts.net"
+        StubProtocol.seen = []
+        let removed = Task { @MainActor () -> Bool in
+            func posted(to host: String) -> Bool { StubProtocol.seen.contains { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" } }
+            // Once the asleep computer's removal is on its way, the Sign Out waits on it.
+            for _ in 0..<250 where !posted(to: Self.recipes) { try? await Task.sleep(for: .milliseconds(20)) }
+            _ = PushKeys.key(for: gym, owner: true, create: true)
+            PushRegistration.shared.forget(WebApp(name: "Gym", startURL: URL(string: "https://\(gym)/")!, discovered: true))
+            for _ in 0..<100 where !posted(to: gym) { try? await Task.sleep(for: .milliseconds(20)) }
+            return posted(to: gym)
+        }
+        let out = try await signOut(answering: 200, hosts: [Self.coach, Self.recipes], asleep: [Self.recipes], cap: .seconds(5))
+        let posted = await removed.value
+        XCTAssertTrue(posted, "the removed app's removal had no try")
+        XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]])
+    }
+
+    /// Reconnect tapped while a Sign Out waits on a registration under way leaves the owner's
+    /// node to the removal that follows it.
+    @MainActor
+    func testAReconnectDuringASignOutWaitsForIt() async throws {
+        let reconnect = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(100))
+            await NodeManager.shared.owner.restart()
+        }
+        let out = try await signOut(answering: 200, registering: [Self.coach], cap: .seconds(5))
+        await reconnect.value
+        XCTAssertEqual(out.posted[Self.coach]?.last ?? nil, out.removals[Self.coach], "the removal didn't go")
+        XCTAssertNil(out.owed[Self.coach], "the removal is still owed")
     }
 
     /// A registration answered once its app's removal is owed, as after Sign Out's forget, isn't

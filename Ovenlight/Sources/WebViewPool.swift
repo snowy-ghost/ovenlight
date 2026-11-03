@@ -1520,13 +1520,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func handle(_ error: Error) {
         let ns = error as NSError
+        // The page went somewhere else first, and a share waiting for the gate still goes.
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
         // A share's load failed: never tried again, and never where a link's failure goes. A
         // page already loaded stays, and a first one goes on as the app's own start page.
         if pendingShare != nil {
             failShare()
             if hasLoadedOnce { return }
         }
-        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
         // WebKit reports the app-down response it was told to cancel (see `appIsDown`).
         if cancelledAppDown {
             cancelledAppDown = false

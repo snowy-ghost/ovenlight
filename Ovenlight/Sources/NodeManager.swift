@@ -3,6 +3,7 @@ import Foundation
 import Network
 import os
 import TailscaleKit
+import UIKit
 import WebKit
 
 /// Where one of Ovenlight's connections is: the owner's own tailnet, or a guest node in
@@ -306,6 +307,14 @@ final class MembershipNode: ObservableObject {
     private var cachedSession: URLSession?
     private(set) var stores: [UUID: WKWebsiteDataStore] = [:]
     private(set) var pollTask: Task<Void, Never>?
+    /// Whether the node's local API answers over the loopback listener (`loopbackIsAlive`);
+    /// tests replace it.
+    var askLoopback: (URLRequest) async -> Bool = { request in
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        guard let (_, response) = try? await session.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
     /// Sends the logout request of `logOutAndForget`; tests replace it.
     var sendLogout: (URLRequest) async -> Void = { _ = try? await URLSession.shared.data(for: $0) }
     /// Closes a node; tests replace it.
@@ -372,10 +381,7 @@ final class MembershipNode: ObservableObject {
     /// SOCKS5 proxy uses.
     private func loopbackIsAlive() async -> Bool {
         guard let request = localAPIRequest("status?peers=false", method: "GET", timeout: 1.5) else { return false }
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
-        guard let (_, response) = try? await session.data(for: request) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 200
+        return await askLoopback(request)
     }
 
     private func localAPIRequest(_ path: String, method: String, timeout: TimeInterval) -> URLRequest? {
@@ -389,9 +395,11 @@ final class MembershipNode: ObservableObject {
     }
 
     /// Tries again, after a failure or from Reconnect. One at a time, so a second tap adds
-    /// nothing to a restart under way.
+    /// nothing to a restart under way. Never the owner's during a Sign Out, whose removals
+    /// and logout go through the node it has.
     func restart() async {
-        guard !state.isStuck, !restarting, !forgetting else { return }
+        guard !state.isStuck, !restarting, !forgetting,
+              !(isOwner && NodeManager.signingOut) else { return }
         restarting = true
         defer { restarting = false }
         await stop()
@@ -436,7 +444,7 @@ final class MembershipNode: ObservableObject {
         self.node = nil
         // close(), not down(): TailscaleKit's down() calls tailscale_up.
         log.notice("\(self.id, privacy: .private(mask: .hash)): closing the node")
-        do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
+        do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .private(mask: .hash))") }
         log.notice("\(self.id, privacy: .private(mask: .hash)): node closed")
     }
 
@@ -453,14 +461,7 @@ final class MembershipNode: ObservableObject {
         let task = Task { @MainActor in
             await previous?.value
             let watch = Task {
-                // In short sleeps, so a suspension with the phone awake counts as one of them.
-                let stuck = stuckAfter ?? stepLimit
-                let tick = min(stuck, .milliseconds(500))
-                var waited = Duration.zero
-                while waited < stuck {
-                    try await Task.sleep(for: tick, clock: .suspending)
-                    waited += tick
-                }
+                try await Self.wait(stuckAfter ?? stepLimit)
                 // A step that ended as the last sleep did has cancelled this one.
                 guard !Task.isCancelled else { return }
                 send(.error(ConnectionCopy.stuck))
@@ -517,7 +518,8 @@ final class MembershipNode: ObservableObject {
         } catch {
             // One that started is closed here, as the guards close theirs, never by its deinit on the main actor.
             try? await started?.close()
-            log.error("\(self.id, privacy: .private(mask: .hash)): node start failed: \(String(describing: error), privacy: .public)")
+            // Its words can name the control server.
+            log.error("\(self.id, privacy: .private(mask: .hash)): node start failed: \(String(describing: error), privacy: .private(mask: .hash))")
             send(.error(ConnectionCopy.couldNotStart))
         }
     }
@@ -624,10 +626,20 @@ final class MembershipNode: ObservableObject {
         let ended = FirstResult<Bool>()
         Task { await task.value; ended.offer(true) }
         Task {
-            try? await Task.sleep(for: logoutStuckAfter, clock: .suspending)
+            try? await Self.wait(logoutStuckAfter)
             ended.offer(false)
         }
         return await ended.value
+    }
+
+    /// Sleeps for `limit` in short sleeps, so a suspension with the phone awake counts as one of them.
+    private static func wait(_ limit: Duration) async throws {
+        let tick = min(limit, .milliseconds(500))
+        var waited = Duration.zero
+        while waited < limit {
+            try await Task.sleep(for: tick, clock: .suspending)
+            waited += tick
+        }
     }
 
     /// A start and a close, each given a step's time, and the logout its 5 seconds.
@@ -638,6 +650,12 @@ final class MembershipNode: ObservableObject {
             WebViewPool.shared.discard(attachedTo: self)
             front.stop()
             await inOrder(within: nil, stuckAfter: logoutStuckAfter) { [self] in
+                // One whose loopback died while Ovenlight was suspended starts again for the
+                // logout, as `ensureRunning` replaces it.
+                if node != nil, !(await loopbackIsAlive()) {
+                    log.notice("\(self.id, privacy: .private(mask: .hash)): loopback is dead, starting the node again to log out")
+                    await close()
+                }
                 if node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() {
                     generation += 1
                     await launch(settings, generation: generation, forLogout: true)
@@ -1285,7 +1303,11 @@ final class NodeManager: ObservableObject {
         repeat {
             if signOut == nil {
                 signOut = Task {
+                    // Gone to the Home Screen meanwhile, Ovenlight has iOS's time to tell the
+                    // computers and log out.
+                    signOutTime = UIApplication.shared.beginBackgroundTask(withName: "Sign Out") { [weak self] in self?.endSignOutTime() }
                     await forgetOwnerSteps()
+                    endSignOutTime()
                     signOut = nil
                 }
             }
@@ -1294,6 +1316,14 @@ final class NodeManager: ObservableObject {
     }
 
     private var signOut: Task<Void, Never>?
+    /// The background time the Sign Out under way holds.
+    private var signOutTime = UIBackgroundTaskIdentifier.invalid
+
+    private func endSignOutTime() {
+        guard signOutTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(signOutTime)
+        signOutTime = .invalid
+    }
 
     private func forgetOwnerSteps() async {
         // While the node still reaches the computers, which would otherwise go on notifying
@@ -1322,7 +1352,8 @@ final class NodeManager: ObservableObject {
 
     /// From a Sign Out's start, before the computers are told to forget this iPhone, until it
     /// starts the node again, or for one left unfinished.
-    var signingOut: Bool { UserDefaults.standard.bool(forKey: Self.signOutPendingKey) }
+    static var signingOut: Bool { UserDefaults.standard.bool(forKey: signOutPendingKey) }
+    var signingOut: Bool { Self.signingOut }
 
     /// Set from the start of a Sign Out to its end. Apps found before an earlier version's
     /// Sign Out, which kept them, have no such mark and stay.
@@ -1351,14 +1382,17 @@ final class NodeManager: ObservableObject {
     func didBecomeActive() async {
         guard !isRunningTests else { return }
         // A prewarmed launch before the first unlock after a restart reads no defaults, so the
-        // Sign Out its `finishSignOut` couldn't see ends before owner mode is read again.
-        if signingOut, signOut == nil { await finishSignOut() }
-        if !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
+        // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
+        // reads owner mode, and starts the owner's node if it's on.
+        let finishing = signingOut
+        if !finishing, !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
             // Read as the nodes start, for their first look, and again for a copy a launch
             // before the first unlock couldn't read.
             group.addTask { await self.warmCopies() }
-            if ownerEnabled {
+            if finishing {
+                if signOut == nil { group.addTask { await self.finishSignOut() } }
+            } else if ownerEnabled {
                 group.addTask { await self.owner.ensureRunning() }
             }
             for node in guests.values {

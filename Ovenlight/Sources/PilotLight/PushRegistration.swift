@@ -285,10 +285,12 @@ final class PushRegistration: NSObject, ObservableObject {
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
         var all = pending
-        all[Self.slot(host, through: membershipID)] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)),
-                                                              membershipID: membershipID, since: .now, registered: took)
+        let slot = Self.slot(host, through: membershipID)
+        all[slot] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)), membershipID: membershipID, since: .now, registered: took)
         pending = all
-        if now { retryPending() }
+        // Its own, even during a Sign Out, whose one try for each removal it found came before
+        // this one. What else is owed goes at the next look.
+        if now { sendRemoval(at: slot) }
     }
 
     /// Where a removal waits: its host and the guest membership whose node it goes through,
@@ -336,14 +338,15 @@ final class PushRegistration: NSObject, ObservableObject {
         return task
     }
 
-    /// Takes a removal's answer: any but the connector's own failure (5xx) is the last. Through
+    /// Takes a removal's answer: any but the connector's own failure (5xx) or its not knowing
+    /// this iPhone's node yet (`unknown_caller`) is the last. Through
     /// the owner's node an answer without Pilot Light from a computer that took this iPhone's
     /// registration isn't either: it may have been rolled back to 1.1.3, which its next update
     /// brings back with the registration. A guest's node, which stays while one is owed, isn't
     /// kept for that.
     func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
-        case nil, .refused(500...):
+        case nil, .refused(500..., _), .refused(_, .unknownCaller):
             break
         case .unsupported where pending[slot].map { $0.membershipID == nil && $0.registered } == true:
             break
@@ -406,7 +409,7 @@ final class PushRegistration: NSObject, ObservableObject {
         case .unsupported:
             // A connector without Pilot Light: asked again at the next look.
             remember(notifies: notifies.subtracting([host]))
-        case .refused(let status):
+        case .refused(let status, _):
             log.info("notifications: \(host, privacy: .private(mask: .hash)) refused the registration with \(status)")
         case nil:
             // Not reached: asked again at the next look.
@@ -438,7 +441,8 @@ final class PushRegistration: NSObject, ObservableObject {
         /// `notifies`: the computer has Pilot Light.
         case registered(notifies: Bool)
         case unsupported
-        case refused(Int)
+        /// With the connector's code, when it gave one.
+        case refused(Int, ConnectorError? = nil)
     }
 
     /// Posts a registration. Nil when the connector couldn't be reached.
@@ -453,7 +457,7 @@ final class PushRegistration: NSObject, ObservableObject {
         switch status {
         case 200: return .registered(notifies: ((try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any])?["notifies"] as? Bool ?? false)
         case 404 where ConnectorError(response, body: data) == .notFound: return .unsupported
-        default: return .refused(status)
+        default: return .refused(status, ConnectorError(response, body: data))
         }
     }
 

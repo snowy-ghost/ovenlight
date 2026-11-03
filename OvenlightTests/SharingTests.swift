@@ -187,7 +187,7 @@ final class InviteLinkTests: XCTestCase {
     func testAnInviteLabelTurnsLineAndParagraphSeparatorsIntoSpaces() {
         XCTAssertEqual(InviteLink.label("Sam\u{2028}Lee"), "Sam Lee")
         XCTAssertEqual(InviteLink.label("Book\u{2029}Club"), "Book Club")
-        XCTAssertEqual(InviteLink.label("\u{2028}Sam\u{2029}"), "Sam", "trimmed at the ends")
+        XCTAssertEqual(InviteLink.label("\u{2028}Sam\u{2029}Lee\u{2029}"), "Sam Lee", "trimmed at the ends")
     }
 
     func testControlServerAndNetwork() throws {
@@ -433,6 +433,30 @@ final class MembershipTests: XCTestCase {
         await node.logOutAndForget()
         await restarted?.value
         XCTAssertTrue(sent, "the logout went")
+        XCTAssertFalse(node.isRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
+    /// A node whose loopback died while Ovenlight was suspended, as during a Sign Out's wait at
+    /// the Home Screen, starts again for its logout, so the device doesn't stay listed.
+    @MainActor
+    func testASignOutsLogoutGoesThroughAFreshNodeWhenTheOldOneIsGone() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
+        await node.start()
+        XCTAssertTrue(node.isRunning)
+        var asked: [URL] = [], sent: URL?
+        node.askLoopback = { request in
+            if let url = request.url { asked.append(url) }
+            return false
+        }
+        node.sendLogout = { sent = $0.url }
+        await node.logOutAndForget()
+        let dead = try XCTUnwrap(asked.first, "the loopback wasn't checked"), logout = try XCTUnwrap(sent, "no logout went")
+        XCTAssertNotEqual(logout.port, dead.port, "the logout went to the dead loopback")
         XCTAssertFalse(node.isRunning)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
     }
@@ -1253,6 +1277,62 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A group claim accepted while the one before it was in flight, which then ended name-taken,
+    /// still waits for that one's rename as the end carries it on.
+    @MainActor
+    func testAClaimBehindAnInFlightClaimThatEndsNameTakenWaits() async throws {
+        func group(_ app: String, _ host: String) -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: app,
+                       invite: UUID().uuidString, host: host, name: app, to: "", group: true)
+        }
+        let first = group("echo-board", echo), second = group("recipes", "recipes.taildef456.ts.net")
+        let guests = GuestManager.shared, store = NodeManager.shared.memberships
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(first, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite), "kept for Try Again")
+        store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
+        await guests.accept(second, name: "Annie")
+        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID, "one network, one membership")
+        // As the first's end, name-taken, carries on the claims behind it (`run`).
+        guests.resumeClaims(in: membershipID, answered: [Discovery.normalizedHost(second.host)])
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(guests.phases[second.invite], .joining, "it waits for the rename")
+        await guests.cancel(second.invite)
+        await guests.cancel(first.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// A group join's logout that ends after Ovenlight was away past its limit, with the phone
+    /// awake, isn't stuck: the time away counts once, as in a step's watch.
+    @MainActor
+    func testAJoinAwayPastTheLogoutLimitIsntStuck() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared, nodes = NodeManager.shared
+        var membership = Membership(invite: invite)
+        membership.joined = true
+        nodes.memberships.upsert(membership)
+        let node = try XCTUnwrap(nodes.guestNode(membership.id))
+        await node.start()
+        let closing = FirstResult<Void>(), released = FirstResult<Void>()
+        node.closeNode = { closing.offer(()); await released.value; try await $0.close() }
+        node.stepLimit = .milliseconds(100)
+        defer { node.stepLimit = .seconds(20) }
+        let ended = FirstResult<Void>()
+        Task { await guests.accept(invite, name: "Annie"); ended.offer(()) }
+        await closing.value
+        try await Task.sleep(for: .milliseconds(100))
+        // Away past the logout's 5.2 seconds: nothing on the main actor runs, as while iOS
+        // suspends Ovenlight.
+        Thread.sleep(forTimeInterval: 5.5)
+        released.offer(())
+        await ended.value
+        XCTAssertNotEqual(guests.phases[invite.invite], .failed(.stuck), "the time away made it stuck")
+        await guests.cancel(invite.invite)
+        await nodes.removeGuest(membership.id)
+    }
+
     /// A group join whose logout to register again won't end says Ovenlight is stuck, rather
     /// than joining for good, and keeps the invite for the relaunch that ends it.
     @MainActor
@@ -1747,6 +1827,14 @@ final class FeedbackTests: XCTestCase {
         let noteOnly = try FeedbackPayload.make(note: "hi", pageURL: nil, png: nil)
         let keys = try JSONSerialization.jsonObject(with: JSONEncoder().encode(noteOnly)) as? [String: String]
         XCTAssertEqual(keys, ["note": "hi", "pageUrl": ""], "no screenshot key at all")
+    }
+
+    /// A note of only what the connector strips is empty, as the connector would find it.
+    func testAFeedbackNoteOfStrippedCharactersIsEmpty() {
+        XCTAssertThrowsError(try FeedbackPayload.make(note: "\u{202A}", pageURL: nil, png: nil)) {
+            XCTAssertEqual($0 as? FeedbackPayload.Problem, .empty)
+        }
+        XCTAssertEqual(try FeedbackPayload.make(note: " \u{2066}Soup\u{0}\n\tbowls\u{2069}", pageURL: nil, png: nil).note, "Soup\n\tbowls")
     }
 
     /// A fragment can hold what the page keeps from its server, such as a share link's key. The

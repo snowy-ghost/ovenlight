@@ -27,6 +27,8 @@ testAShareDuringADownloadWaitsForAnEndedPageToShow    # Android: an ended render
 testAShareWaitingOutADownloadThatEndsGoesToTheNewView # Android: no share waits out a download, as above
 testAShareWaitingForTheGateLeavesThePageItsDownAnswer # iPhone only: WebView can't cancel a response, and Android's down answer already fails only a started share (AppPage.shareLoadFailed)
 testAShareWaitingForTheGateOutlastsThePagesOwnNavigation # iPhone only: WebKit's response and redirect callbacks end a share, and Android's ends only at its next load (AppPage.loadStart)
+testAShareWaitingForTheGateOutlastsThePagesCancelledNavigation # iPhone only, as above: WebKit's cancelled navigation callback
+testASignOutsLogoutGoesThroughAFreshNodeWhenTheOldOneIsGone # iPhone only: TailscaleKit's loopback listener, which can die while iOS suspends Ovenlight (Android's local API is in memory, through tsnet)
 testAStepEndingAsItsWatchWakesIsntStuck       # iOS only: Swift's watch is checked with isCancelled after it wakes; a cancelled Kotlin watch never resumes past its delay (MembershipNode.inOrder)
 testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)
 testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopback and the phone's own address past the proxy; Android's proxy refuses them (proxy_test.go)

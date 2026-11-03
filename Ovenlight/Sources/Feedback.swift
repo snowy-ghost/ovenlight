@@ -19,8 +19,18 @@ struct FeedbackPayload: Encodable, Equatable {
         case screenshotTooLarge
     }
 
+    /// The note as the connector reads it (push.Clean): without control characters other than
+    /// newlines and tabs, or bidi embeddings and isolates, and trimmed.
+    static func cleaned(_ note: String) -> String {
+        let kept = note.unicodeScalars.filter { scalar in
+            !(scalar.properties.generalCategory == .control && scalar != "\n" && scalar != "\t"
+              || (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value))
+        }
+        return String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func make(note: String, pageURL: URL?, png: Data?) throws(Problem) -> FeedbackPayload {
-        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = cleaned(note)
         guard !note.isEmpty || png != nil else { throw .empty }
         // The connector counts code points, not what the eye sees as characters.
         guard note.unicodeScalars.count <= maxNote else { throw .noteTooLong }
@@ -108,7 +118,7 @@ struct FeedbackSheet: View {
 
     /// Not while Feedback Sent shows, which a second Send would hide by sending it again.
     private var canSend: Bool {
-        !sending && result != .sent && (!note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (includeScreenshot && screenshot != nil))
+        !sending && result != .sent && (!FeedbackPayload.cleaned(note).isEmpty || (includeScreenshot && screenshot != nil))
     }
 
     var body: some View {
