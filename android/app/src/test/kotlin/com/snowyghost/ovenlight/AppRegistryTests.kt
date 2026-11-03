@@ -71,6 +71,27 @@ class AppRegistryTests {
         assertEquals(app.dataStoreID, second.apps[0].dataStoreID)
     }
 
+    /**
+     * A shared app that couldn't be saved isn't added, so its claim can wait for a save that
+     * works, and one already listed is saved again when its claim comes back.
+     */
+    @Test
+    fun testAFailedRegistrySaveFailsTheAdd() {
+        val registry = offlineRegistry(dir)
+        assertNotNull(registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley"))
+        dir.setWritable(false)
+        try {
+            assertNull("the add says it wasn't saved", registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m1", "Riley"))
+            assertEquals("nor is it listed", listOf("Echo Board"), registry.apps.map { it.name })
+            assertNull("one already listed is saved too", registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley"))
+        } finally {
+            dir.setWritable(true)
+        }
+        assertEquals(listOf("Echo Board"), offlineRegistry(dir).apps.map { it.name })
+        assertNotNull(registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m1", "Riley"))
+        assertEquals(listOf("Echo Board", "Notes"), offlineRegistry(dir).apps.map { it.name })
+    }
+
     @Test
     fun testDiscoveredAppsPersistAndRemovedOnesStayRemoved() = runTest {
         val coach = DiscoveredApp(

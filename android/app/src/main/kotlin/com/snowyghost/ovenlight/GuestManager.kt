@@ -389,9 +389,11 @@ class GuestManager(
             is Claim.Step.Claimed -> {
                 val names = outcome.response.names(invite)
                 val here = registry.apps.any { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == invite.host && !it.isStarter }
-                // A starter app for the host, whichever invite opened it, is the one returned.
+                if (AppRegistry.isShared(registry.apps, invite.host, outside = membershipID)) return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
+                // A starter app for the host, whichever invite opened it, is the one returned. One
+                // that couldn't be saved keeps the claim, which the connector answers again.
                 val app = registry.addShared(names.appName, invite.host, names.app, membershipID, names.owner)
-                    ?: return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
+                    ?: return fail(inviteID, membershipID, JoinError.Network, node)
                 // A `removed` sealed to its old key before this claim, as a deferred wake or the
                 // relay can still bring, would otherwise end access just given again.
                 if (here) renewPushKey(app)

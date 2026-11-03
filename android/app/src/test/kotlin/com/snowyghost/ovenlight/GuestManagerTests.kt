@@ -567,6 +567,38 @@ class GuestManagerTests {
         advanceTimeBy(1_000)
     }
 
+    /**
+     * A claim whose app couldn't be saved stays, as one the network stopped, rather than ending
+     * as joined with nothing on disk: the connector answers this device's claim again.
+     */
+    @Test
+    fun testAJoinWhoseSaveFailsKeepsItsClaim() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val ovenlight = File(folder, "Ovenlight")
+        s.clients.respond = { request ->
+            if (request.url.toString() == claimURL) {
+                ovenlight.setWritable(false)
+                answer(200, "{}")
+            } else {
+                null
+            }
+        }
+        try {
+            s.guests.accept(echoInvite)
+            assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+            assertEquals("kept", listOf(echoInvite.invite), s.nodes.memberships.memberships.single().pendingClaims.map { it.invite.invite })
+            assertTrue(s.registry.apps.isEmpty())
+        } finally {
+            ovenlight.setWritable(true)
+        }
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.guests.resumePending()
+        advanceTimeBy(5_000)
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(listOf("Echo Board"), offlineRegistry(ovenlight).apps.map { it.name })
+    }
+
     /** A look takes the name whoami gives this phone's person, so a move's rename reaches "You joined as" and the next group link's name field. */
     @Test
     fun testALookTakesThePersonsNameNow() = runTest {
