@@ -293,20 +293,22 @@ in its menu, and sends `remove: true` when they remove the app, at each look unt
 connector takes it, for 30 days at most. For a guest, the phone keeps its device on the
 owner's tailnet logged in until then, even after Leave. That device holds nothing else and
 logs out once no removal is owed through it. One the owner removed owes none, since the
-connector forgot its registrations with it, and logs out at once. The connector keeps one registration for each app and device, and for each
-app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
-two, with or without an address. Every push to an address (an app's notification, a
-sleep alert or its all-clear, and a mailbox wake) carries its registration's `grant`.
-The connector forgets a registration once the device no longer reaches the app (as once
-its sync with the tailnet finds the device deleted). It forgets only the address and
-`grant`, keeping the key for copies, once the push service no longer takes the address,
-or once the relay answers that the phone there doesn't allow the grant (`not_allowed`
-for a send or a wake, or a sleep alert's index in a check-in answer's `notAllowed`), for
-every registration holding that grant. For the owner's devices it also reads the network
-maps of the running app nodes, and forgets a device's registration once the maps have
-shown it gone for 90 seconds or more. A device is gone when the maps lack it or hold it
-only with its key expired, as a phone's Sign Out leaves it. An offline device stays in
-the maps and is kept. How messages are sealed: [security.md](security.md#pilot-light).
+connector forgot its registrations with it, and logs out at once. The connector keeps one
+registration for each app and device, and for each app and person's key, since one phone
+can reach it as two tailnet devices. Two phones keep two, with or without an address.
+Every push to an address (an app's notification, a sleep alert or its all-clear, and a
+mailbox wake) carries its registration's `grant`. The connector forgets a registration
+once the device no longer reaches the app (as once its sync with the tailnet finds the
+device deleted). It forgets only the address and `grant`, keeping the key for copies, from
+every registration at an address the push service no longer takes, and from the
+registration holding both the address and the grant of a push the relay refuses because
+the phone there doesn't allow that grant (`not_allowed` for a send or a wake, or a sleep
+alert's index in a check-in answer's `notAllowed`). For the owner's devices it also reads
+the network maps of the running app nodes, and forgets a device's registration once the
+maps have shown it gone for 90 seconds or more. A device is gone when the maps lack it or
+hold it only with its key expired, as a phone's Sign Out leaves it. An offline device
+stays in the maps and is kept. How messages are sealed:
+[security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
 
@@ -705,15 +707,14 @@ On Android:
 On both phones, the relay sends to an address only for an app the phone there allows. An
 app's grant `g` is HKDF-SHA256 of the phone's push private key for the app as raw bytes,
 with an empty salt and the info `ovenlight push grant v1`: 16 bytes, in base64url without
-padding. Pilot Light's test notification uses the grant of the phone's own key for it.
-The connector sends `g` with each push. The phone tells the relay only `gh`, the SHA-256
-of SHA-256(`g`) followed by SHA-256(`S`), each 32 raw bytes, in base64url without
-padding, where `S` is the 32-byte secret the phone made for that address. A new `S` comes
-with each claim, so no two of the relay's rows hold the same hash, even one phone's
-before and after its address changes. For the key of bytes 0x01 to 0x20, `g` is
-`EuthPyuOWDx37c7miVWazQ` and SHA-256(`g`) is `ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0`.
-With `S` of bytes 0x21 to 0x40, SHA-256(`S`) is
-`fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
+padding. Pilot Light's test notification uses the grant of the phone's own key for it. The
+connector sends `g` with each push. The phone tells the relay only `gh`, the SHA-256 of
+the 64 raw bytes SHA-256(`g`) followed by SHA-256(`S`), in base64url without padding,
+where `S` is the 32-byte secret the phone made for that address. A new `S` comes with each
+claim, so no two of the relay's rows hold the same hash, even one phone's before and after
+its address changes. For the key of bytes 0x01 to 0x20, `g` is `EuthPyuOWDx37c7miVWazQ`
+and SHA-256(`g`) is `ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0`. With `S` of bytes 0x21
+to 0x40, SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
 `yFER6D2F8h37TRCO9VCZV46XfixsGqwnzoA2Ev2CdNI`.
 
 - **Claiming:** `POST /v1/phone/claim` with `{"to": <address>}`, `to` as in
@@ -727,11 +728,11 @@ With `S` of bytes 0x21 to 0x40, SHA-256(`S`) is
   "grants"}`, where `newSecret` is its new `S` in base64url without padding. That
   replaces any binding before. Later PUTs carry `"secret"`, the same value, in place of
   `c` and `newSecret`, each with a `seq` above the last. `grants` is the whole set, at
-  most 256 `gh`. A PUT answers 200 `{"seq"}`. When `c` or the secret doesn't match, it
-  answers 401 `unauthorized`, and the phone claims again. When `seq` isn't above the
-  relay's, it answers 409 `stale` with the relay's `seq`, and the phone sends again above
-  that. `DELETE /v1/phone` with `{"to", "secret"}` forgets the address, answering 204
-  either way.
+  most 256 `gh`. Any other shape, or more grants, is 400 `bad_request`. A PUT answers 200
+  `{"seq"}`. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
+  phone claims again. When `seq` isn't above the relay's, it answers 409 `stale` with the
+  relay's `seq`, and the phone sends again above that. `DELETE /v1/phone` with `{"to",
+  "secret"}` forgets the address, answering 204 either way.
 - **When:** a phone claims only once it has an app whose computer says it has Pilot
   Light, or its own purchase makes the test notification's key, so a phone with no Pilot
   Light computer never sends the relay its address. Its set holds a grant for each such
@@ -742,8 +743,6 @@ With `S` of bytes 0x21 to 0x40, SHA-256(`S`) is
   row 400 days after its last use. When its token or FID changes, it deletes the old
   address's row, keeping that address and its secret until the relay answers 204 (it
   tries at each return to the front), and claims the new one.
-- **Registering:** a phone sends a computer `to` and `grant` only once the relay has
-  answered 200 to a `seq` whose `grants` holds that grant's `gh`.
 
 ## When sharing ends, on the phone
 
