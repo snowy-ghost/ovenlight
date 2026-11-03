@@ -1250,6 +1250,9 @@ final class NodeManager: ObservableObject {
     func disableOwner() async {
         ownerEnabled = false
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        // The mark goes first: a force quit between the two writes leaves it with owner mode
+        // on, which the launch's `finishSignOut` ends off. Owner mode gone first would leave the
+        // login with neither, which no launch finishes.
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
         await forgetOwner()
@@ -1284,10 +1287,18 @@ final class NodeManager: ObservableObject {
         // The next sign-in, on this tailnet or another, shows up under a new name.
         UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
         await onOwnerForgotten()
-        if UserDefaults.standard.bool(forKey: Self.enableAfterSignOutKey) { ownerEnabled = true }
-        if ownerEnabled { UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey) }
-        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force
+        // quit may have cut short: one cut short before owner mode went (`disableOwner`) ends off.
+        ownerEnabled = UserDefaults.standard.bool(forKey: Self.enableAfterSignOutKey)
+        if ownerEnabled {
+            UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
+        }
+        // The mark goes first. With the tap gone first, a force quit between the two would leave
+        // the mark to a launch that ends off and loses the tap.
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
         await owner.startAfresh(starting: ownerEnabled)
     }
 
@@ -1321,7 +1332,9 @@ final class NodeManager: ObservableObject {
     /// reads the copies' stamps.
     func didBecomeActive() async {
         guard !isRunningTests else { return }
-        // A prewarmed launch before the first unlock after a restart reads no defaults.
+        // A prewarmed launch before the first unlock after a restart reads no defaults, so the
+        // Sign Out its `finishSignOut` couldn't see ends before owner mode is read again.
+        if signingOut, signOut == nil { await finishSignOut() }
         if !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
             // Read as the nodes start, for their first look, and again for a copy a launch

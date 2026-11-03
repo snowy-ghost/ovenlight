@@ -330,6 +330,8 @@ final class StubProtocol: URLProtocol {
     private static var _dribbled: Set<String> = []
     private static var _onRequest: ((URLRequest) -> Void)?
     private static var _asleep: Set<String> = []
+    private static var _held: [String: String] = [:]
+    private static var _waiting: [String: StubProtocol] = [:]
 
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] {
         get { lock.withLock { _answers } }
@@ -360,6 +362,16 @@ final class StubProtocol: URLProtocol {
         get { lock.withLock { _asleep } }
         set { lock.withLock { _asleep = newValue } }
     }
+    /// Hosts whose next request is answered only once a request reaches the host each names.
+    static var held: [String: String] {
+        get { lock.withLock { _held } }
+        set {
+            lock.withLock {
+                _held = newValue
+                _waiting = [:]
+            }
+        }
+    }
     private var dribble: Timer?
 
     static func session() -> URLSession {
@@ -377,7 +389,19 @@ final class StubProtocol: URLProtocol {
         let url = request.url!
         Self.lock.withLock { Self._seen.append(request) }
         Self.onRequest?(request)
-        if Self.asleep.contains(url.host ?? "") { return }
+        let host = url.host ?? ""
+        let (waits, released) = Self.lock.withLock { (Self._held.removeValue(forKey: host), Self._waiting.removeValue(forKey: host)) }
+        released?.answer()
+        if let other = waits {
+            Self.lock.withLock { Self._waiting[other] = self }
+            return
+        }
+        if Self.asleep.contains(host) { return }
+        answer()
+    }
+
+    private func answer() {
+        let url = request.url!
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)

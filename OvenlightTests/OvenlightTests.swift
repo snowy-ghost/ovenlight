@@ -1812,6 +1812,41 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.ownerEnabled)
     }
 
+    /// A Sign Out a force quit cut short between its mark and owner mode going (`disableOwner`):
+    /// the launch that finishes it leaves owner mode off.
+    func testASignOutMarkedWithOwnerModeOnFinishesWithOwnerModeOff() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var forgotten = 0
+        nodes.onOwnerForgotten = { forgotten += 1 }
+
+        // The saved login, and owner mode as the launch read it.
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        defaults.set(true, forKey: "ownTailnetEnabled")
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        defaults.removeObject(forKey: NodeManager.enableAfterSignOutKey)
+        nodes.pretend(ownerEnabled: true)
+        await nodes.finishSignOut()
+        XCTAssertEqual(forgotten, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "the saved login didn't log out")
+        XCTAssertFalse(nodes.owner.isRunning, "a node started for a tap nobody made")
+        XCTAssertFalse(nodes.ownerEnabled)
+        XCTAssertFalse(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+    }
+
     /// Use My Own Computers tapped while a Sign Out still tells the computers to forget this
     /// iPhone, before its node logs out: a force quit then leaves the Sign Out's mark and the
     /// tap (`testATapDuringASignOutAForceQuitCutShortIsKept` relaunches from there). A tap at a
@@ -1863,6 +1898,55 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertTrue(nodes.ownerEnabled)
         XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
         nodes.onOwnerForgotten = {}
+        await nodes.disableOwner()
+        XCTAssertFalse(nodes.ownerEnabled)
+    }
+
+    /// Use My Own Computers tapped during a Sign Out survives a force quit between the end's
+    /// writes: the launch after it keeps owner mode on.
+    func testATapDuringASignOutIsKeptThroughAForceQuitAtItsEnd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var ending = false
+        nodes.onOwnerForgotten = {
+            nodes.enableOwner()
+            ending = true
+        }
+        // What a force quit would leave once the first of the mark and the tap is gone.
+        var cut: [Any?]?
+        let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard ending, cut == nil else { return }
+                if !defaults.bool(forKey: NodeManager.signOutPendingKey) || !defaults.bool(forKey: NodeManager.enableAfterSignOutKey) {
+                    cut = keys.map { defaults.object(forKey: $0) }
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        await nodes.disableOwner()
+        let left = try XCTUnwrap(cut)
+
+        // The launch after that force quit.
+        nodes.onOwnerForgotten = {}
+        ending = false
+        for (key, value) in zip(keys, left) { defaults.set(value, forKey: key) }
+        nodes.pretend(ownerEnabled: defaults.bool(forKey: "ownTailnetEnabled"))
+        await nodes.finishSignOut()
+        XCTAssertTrue(nodes.ownerEnabled, "the tap is lost")
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
         await nodes.disableOwner()
         XCTAssertFalse(nodes.ownerEnabled)
     }
