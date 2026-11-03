@@ -106,7 +106,7 @@ type mailboxState struct {
 	holdCode string         // the relay's code for the hold (see refusalCode)
 	holdFor  string         // the proof the relay paused or refused (see holdsLocked)
 	copyOnly bool           // the hold keeps back only copies and starters (see failed)
-	revoked  bool           // a revocation's 429 brought it, so it holds every round as a refusal does (see failed)
+	revoked  bool           // a revocation's own 429 brought it (see send)
 	seen     time.Time      // the wall clock as last read (see setBack)
 	writes   mailbox.Writes // the relay's last word on the day's writes (see budget and saveWrites)
 	shortAt  time.Time      // when a round last held a guest's copy or starter back for the budget
@@ -230,8 +230,8 @@ func (b *mailboxState) setBack(now time.Time) {
 
 // held is until when no round goes under proof, as the relay asked or refused this
 // computer, the relay's code for it, whether it holds only copies and starters, and
-// whether it's a pause a revocation's 429 brought, which holds every round as a refusal
-// does. Nothing while none is held.
+// whether it's a pause a revocation's own 429 brought (see send). Nothing while none is
+// held.
 func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code string, copyOnly, revocations bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -1235,8 +1235,10 @@ func (r *boxRound) goes(t *boxTarget) bool {
 // relay lost, or that are due for a refresh, the owner's first, then guests', each by its
 // last copy, after the bodies it names that the relay lacks. Copies and starters go while
 // the pace's budget lasts, and one of the owner's and one of guests' a pace whatever is
-// left of it, but never past the day's writes left: one held back waits for the next pace
-// (see hold). What the relay doesn't take of a copy fails its job, or waits until the app
+// left of it, but never past the day's writes left, since the relay would let a small
+// manifest into the room it keeps for revocations: one held back waits for the next pace
+// (see hold). With no word for today, one goes alone, and its answer gives the word. What
+// the relay doesn't take of a copy fails its job, or waits until the app
 // changes if it was refused for what it holds, and holds back nothing else. A revocation
 // it refuses for good waits an hour. A failure of the relay itself ends the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
@@ -1301,11 +1303,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		if !t.revocation() {
 			at := p.now()
 			now = p.relayTime(at)
-			// A copy may spend past the pace's budget, which the paces after it take up, but
-			// not past the day's writes left, since the relay lets a small manifest into the
-			// room it keeps for revocations. Once the budget is spent, revocations' writes
-			// counted, the pace's first copy of the owner's still goes, and so does its first
-			// of guests'. With no word for today, one goes alone, and its answer gives the word.
+			// The rule is send's. A copy may overdraw the pace's budget, which the paces
+			// after it take up.
 			budget, left, known := p.box.budget(now, r.proof)
 			asGuest = guest(t) == 1
 			goes := known && writes(t) <= left && (budget > 0 || p.box.floor(now, asGuest))
@@ -1518,9 +1517,8 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 }
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
-// answer for a new pool, a new day's or proof's, starts the pace running with what was left
-// before this write, so the writes that heard it count in the pace (see budget), and is
-// saved at once (see saveWrites).
+// answer for a new pool, a new day's or proof's, starts the pace with what was left before
+// this write (see budget), and is saved at once (see saveWrites).
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
@@ -1565,9 +1563,10 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, kn
 	if at := paceOf(now); !at.Equal(b.writes.PaceAt) {
 		// Taken at the pace's first copy, so revocations before it aren't charged to the pace
 		// while later ones are. A day's or proof's first answer starts the pace in store
-		// instead, and since revocations go first, that's usually a revocation's: it and the
-		// round's later revocations are charged to the pace, so copies lose at most that one
-		// pace. left still bounds the day.
+		// instead, with what was left before it, so the writes that heard it count in the
+		// pace. Since revocations go first, that's usually a revocation's: it and the round's
+		// later revocations are charged to the pace, so copies lose at most that one pace.
+		// left still bounds the day.
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
 	paces := int(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(b.writes.PaceAt) / mailboxPace)
@@ -1865,10 +1864,9 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 // failed notes a round the relay didn't answer, or answered for this computer rather than
 // for an object. No answer, the relay's own failure, or a refused purchase (under which
 // pilot.hold asks nothing) wait mailboxRetry, as anything undone does. A rate limit,
-// whatever it answered, pauses copies and starters under this proof for its Retry-After.
-// After an index's or a copy's 429 revocations go on, and after a revocation's no round
-// goes, as for a refusal, until its Retry-After (see send). Any other refusal holds every
-// round under this proof for an hour.
+// whatever it answered, pauses copies and starters under this proof for its Retry-After,
+// and revocations go on, but for a revocation's own (see send). Any other refusal holds
+// every round under this proof for an hour.
 func (r *boxRound) failed(what string, err error) {
 	log.Printf("Pilot Light: %s: %v", what, err)
 	box := r.d.pilot.box
