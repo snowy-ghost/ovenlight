@@ -306,9 +306,13 @@ class PushDelivery(
     private val seen: PushSeen,
     /** The app's notifications aren't turned off in its menu (PushRegistration.isOn). */
     private val isOn: (host: String) -> Boolean,
+    /** Answers the relay's challenge for this phone's claim (PushRegistration.answerClaim). */
+    private val answerClaim: suspend (challenge: String) -> Unit = {},
     private val wake: suspend (record: ByteArray?) -> Unit,
 ) {
     suspend fun receive(data: Map<String, String>, now: Instant = Instant.now()) {
+        // In the background as in front: a claim is answered whenever its challenge comes.
+        data[PushRegistration.CLAIM_FIELD]?.let { answerClaim(it) }
         data["s"]?.let { show(it, now) }
         if (data["w"] != null) wake(data["r"]?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() })
     }

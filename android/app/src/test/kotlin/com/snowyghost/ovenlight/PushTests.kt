@@ -102,6 +102,35 @@ internal class FakeAddress(override var available: Boolean = true) : PushAddress
     }
 }
 
+/**
+ * Pilot Light's relay as a test sets it, for push grants: each request is kept in [calls], and
+ * answered by [answer], [honest] by default, which takes each claim and brings its challenge
+ * back to the phone through [challenge], as FCM would.
+ */
+internal class FakeRelay {
+    class Call(val method: String, val path: String, val body: JsonObject)
+
+    val calls = mutableListOf<Call>()
+    var challenge: (String) -> Unit = {}
+    var answer: (Call) -> FetchResponse? = ::honest
+    private var claims = 0
+
+    val session: Send = { request ->
+        val body = request.body?.let { json(okio.Buffer().also(it::writeTo).readUtf8()) } ?: JsonObject(emptyMap())
+        answer(Call(request.method, request.url.encodedPath, body).also { calls += it })
+    }
+
+    /** The body of each PUT, in order. */
+    val puts: List<JsonObject> get() = calls.filter { it.method == "PUT" }.map { it.body }
+
+    /** The relay as the contract has it: a claim's 202 and its challenge, a PUT's 200 with its seq, and a DELETE's 204. */
+    fun honest(call: Call): FetchResponse = when {
+        call.path == "/v1/phone/claim" -> FetchResponse(202, "{}".toByteArray()).also { challenge("c${++claims}") }
+        call.method == "PUT" -> FetchResponse(200, """{"seq":${call.body["seq"]}}""".toByteArray())
+        else -> FetchResponse(204)
+    }
+}
+
 /** Pilot Light's push keys and registrations, as `PushTests.swift` has them, with Firebase's address for the APNs token. */
 class PushTests {
     @get:Rule
@@ -127,17 +156,22 @@ class PushTests {
     @Test
     fun testTheBody() {
         val fid = FakeAddress.fid(1)
-        val body = PushRegistration.body("k", fid, alerts = false, sleep = true)
+        val body = PushRegistration.body("k", fid to "g", alerts = false, sleep = true)
         fun to(field: String, value: String) = JsonObject(mapOf("fcm" to JsonObject(mapOf(field to JsonPrimitive(value)))))
         assertEquals(
-            JsonObject(mapOf("key" to JsonPrimitive("k"), "to" to to("fid", fid), "alerts" to JsonPrimitive(false), "wakes" to JsonPrimitive(true), "sleep" to JsonPrimitive(true))),
+            JsonObject(
+                mapOf(
+                    "key" to JsonPrimitive("k"), "to" to to("fid", fid), "grant" to JsonPrimitive("g"), "alerts" to JsonPrimitive(false),
+                    "wakes" to JsonPrimitive(true), "sleep" to JsonPrimitive(true),
+                ),
+            ),
             json(body),
         )
-        assertEquals("the same registration, byte for byte", body, PushRegistration.body("k", fid, alerts = false, sleep = true))
+        assertEquals("the same registration, byte for byte", body, PushRegistration.body("k", fid to "g", alerts = false, sleep = true))
         // Older Play services give a registration token, and anything not shaped like an installation ID goes as one.
         val token = "dXNlcl90b2tlbg:APA91bH" + "x".repeat(140)
         for (address in listOf(token, fid + "a", fid.dropLast(1), fid.dropLast(1) + ":")) {
-            assertEquals(address, to("token", address), json(PushRegistration.body("k", address, alerts = true, sleep = true))["to"])
+            assertEquals(address, to("token", address), json(PushRegistration.body("k", address to "g", alerts = true, sleep = true))["to"])
         }
         assertEquals(
             "no address, and copies still sealed to the key",
@@ -163,7 +197,7 @@ class PushTests {
 
     @Test
     fun testPostingReadsTheConnectorsAnswer() = runTest {
-        val body = PushRegistration.body("k", FakeAddress.fid(1), alerts = true, sleep = true)
+        val body = PushRegistration.body("k", FakeAddress.fid(1) to "g", alerts = true, sleep = true)
         val notFound = """{"error":"404 page not found","code":"not_found"}""".toByteArray()
         for ((answer, want) in listOf(
             FetchResponse(200, "{}".toByteArray()) to PushRegistration.Outcome.Registered(push = false),
@@ -517,7 +551,7 @@ class PushTests {
 
     /** The owner's node up with an app found at each of [hosts], each with a key, and Sign Out wired to tell their connectors. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun TestScope.ownerRig(vararg hosts: String, removalsWait: Long = 20_000L): OwnerRig {
+    private fun TestScope.ownerRig(vararg hosts: String, removalsWait: Long = 20_000L, relay: FakeRelay? = null): OwnerRig {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -526,7 +560,11 @@ class PushTests {
         )
         val apps = hosts.map { WebApp(it.substringBefore('.'), URI("https://$it/"), discovered = true) }
         val address = FakeAddress()
-        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, address, { apps }, removalsWaitMillis = removalsWait, io = StandardTestDispatcher(testScheduler))
+        val push = PushRegistration(
+            keys, preferences, nodes, backgroundScope, notices, address, { apps }, removalsWaitMillis = removalsWait, io = StandardTestDispatcher(testScheduler),
+            relaySession = relay?.session ?: { null },
+        )
+        relay?.challenge = { backgroundScope.launch { push.answerClaim(it) } }
         apps.forEach { keys.key(it.host, owner = true, create = true)!! }
         nodes.onOwnerSigningOut = { push.ownerSigningOut(apps) }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
@@ -836,7 +874,10 @@ class PushTests {
         assertEquals(FakeAddress.fid(1), push.fcmAddress)
         assertEquals("Pilot Light's test that waited for an address hears of it", 1, addresses)
         val key = keys.key(chores.host, owner = true, create = true)!!
-        assertEquals("each registration carries it", PushRegistration.body(keys.publicKey(key), FakeAddress.fid(1), alerts = true, sleep = true), push.due(chores)?.first)
+        assertEquals(
+            "a registration carries it once the relay holds the app's grant (testDueWithholdsTheAddressAndGrantUntilTheRelayConfirms)",
+            PushRegistration.body(keys.publicKey(key), null, alerts = true, sleep = true), push.due(chores)?.first,
+        )
         push.replied(guide.host, push = true)
         assertEquals("started once", 1, address.started)
         push.replied(chores.host, push = false)
@@ -1078,7 +1119,11 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
+        val relay = FakeRelay()
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler), relaySession = relay.session,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
         val app = WebApp("Recipes", URI("https://recipes.example.ts.net/"), discovered = true)
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
         val answers = Channel<FetchResponse>(Channel.UNLIMITED)
@@ -1096,6 +1141,11 @@ class PushTests {
         runCurrent()
         assertEquals(FakeAddress.fid(1), push.fcmAddress)
         answers.send(FetchResponse(200, pushes))
+        assertNull("sent again as it is now, before the relay holds its grant", posted.receive()["to"])
+        answers.send(FetchResponse(200, pushes))
+        runCurrent()
+        // The relay holds it now: registerAll sends it again with the address, as this does here, where the app has no node.
+        push.registerIfDue(app, session)
         assertEquals(JsonPrimitive(FakeAddress.fid(1)), posted.receive()["to"]?.jsonObject?.get("fcm")?.jsonObject?.get("fid"))
         answers.send(FetchResponse(200, pushes))
         runCurrent()
@@ -1127,7 +1177,11 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
+        val relay = FakeRelay()
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler), relaySession = relay.session,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
         val app = WebApp("Recipes", URI("https://recipes.example.ts.net/"), discovered = true)
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
         val answers = Channel<FetchResponse>(Channel.UNLIMITED)
@@ -1482,6 +1536,311 @@ class PushTests {
         assertEquals("kept", listOf(chores.host), keys.all().map { it.host })
         push.sweep(keeping = emptyList(), memberships = emptyList())
         assertEquals("the next sweep deletes it", emptyList<String>(), keys.all().map { it.host })
+    }
+
+    private val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+    private val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+
+    /** A registration whose relay is [relay], which brings each claim's challenge back to it as FCM would. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.granting(relay: FakeRelay, preferences: KeyValueStore = MemoryStore()): PushRegistration {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(
+            keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler), relaySession = relay.session,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
+        return push
+    }
+
+    /** The registration [app]'s connector is owed now, read as JSON. */
+    private fun PushRegistration.registered(app: WebApp) = json(due(app)!!.first)
+
+    private fun grants(vararg keys: ByteArray) = JsonArray(keys.map { PushRegistration.grantHash(it) }.sorted().map(::JsonPrimitive))
+
+    private fun FakeRelay.requests() = calls.map { "${it.method} ${it.path}" }
+
+    private val FakeRelay.Call.seq get() = (body["seq"] as JsonPrimitive).content.toInt()
+
+    /**
+     * A connector gets the address and the grant only once the relay has confirmed a set that
+     * holds the grant: before, a push it sent would only be refused.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testDueWithholdsTheAddressAndGrantUntilTheRelayConfirms() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        val key = keys.key(chores.host, owner = true, create = true)!!
+        relay.answer = { if (it.method == "PUT") FetchResponse(500) else relay.honest(it) }
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        assertEquals("claimed, and its challenge answered", listOf("POST /v1/phone/claim", "PUT /v1/phone"), relay.requests())
+        assertNull("the relay didn't confirm the answer", push.registered(chores)["to"])
+        assertNull(push.registered(chores)["grant"])
+
+        relay.answer = relay::honest
+        push.cameToFront()
+        runCurrent()
+        val bound = push.registered(chores)
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), bound["to"])
+        assertEquals(JsonPrimitive(PushRegistration.grant(key)), bound["grant"])
+        val answer = relay.puts.last()
+        assertEquals(JsonPrimitive("c2"), answer["c"])
+        assertEquals(grants(key), answer["grants"])
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), answer["to"])
+        assertNull(answer["secret"])
+
+        // Another app's grant waits for a set that holds it.
+        keys.key(guide.host, owner = false, create = true)!!
+        relay.answer = { if (it.method == "PUT") FetchResponse(503) else relay.honest(it) }
+        push.replied(guide.host, push = true, notifies = true)
+        runCurrent()
+        assertNull("the relay didn't confirm the set with its grant", push.registered(guide)["to"])
+        assertNull(push.registered(guide)["grant"])
+        assertEquals("the grant it confirmed still goes", JsonPrimitive(PushRegistration.grant(key)), push.registered(chores)["grant"])
+        relay.answer = relay::honest
+        push.updateGrants()
+        runCurrent()
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), push.registered(guide)["to"])
+    }
+
+    /**
+     * Removing an app takes its grant from the relay at once, though its computer is asleep:
+     * it would otherwise go on reaching this phone until it hears.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testForgetPutsTheSmallerSetWithNoComputerReachable() = runTest {
+        val relay = FakeRelay()
+        val preferences = MemoryStore()
+        val push = granting(relay, preferences)
+        keys.key(chores.host, owner = true, create = true)!!
+        val guideKey = keys.key(guide.host, owner = false, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        // Another app wants the address too, so it stays.
+        push.replied(guide.host, push = true, notifies = true)
+        runCurrent()
+        val secret = relay.puts.single()["newSecret"]
+        push.forget(chores, apps = listOf(guide))
+        runCurrent()
+        val sent = relay.puts.drop(1)
+        assertEquals(1, sent.size)
+        assertEquals(grants(guideKey), sent[0]["grants"])
+        assertEquals(secret, sent[0]["secret"])
+        assertEquals(JsonPrimitive(2), sent[0]["seq"])
+        assertNull(sent[0]["c"])
+        assertNotNull("its computer was reached", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[chores.host] })
+    }
+
+    /** Sign Out takes the grants of the apps found on the owner's computers from the relay before it's done, and leaves the rest. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSignOutPutsTheSmallerSet() = runTest {
+        val relay = FakeRelay()
+        val rig = ownerRig("coach.tailabc123.ts.net", removalsWait = 2_000, relay = relay)
+        rig.clients.respond = { FetchResponse(200, "{}".toByteArray()) }
+        val own = keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        val guideKey = keys.key(guide.host, owner = false, create = true)!!
+        rig.push.replied(rig.apps[0].host, push = true, notifies = true)
+        // A guest's app, which keeps the address.
+        rig.push.replied(guide.host, push = true)
+        runCurrent()
+        assertEquals(grants(own, guideKey, keys.key(rig.apps[0].host, owner = true, create = false)!!), relay.puts.last()["grants"])
+        rig.push.ownerSigningOut(rig.apps)
+        assertEquals("the Sign Out ended before its PUT", grants(own, guideKey), relay.puts.last()["grants"])
+    }
+
+    /**
+     * The relay's challenge comes as an FCM data message, which Firebase hands over with
+     * Ovenlight in front or not, in a process the message may have started: it's answered from
+     * what this phone keeps, while there's no binding for its address. Once bound, a challenge
+     * is a stranger's claim, and changes nothing.
+     */
+    @Test
+    fun testAChallengeIsAnsweredWhileUnboundInTheBackgroundToo() = runTest {
+        val relay = FakeRelay()
+        val preferences = MemoryStore()
+        val key = keys.key(chores.host, owner = true, create = true)!!
+        // What an earlier process kept: Firebase's address, and the connector's reply.
+        preferences.putString(PushRegistration.ADDRESS_KEY, FakeAddress.fid(1))
+        preferences.putString(PushRegistration.WANTED_KEY, """["${chores.host}"]""")
+        preferences.putString(PushRegistration.NOTIFIES_KEY, """["${chores.host}"]""")
+        val push = granting(relay, preferences)
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }, answerClaim = push::answerClaim) { fail("a wake") }
+        delivery.receive(mapOf(PushRegistration.CLAIM_FIELD to "c1"))
+        val body = relay.puts.single()
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), body["to"])
+        assertEquals(JsonPrimitive("c1"), body["c"])
+        assertEquals(JsonPrimitive(1), body["seq"])
+        assertEquals(32, Base64.getUrlDecoder().decode((body["newSecret"] as JsonPrimitive).content).size)
+        assertNull(body["secret"])
+        assertEquals(grants(key), body["grants"])
+        assertEquals(JsonPrimitive(PushRegistration.grant(key)), push.registered(chores)["grant"])
+
+        delivery.receive(mapOf(PushRegistration.CLAIM_FIELD to "c2"))
+        assertEquals("a challenge answered while bound", 1, relay.calls.size)
+    }
+
+    /** A PUT the relay finds stale (409) goes again above the seq it answers, with the secret. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA409RetriesAboveTheStoredSeq() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        relay.answer = {
+            if (it.method == "PUT" && it.body["secret"] != null && it.seq <= 7) FetchResponse(409, """{"seq":7}""".toByteArray()) else relay.honest(it)
+        }
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        val secret = relay.puts[0]["newSecret"]
+        val updates = relay.calls.filter { it.method == "PUT" }.drop(1)
+        assertEquals(listOf(2, 8), updates.map { it.seq })
+        assertEquals(listOf(secret, secret), updates.map { it.body["secret"] })
+        push.forget(guide, apps = listOf(chores))
+        runCurrent()
+        assertEquals("the next goes above the seq the relay took", 9, relay.calls.last().seq)
+    }
+
+    /**
+     * The grant is HKDF-SHA256 of the app's push key's raw bytes, and its hash the SHA-256 of
+     * its 16 bytes, as the relay, the connector and the iPhone app derive them (docs/protocol.md).
+     */
+    @Test
+    fun testTheGrantMatchesTheSharedVector() {
+        val key = ByteArray(32) { (it + 1).toByte() }
+        assertEquals("EuthPyuOWDx37c7miVWazQ", PushRegistration.grant(key))
+        assertEquals("ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0", PushRegistration.grantHash(key))
+    }
+
+    /**
+     * A guest's app that only takes copies, with its notifications off, still gets the address
+     * for its wakes, so its grant is in the set: a wake sent without it would come back
+     * not_allowed.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testACopiesOnlyRegistrationsHostIsInTheGrantSet() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        val key = keys.key(guide.host, owner = false, create = true)!!
+        push.setOn(false, guide)
+        push.replied(guide.host, push = true, notifies = false)
+        runCurrent()
+        assertEquals(grants(key), relay.puts.single()["grants"])
+        val registered = push.registered(guide)
+        assertEquals(JsonPrimitive(false), registered["alerts"])
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), registered["to"])
+        assertEquals(JsonPrimitive(PushRegistration.grant(key)), registered["grant"])
+    }
+
+    /**
+     * Android: an uninstall takes the app's files and the Keystore key they're sealed under, so
+     * all an earlier install can leave is a binding that won't open. It counts as none, and the
+     * address is claimed afresh.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testABindingLeftFromAnEarlierInstallGoes() = runTest {
+        val earlier = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
+        assertTrue(earlier.bind(PushKeys.Binding(FakeAddress.fid(1), "secret", seq = 3, grants = listOf("gh"))))
+        assertNull("it opens under its own Keystore key only", keys.binding())
+        val relay = FakeRelay()
+        val push = granting(relay)
+        relay.challenge = {}
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals(listOf("POST /v1/phone/claim"), relay.requests())
+        assertNull(push.registered(chores)["to"])
+    }
+
+    /** A 401 says the relay holds no binding for this secret: the grants are withheld from connectors, and the address is claimed again. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA401ClaimsAgain() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertNotNull(push.registered(chores)["to"])
+        relay.answer = { if (it.method == "PUT") FetchResponse(401, "{}".toByteArray()) else relay.honest(it) }
+        relay.challenge = {}
+        val before = relay.calls.size
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals(listOf("PUT /v1/phone", "POST /v1/phone/claim"), relay.requests().drop(before))
+        assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)))), relay.calls.last().body)
+        assertNull("the binding wasn't dropped", push.registered(chores)["to"])
+    }
+
+    /** A new address (Firebase's token or installation ID) unbinds the old one with its secret, best effort, and claims the new one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testANewTokenUnbindsTheOldAddressAndClaimsTheNew() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val secret = relay.puts.single()["newSecret"]!!
+        relay.challenge = {}
+        val before = relay.calls.size
+        push.addressChanged(FakeAddress.fid(2))
+        runCurrent()
+        val sent = relay.calls.drop(before)
+        assertEquals(listOf("DELETE", "POST"), sent.map { it.method })
+        assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)), "secret" to secret)), sent[0].body)
+        assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(2)))), sent[1].body)
+        assertNull("the old address's grant still handed out", push.registered(chores)["to"])
+    }
+
+    /** The test after a purchase is sealed to the self key, whose grant the relay must hold before /v1/test sends it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheSelfKeysGrantIsPutBeforeTheTest() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        val choresKey = keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val key = keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        relay.answer = { if (it.method == "PUT") FetchResponse(503) else relay.honest(it) }
+        assertNull("the relay didn't take the grant", push.confirmed(key))
+        relay.answer = relay::honest
+        assertEquals(FakeAddress.fid(1) to PushRegistration.grant(key), push.confirmed(key))
+        assertEquals(grants(choresKey, key), relay.puts.last()["grants"])
+    }
+
+    /** Android only: a claim the relay never took stays owed, past a restart too, and goes again at the next update of the grants. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAClaimThatDidntReachTheRelayIsOwedAcrossLaunches() = runTest {
+        val relay = FakeRelay()
+        val preferences = MemoryStore()
+        keys.key(chores.host, owner = true, create = true)!!
+        relay.answer = { null }
+        granting(relay, preferences).replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals(listOf("POST /v1/phone/claim"), relay.requests())
+
+        relay.answer = relay::honest
+        val later = granting(relay, preferences)
+        later.updateGrants()
+        runCurrent()
+        assertEquals(listOf("POST /v1/phone/claim", "POST /v1/phone/claim", "PUT /v1/phone"), relay.requests())
+        later.updateGrants()
+        runCurrent()
+        assertEquals("owed no more", 3, relay.calls.size)
     }
 }
 
