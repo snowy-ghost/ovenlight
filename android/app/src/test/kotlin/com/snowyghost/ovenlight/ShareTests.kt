@@ -330,7 +330,7 @@ class ShareTests {
     /** Once the request went the app may have it, so the words point there, not at sending again (WebViewPoolTests has when they're used). */
     @Test
     fun testTheWordsForAShareWithNoAnswer() {
-        assertEquals("Ovenlight couldn’t tell whether Recipe Box got it. Look there before you share it again.", ShareCopy.noAnswer(app(sharedBy = "Riley")))
+        assertEquals("Ovenlight couldn’t tell whether Recipe Box got what you shared. Check Recipe Box before you share it again.", ShareCopy.noAnswer(app(sharedBy = "Riley")))
     }
 
     // The hand-off
@@ -594,6 +594,7 @@ class ShareTests {
         assertNull("an image", ShareActivity.intake(send(type = "image/png")))
         assertNull("no type", ShareActivity.intake(send(type = null)))
         assertNull("nothing in it", ShareActivity.intake(send(null)))
+        assertNull("a title alone", ShareActivity.intake(send(null).putExtra(Intent.EXTRA_SUBJECT, "Soup")))
     }
 
     @Test

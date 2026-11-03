@@ -136,7 +136,7 @@ object ShareCopy {
     fun cantReach(app: WebApp) = "${whose(app)} can’t be reached, so nothing was sent. Share it again when it’s back."
 
     /** The share failed once its request had gone, so the app may have it. */
-    fun noAnswer(app: WebApp) = "Ovenlight couldn’t tell whether ${app.name} got it. Look there before you share it again."
+    fun noAnswer(app: WebApp) = "Ovenlight couldn’t tell whether ${app.name} got what you shared. Check ${app.name} before you share it again."
 
     private fun owner(app: WebApp) = app.sharedBy ?: "Its owner"
 }

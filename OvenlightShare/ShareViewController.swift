@@ -32,7 +32,7 @@ final class ShareViewController: UIViewController {
 
         Task { @MainActor in
             let item = await ShareItem.from(extensionContext?.inputItems as? [NSExtensionItem] ?? [])
-            if item.isEmpty {
+            if item.text.isEmpty && item.url.isEmpty {
                 say("Ovenlight takes links and text, not files.")
             } else if (try? ShareHandoff().write(item)) != nil {
                 say("Open Ovenlight to choose an app")

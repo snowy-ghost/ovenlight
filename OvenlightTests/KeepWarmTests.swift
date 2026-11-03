@@ -1561,7 +1561,7 @@ final class CoordinatorLoadTests: XCTestCase {
             XCTAssertEqual(coordinator.shareFailureOwed, ShareCopy.noAnswer(coordinator.app), why)
         }
         let probe = WebApp(name: "Probe", startURL: URL(string: "http://localhost/")!)
-        XCTAssertEqual(ShareCopy.noAnswer(probe), "Ovenlight couldn’t tell whether Probe got it. Look there before you share it again.")
+        XCTAssertEqual(ShareCopy.noAnswer(probe), "Ovenlight couldn’t tell whether Probe got what you shared. Check Probe before you share it again.")
     }
 
     /// A page whose process ends on every load is loaded again twice, then stops at an error
