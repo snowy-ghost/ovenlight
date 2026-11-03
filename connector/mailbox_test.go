@@ -6493,11 +6493,14 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	a.mu.Lock()
 	asked := len(a.asked)
 	a.mu.Unlock()
-	s.live(mailboxPace)
+	for range 5 {
+		s.write("coach")
+		s.live(3 * time.Minute)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.asked) > asked+1 {
-		t.Errorf("built more than once a pace on a spent day: %q", a.asked[asked:])
+		t.Errorf("built more than once a pace on a spent day written every 3 minutes: %q", a.asked[asked:])
 	}
 }
 

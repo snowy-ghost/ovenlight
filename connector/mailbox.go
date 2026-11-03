@@ -843,7 +843,9 @@ func (r *boxRound) finish() {
 				last := box.paced[paced]
 				kept := last.copied.Equal(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
 				if (ended && o <= jobNoCopy || j.spent && !ended) && !kept {
-					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied}
+					// A spent day's build counts as early, so a write doesn't bring the next within
+					// the pace (see mayCopy).
+					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied, early: j.spent && !ended}
 				}
 			}
 		}
