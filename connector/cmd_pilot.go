@@ -323,14 +323,14 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	switch {
 	case v.MailboxHeldUntil != nil && v.MailboxRemovalsHeld:
 		return fmt.Sprintf("Pilot Light's mailbox sends nothing until %s, removals included: the relay's daily room for them is spent.", clockAt(*v.MailboxHeldUntil, now)), ""
+	case v.Copies == copiesWaiting:
+		return fmt.Sprintf("Your copies and guests' stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts.", day), fewer
 	case v.MailboxHeldUntil != nil && v.MailboxCopiesOnly:
 		return fmt.Sprintf("Pilot Light sends no new copies to its mailbox until %s: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts.", clockAt(*v.MailboxHeldUntil, now)), fewer
 	case v.MailboxHeldUntil != nil:
 		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
 	case v.Copies == copiesThinned:
 		return fmt.Sprintf("Guests' copies update less often so the relay's daily writes last until 00:00 UTC (%s). Yours go first.", day), fewer
-	case v.Copies == copiesWaiting:
-		return fmt.Sprintf("Your copies and guests' stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts.", day), fewer
 	}
 	return "", ""
 }
