@@ -486,6 +486,7 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// Nil while tests run, so the test host never reaches the relay, and tests set their own.
+    /// Each relay step asks for it before it reads the binding, whose read can delete it.
     var relaySession: () -> URLSession? = { NodeManager.isRunningTests ? nil : PilotLightRelay.session() }
     /// The relay's work, one request after another, so each starts from what the last one saved.
     private var relayWork: Task<Void, Never>?
@@ -547,8 +548,9 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     private func sendClaim() async {
-        guard let token = token ?? binding?.token, let session = relaySession() else { return }
+        guard let session = relaySession() else { return }
         defer { session.finishTasksAndInvalidate() }
+        guard let token = token ?? binding?.token else { return }
         let held = binding
         if held?.token == token, held?.secret != nil { return }
         // The old address goes, best effort, as the relay would otherwise keep it for 400 days.
@@ -563,8 +565,9 @@ final class PushRegistration: NSObject, ObservableObject {
     @discardableResult
     func answer(_ challenge: String) -> Task<Void, Never> {
         onRelay { [self] in
-            guard let held = binding, held.secret == nil, let session = relaySession() else { return }
+            guard let session = relaySession() else { return }
             defer { session.finishTasksAndInvalidate() }
+            guard let held = binding, held.secret == nil else { return }
             let secret = MailboxSeal.name(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }), grants = grants
             let fields: [String: Any] = ["to": Self.address(token: held.token), "c": challenge, "newSecret": secret,
                                          "seq": held.seq + 1, "grants": grants]
@@ -589,11 +592,11 @@ final class PushRegistration: NSObject, ObservableObject {
     func updateGrants() -> Task<Void, Never> {
         onRelay { [self] in
             for _ in 0..<4 {
-                guard var held = binding, let secret = held.secret, case let grants = grants, grants != held.grants,
-                      let session = relaySession() else { return }
+                guard let session = relaySession() else { return }
+                defer { session.finishTasksAndInvalidate() }
+                guard var held = binding, let secret = held.secret, case let grants = grants, grants != held.grants else { return }
                 let fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]
                 let answer = await relay("PUT", fields, session: session)
-                session.finishTasksAndInvalidate()
                 switch answer {
                 case let (200, seq)?:
                     held.seq = seq ?? held.seq + 1
