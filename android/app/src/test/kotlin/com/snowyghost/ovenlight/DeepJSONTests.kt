@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import java.io.File
 import java.net.URI
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.time.Instant
 import java.util.UUID
@@ -43,6 +44,7 @@ class DeepJSONTests {
             parseJSON(nested(64))
             assertThrows(SerializationException::class.java) { parseJSON(nested(65)) }
         }
+        assertThrows("a quote after an escaped backslash ends the string", SerializationException::class.java) { parseJSON("""["\\",${arrays(65)}]""") }
         assertEquals("brackets in a string don't count", 1, (parseJSON("""["\"${"[{".repeat(100)}\\"]""") as JsonArray).size)
     }
 
@@ -58,13 +60,25 @@ class DeepJSONTests {
             "Keep Warm copy" to (manifest(recipeBox).decodeToString() to { json -> CopyManifest.decode(json.toByteArray()) != null }),
             "push" to ("""{"v":1,"kind":"app","id":"m1","at":1791727327}""" to { json -> PushMessage.decode(json.toByteArray()) != null }),
             "admin answer" to (File(wire, "apps.json").readText() to { json -> runCatching { AdminAPI.decodeEach(AdminApp.decoder, json.toByteArray()).elements.isNotEmpty() }.getOrDefault(false) }),
+            "admin record" to (File(wire, "invite-canceled.json").readText() to { json -> runCatching { AdminAPI.decode(AdminInvite.decoder, json.toByteArray()) }.isSuccess }),
+            "admin error" to (File(wire, "error-not_found.json").readText() to { json -> AdminAPI.errorBody(json.toByteArray())?.code != null }),
+            "Pilot Light status" to (File(wire, "pilot-light.json").readText() to { json -> runCatching { PilotLightStatus.decode(json.toByteArray()).refused }.getOrDefault(false) }),
+            "push registration" to ("""{"push":true}""" to { json ->
+                runBlocking { (PushRegistration.post("{}", appHost, send = { FetchResponse(200, json.toByteArray()) }) as? PushRegistration.Outcome.Registered)?.push == true }
+            }),
             "relay reply" to ("""{"result":{"status":"sent"}}""" to { json -> runBlocking { PilotLightTest.post("https://relay.example/", { FetchResponse(200, json.toByteArray()) }, "{}") } }),
             "whoami" to (File(wire, "whoami-guest.json").readText() to { json -> GuestProbe.userID(json.toByteArray()) != null }),
+            "whoami app name" to (File(wire, "whoami-guest.json").readText() to { json -> GuestProbe.appName(json.toByteArray()) != null }),
             "ovenlight.json" to ("""{"name":"Recipes","version":1}""" to { json -> OvenlightManifest.parse(json.toByteArray()) != null }),
             "claim" to (File(wire, "claim.json").readText() to { json -> Claim.interpret(200, body = json.toByteArray()) is Claim.Step.Claimed }),
             "mailbox" to ("""{"version":1,"kind":"copy","host":"$appHost","seq":1,"made":"2026-10-11T14:02:07Z","entries":[]}""" to { json -> MailboxManifest.decode(json.toByteArray()) != null }),
             "page message" to ("""{"t":"capture"}""" to { json -> PageMessage.parse(json) == PageMessage.Capture }),
+            "page blob" to ("""{"href":"blob:https://$appHost/1"}""" to { json ->
+                val header = json.toByteArray()
+                PageMessage.blob(ByteBuffer.allocate(4).putInt(header.size).array() + header + "hello".toByteArray()) != null
+            }),
             "page look" to ("""{"cover":true}""" to { json -> PageLook.decoded(json).cover }),
+            "page flag" to ("""{"blank":true}""" to { json -> PageLook.isBlank(json) }),
         )
         for ((name, reader) in readers) assertTrue(name, reader.second(reader.first))
         val readDeep = readers.filter { (_, reader) -> reader.second(reader.first.replaceFirst("{", """{"x":${arrays(100)},""")) }.keys
