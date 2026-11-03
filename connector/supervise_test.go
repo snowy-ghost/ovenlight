@@ -1735,8 +1735,24 @@ func TestHeldByOtherWhileTheConnectorIsDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	app := App{Name: "Coach", Slug: "coach", Port: ln.Addr().(*net.TCPAddr).Port, Run: "npm start"}
+	// The copy listens from a process group of its own, as one the connector started does:
+	// the test's own group may have lost its leader, whose start time can't then be read.
+	f, err := ln.(*net.TCPListener).File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy := exec.Command("sleep", "30")
+	copy.ExtraFiles = []*os.File{f}
+	newProcessGroup(copy)
+	err = copy.Start()
+	f.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { copy.Process.Kill(); copy.Wait() }()
+	app := App{Name: "Coach", Slug: "coach", Port: port, Run: "npm start"}
 	state := t.TempDir()
 	os.MkdirAll(appLogDir(state), 0o700)
 	if c := heldByOther(app, nil, true, state); c == nil || c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("listens on 127.0.0.1:%d", app.Port)) {
@@ -1746,7 +1762,7 @@ func TestHeldByOtherWhileTheConnectorIsDown(t *testing.T) {
 		t.Errorf("no status, though not down: %+v", c)
 	}
 	// A copy the last connector left running is its own, which it ends as it starts.
-	if err := writeGroupRecord(filepath.Join(appLogDir(state), "coach.pid"), processGroup(os.Getpid())); err != nil {
+	if err := writeGroupRecord(filepath.Join(appLogDir(state), "coach.pid"), copy.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 	if c := heldByOther(app, nil, true, state); c != nil {
