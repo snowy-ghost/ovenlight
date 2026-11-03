@@ -530,7 +530,8 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
-		if rb.Until.IsZero() {
+		// A day from the first round, or from now if the clock ran ahead at it.
+		if rb.Until.IsZero() || rb.Until.Sub(now) > 24*time.Hour {
 			rb.Until = now.Add(24 * time.Hour)
 			if err := box.ledger.Edit(func(f *mailbox.Record) {
 				if f.Rebuilding != nil {

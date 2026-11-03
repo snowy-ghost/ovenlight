@@ -5371,6 +5371,34 @@ func TestMailboxRebuildKeepsAnOffItLanded(t *testing.T) {
 	}
 }
 
+// A lost ledger's rebuild whose first round ran with the clock a week ahead still ends a
+// day after the clock is right.
+func TestMailboxRebuildDayFollowsTheClockBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from, slot := indexes(), slotOf(t, sam.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.clock.step(7 * 24 * time.Hour)
+	s.round(0)
+	s.clock.step(-7 * 24 * time.Hour)
+	for i := 0; indexes() == from; i++ {
+		if i == 50 {
+			t.Fatal("no index in the 25 hours after the clock was right")
+		}
+		s.round(30 * time.Minute)
+	}
+}
+
 // A lost ledger's rebuild into a box its old objects fill, every new body refused
 // over_quota, ends at its day: the index frees the room and the copies land after it. So
 // does one with an app whose server stopped, once the server answers again.
