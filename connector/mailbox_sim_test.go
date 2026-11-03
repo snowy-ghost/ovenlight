@@ -78,6 +78,7 @@ type sim struct {
 	puts     []simPut           // every box PUT, as it came
 	bodies   int                // the bodies put since the last manifest or starter
 	copyID   int                // the copy those bodies are of, counting each manifest or starter put
+	retry    string             // the slot whose manifest the relay just refused stale, which goes again a day ahead
 	most     int                // the most writes a copy took
 	reading  simReading         // the day's writes left, as the connector last heard
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
@@ -683,19 +684,27 @@ func (m *sim) put(name, proof string, object []byte) {
 	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID}
 	switch kind, _, _ := strings.Cut(name, "/"); kind {
 	case push.BoxManifest, push.BoxStarter:
-		w.slot, w.who, w.cost, w.guest, w.kind, m.bodies, m.copyID = name, name, m.bodies+1, true, mailbox.KindStarter, 0, m.copyID+1
+		// A manifest the relay refused stale goes again at once, as the same copy.
+		if name == m.retry {
+			w.copy = m.copyID - 1
+		} else {
+			m.copyID++
+		}
+		w.slot, w.who, w.cost, w.guest, w.kind, m.bodies = name, name, m.bodies+1, true, mailbox.KindStarter, 0
+		// One whose seq isn't above what the slot last took is refused stale, so it lands
+		// nothing and says nothing of the day.
+		stale := func(seq int64) bool {
+			m.relay.mu.Lock()
+			defer m.relay.mu.Unlock()
+			return seq <= m.relay.seqs[name]
+		}
 		for _, p := range m.phones {
 			if name != slotOf(m.t, p.device) {
 				continue
 			}
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
-				w.kind = man.Kind
-				// One whose seq isn't above what the slot last took is refused stale, so it lands
-				// nothing and says nothing of the day.
-				m.relay.mu.Lock()
-				w.stale = man.Seq <= m.relay.seqs[name]
-				m.relay.mu.Unlock()
+				w.kind, w.stale = man.Kind, stale(man.Seq)
 				if man.Kind == mailbox.KindCopy && !w.stale {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
@@ -705,14 +714,17 @@ func (m *sim) put(name, proof string, object []byte) {
 		if dv := m.denied[name]; dv != nil && w.who == name {
 			var man mailbox.Manifest
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
-				w.kind = man.Kind
+				w.kind, w.stale = man.Kind, stale(man.Seq)
 			}
+		}
+		if m.retry = ""; w.stale {
+			m.retry = name
 		}
 		if !revoking(w.kind) {
 			m.most = max(m.most, w.cost)
 		}
 	default:
-		m.bodies++
+		m.bodies, m.retry = m.bodies+1, ""
 		m.clock.add(m.slow)
 	}
 	kept := strings.HasPrefix(name, push.BoxManifest+"/") && len(object) <= 1<<10
