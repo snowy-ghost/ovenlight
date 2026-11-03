@@ -1020,7 +1020,27 @@ func (m *sim) watch() {
 		}
 		stale = append(stale, s)
 	}
-	if m.left(now) < len(stale)*max(m.most, 3+int(m.apps["coach"].scripts.Load())) {
+	// A phone answered with an error may still be registered, and the connector copies to
+	// it unseen: count each as stale, owners and guests apart.
+	var owners, guests int
+	count := func(guest bool) {
+		if guest {
+			guests++
+		} else {
+			owners++
+		}
+	}
+	for _, r := range regs {
+		for _, dv := range m.denied {
+			if r.App == "coach" && r.Key == dv.key {
+				count(!r.Owner)
+			}
+		}
+	}
+	for _, s := range stale {
+		count(s.guest)
+	}
+	if m.left(now) < (owners+guests)*max(m.most, 3+int(m.apps["coach"].scripts.Load())) {
 		m.short = day
 	}
 	if !m.short.IsZero() {
@@ -1029,21 +1049,16 @@ func (m *sim) watch() {
 		}
 		return
 	}
-	guests := 0
-	for _, s := range stale {
-		if s.guest {
-			guests++
-		}
-	}
 	for _, s := range stale {
 		if s.since.IsZero() {
 			s.since, s.behind = now, 0
 		}
-		// Bounded wait (invariant 2): G+2 paces for a guest, 2 for the owner.
-		n := 2
+		// Bounded wait (invariant 2): G+2 paces for a guest, and for an owner's phone 1 more
+		// than the owner's phones stale, as the pace that's short goes one at a time.
+		n := owners + 1
 		if s.guest {
 			s.behind = max(s.behind, guests)
-			n += s.behind
+			n = s.behind + 2
 		}
 		if !now.Before(s.since.Truncate(mailboxPace).Add(time.Duration(n+1) * mailboxPace)) {
 			m.fail("pace %s, slot %s: stale since %s, past its %d paces (invariant 2)", paceName(now), s.who, s.since.UTC().Format("15:04:05"), n)
