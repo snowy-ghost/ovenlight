@@ -313,7 +313,9 @@ class GuestManager(
         store[membershipID]?.takeIf { Claim.registersAgain(inviteID, it, registry.apps) }?.let {
             // Registered again with the group's key, its node is a new device.
             log("$membershipID: no app and no other claim, registering again for group invite $inviteID")
-            nodes.guestNode(membershipID)?.logOutAndForget()
+            nodes.guestNode(membershipID)?.let { node ->
+                if (!node.logOutAndForget(untilStuck = true)) return fail(inviteID, membershipID, JoinError.Stuck, node)
+            }
             store.update(membershipID) { it.copy(joined = false) }
         }
         val invite = pendingInvite(inviteID, membershipID)

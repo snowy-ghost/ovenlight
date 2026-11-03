@@ -409,8 +409,9 @@ class MembershipNode(
      * steps keep their place behind it, running if it ever ends. Past [stuckAfterMillis] the state
      * says to reopen Ovenlight until the step ends, and past [withinMillis] the caller goes on (null
      * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main.
+     * True if the step ended before its caller went on.
      */
-    private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit) {
+    private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit): Boolean {
         val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycle.withLock {
                 val watch = scope.launch {
@@ -426,6 +427,7 @@ class MembershipNode(
             }
         }
         if (withinMillis == null) step.join() else withTimeoutOrNull(withinMillis) { step.join() }
+        return step.isCompleted
     }
 
     /** [stop]'s work, in its turn. */
@@ -520,15 +522,18 @@ class MembershipNode(
      * Logs the node out of its network, closes it and deletes its state. A node that isn't
      * running, but has a saved login, starts from it first, so the device doesn't stay listed
      * on the network. A logout that can't finish within its 5 s, as offline, still forgets the state.
+     * [untilStuck] waits only until the state says it's stuck, and is false if that came first:
+     * the logout goes on.
      */
-    suspend fun logOutAndForget() = withContext(NonCancellable) {
+    suspend fun logOutAndForget(untilStuck: Boolean = false): Boolean = withContext(NonCancellable) {
         // Its next start must not route them again, into whatever network it signs in to.
         loggingOut(this@MembershipNode)
         // After any start under way, so the node it makes is logged out, not closed with its
         // state deleted, and all in one step, so a start that comes meanwhile makes a node of its
         // own once the state is gone. However long a close before it takes: the state stays till then.
         // A start and a close, each given a step's time, and the logout its 5 seconds.
-        inOrder(withinMillis = null, stuckAfterMillis = STEP_LIMIT_MILLIS * 2 + 5_000) {
+        val stuckAfter = STEP_LIMIT_MILLIS * 2 + 5_000
+        inOrder(withinMillis = stuckAfter.takeIf { untilStuck }, stuckAfterMillis = stuckAfter) {
             if (node == null) {
                 settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
                     generation += 1
@@ -539,12 +544,12 @@ class MembershipNode(
             generation += 1
             mutableStatus.value = null
             close(forget = true)
+            registeredWith = null
+            preferences.remove(onlineReportedKey)
+            mutableAnswers.value = null
+            mutableDiscovered.value = emptyList()
+            seenHosts = emptySet()
         }
-        registeredWith = null
-        preferences.remove(onlineReportedKey)
-        mutableAnswers.value = null
-        mutableDiscovered.value = emptyList()
-        seenHosts = emptySet()
     }
 
     /** Logs out and forgets for good, as its membership goes: no start, even one waiting on the logout, runs after. */

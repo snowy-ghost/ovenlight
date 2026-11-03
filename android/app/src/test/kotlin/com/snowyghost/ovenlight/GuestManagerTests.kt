@@ -6,6 +6,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -94,13 +95,13 @@ class GuestManagerTests {
     private fun TestScope.setup(
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
-        deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(),
+        deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(), io: CoroutineDispatcher? = null,
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
         val nodes = NodeManager(
             clients, preferences, MembershipStore(ovenlight), File(folder, "tailscale"),
-            backgroundScope, dispatcher, { testScheduler.currentTime }, {},
+            backgroundScope, io ?: dispatcher, { testScheduler.currentTime }, {},
         )
         val registry = offlineRegistry(ovenlight, forgetPush)
         val router = Router()
@@ -539,6 +540,31 @@ class GuestManagerTests {
         advanceTimeBy(60_000)
         val added = s.registry.apps.single { Discovery.normalizedHost(it.host) == notes.host }
         assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phases.value[notes.invite])
+    }
+
+    /**
+     * A group join whose logout to register again won't end says Ovenlight is stuck, rather
+     * than joining for good, and keeps the invite for the relaunch that ends it.
+     */
+    @Test
+    fun testAGroupJoinWhoseLogoutIsStuckSaysSo() = runTest {
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val s = setup(io = io)
+        s.clients.anyStatus = guestRunning
+        val membership = Membership(groupInvite).copy(joined = true)
+        s.nodes.memberships.upsert(membership)
+        s.nodes.guestNode(membership.id)!!.start()
+        s.clients.onLogout = { io.holding = true }
+
+        val accepting = backgroundScope.launch { s.guests.accept(groupInvite, name = "Annie") }
+        advanceTimeBy(46_000)
+        assertTrue("the join waited on the logout for good", accepting.isCompleted)
+        assertEquals(JoinPhase.Failed(JoinError.Stuck), s.guests.phases.value[groupInvite.invite])
+        assertEquals("Can’t finish joining Riley’s Echo Board", JoinError.Stuck.title("Riley", "Echo Board"))
+        assertEquals(ConnectionCopy.stuck, JoinError.Stuck.message("Riley", "Echo Board"))
+        assertEquals("the invite waits for the relaunch", membership.id, s.guests.membershipID(groupInvite.invite))
+        io.release()
+        advanceTimeBy(1_000)
     }
 
     /** A look takes the name whoami gives this phone's person, so a move's rename reaches "You joined as" and the next group link's name field. */
