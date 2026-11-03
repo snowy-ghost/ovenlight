@@ -233,8 +233,10 @@ class PushRegistration(
         val slot = slot(host, app.membershipID)
         // One sent stands until something it says changes (see registerAgain) or Ovenlight comes to the front, unless copies were missed since.
         // A removal owed through the same node goes first, as the connector takes it to forget
-        // whatever that device registered for the app.
+        // whatever that device registered for the app. One still waiting for its key holds every
+        // slot at the host, as the key it takes is the one each would register.
         if ((sent.containsKey(host) && misses.counts(host) == null) || slot in sending || slot in pending) return
+        if (pending.any { (owed, removal) -> removal.body == null && hostOf(owed) == host }) return
         val send = session() ?: return
         val registration = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -757,9 +759,10 @@ class PushRegistration(
      */
     private suspend fun queued(slot: String, key: ByteArray? = null): Pending? {
         val host = hostOf(slot)
-        val made = pending[slot]?.takeIf { it.body != null }
-        val found = if (made != null) null else key ?: (withContext(io) { keys.keysOf(setOf(host)) } ?: return null).firstOrNull()?.key
-        val entry = made ?: found?.let { pending[slot]?.let { Pending(removal(keys.publicKey(found)), it.membershipID, it.since, it.registered) } }
+        val found = if (pending[slot]?.body != null) null else key ?: (withContext(io) { keys.keysOf(setOf(host)) } ?: return null).firstOrNull()?.key
+        // Read again after the key: another try may have made it meanwhile, and deleted the key.
+        val owed = pending[slot]
+        val entry = owed?.takeIf { it.body != null } ?: found?.let { owed?.let { Pending(removal(keys.publicKey(found)), it.membershipID, it.since, it.registered) } }
         pending = if (entry == null) pending - slot else pending + (slot to entry)
         withContext(io) { keys.delete(host) }
         return entry
