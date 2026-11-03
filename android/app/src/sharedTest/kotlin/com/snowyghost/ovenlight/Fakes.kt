@@ -89,8 +89,12 @@ class FakeClients : TailnetClients {
     var loginRequests = 0
     var statusReads = 0
 
+    /** The name each node was made under, in order. */
+    val hostNames = mutableListOf<String>()
+
     override fun newNode(id: String, directory: File, hostName: String, controlURL: String, authKey: String): TailnetNode {
         check(nodes.none { it.id == id && !it.closed }) { "membership $id already has an open node" }
+        hostNames += hostName
         return FakeNode(id, this, authKey).also { nodes += it }
     }
 

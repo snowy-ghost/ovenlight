@@ -354,7 +354,7 @@ class MembershipNode(
     private var generation = 0
     private val restarting = AtomicBoolean(false)
 
-    /** Set by [forget]: its membership is being removed, so no start brings the node back. */
+    /** Set by [forget] until [startAfresh]: its membership is being removed, or a Sign Out runs, so no start brings the node back. */
     private var forgotten = false
 
     val isRunning: Boolean get() = node != null
@@ -370,7 +370,7 @@ class MembershipNode(
 
     /** Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing to a restart under way. */
     suspend fun restart() {
-        if (state.value.isStuck || !restarting.compareAndSet(false, true)) return
+        if (state.value.isStuck || forgotten || !restarting.compareAndSet(false, true)) return
         try {
             stop()
             start()
@@ -552,10 +552,16 @@ class MembershipNode(
         }
     }
 
-    /** Logs out and forgets for good, as its membership goes: no start, even one waiting on the logout, runs after. */
+    /** Logs out and forgets, as its membership goes or a Sign Out runs: no start, even one waiting on the logout, runs until [startAfresh]. */
     suspend fun forget() {
         forgotten = true
         logOutAndForget()
+    }
+
+    /** Ends [forget]'s hold, as a Sign Out ends, and starts the node now if [starting]. */
+    suspend fun startAfresh(starting: Boolean) {
+        forgotten = false
+        if (starting) start()
     }
 
     // Status and reachability
@@ -924,9 +930,32 @@ class NodeManager(
         forgetOwner()
     }
 
-    /** The end of a Sign Out: the owner's node logs out and goes, then what it found. */
+    /**
+     * The end of a Sign Out: the owner's node logs out and goes, then what it found. A call
+     * while one runs waits for it, and goes again if it marked a Sign Out after that one
+     * cleared its mark.
+     */
     private suspend fun forgetOwner() {
-        owner.logOutAndForget()
+        do {
+            val pass = signOut ?: scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    forgetOwnerSteps()
+                } finally {
+                    signOut = null
+                }
+            }.also {
+                signOut = it
+                it.start()
+            }
+            pass.join()
+        } while (ownerSignOutPending)
+    }
+
+    private var signOut: Job? = null
+
+    private suspend fun forgetOwnerSteps() {
+        // Held forgotten till its end, so a start from a return to the front or Reconnect can't bring the old login or name back.
+        owner.forget()
         clients.forget(Membership.ownerID)
         // Once the node has stopped, so no discovery from before can bring them back.
         rememberOwnerSuffix(null)
@@ -941,7 +970,7 @@ class NodeManager(
         preferences.remove(SIGN_OUT_PENDING_KEY)
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
-        if (mutableOwnerEnabled.value) owner.start()
+        owner.startAfresh(starting = mutableOwnerEnabled.value)
     }
 
     /**

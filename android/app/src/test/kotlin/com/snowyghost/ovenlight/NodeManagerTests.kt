@@ -504,6 +504,90 @@ class NodeManagerTests {
     }
 
     /**
+     * Android only: a return to the front while the node logs out, after Use My Own Computers
+     * was tapped, starts nothing then: the node starts at the Sign Out's end, under a name made
+     * after the old one went.
+     */
+    @Test
+    fun testAReturnToTheFrontDuringASignOutWaitsForIt() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        val old = preferences.getString(NodeManager.HOST_NAME_KEY)
+        assertNotNull(old)
+        clients.onLogout = {
+            nodes.enableOwner()
+            // As didBecomeActive starts it, with owner mode on.
+            launch { nodes.owner.start() }
+        }
+        nodes.disableOwner()
+        advanceTimeBy(2_500)
+        assertTrue(nodes.owner.isRunning)
+        assertNotEquals("the node started under the old name", old, clients.hostNames.last())
+        assertEquals("the node's name isn't kept for its next start", preferences.getString(NodeManager.HOST_NAME_KEY), clients.hostNames.last())
+    }
+
+    /** A Reconnect while the node logs out for a Sign Out starts no node, then or after it. */
+    @Test
+    fun testAReconnectDuringASignOutWaitsForIt() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        var restart: Job? = null
+        clients.onLogout = { restart = launch { nodes.owner.restart() } }
+        nodes.disableOwner()
+        restart!!.join()
+        advanceTimeBy(2_500)
+        assertEquals("the Reconnect started a node", 1, clients.nodes.size)
+        assertFalse(nodes.owner.isRunning)
+        assertFalse(nodes.ownerEnabled.value)
+    }
+
+    /**
+     * Android only: a second Sign Out, made while the first runs after a tap on Use My Own
+     * Computers, joins it, so its mark stays until the one pass ends and a tap after leaves
+     * owner mode and the node agreeing.
+     */
+    @Test
+    fun testASecondSignOutDuringOneJoinsIt() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        var second: Job? = null
+        clients.onLogout = {
+            if (second == null) {
+                nodes.enableOwner()
+                second = launch { nodes.disableOwner() }
+            }
+        }
+        val marks = mutableListOf<Boolean>()
+        var tap: Job? = null
+        nodes.onOwnerForgotten = {
+            marks += nodes.ownerSignOutPending
+            // Use My Own Computers tapped once the first pass ends.
+            if (tap == null) tap = launch { nodes.enableOwner() }
+        }
+        nodes.disableOwner()
+        second!!.join()
+        tap!!.join()
+        advanceTimeBy(2_500)
+        assertEquals("the second Sign Out ran a pass of its own", listOf(true), marks)
+        assertFalse(nodes.ownerSignOutPending)
+        assertTrue(nodes.ownerEnabled.value)
+        assertTrue(preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertTrue("owner mode is on with no node", nodes.owner.isRunning)
+    }
+
+    /**
      * Android only: 1.0.0 never wrote the mark, so owner mode off with the node's saved login
      * still on disk is a Sign Out it died during, which the update finishes as 1.0.0's next launch would have.
      */
