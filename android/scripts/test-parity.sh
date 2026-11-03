@@ -25,6 +25,7 @@ testOnlyTheAppsOwnPagesOpenAPopupInPlace        # Android opens no popups: setSu
 testAPageCantAnswerForItsViewport               # WebView has no script world apart from the page's: PageLook checks what comes back instead
 testAShareDuringADownloadWaitsForAnEndedPageToShow    # Android: an ended renderer's view can't load again: it goes as the app opens, download and all (WebViewPool.page), so the share starts in the new page (testAShareReachesAPageWhoseProcessEndedWhileAway)
 testAShareWaitingOutADownloadThatEndsGoesToTheNewView # Android: no share waits out a download, as above
+testAShareWaitingForTheGateLeavesThePageItsDownAnswer # iPhone only: WebView can't cancel a response, and Android's down answer already fails only a started share (AppPage.shareLoadFailed)
 testAShareWaitingForTheGateOutlastsThePagesOwnNavigation # iPhone only: WebKit's response and redirect callbacks end a share, and Android's ends only at its next load (AppPage.loadStart)
 testAStepEndingAsItsWatchWakesIsntStuck       # iOS only: Swift's watch is checked with isCancelled after it wakes; a cancelled Kotlin watch never resumes past its delay (MembershipNode.inOrder)
 testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)

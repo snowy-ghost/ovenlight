@@ -1346,8 +1346,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let down = AppLoadGate.appIsDown(status: http?.statusCode, header: http?.value(forHTTPHeaderField: ConnectorError.header))
         // The app answered a share, in words of its own whatever they are. Its connector saying
         // it's down is no answer, and can come after the app read the share: the share goes no
-        // further, and a page already loaded stays.
-        let shareFound = down && pendingShare != nil
+        // further, and a page already loaded stays. Only a share whose own load started: one
+        // still waiting leaves the page's own navigation its answer.
+        let shareFound = down && shareStarted && pendingShare != nil
         if down { failShare() } else if shareStarted { pendingShare = nil }
         if down, !hasLoadedOnce || shareFound {
             cancelledAppDown = true

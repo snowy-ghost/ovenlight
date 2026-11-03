@@ -2004,6 +2004,26 @@ final class CoordinatorLoadTests: XCTestCase {
         }
     }
 
+    /// The app down as the loaded page goes somewhere of its own, while a share waits for the
+    /// gate: the page goes there, as with no share waiting, and the share, never sent, can't
+    /// reach the app.
+    func testAShareWaitingForTheGateLeavesThePageItsDownAnswer() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/next": .init(body: "Notes isn’t running", appDown: true)])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.pretend(gate: .probing)
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        _ = try await webView.evaluateJavaScript("location.href = '/next'")
+        let arrived = await within { webView.url?.path == "/next" && !webView.isLoading }
+        XCTAssertTrue(arrived, "the down answer was cancelled")
+        XCTAssertNil(coordinator.pendingShare)
+        XCTAssertEqual(coordinator.shareFailureOwed, ShareCopy.cantReach(coordinator.app))
+        XCTAssertEqual(server.requests(to: "/share"), 0)
+    }
+
     /// The app answering a share with 204 has the words and shows nothing: the share is done, the
     /// page stays, and neither a failure after it nor a share after it is told as nothing sent.
     func testAShareTheAppAnswersWithNoContentIsntCalledFailed() async throws {
