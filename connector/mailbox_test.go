@@ -6503,6 +6503,35 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	}
 }
 
+// A guest's copy held to the next pace for the budget goes at that pace's start all the
+// same once the wall clock is set back, not a pace from the set back.
+func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	var back atomic.Int64 // the relay's clock stays put
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+	s.relay.mu.Unlock()
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	went := func(g *phone) bool { return slices.Contains(s.manifestPuts(from), slotOf(t, g.device)) }
+	held := slices.IndexFunc(guests, func(g *phone) bool { return !went(g) })
+	if held < 0 {
+		t.Fatal("both guests' copies went in a short pace")
+	}
+	s.live(10 * time.Minute)
+	if went(guests[held]) {
+		t.Fatalf("%s's copy went in the pace it was held from", guests[held].name)
+	}
+	back.Store(int64(10 * time.Minute))
+	s.clock.step(-10 * time.Minute)
+	s.live(6 * time.Minute)
+	if !went(guests[held]) {
+		t.Errorf("%s's copy held to the next pace, a minute into it after the clock went back 10 minutes", guests[held].name)
+	}
+}
+
 // A day another computer on the purchase spent shows here as a copy's 429 until the
 // relay's next day, with writes left as far as this computer heard: it's taken as none
 // left, so the day's builds still find an off for a person the app now refuses.

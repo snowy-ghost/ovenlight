@@ -190,11 +190,13 @@ func (p *pilot) pokeMailboxSoon(slug string) {
 
 // setBack takes each time noted after now as now, as after the wall clock was set back,
 // so nothing paced or waiting waits out the jump, and moves the relay's hold back as far
-// as the clock went since the last round. It's the loop's.
+// as the clock went since the last round, and so an early pace's stamp, which a hold to
+// the relay's next pace may have set: it releases there still. It's the loop's.
 func (b *mailboxState) setBack(now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if back := b.seen.Sub(now); back > 0 {
+	back := b.seen.Sub(now)
+	if back > 0 {
 		b.hold = b.hold.Add(-back)
 	}
 	b.seen = now
@@ -218,6 +220,9 @@ func (b *mailboxState) setBack(now time.Time) {
 		b.waits[key] = w
 	}
 	for key, p := range b.paced {
+		if p.early && back > 0 {
+			p.at = p.at.Add(-back)
+		}
 		asOf(&p.at)
 		asOf(&p.copied)
 		b.paced[key] = p
