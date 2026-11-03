@@ -85,13 +85,12 @@ type sim struct {
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
 	proof    string             // the proof the connector holds, as put last saw it
-	older    string             // the one before, while the round that heard the change still sends under it
+	older    string             // the one before, which the round that heard the change may still send under
 	renewals int                // the proofs the relay handed on
 	// unanswered counts the probes each relay day whose answer the connector never had.
 	unanswered map[time.Time]int
 	probing    bool                 // whether the round now running sent a probe
 	probeCopy  bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
-	sent       bool                 // whether the round now running sent a PUT
 	heard      bool                 // whether one of its writes was answered
 	probeDay   time.Time            // its relay day
 	crash      int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
@@ -669,12 +668,11 @@ func (m *sim) put(name string, object []byte) {
 	}
 	at := m.relayNow()
 	day := at.UTC().Truncate(24 * time.Hour)
-	// A new proof starts the day's word over: the connector probes under it once more.
+	// A new proof starts the day's word over: the connector probes under it once more. A
+	// round planned before the change sends under the old one, so either may carry this PUT,
+	// and its first copy may be the new proof's probe, finishing past a 0 its answer read.
 	if was, proof := m.proof, m.proofNow(); proof != was {
-		m.older, m.proof, m.reading, m.probed = "", proof, simReading{}, map[time.Time]bool{}
-		if m.sent {
-			m.older = was
-		}
+		m.older, m.proof, m.reading, m.probed, m.probeCopy = was, proof, simReading{}, map[time.Time]bool{}, true
 		m.renewed[day]++
 	}
 	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), slow: m.slow > 0}
@@ -760,7 +758,6 @@ func (m *sim) put(name string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
-	m.sent = true
 	m.puts = append(m.puts, w)
 }
 
@@ -942,7 +939,7 @@ func (m *sim) watch() {
 	if m.probing && !m.heard {
 		m.unanswered[m.probeDay]++
 	}
-	m.probing, m.probeCopy, m.sent, m.older = false, false, false, ""
+	m.probing, m.probeCopy, m.older = false, false, ""
 	if m.crash == 1 {
 		m.crash = 0 // nothing came after the answer
 	}
