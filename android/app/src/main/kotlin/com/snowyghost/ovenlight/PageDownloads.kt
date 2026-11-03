@@ -677,7 +677,7 @@ private fun DownloadSheet(model: AppModel, page: AppPage, download: DownloadShel
             canOpen = canOpen,
             onSave = {
                 done {
-                    SaveDocument.launch(context, download.file, model)
+                    SaveDocument.launch(context, download.file, model.lifecycle, model.scope, model.lock.isLocked)
                 }
             },
             // The Sharesheet and Open take the person to another app, so they are leaving. Each
@@ -706,17 +706,17 @@ private fun DownloadSheet(model: AppModel, page: AppPage, download: DownloadShel
  * composition, so the picker's answer reaches the file it was opened for even after the sheet
  * has gone, or the lock came meanwhile; then the file is written after the unlock.
  */
-private object SaveDocument {
-    fun launch(context: Context, file: File, model: AppModel) {
+internal object SaveDocument {
+    fun launch(context: Context, file: File, lifecycle: AppLifecycle, scope: CoroutineScope, isLocked: StateFlow<Boolean>) {
         val activity = context.componentActivity() ?: return
         val failed = activity.getString(R.string.download_save_failed, file.name)
         // The type its name says, which the picker leaves the name alone for: a type sniffed from
         // the bytes would turn report.csv into report.csv.txt.
         val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: DownloadFiles.ANY
         // The picker hands its answer back: an excursion, not leaving.
-        model.lifecycle.beginExcursion()
-        activity.launchOnce(ActivityResultContracts.CreateDocument(type), file.name, failed = model.lifecycle::excursionEnded) { target ->
-            model.lifecycle.excursionEnded()
+        lifecycle.beginExcursion()
+        activity.launchOnce(ActivityResultContracts.CreateDocument(type), file.name, failed = lifecycle::excursionEnded) { target ->
+            lifecycle.excursionEnded()
             target ?: return@launchOnce
             if (!activity.isAnotherAppsDocument(target)) return@launchOnce Toast.makeText(activity.applicationContext, failed, Toast.LENGTH_LONG).show()
             // The picker's grant ends with this activity, which may go before the unlock; a
@@ -724,8 +724,8 @@ private object SaveDocument {
             val resolver = activity.applicationContext.contentResolver
             val write = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             runCatching { resolver.takePersistableUriPermission(target, write) }
-            model.scope.launch {
-                afterReturnAndUnlock(activity, model.lock.isLocked)
+            scope.launch {
+                afterReturnAndUnlock(activity, isLocked)
                 val saved = withContext(Dispatchers.IO) {
                     runCatching { resolver.openOutputStream(target)?.use { out -> file.inputStream().use { it.copyTo(out) } } != null }.getOrDefault(false)
                 }
