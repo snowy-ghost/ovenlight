@@ -158,9 +158,10 @@ func TestDecideRole(t *testing.T) {
 	}
 }
 
-func TestProxyRewriteSetsIdentityAndKeepsHost(t *testing.T) {
+func TestProxyRewriteSetsIdentityAndTheTailnetHost(t *testing.T) {
 	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{}, nil)
-	in := httptest.NewRequest("GET", "https://coach.tail1.ts.net/cards?x=1", nil)
+	n.dnsName = "coach.tail1.ts.net"
+	in := httptest.NewRequest("GET", "https://Coach.Tail1.ts.net.:443/cards?x=1", nil) // a spelling sameHost lets in
 	in.Header.Set("Ovenlight-Role", "owner")
 	in.Header.Set("X-Real-Ip", "10.0.0.1")
 	in.Header.Set("Forwarded", "for=10.0.0.1")
@@ -176,8 +177,8 @@ func TestProxyRewriteSetsIdentityAndKeepsHost(t *testing.T) {
 	if out.URL.String() != "http://127.0.0.1:4317/cards?x=1" {
 		t.Errorf("upstream URL = %s", out.URL)
 	}
-	if out.Host != "coach.tail1.ts.net" {
-		t.Errorf("Host = %q, want the tailnet host", out.Host)
+	if out.Host != "coach.tail1.ts.net" || out.Header.Get("X-Forwarded-Host") != "coach.tail1.ts.net" {
+		t.Errorf("Host = %q, X-Forwarded-Host = %q, want the tailnet name", out.Host, out.Header.Get("X-Forwarded-Host"))
 	}
 	if out.Header.Get("Ovenlight-Role") != "owner" || out.Header.Get("Tailscale-User-Login") != "d@example.com" {
 		t.Errorf("identity headers = %v", out.Header)
