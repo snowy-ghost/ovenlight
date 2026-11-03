@@ -1202,8 +1202,9 @@ func (r *boxRound) names() []string {
 }
 
 // named is whether the index lists the slot: it holds something the relay should keep.
-// While the ledger rebuilds, a copy or starter is named only once it landed since: the
-// relay may hold one from before there, whose bodies the ledger doesn't know.
+// While the ledger rebuilds, a copy or starter is named only once its slot landed
+// something since: the relay may hold one from before there, whose bodies the ledger
+// doesn't know.
 func (r *boxRound) named(key string) bool {
 	slot, ok := r.rec.Slots[key]
 	rb := r.rec.Rebuilding
@@ -1691,8 +1692,10 @@ func (r *boxRound) settle(lost map[string]bool) {
 		if rb := f.Rebuilding; rb != nil && r.cleared {
 			f.Rebuilding = nil
 		} else if rb != nil {
+			// A revocation landed holds the slot from before too: the index may name whatever
+			// is written ahead there after it.
 			for _, t := range r.targets {
-				if t.landed && !t.revocation() {
+				if t.landed {
 					rb.Slots[t.key] = true
 					for _, h := range t.bodies() {
 						rb.Bodies[r.rec.Bodies[h].Name] = true

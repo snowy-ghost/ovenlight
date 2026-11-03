@@ -5324,6 +5324,53 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 	}
 }
 
+// An off that lands during a lost ledger's rebuild stays named by the index that ends it,
+// though a copy written ahead over it hasn't landed: the relay holds the record there, not
+// a copy from before.
+func TestMailboxRebuildKeepsAnOffItLanded(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	ipad := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", false)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from, slot, held := indexes(), slotOf(t, sam.device), slotOf(t, ipad.device) // the iPad's, refused throughout, so the rebuild lasts
+	refuse := func(slots ...string) {
+		s.refusePut(func(name string, _ []byte) *push.Error {
+			if slices.Contains(slots, name) {
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+			}
+			return nil
+		})
+	}
+	refuse(slot, held)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	refuse(held)
+	s.keepWarm("coach", keepWarmOwner)
+	s.live(10 * time.Minute)
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("Sam's slot with Keep Warm for the owner: %s", got)
+	}
+	refuse(slot, held)
+	s.keepWarm("coach", keepWarmEveryone)
+	s.write("coach")
+	for i := 0; indexes() == from; i++ {
+		if i == 60 {
+			t.Fatal("no index in the 30 hours after the loss")
+		}
+		s.round(30 * time.Minute)
+	}
+	if s.relay.object(slot) == nil {
+		t.Fatal("the index that ended the rebuild deleted Sam's off")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot after the index: %s", got)
+	}
+}
+
 // A lost ledger's rebuild into a box its old objects fill, every new body refused
 // over_quota, ends at its day: the index frees the room and the copies land after it. So
 // does one with an app whose server stopped, once the server answers again.
