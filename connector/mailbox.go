@@ -1518,6 +1518,8 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, kn
 		return 0, 0, false
 	}
 	if at := paceOf(now); !at.Equal(b.writes.PaceAt) {
+		// Taken at the pace's first copy, so revocations before it aren't charged to the pace
+		// while later ones are: copies lose a pace at most, and left still bounds the day.
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
 	paces := int(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(b.writes.PaceAt) / mailboxPace)
