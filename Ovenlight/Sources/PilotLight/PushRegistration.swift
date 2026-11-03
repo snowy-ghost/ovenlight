@@ -285,10 +285,12 @@ final class PushRegistration: NSObject, ObservableObject {
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
         var all = pending
-        all[Self.slot(host, through: membershipID)] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)),
-                                                              membershipID: membershipID, since: .now, registered: took)
+        let slot = Self.slot(host, through: membershipID)
+        all[slot] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)), membershipID: membershipID, since: .now, registered: took)
         pending = all
-        if now { retryPending() }
+        // Its own, even during a Sign Out, whose one try for each removal it found came before
+        // this one. What else is owed goes at the next look.
+        if now { sendRemoval(at: slot) }
     }
 
     /// Where a removal waits: its host and the guest membership whose node it goes through,

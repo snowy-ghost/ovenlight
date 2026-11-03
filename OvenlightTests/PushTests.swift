@@ -1035,6 +1035,27 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertLessThan(out.took, .seconds(15), "Sign Out waited past the cap")
     }
 
+    /// An owner app removed while a Sign Out waits on an asleep computer gets its removal's try
+    /// before the logout, as the apps found before the Sign Out do.
+    @MainActor
+    func testAnAppRemovedDuringASignOutsWaitGetsItsTry() async throws {
+        let gym = "gym.tailabc123.ts.net"
+        StubProtocol.seen = []
+        let removed = Task { @MainActor () -> Bool in
+            func posted(to host: String) -> Bool { StubProtocol.seen.contains { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" } }
+            // Once the asleep computer's removal is on its way, the Sign Out waits on it.
+            for _ in 0..<250 where !posted(to: Self.recipes) { try? await Task.sleep(for: .milliseconds(20)) }
+            _ = PushKeys.key(for: gym, owner: true, create: true)
+            PushRegistration.shared.forget(WebApp(name: "Gym", startURL: URL(string: "https://\(gym)/")!, discovered: true))
+            for _ in 0..<100 where !posted(to: gym) { try? await Task.sleep(for: .milliseconds(20)) }
+            return posted(to: gym)
+        }
+        let out = try await signOut(answering: 200, hosts: [Self.coach, Self.recipes], asleep: [Self.recipes], cap: .seconds(5))
+        let posted = await removed.value
+        XCTAssertTrue(posted, "the removed app's removal had no try")
+        XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]])
+    }
+
     /// Reconnect tapped while a Sign Out waits on a registration under way leaves the owner's
     /// node to the removal that follows it.
     @MainActor
