@@ -14,7 +14,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -22,6 +21,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -386,8 +387,8 @@ class NodeManagerTests {
     }
 
     /**
-     * Use My Own Computers tapped while a Sign Out waits on the owner's computers finds the
-     * node up, so it starts nothing: the Sign Out's end starts the node afresh, as the iPhone's does.
+     * Use My Own Computers tapped while a Sign Out waits on the owner's computers saves its
+     * wish and starts nothing: the Sign Out's end starts the node afresh, as the iPhone's does.
      */
     @Test
     fun testATapDuringASignOutEndsWithTheOwnersNodeStarted() = runTest {
@@ -398,11 +399,7 @@ class NodeManagerTests {
         advanceTimeBy(2_500)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
 
-        nodes.onOwnerSigningOut = {
-            nodes.enableOwner()
-            // The tap's start runs now, with the node still up.
-            yield()
-        }
+        nodes.onOwnerSigningOut = { nodes.enableOwner() }
         nodes.disableOwner()
         advanceTimeBy(2_500)
         assertTrue(nodes.ownerEnabled.value)
@@ -459,12 +456,11 @@ class NodeManagerTests {
     }
 
     /**
-     * A force quit between the two writes of a tap during a Sign Out leaves the mark and owner
-     * mode on disk together: the launch finishes the Sign Out whatever owner mode says, then
-     * the owner's node starts afresh.
+     * Android only: owner mode and the mark on disk together, with no tap saved, come of nothing
+     * the person did: the launch finishes the Sign Out and leaves owner mode off.
      */
     @Test
-    fun testASignOutMarkedWithOwnerModeOnFinishesAtLaunch() = runTest {
+    fun testASignOutMarkedWithOwnerModeOnFinishesWithOwnerModeOff() = runTest {
         val clients = FakeClients()
         val preferences = MemoryStore()
         preferences.putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
@@ -481,10 +477,30 @@ class NodeManagerTests {
         advanceTimeBy(2_500)
         assertEquals("the Sign Out wasn't finished", 1, forgotten)
         assertTrue("the saved login logs out", clients.nodes.first().loggedOut)
-        assertTrue("then the tap's node runs", nodes.owner.isRunning)
-        assertTrue(nodes.ownerEnabled.value)
-        assertTrue(preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse("no node starts for a tap nobody made", nodes.owner.isRunning)
+        assertFalse(nodes.ownerEnabled.value)
+        assertFalse(preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
         assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+    }
+
+    /** Android only: Use My Own Computers tapped while the node logs out starts nothing then: the node starts at the Sign Out's end, under a name made after the old one went. */
+    @Test
+    fun testATapDuringTheLogoutStartsTheNodeAfterTheOldNameGoes() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        val old = preferences.getString(NodeManager.HOST_NAME_KEY)
+        assertNotNull(old)
+        clients.onLogout = { nodes.enableOwner() }
+        nodes.disableOwner()
+        advanceTimeBy(2_500)
+        val new = preferences.getString(NodeManager.HOST_NAME_KEY)
+        assertNotNull("the node didn't start afresh", new)
+        assertNotEquals("the node started under the old name", old, new)
+        assertTrue(nodes.ownerEnabled.value)
     }
 
     /**
@@ -629,6 +645,46 @@ class NodeManagerTests {
         nodes.disableOwner()
         assertFalse(nodes.ownerEnabled.value)
     }
+
+    /**
+     * A tap during a Sign Out is kept through a force quit between the end's last two writes:
+     * the mark goes first, so the launch after finds owner mode on and no Sign Out to finish.
+     */
+    @Test
+    fun testATapDuringASignOutIsKeptThroughAForceQuitAtItsEnd() = runTest {
+        val clients = FakeClients()
+        val preferences = DyingStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        nodes.onOwnerSigningOut = {
+            nodes.enableOwner()
+            preferences.dying = true
+        }
+        assertTrue("cut short", runCatching { nodes.disableOwner() }.exceptionOrNull() is ForceQuit)
+
+        // The launch after it.
+        val relaunched = FakeClients().apply { status[Membership.ownerID] = status("Running", self = ownerSelf) }
+        val after = manager(relaunched, preferences.saved)
+        after.finishSignOut()
+        assertTrue("the tap is kept", after.ownerEnabled.value)
+        assertTrue(preferences.saved.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(preferences.saved.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+    }
+
+    /** Settings a force quit cuts short: once [dying], the second of a Sign Out end's last two writes never lands. */
+    private class DyingStore(val saved: MemoryStore = MemoryStore()) : KeyValueStore by saved {
+        var dying = false
+        private var landed = 0
+
+        override fun remove(key: String) {
+            if (dying && key in setOf(NodeManager.SIGN_OUT_PENDING_KEY, NodeManager.ENABLE_AFTER_SIGN_OUT_KEY) && landed++ == 1) throw ForceQuit()
+            saved.remove(key)
+        }
+    }
+
+    private class ForceQuit : RuntimeException()
 
     /** A Sign Out after the owner's node closed, as a minute after Ovenlight leaves, logs out its saved login, and offline still forgets it. */
     @Test

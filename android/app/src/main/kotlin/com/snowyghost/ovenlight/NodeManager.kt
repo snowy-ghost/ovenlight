@@ -897,8 +897,10 @@ class NodeManager(
         mutableOwnerEnabled.value = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
         // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
-        preferences.putBoolean(if (preferences.getBoolean(SIGN_OUT_PENDING_KEY)) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
-        scope.launch { owner.start() }
+        val signingOut = preferences.getBoolean(SIGN_OUT_PENDING_KEY)
+        preferences.putBoolean(if (signingOut) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
+        // During a Sign Out the node starts when it ends ([forgetOwner]), under a name made after the old one went.
+        if (!signingOut) scope.launch { owner.start() }
     }
 
     /**
@@ -910,8 +912,9 @@ class NodeManager(
     suspend fun disableOwner() = withContext(NonCancellable) {
         mutableOwnerEnabled.value = false
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
-        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
+        // Owner mode goes first: a force quit between the two writes leaves the node's login with neither key, which a launch finishes (finishSignOut).
         preferences.remove(OWNER_ENABLED_KEY)
+        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         onOwnerSigningOut()
         forgetOwner()
     }
@@ -925,12 +928,14 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
-        // Tapped during a Sign Out, which a force quit may have cut short.
-        if (preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)) mutableOwnerEnabled.value = true
-        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true)
-        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
+        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force quit may have cut short.
+        mutableOwnerEnabled.value = preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)
+        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
+        // The mark before the wish: a force quit between them leaves a wish no launch reads,
+        // not a mark whose end finds no wish and turns owner mode off.
         preferences.remove(SIGN_OUT_PENDING_KEY)
-        // A tap meanwhile found the node up and started nothing: the node starts afresh.
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
+        // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
         if (mutableOwnerEnabled.value) owner.start()
     }
 
