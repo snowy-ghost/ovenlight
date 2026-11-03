@@ -1332,7 +1332,9 @@ final class NodeManager: ObservableObject {
     /// reads the copies' stamps.
     func didBecomeActive() async {
         guard !isRunningTests else { return }
-        // A prewarmed launch before the first unlock after a restart reads no defaults.
+        // A prewarmed launch before the first unlock after a restart reads no defaults, so the
+        // Sign Out its `finishSignOut` couldn't see ends before owner mode is read again.
+        if signingOut, signOut == nil { await finishSignOut() }
         if !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
             // Read as the nodes start, for their first look, and again for a copy a launch
