@@ -9,6 +9,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -119,14 +120,17 @@ class PushRegistration(
         private set(value) {
             if (value == fcmAddress) return
             if (value == null) preferences.remove(ADDRESS_KEY) else preferences.putString(ADDRESS_KEY, value)
-            // Every address this phone gets is claimed, and the old one's row goes.
-            scope.launch { syncGrants(claim = true) }
+            // The new address is claimed, and the old one's row goes.
+            claimDue = true
+            deleteDue = true
+            updateGrants()
         }
 
-    /** The address whose claim the relay hasn't taken yet: asked again at the next update of the grants ([syncGrants]). */
-    private var claimOwed: String?
-        get() = preferences.getString(CLAIM_KEY)
-        set(value) = if (value == null) preferences.remove(CLAIM_KEY) else preferences.putString(CLAIM_KEY, value)
+    /** The relay may be asked for a challenge, or one answered again, as once after each launch, return to the front and new address (see [syncGrants]). */
+    private var claimDue = true
+
+    /** Retired addresses may be deleted at the relay, as once after each launch, return to the front and new address. */
+    private var deleteDue = true
 
     /** One call to the relay at a time, so each seq follows the one before. */
     private val relayCalls = Mutex()
@@ -182,15 +186,17 @@ class PushRegistration(
 
     /**
      * Ovenlight came to the front: every app registers again at its computer's next answer (see
-     * [sent]), what Firebase last failed at is tried again ([failed]), and so is a grant set the
-     * relay didn't take, or a claim while this phone's address is unbound.
+     * [sent]), what Firebase last failed at is tried again ([failed]), and so is what the relay
+     * didn't take ([syncGrants]).
      */
     fun cameToFront() {
         // Back from Android's settings, say.
         enabled.value = notices.enabled
         sent.clear()
         failed = null
-        scope.launch { syncGrants(claim = true) }
+        claimDue = true
+        deleteDue = true
+        updateGrants()
     }
 
     /**
@@ -408,50 +414,66 @@ class PushRegistration(
         followWanted()
     }
 
-    /** Puts the grant set at the relay if it changed, or claims this phone's address if a claim is owed (see [syncGrants]). */
-    fun updateGrants(): Job = scope.launch { syncGrants() }
+    /** Brings the relay up to date with this phone ([syncGrants]). */
+    fun updateGrants() {
+        scope.launch { syncGrants() }
+    }
 
     /**
      * Brings the relay up to date with this phone: true once it holds the grant set as it is now
-     * for this phone's address. A binding left for an address this phone no longer has is
-     * deleted there, best effort, with its secret. Unbound, the address is claimed when [claim]
-     * says so or a claim is owed, and the claim's answer carries the set ([answerClaim]). Bound,
-     * the set goes only when it changed since the relay last confirmed one. A 409 goes again
-     * above the seq the relay answers, and a 401 says the relay holds no binding for this
-     * secret: each app registers again without the address, and the address is claimed again.
-     * One that fails otherwise, as a 429, goes again at the next change or return to the front.
+     * for this phone's address. Nothing goes while the binding or a key won't open, as a set
+     * read without them would be smaller than it is.
+     *
+     * An address this phone no longer has is retired with its secret, and deleted at the relay
+     * once after each return to the front, until it gets through. Unbound, the address is
+     * claimed once after each return, and only once the set holds a grant, so a phone with no
+     * Pilot Light computer never tells the relay its address. A challenge still fresh is
+     * answered again instead. Bound, the set goes when it changed since the relay last confirmed
+     * it, or when that was over 300 days ago. A 409 goes again above the seq the relay answers,
+     * and a 401 says the relay holds no binding for this secret: each app registers again
+     * without the address, and the address is claimed again. One that fails otherwise, as a 429,
+     * goes again at the next change or return to the front.
      */
-    suspend fun syncGrants(claim: Boolean = false): Boolean = relayCalls.withLock {
+    suspend fun syncGrants(): Boolean = relayCalls.withLock {
         val address = fcmAddress
-        val found = withContext(io) { keys.binding() }
-        if (found != null && found.to != address) {
-            relayCall("DELETE", JsonObject(mapOf("to" to PushRegistration.to(found.to), "secret" to JsonPrimitive(found.secret))))
-            withContext(io) { keys.bind(null) }
+        var binding = withContext(io) { keys.binding() }.getOrElse { return@withLock false } ?: PushKeys.Binding(address)
+        if (binding.to != address) {
+            val retiring = binding.to?.let { to -> binding.secret?.let { PushKeys.Retired(to, it) } }
+            binding = PushKeys.Binding(address, retired = binding.retired + listOfNotNull(retiring))
+            if (!withContext(io) { keys.bind(binding) }) return@withLock false
         }
-        if (address == null) {
-            claimOwed = null
-            return@withLock false
+        if (deleteDue && binding.retired.isNotEmpty()) {
+            deleteDue = false
+            // The relay answers 204 whether or not the secret matched: only one that didn't get there stays.
+            val left = binding.retired.filter { relayCall("DELETE", JsonObject(mapOf("to" to PushRegistration.to(it.to), "secret" to JsonPrimitive(it.secret))))?.status != 204 }
+            if (left != binding.retired) binding = binding.copy(retired = left).also { withContext(io) { keys.bind(it) } }
         }
-        var bound: PushKeys.Binding = found?.takeIf { it.to == address } ?: run {
-            if (claim || claimOwed == address) claim(address)
-            return@withLock false
+        if (address == null) return@withLock false
+        val secret = binding.secret ?: run {
+            if (!claimDue) return@withLock false
+            val newSecret = newSecret()
+            val grants = grants(newSecret)?.takeIf { it.isNotEmpty() } ?: return@withLock false
+            claimDue = false
+            val fresh = binding.challenge?.takeIf { now().toEpochMilli() - binding.challenged <= CHALLENGE_LIFE.inWholeMilliseconds }
+            return@withLock if (fresh != null) answer(binding, fresh, newSecret, grants) else claim(address)
         }
-        val grants = grants()
-        if (bound.grants == grants.map { it.second }) return@withLock true
-        var seq = bound.seq + 1
+        val grants = grants(secret) ?: return@withLock false
+        val hashes = grants.map { it.second }
+        if (binding.grants == hashes && now().toEpochMilli() - binding.confirmed <= PUT_AGAIN.inWholeMilliseconds) return@withLock true
+        var seq = binding.seq + 1
         repeat(PUT_TRIES) {
-            val answer = relayCall("PUT", put(address, seq, grants, "secret" to JsonPrimitive(bound.secret)))
+            val answer = relayCall("PUT", put(address, seq, grants, "secret" to JsonPrimitive(secret)))
             when (answer?.status) {
-                200 -> return@withLock kept(bound.copy(seq = seq(answer) ?: seq, grants = grants.map { it.second }), grants, bound.grants)
+                200 -> return@withLock kept(binding.copy(seq = seq(answer) ?: seq, grants = hashes, confirmed = now().toEpochMilli()), grants, binding.grants)
                 409 -> {
                     val held = seq(answer) ?: return@withLock false
-                    bound = bound.copy(seq = held).also { withContext(io) { keys.bind(it) } }
+                    binding = binding.copy(seq = held).also { withContext(io) { keys.bind(it) } }
                     seq = held + 1
                 }
                 401 -> {
-                    withContext(io) { keys.bind(null) }
+                    withContext(io) { keys.bind(PushKeys.Binding(address, retired = binding.retired)) }
                     sendAgain(wanted)
-                    claim(address)
+                    if (grants.isNotEmpty()) claim(address)
                     return@withLock false
                 }
                 else -> return@withLock false
@@ -462,26 +484,48 @@ class PushRegistration(
 
     /**
      * The relay's challenge for a claim of this phone's address, whenever it comes, in the
-     * background too: answered with a new secret and the grant set while the address has no
-     * binding here, and passed by once it has one, as a stranger's claim. One the relay no
-     * longer takes (401) claims again.
+     * background too: answered while the address is unbound here and the set holds a grant, and
+     * passed by once it's bound, as a stranger's claim. Not while the binding or a key won't
+     * open: the next return to the front claims again.
      */
     suspend fun answerClaim(challenge: String) {
         relayCalls.withLock {
             val address = fcmAddress ?: return
-            if (withContext(io) { keys.binding() }?.to == address) return
-            val secret = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
-            val grants = grants()
-            val answer = relayCall("PUT", put(address, 1, grants, "c" to JsonPrimitive(challenge), "newSecret" to JsonPrimitive(secret)))
-            when (answer?.status) {
-                200 -> if (kept(PushKeys.Binding(address, secret, seq(answer) ?: 1, grants.map { it.second }), grants, before = emptyList())) {
-                    claimOwed = null
-                    // The test after a purchase waits for a binding.
-                    onAddress()
+            val binding = withContext(io) { keys.binding() }.getOrElse { return } ?: PushKeys.Binding(address)
+            if (binding.to != address || binding.secret != null) return
+            val secret = newSecret()
+            val grants = grants(secret)?.takeIf { it.isNotEmpty() } ?: return
+            answer(binding.copy(challenge = challenge, challenged = now().toEpochMilli()), challenge, secret, grants)
+        }
+    }
+
+    /**
+     * Answers [challenge] for the unbound [binding] with the new [secret] and [grants], hashed
+     * with it. The challenge is kept first, so one whose answer doesn't get through is answered
+     * again (see [syncGrants]). One the relay no longer takes (401) claims again.
+     */
+    private suspend fun answer(binding: PushKeys.Binding, challenge: String, secret: String, grants: List<Pair<String, String>>): Boolean {
+        val address = binding.to ?: return false
+        withContext(io) { keys.bind(binding) }
+        val answer = relayCall("PUT", put(address, 1, grants, "c" to JsonPrimitive(challenge), "newSecret" to JsonPrimitive(secret)))
+        when (answer?.status) {
+            200 -> {
+                val bound = binding.copy(secret = secret, seq = seq(answer) ?: 1, grants = grants.map { it.second }, confirmed = now().toEpochMilli(), challenge = null)
+                if (!kept(bound, grants, before = emptyList())) {
+                    // Its secret is lost: the file goes rather than be trusted again, and the next return claims afresh.
+                    withContext(io) { keys.bind(null) }
+                    return false
                 }
-                401 -> claim(address)
+                // The test after a purchase waits for a binding.
+                onAddress()
+                return true
+            }
+            401 -> {
+                withContext(io) { keys.bind(binding.copy(challenge = null)) }
+                claim(address)
             }
         }
+        return false
     }
 
     /**
@@ -494,20 +538,24 @@ class PushRegistration(
     /** This phone's address and [key]'s grant, while the set the relay last confirmed for that address holds the grant. Reads the binding's file. */
     private fun withGrant(key: ByteArray): Pair<String, String>? {
         val address = fcmAddress ?: return null
-        val binding = keys.binding()?.takeIf { it.to == address } ?: return null
-        return (address to grant(key)).takeIf { grantHash(key) in binding.grants }
+        val binding = keys.binding().getOrNull()?.takeIf { it.to == address } ?: return null
+        val secret = binding.secret ?: return null
+        return (address to grant(key)).takeIf { grantHash(key, secret) in binding.grants }
     }
 
     /**
-     * The grant hashes the relay should hold, with their hosts, in order: each app's whose
-     * connector last said it has Pilot Light or something to send this phone, as one that only
-     * takes copies does for its wakes, and the self key's, for the test after a purchase. The
-     * relay takes 256 at most.
+     * The grant hashes the relay should hold, made with this phone's [secret], with their hosts,
+     * in order: each app's whose connector last said it has Pilot Light or something to send
+     * this phone, as one that only takes copies does for its wakes, and the self key's, for the
+     * test after a purchase. The relay takes 256 at most, and the self key's is always one. Null
+     * unless every key opens.
      */
-    private suspend fun grants(): List<Pair<String, String>> {
+    private suspend fun grants(secret: String): List<Pair<String, String>>? {
         val hosts = wanted + notifying
-        return withContext(io) { keys.all() }.filter { it.host in hosts || it.host == PushKeys.SELF_HOST }
-            .map { it.host to grantHash(it.key) }.sortedBy { it.second }.take(MAX_GRANTS)
+        val all = withContext(io) { keys.allOrNull() } ?: return null
+        val (own, apps) = all.filter { it.host in hosts || it.host == PushKeys.SELF_HOST }.map { it.host to grantHash(it.key, secret) }
+            .partition { it.first == PushKeys.SELF_HOST }
+        return (own + apps.sortedBy { it.second }).take(MAX_GRANTS).sortedBy { it.second }
     }
 
     /**
@@ -530,11 +578,10 @@ class PushRegistration(
         if (hosts.isNotEmpty()) registerAll()
     }
 
-    /** Asks the relay to send [address] a challenge ([answerClaim]): owed until the relay takes the ask. */
-    private suspend fun claim(address: String) {
-        claimOwed = address
-        val answer = relayCall("POST", JsonObject(mapOf("to" to PushRegistration.to(address))), path = "v1/phone/claim")
-        if (answer?.status == 202 && claimOwed == address) claimOwed = null
+    /** Asks the relay to push [address] a challenge ([answerClaim]). False, as no binding comes of it yet. */
+    private suspend fun claim(address: String): Boolean {
+        relayCall("POST", JsonObject(mapOf("to" to PushRegistration.to(address))), path = "v1/phone/claim")
+        return false
     }
 
     private suspend fun relayCall(method: String, body: JsonObject, path: String = "v1/phone"): FetchResponse? = fetchOrNull {
@@ -796,7 +843,6 @@ class PushRegistration(
         const val ADDRESS_KEY = "pilotLight.fcmAddress"
         const val DELETE_OWED_KEY = "pilotLight.fcmDeleteOwed"
         const val ASKED_KEY = "pilotLight.asked"
-        const val CLAIM_KEY = "pilotLight.claimOwed"
 
         /** The field of the FCM data message that carries the relay's challenge (see [answerClaim]). */
         const val CLAIM_FIELD = "ovenlight-claim"
@@ -806,6 +852,12 @@ class PushRegistration(
 
         /** How many times a PUT goes, the first and each after a 409. */
         private const val PUT_TRIES = 4
+
+        /** How long the relay takes a challenge: its window and the one after, 10 minutes each. */
+        private val CHALLENGE_LIFE = 20.minutes
+
+        /** How long a set the relay confirmed stands before it's put again, well inside the 400 days the relay keeps a row. */
+        private val PUT_AGAIN = 300.days
 
         /** An installation ID, as Firebase gives one on Play services that register by it: anything else is a registration token. */
         private val installationID = Regex("[A-Za-z0-9_-]{22}")
@@ -832,8 +884,18 @@ class PushRegistration(
          */
         fun grant(key: ByteArray): String = base64URL(grantBytes(key))
 
-        /** The SHA-256 of the grant's 16 bytes, in unpadded base64url: what the relay holds. */
-        fun grantHash(key: ByteArray): String = base64URL(MessageDigest.getInstance("SHA-256").digest(grantBytes(key)))
+        /**
+         * What the relay holds for the grant: the SHA-256 of the SHA-256 of its 16 bytes and the
+         * SHA-256 of this phone's [secret]'s 32 bytes, in unpadded base64url. Hashed with the
+         * secret, the relay's rows don't show which phones share an app, and each claim's new
+         * secret makes a new set.
+         */
+        fun grantHash(key: ByteArray, secret: String): String = base64URL(sha256(sha256(grantBytes(key)) + sha256(Base64.getUrlDecoder().decode(secret))))
+
+        private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+
+        /** A new secret for a claim: 32 random bytes in unpadded base64url. */
+        private fun newSecret(): String = base64URL(ByteArray(32).also(SecureRandom()::nextBytes))
 
         private fun grantBytes(key: ByteArray): ByteArray {
             // HMAC pads an empty salt with zeros as it does 32 zero bytes, and one block of the expand holds 16 bytes.
