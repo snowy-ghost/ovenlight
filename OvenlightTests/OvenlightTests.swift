@@ -1904,7 +1904,7 @@ final class AppRegistryTests: XCTestCase {
             return []
         }
         nodes.pretend(ownerEnabled: false)
-        await nodes.owner.stop(untilClosed: true)
+        await nodes.owner.stop()
         defaults.removeObject(forKey: "ownTailnetEnabled")
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
         forgotten = 0

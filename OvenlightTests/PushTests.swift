@@ -997,7 +997,7 @@ final class PushRegistrationTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(500))
         }
         nodes.pretend(ownerEnabled: false)
-        await nodes.owner.stop(untilClosed: true)
+        await nodes.owner.stop()
         XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]], "it registered through the node signing out")
     }
 
