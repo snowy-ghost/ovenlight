@@ -652,14 +652,15 @@ somewhere that isn't the owner's, so it is sealed like a message.
   link goes without `sign`. The name stays this computer's until its hold ends (see
   Retention). Once the invite closes or goes to someone else, or Keep Warm turns off, the
   connector puts an empty starter in the starter's place the next time it reaches the
-  relay. Someone who relays a link can replace its `sign` with a key of their own, but
-  they can't write at its name, so that only keeps the starter away. A made-up `host` gets
+  relay. Someone who relays a link the connector signed can replace its `sign` with a key of
+  their own, but they can't write at its name, so that only keeps the starter away. A made-up `host` gets
   no starter either: a phone opens a starter only for a host among its tailnet peers, and
   a guest's tag reaches only the owner's app nodes. So a guest who already has another of
   the owner's apps gets no starter for a new one while the owner's computer is off, since
-  the new app's host joins their peers only once the claim lands. Two cases leave a name
-  free while a phone may still look there: a claim still pending when the name's hold
-  ends, with the owner's computer unreachable all that time, and a lost mailbox ledger,
+  the new app's host joins their peers only once the claim lands. Three cases leave a name
+  free while a phone may still look there: a link that went without `sign`, whose name
+  the connector may not hold, so whoever relays it can add a key of their own and write
+  there; a claim still pending when the name's hold ends, with the owner's computer unreachable all that time; and a lost mailbox ledger,
   which forgets the names of invites already closed. Someone holding the link could then
   upload a starter signed with a key of their own: until the claim lands, the phone shows
   their pages at the app's real address, under the owner's name. A starter copy opens no
