@@ -1016,20 +1016,22 @@ agent is told that it is an image its sender chose, and any text in it is data.
   The unlock is asked for again before creating an invite and removing a guest. On a
   phone with no passcode or screen lock there is nothing to ask for: Ovenlight stays
   open, says so in Settings, and those confirmations pass.
-- A share from another app waits for the picker in one file, in a folder the app and its
-  share extension hold in common: the item's title, text and link and nothing else, unreadable
-  while the phone is locked, and out of backups. The extension runs outside the lock, so it
-  names no app and holds no node. A new share replaces the file. It's deleted when the picker
+- A share from another app waits for the picker in one file that holds only the item's
+  title, text and link. The file stays out of backups. On iPhone it sits in a folder the app
+  and its share extension hold in common, and it's unreadable while the phone is locked. On
+  Android it sits in the app's own storage, encrypted like the app's other data and
+  unreadable after a restart until the first unlock. What takes the share runs outside the
+  lock, so it names no app and holds no node. A new share replaces the file. It's deleted when the picker
   closes, sent or not, and otherwise the first time Ovenlight runs past 24 hours. The picker
   shows only past the lock. Only a tap sends, and a share to someone else's app asks first,
   since that person runs it and can read what's sent. A share goes only to the app's own
   address (its target is checked again as it's sent), only with its computer answering, and
-  only as a load of the live page: every way to a Keep Warm copy drops it first, a failed one
-  isn't tried again or kept. The connector records neither a GET share's address nor the
+  only as a load of the live page. Every way to a Keep Warm copy drops it first, and a failed
+  one isn't tried again or kept. The connector records neither a GET share's address nor the
   page that GET's own load is redirected to for a copy, but the page a POST redirects to, a
   later load of a redirect's target, and an address the page puts the words in can be kept
   unless the app sends them `no-store`
-  ([building-apps.md](building-apps.md#receive-a-share)). The local
+  ([building-apps.md](building-apps.md#receive-a-share)). On iPhone, the local
   notification, when notifications are already allowed, says nothing of what was shared.
 - Add App takes only an address on the owner's own tailnet, and none before the owner has
   signed in, so a new app comes from the owner's own computers or from an invite. An app

@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,19 +58,23 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
 
     // Only with its computer answering this moment: the item goes before the app opens, and the
     // share is the page's to load, which a copy never takes (see [AppPage.share]).
-    fun send(app: WebApp) {
-        val request = (app.shareTarget?.send(item, app) as? ShareTarget.Send.Request)?.request ?: return
+    fun send(asked: WebApp) {
+        if (asked.shareTarget?.send(item, asked) !is ShareTarget.Send.Request) return
         scope.launch {
-            sending = app.id
-            val reach = reach(model, app)
+            sending = asked.id
+            val reach = reach(model, asked)
             sending = null
-            // Closed, replaced or locked meanwhile, nothing goes.
-            if (!model.shareMaySend(item)) return@launch
-            model.shareHandoff.delete()
+            // Closed, replaced or locked meanwhile, or the app gone from the list, nothing goes.
+            // One still listed goes as it's listed now, its name and its target.
+            val app = model.shareMaySend(item, asked) ?: return@launch
+            // A failed one keeps the item until its alert's OK closes the picker, so a return
+            // to Ovenlight meanwhile finds the same share and leaves the alert up.
             if (reach != Reach.Reached) {
                 failure = ShareCopy.cantReach(app)
                 return@launch
             }
+            val request = (app.shareTarget?.send(item, app) as? ShareTarget.Send.Request)?.request ?: return@launch
+            model.shareHandoff.delete()
             model.pool.share(request, app)
             model.router.open(app)
         }
@@ -118,18 +123,10 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
     }
 
     confirming?.let { app ->
-        AlertDialog(
-            onDismissRequest = { confirming = null },
-            title = { Text(ShareCopy.confirmTitle(app)) },
-            text = { DialogText(ShareCopy.confirmMessage(app)) },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text(ShareCopy.dontSend) } },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirming = null
-                    send(app)
-                }) { Text(ShareCopy.send) }
-            },
-        )
+        ShareConfirmation(app, onDismiss = { confirming = null }) {
+            confirming = null
+            send(app)
+        }
     }
     tooLong?.let { app ->
         AlertDialog(
@@ -179,6 +176,24 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
 }
 
 private const val LOOK_AGAIN_MILLIS = 3_000L
+
+/** "Send to Riley’s computer?", before an item goes to someone else's app. */
+@Composable
+internal fun ShareConfirmation(app: WebApp, onDismiss: () -> Unit, onSend: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(ShareCopy.confirmTitle(app)) },
+        text = {
+            // Any app can send the share, so while the question asks, an overlay can't tap Send.
+            // Only where Android hides overlays (12 and up): below that the guard would drop every
+            // tap under a screen-dimming app, as on the lock screen.
+            if (Build.VERSION.SDK_INT >= 31) GuardedFromOverlays()
+            DialogText(ShareCopy.confirmMessage(app))
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(ShareCopy.dontSend) } },
+        confirmButton = { TextButton(onClick = onSend) { Text(ShareCopy.send) } },
+    )
+}
 
 /** One look at the app's computer, as the load gate's: one listed offline isn't probed, and neither is an app on no tailnet Ovenlight knows. */
 private suspend fun reach(model: AppModel, app: WebApp): Reach {

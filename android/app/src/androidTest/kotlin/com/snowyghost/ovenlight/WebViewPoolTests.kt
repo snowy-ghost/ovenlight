@@ -205,6 +205,33 @@ class WebViewPoolTests {
         assertEquals("the start page loaded first", 0, starts.get())
     }
 
+    /**
+     * A share waiting for its gate in a page the pool drops (a route change, a logout, a trim)
+     * never goes, and the person is told nothing was sent. The app's next page has no share.
+     */
+    @Test
+    fun testAShareInAViewThatGoesSaysNothingWasSent() {
+        val app = recipes()
+        val shares = AtomicInteger()
+        val answer: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+            if (request.url.path == "/share") thanks().also { shares.incrementAndGet() } else live()
+        }
+        var waiting: ShareRequest? = null
+        val page = open(app, then = {
+            share(shareTo(app))
+            waiting = pendingShare
+            pool.discard(app.id)
+        }, answers = answer)
+        assertNotNull("waiting for the gate", waiting)
+        assertNull(onMain { page.pendingShare })
+        assertEquals(ShareCopy.cantReach(app), pool.shareFailure.value)
+        val next = open(app, answers = answer)
+        assertNotSame(page, next)
+        assertNull(onMain { next.pendingShare })
+        waitFor("the next page") { onMain { next.hasLoadedOnce.value } }
+        assertEquals(0, shares.get())
+    }
+
     /** A share the computer can't answer isn't tried again, and the page already on screen stays. */
     @Test
     fun testAShareThatFailsOverALivePageIsNotTriedAgain() {
@@ -222,16 +249,67 @@ class WebViewPoolTests {
         waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
         onMain { page.share(ShareRequest("${app.startURL}share", "text=Soup".toByteArray())) }
         waitFor("the share's end") { onMain { page.pendingShare == null } }
-        assertEquals(ShareCopy.cantReach(app), pool.shareFailure.value)
+        assertEquals(ShareCopy.noAnswer(app), pool.shareFailure.value)
         waitFor("the page settled") { evaluate(page.view, "document.body.innerText")?.contains("Live") == true }
         assertEquals(app.startURL.toString(), onMain { page.view.url })
         onMain { pool.shareFailure.value = null }
         onMain { page.share(shareTo(app)) }
         waitFor("the second share's end", 20_000) { onMain { page.pendingShare == null } }
-        assertEquals(ShareCopy.cantReach(app), pool.shareFailure.value)
+        assertEquals(ShareCopy.noAnswer(app), pool.shareFailure.value)
         assertTrue("the page's rendered state stays", onMain { page.hasLoadedOnce.value })
         Thread.sleep(2_000)
         assertEquals("tried again", 2, tries.get())
+    }
+
+    /**
+     * A share whose request went may be in the app already, so the person is told to look there:
+     * when no answer came, and when the connector said the app is down, which it also says when
+     * the app stored the share and then dropped the connection.
+     */
+    @Test
+    fun testAShareWithNoAnswerSaysToLookInTheApp() {
+        val app = recipes()
+        val shares = AtomicInteger()
+        val page = open(app) { request ->
+            when {
+                request.url.path != "/share" -> live()
+                request.method == "POST" -> appDown()
+                // The answer never comes.
+                else -> null.also { shares.incrementAndGet() }
+            }
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.share(shareTo(app)) }
+        waitFor("the share's end", 20_000) { onMain { page.pendingShare == null } }
+        assertEquals(1, shares.get())
+        assertEquals(ShareCopy.noAnswer(app), pool.shareFailure.value)
+        onMain { pool.shareFailure.value = null }
+        onMain { page.share(ShareRequest("${app.startURL}share", "text=Soup".toByteArray())) }
+        waitFor("the second share's end", 20_000) { onMain { page.pendingShare == null } }
+        assertEquals(ShareCopy.noAnswer(app), pool.shareFailure.value)
+    }
+
+    /** A share taken while a first page that found the app down waits to try again is what stays: the try doesn't load over it. */
+    @Test
+    fun testAShareDuringAnAppDownWaitIsntLoadedOver() {
+        val app = recipes()
+        val downLoads = AtomicInteger()
+        val page = open(app) { request ->
+            when {
+                request.url.path == "/share" -> thanks()
+                request.isForMainFrame -> appDown().also { downLoads.incrementAndGet() }
+                else -> null
+            }
+        }
+        waitFor("the app down") { downLoads.get() == 1 }
+        // Inside the first wait, a second of it.
+        Thread.sleep(300)
+        onMain { page.share(shareTo(app)) }
+        waitFor("the share's page") { evaluate(page.view, "document.title") == "Thanks" }
+        Thread.sleep((AppLoadGate.appDownRetries.first().inWholeMilliseconds) * 2)
+        assertEquals(shareTo(app).url, onMain { page.view.url })
+        assertEquals("tried again over the share", 1, downLoads.get())
+        assertNull(pool.shareFailure.value)
     }
 
     /** A first load that fails goes on as the app's own start page, with the share gone. */
@@ -243,7 +321,7 @@ class WebViewPoolTests {
             if (request.url.path == "/share") null.also { tries.incrementAndGet() } else live()
         }
         waitFor("the share's end", 30_000) { onMain { page.pendingShare == null } }
-        assertEquals(ShareCopy.cantReach(app), pool.shareFailure.value)
+        assertEquals(ShareCopy.noAnswer(app), pool.shareFailure.value)
         waitFor("the start page", 30_000) { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.body.innerText")?.contains("Live") == true }
         assertFalse("Back goes to the share", onMain { page.view.canGoBack() })
         assertEquals(1, tries.get())
@@ -267,7 +345,7 @@ class WebViewPoolTests {
         for (share in listOf(shareTo(app), ShareRequest("${app.startURL}share", "text=Soup".toByteArray()))) {
             onMain { pool.shareFailure.value = null }
             onMain { page.share(share) }
-            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.cantReach(app) }
+            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.noAnswer(app) }
             assertNull(onMain { page.pendingShare })
             waitFor("the page back", 20_000) {
                 evaluate(page.view, "document.body.innerText")?.contains("Live") == true && onMain { page.view.url } == app.startURL.toString()
@@ -285,7 +363,7 @@ class WebViewPoolTests {
         val page = open(app, then = { share(shareTo(app)) }) { request ->
             if (request.url.path == "/share") downToTheScriptOnly().also { tries.incrementAndGet() } else live()
         }
-        waitFor("the alert", 30_000) { onMain { pool.shareFailure.value } == ShareCopy.cantReach(app) }
+        waitFor("the alert", 30_000) { onMain { pool.shareFailure.value } == ShareCopy.noAnswer(app) }
         waitFor("the start page", 30_000) { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.body.innerText")?.contains("Live") == true }
         assertFalse("Back goes to the share", onMain { page.view.canGoBack() })
         assertEquals(1, tries.get())
@@ -368,7 +446,7 @@ class WebViewPoolTests {
             Thread.sleep(3_000)
             assertNotNull("cleared on its way", onMain { page.pendingShare })
             answer.countDown()
-            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.cantReach(app) }
+            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.noAnswer(app) }
         } finally {
             answer.countDown()
         }
@@ -442,7 +520,7 @@ class WebViewPoolTests {
             Thread.sleep(2_000)
             assertNotNull("cleared on its way", onMain { page.pendingShare })
             answer.countDown()
-            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.cantReach(app) }
+            waitFor("the alert", 20_000) { onMain { pool.shareFailure.value } == ShareCopy.noAnswer(app) }
         } finally {
             answer.countDown()
         }
@@ -462,7 +540,7 @@ class WebViewPoolTests {
             }
         }
         waitFor("the copy", 60_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
-        assertEquals(ShareCopy.cantReach(app), pool.shareFailure.value)
+        assertEquals(ShareCopy.noAnswer(app), pool.shareFailure.value)
         assertFalse("the copy has the words", onMain { page.view.url }!!.contains("Soup"))
         reachable.set(true)
         onMain { pool.onScreen = app.id }

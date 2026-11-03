@@ -115,6 +115,9 @@ testWaitsForUpOnANodeThatStaysOpenShareOneUp  # iPhone only: TailscaleKit's up()
 testTheSentSheetWaitsForVoiceOverToFinishSpeaking  # iPhone only: VoiceOver posts when an announcement ends. TalkBack posts nothing Ovenlight can wait for, so Android's Sent closes on its timer (FeedbackSheet)
 testTheSignInPageWaitsForAClearUnderWay  # iPhone only, since SFSafariViewController shares one data store that a page's closing clears, while Android's page tabs are ephemeral Custom Tabs with nothing to clear (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testTheSignInSheetCountsItselfAndForgetsTheSignInAsItCloses  # iPhone only, as above: Android's sign-in is a Custom Tab in the browser's own session, which Ovenlight can't clear, and its return closes the sheet (MainActivity.returnedFromTab)
+testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
+testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's NSItemProvider reading. Android reads its share Intent's one EXTRA_TEXT
+testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 EOF
 }
 

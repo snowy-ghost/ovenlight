@@ -20,6 +20,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Sharing into an app: what a manifest declares, what an item becomes, which rows the picker
@@ -71,14 +73,39 @@ class ShareTests {
         assertNull(ManifestParser.metadata("{}".toByteArray(), manifestURL).shareTarget)
     }
 
+    /** Whether the picker lists an app whose manifest declares [declared], for an item with all three fields. */
+    private fun listed(declared: String): Boolean {
+        val app = app(shareTarget = parsed(declared))
+        return !ShareRows(listOf(app), ShareItem("Soup", "Leek and potato", "https://example.com/soup"), emptySet()).isEmpty
+    }
+
     @Test
     fun testAShareTargetAPhoneCantUseIsNone() {
-        assertNull("off origin", parsed("""{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"""))
-        assertNull("another host as a path", parsed("""{"action": "//elsewhere.example/share", "params": {"url": "url"}}"""))
-        assertNull("no action", parsed("""{"params": {"url": "url"}}"""))
-        assertNull("another method", parsed("""{"action": "/share", "method": "PUT", "params": {"url": "url"}}"""))
-        assertNull("no params", parsed("""{"action": "/share", "params": {}}"""))
-        assertNull("only files", parsed("""{"action": "/share", "params": {"files": []}}"""))
+        assertFalse("off origin", listed("""{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"""))
+        assertFalse("another host as a path", listed("""{"action": "//elsewhere.example/share", "params": {"url": "url"}}"""))
+        assertFalse("no action", listed("""{"params": {"url": "url"}}"""))
+        assertFalse("another method", listed("""{"action": "/share", "method": "PUT", "params": {"url": "url"}}"""))
+        assertFalse("no params", listed("""{"action": "/share", "params": {}}"""))
+        assertFalse("only files", listed("""{"action": "/share", "params": {"files": []}}"""))
+        assertTrue(listed("""{"action": "/share", "params": {"url": "url"}}"""))
+    }
+
+    /**
+     * The connector's reading is the one to agree with: a field that's there with another type
+     * makes the target unusable, an empty method is no method, keys go by their case, and spaces
+     * around the action aren't part of it.
+     */
+    @Test
+    fun testAShareTargetReadsAsTheConnectorReadsIt() {
+        assertFalse("empty method", listed("""{"action": "/share", "method": "", "params": {"url": "url"}}"""))
+        assertFalse("numeric method", listed("""{"action": "/share", "method": 5, "params": {"url": "url"}}"""))
+        assertFalse("numeric enctype", listed("""{"action": "/share", "enctype": 5, "params": {"url": "url"}}"""))
+        assertFalse("numeric param", listed("""{"action": "/share", "params": {"url": 1, "text": "text"}}"""))
+        assertFalse("params not an object", listed("""{"action": "/share", "params": "url"}"""))
+        assertFalse("upper-case keys", listed("""{"ACTION": "/share", "Params": {"URL": "url"}}"""))
+        assertEquals("padded action", "/app/share", parsed("""{"action": " share ", "params": {"url": "url"}}""")?.action)
+        assertTrue("padded action", listed("""{"action": " /share ", "params": {"url": "url"}}"""))
+        assertTrue("a null member is none", listed("""{"action": "/share", "method": null, "params": {"url": "url", "text": null}}"""))
     }
 
     /** Multipart stays as declared, for a later version, and this one sends nothing to it. */
@@ -269,15 +296,27 @@ class ShareTests {
             app("Only Titles", shareTarget = target(params = ShareTarget.Params(title = "t"))),
         )
         assertTrue(ShareRows(apps, ShareItem(text = "Soup"), emptySet()).isEmpty)
-        assertEquals("None of your apps takes shares yet.", ShareCopy.empty)
+        assertEquals("None of your apps takes this yet.", ShareCopy.empty)
+    }
+
+    @Test
+    fun testATitleAloneListsNoApp() {
+        val links = app("Bookmarks", shareTarget = target(params = ShareTarget.Params(title = "t", url = "u")))
+        assertTrue("a titled note", ShareRows(listOf(links), ShareItem("Groceries", "milk", ""), emptySet()).isEmpty)
+        assertEquals("a titled link", listOf("Bookmarks"), ShareRows(listOf(links), ShareItem("Groceries", "milk", "https://a.example/"), emptySet()).own.map { it.app.name })
     }
 
     @Test
     fun testAShareToSomeonesAppSaysWhoCanReadIt() {
         val rileys = app("Recipe Box", sharedBy = "Riley")
-        assertEquals("Send to Riley’s Computer?", ShareCopy.confirmTitle(rileys))
+        assertEquals("Send to Riley’s computer?", ShareCopy.confirmTitle(rileys))
         assertEquals("Riley runs Recipe Box and can read what you send.", ShareCopy.confirmMessage(rileys))
-        assertEquals("Don’t Send", ShareCopy.dontSend)
+        val unnamed = app("Recipe Box").copy(membershipID = "m-unnamed")
+        assertEquals("Send to its owner’s computer?", ShareCopy.confirmTitle(unnamed))
+        assertEquals("The person who runs Recipe Box can read what you send.", ShareCopy.confirmMessage(unnamed))
+        assertEquals("Its owner’s computer", ShareCopy.whose(unnamed))
+        assertEquals("Its owner’s computer can’t be reached, so nothing was sent. Share it again when it’s back.", ShareCopy.cantReach(unnamed))
+        assertEquals("Don’t send", ShareCopy.dontSend)
         assertEquals("Send", ShareCopy.send)
     }
 
@@ -286,6 +325,12 @@ class ShareTests {
         assertEquals("Riley’s computer can’t be reached, so nothing was sent. Share it again when it’s back.", ShareCopy.cantReach(app(sharedBy = "Riley")))
         assertEquals("Your computer can’t be reached, so nothing was sent. Share it again when it’s back.", ShareCopy.cantReach(app()))
         assertEquals("This is too long for Recipe Box.", ShareCopy.tooLong("Recipe Box"))
+    }
+
+    /** Once the request went the app may have it, so the words point there, not at sending again (WebViewPoolTests has when they're used). */
+    @Test
+    fun testTheWordsForAShareWithNoAnswer() {
+        assertEquals("Ovenlight couldn’t tell whether Recipe Box got what you shared. Check Recipe Box before you share it again.", ShareCopy.noAnswer(app(sharedBy = "Riley")))
     }
 
     // The hand-off
@@ -334,6 +379,20 @@ class ShareTests {
         val router = Router()
         router.shareMayShow(handoff)
         assertNull(router.shareItem.value)
+        assertNull(router.sheet.value)
+    }
+
+    /** A picker left up past the share's time goes with it, rather than staying with rows that send nothing. */
+    @Test
+    fun testAPickerLeftPastItsTimeCloses() {
+        val handoff = handoff()
+        val item = ShareItem(text = "Soup")
+        handoff.write(item)
+        val router = Router()
+        router.shareMayShow(handoff)
+        assertEquals("share", router.sheet.value?.id)
+        assertTrue(handoff.file.setLastModified(System.currentTimeMillis() - 25 * 60 * 60 * 1000))
+        router.shareMayShow(handoff)
         assertNull(router.sheet.value)
     }
 
@@ -472,11 +531,31 @@ class ShareTests {
         val router = Router()
         router.shareItem.value = item
         router.present(RootSheet.Share)
-        assertTrue(router.mayStillSend(item, handoff))
-        assertFalse(router.mayStillSend(ShareItem(text = "Bread"), handoff))
+        val app = app()
+        assertNotNull(router.mayStillSend(item, app, listOf(app), handoff))
+        assertNull(router.mayStillSend(ShareItem(text = "Bread"), app, listOf(app), handoff))
         router.sheet.value = null
         assertEquals(item, router.shareItem.value)
-        assertFalse(router.mayStillSend(item, handoff))
+        assertNull(router.mayStillSend(item, app, listOf(app), handoff))
+    }
+
+    /**
+     * An app that leaves the list while its computer is asked (access ended, the owner
+     * forgotten) gets nothing: no page, which would make its data store again, and no app
+     * opening. One still listed goes as it's listed now.
+     */
+    @Test
+    fun testAnAppGoneWhileItsComputerIsAskedGetsNothing() {
+        val item = ShareItem(text = "Soup")
+        val handoff = handoff()
+        handoff.write(item)
+        val router = Router()
+        router.shareItem.value = item
+        router.present(RootSheet.Share)
+        val asked = app(shareTarget = target())
+        val renamed = asked.copy(name = "Recipes", shareTarget = target(action = "/notes/new"))
+        assertEquals(renamed, router.mayStillSend(item, asked, listOf(renamed), handoff))
+        assertNull(router.mayStillSend(item, asked, listOf(app("Notes")), handoff))
     }
 
     /** A newer share lands while the first's computer is being asked: sending the first would delete the second's file unseen. */
@@ -489,7 +568,8 @@ class ShareTests {
         router.shareItem.value = item
         router.present(RootSheet.Share)
         handoff.write(ShareItem(text = "Bread"))
-        assertFalse(router.mayStillSend(item, handoff))
+        val app = app()
+        assertNull(router.mayStillSend(item, app, listOf(app), handoff))
     }
 
     // What comes in from outside (Android's: the iPhone's extension only ever gets a share)
@@ -503,27 +583,53 @@ class ShareTests {
 
     @Test
     fun testAShareOfTextTakesItsTextSubjectAndLink() {
-        val item = ShareActivity.intake(send("https://example.com/soup").putExtra(Intent.EXTRA_SUBJECT, "Soup"), ownPackage)
+        val item = ShareActivity.intake(send("https://example.com/soup").putExtra(Intent.EXTRA_SUBJECT, "Soup"))
         assertEquals(ShareItem("Soup", url = "https://example.com/soup"), item)
     }
 
     @Test
     fun testOnlyASendOfTextIsTaken() {
-        assertNull("another action", ShareActivity.intake(send().setAction(Intent.ACTION_SEND_MULTIPLE), ownPackage))
-        assertNull("a view", ShareActivity.intake(send().setAction(Intent.ACTION_VIEW), ownPackage))
-        assertNull("an image", ShareActivity.intake(send(type = "image/png"), ownPackage))
-        assertNull("no type", ShareActivity.intake(send(type = null), ownPackage))
-        assertNull("nothing in it", ShareActivity.intake(send(null), ownPackage))
+        assertNull("another action", ShareActivity.intake(send().setAction(Intent.ACTION_SEND_MULTIPLE)))
+        assertNull("a view", ShareActivity.intake(send().setAction(Intent.ACTION_VIEW)))
+        assertNull("an image", ShareActivity.intake(send(type = "image/png")))
+        assertNull("no type", ShareActivity.intake(send(type = null)))
+        assertNull("nothing in it", ShareActivity.intake(send(null)))
+        assertNull("a title alone", ShareActivity.intake(send(null).putExtra(Intent.EXTRA_SUBJECT, "Soup")))
     }
 
     @Test
     fun testAShareNamingAFileOrOurOwnFilesIsRefused() {
         val refused = listOf("file:///data/data/$ownPackage/files/Ovenlight/apps.json", "content://$ownPackage.downloads/x", "content://$ownPackage.captures/x")
         for (uri in refused.map(Uri::parse)) {
-            assertNull("stream $uri", ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, uri), ownPackage))
-            assertNull("clip $uri", ShareActivity.intake(send().apply { clipData = ClipData.newRawUri(null, uri) }, ownPackage))
-            assertNull("data $uri", ShareActivity.intake(send().setDataAndType(uri, "text/plain"), ownPackage))
+            assertNull("stream $uri", ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, uri)))
+            assertNull("data $uri", ShareActivity.intake(send().setDataAndType(uri, "text/plain")))
         }
-        assertEquals("another app's file goes unread", "Soup", ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, Uri.parse("content://elsewhere/x")), ownPackage)?.text)
+        assertNull("another app's file", ShareActivity.intake(send().putExtra(Intent.EXTRA_SUBJECT, "March export").putExtra(Intent.EXTRA_STREAM, Uri.parse("content://elsewhere/x"))))
+        assertNull("another app's file as data", ShareActivity.intake(send().setDataAndType(Uri.parse("content://elsewhere/x"), "text/plain")))
+        assertNull("a csv", ShareActivity.intake(send(type = "text/csv")))
+        assertEquals("a text share's preview image", "Soup", ShareActivity.intake(send().apply { clipData = ClipData.newRawUri(null, Uri.parse("content://elsewhere/thumb")) })?.text)
+        assertEquals("plain text named another way", "Soup", ShareActivity.intake(send(type = "Text/Plain; charset=utf-8"))?.text)
+    }
+
+    /** A .txt from Files is typed as text is, so the row is there, and it's told what Ovenlight takes. */
+    @Test
+    fun testATextFileIsToldLinksAndTextOnly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = Uri.parse("content://com.android.externalstorage.documents/document/primary%3Anotes.txt")
+        val intent = Intent(context, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, file)
+        Robolectric.buildActivity(ShareActivity::class.java, intent).create()
+        assertEquals(ShareCopy.notFiles, ShadowToast.getTextOfLatestToast())
+        assertNull(ShareHandoff(context).read())
+    }
+
+    /** The share sheet offers Ovenlight for text, not for a text file of another kind. */
+    @Test
+    fun testOnlyPlainTextFindsTheShareRow() {
+        val packages = ApplicationProvider.getApplicationContext<Context>().packageManager
+        fun offered(type: String) = packages.queryIntentActivities(Intent(Intent.ACTION_SEND).setType(type).addCategory(Intent.CATEGORY_DEFAULT), 0)
+            .any { it.activityInfo.name == ShareActivity::class.java.name }
+        assertTrue("text", offered("text/plain"))
+        assertFalse("a contact", offered("text/x-vcard"))
+        assertFalse("a csv", offered("text/csv"))
     }
 }

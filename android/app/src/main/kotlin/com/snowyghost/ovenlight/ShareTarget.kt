@@ -5,7 +5,9 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Where an app takes a share: its web manifest's `share_target`, from its connector's
@@ -46,6 +48,9 @@ data class ShareTarget(
         }
     }
 
+    /** Whether the app gets the item's text or link. A title is only their label, so an app it alone reaches isn't offered. */
+    fun takes(item: ShareItem) = fields(ShareItem(text = item.text, url = item.url)).isNotEmpty()
+
     /** The request that sends [item]: a GET with the form in its query, or a POST with it as its body. */
     fun send(item: ShareItem, app: WebApp): Send {
         val form = fields(item)
@@ -79,20 +84,26 @@ data class ShareTarget(
 
         /**
          * The manifest's `share_target`, as the connector reads it (`webManifest.shareTarget`):
-         * null for an action off the manifest's origin, a method other than GET or POST, or no
-         * params. A multipart target stays as declared, and [canSend] turns it down for now.
+         * null for a field that's there with another type, or an action off the manifest's
+         * origin. Keys go by their case, and spaces around the action aren't part of it, as a
+         * browser reads it. Which methods and params a phone can send is [canSend]'s to say.
          */
         fun fromManifest(json: JsonObject, manifestURL: URI): ShareTarget? {
-            val declared = json["params"] as? JsonObject
-            val params = Params(declared?.string("title"), declared?.string("text"), declared?.string("url"))
+            val declared = json["params"].takeUnless { it is JsonNull } ?: JsonObject(emptyMap())
+            if (declared !is JsonObject) return null
+            if (!json.allStrings("action", "method", "enctype") || !declared.allStrings("title", "text", "url")) return null
+            val params = Params(declared.string("title"), declared.string("text"), declared.string("url"))
             val method = (json.string("method") ?: "GET").uppercase(Locale.ROOT)
             val enctype = (json.string("enctype") ?: urlencoded).lowercase(Locale.ROOT)
-            val action = json.string("action")?.takeIf { it.isNotEmpty() } ?: return null
+            val action = json.string("action")?.trim { it <= ' ' }?.takeIf { it.isNotEmpty() } ?: return null
             val url = manifestURL.resolving(action)?.takeIf { NavigationPolicy.isAppOrigin(it, manifestURL) } ?: return null
-            if (params.isEmpty || (method != "GET" && method != "POST")) return null
             val path = url.rawPath.orEmpty() + (url.rawQuery?.let { "?$it" } ?: "")
             return ShareTarget(path, method, enctype, params)
         }
+
+        /** Each of [keys] is missing, null or a string. */
+        private fun JsonObject.allStrings(vararg keys: String): Boolean =
+            keys.all { key -> this[key].let { it == null || it is JsonNull || (it is JsonPrimitive && it.isString) } }
 
         /** application/x-www-form-urlencoded, as a browser submits a form. */
         private fun formEncoded(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -104,22 +115,28 @@ class ShareRequest(val url: String, val body: ByteArray? = null, val headers: Ma
 
 /** The words a share's picker and its failures use. */
 object ShareCopy {
-    const val empty = "None of your apps takes shares yet."
+    const val empty = "None of your apps takes this yet."
     const val ownGroup = "Your computers"
     const val sharedGroup = "Shared with you"
-    const val dontSend = "Don’t Send"
+    const val dontSend = "Don’t send"
     const val send = "Send"
     const val cantTake = "Ovenlight couldn’t take this. Share it again."
+    const val notFiles = "Ovenlight takes links and text, not files."
 
     fun tooLong(app: String) = "This is too long for $app."
 
     fun whose(app: WebApp) = if (app.isShared) "${owner(app)}’s computer" else "Your computer"
 
-    fun confirmTitle(app: WebApp) = "Send to ${owner(app)}’s Computer?"
+    // With no sharer's name the confirmation has words of its own, since "Its owner" starts a sentence.
+    fun confirmTitle(app: WebApp) = "Send to ${app.sharedBy ?: "its owner"}’s computer?"
 
-    fun confirmMessage(app: WebApp) = "${owner(app)} runs ${app.name} and can read what you send."
+    fun confirmMessage(app: WebApp) =
+        app.sharedBy?.let { "$it runs ${app.name} and can read what you send." } ?: "The person who runs ${app.name} can read what you send."
 
     fun cantReach(app: WebApp) = "${whose(app)} can’t be reached, so nothing was sent. Share it again when it’s back."
+
+    /** The share failed once its request had gone, so the app may have it. */
+    fun noAnswer(app: WebApp) = "Ovenlight couldn’t tell whether ${app.name} got what you shared. Check ${app.name} before you share it again."
 
     private fun owner(app: WebApp) = app.sharedBy ?: "Its owner"
 }
@@ -137,7 +154,7 @@ class ShareRows(apps: List<WebApp>, item: ShareItem, unreachable: Set<UUID>) {
 
     init {
         val rows = apps.filter { app ->
-            !app.isStarter && app.shareTarget?.let { it.canSend(app) && it.fields(item).isNotEmpty() } == true
+            !app.isStarter && app.shareTarget?.let { it.canSend(app) && it.takes(item) } == true
         }.map { ShareRow(it, it.id in unreachable) }
         own = rows.filter { !it.app.isShared }
         shared = rows.filter { it.app.isShared }

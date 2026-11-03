@@ -298,15 +298,17 @@ class AppRegistry(
     }
 
     /**
-     * Fetches the app's page and manifest to fill in its name, theme color and icon. A
-     * connector's ovenlight.json comes first when the app has one, and once it answers it alone
-     * fills in the app, its share target too: the page is read only for an icon it lacks, and
-     * with [manifestOnly] not even that, as the connector looked in the page and its manifest
-     * for the icon when it last read them.
+     * Fetches the app's page and manifest to fill in its name, theme color, share target and
+     * icon. A connector's ovenlight.json comes first when the app has one, and once it answers it
+     * alone fills in the app, its share target too: the page is read only for an icon it names
+     * none of, and with [manifestOnly] not even that, as the connector looked in the page and its
+     * manifest for the icon when it last read them. An icon the app has stays, with no fetch,
+     * unless [refetchIcon] (Refresh icon).
      */
-    suspend fun refreshMetadata(id: UUID, manifestOnly: Boolean = false) {
+    suspend fun refreshMetadata(id: UUID, manifestOnly: Boolean = false, refetchIcon: Boolean = false) {
         val app = apps.firstOrNull { it.id == id } ?: return
         val fetch = session(app) ?: return
+        val wantsIcon = refetchIcon || app.iconFile == null
         var connectorAnswered = false
         if (app.hasConnector) {
             val manifest = uri("https://${app.host}${OvenlightManifest.path}")
@@ -323,8 +325,11 @@ class AppRegistry(
                     )
                 }
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL
-                if (iconURL != null) return saveIcon(iconURL, id)
-                if (manifestOnly) return
+                if (iconURL != null) {
+                    if (wantsIcon) saveIcon(iconURL, id)
+                    return
+                }
+                if (manifestOnly || !wantsIcon) return
                 // No icon in ovenlight.json: the page is fetched for one on purpose, and gives nothing else (connectorAnswered).
                 connectorAnswered = true
             }
@@ -357,7 +362,7 @@ class AppRegistry(
             )
         }
         val iconURL = meta.iconURL ?: links.touchIcon
-        if (iconURL != null) saveIcon(iconURL, id)
+        if (iconURL != null && wantsIcon) saveIcon(iconURL, id)
     }
 
     private suspend fun saveIcon(url: URI, id: UUID) {

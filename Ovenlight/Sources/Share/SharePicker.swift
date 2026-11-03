@@ -4,6 +4,9 @@ import UserNotifications
 /// Where a share goes: shown only past the lock, while a hand-off waits. Nothing is preselected
 /// or remembered, and only a tap sends. Closing it deletes the item, sent or not.
 struct SharePicker: View {
+    /// The lines under a row's name.
+    static let detail = Color.secondaryText
+
     let item: ShareItem
 
     @EnvironmentObject private var registry: AppRegistry
@@ -24,7 +27,7 @@ struct SharePicker: View {
                 Section {
                     if !item.title.isEmpty { Text(item.title).font(.headline).lineLimit(2) }
                     if !item.text.isEmpty { Text(item.text).lineLimit(4) }
-                    if !item.url.isEmpty { Text(item.url).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                    if !item.url.isEmpty { Text(item.url).font(.footnote).foregroundStyle(Self.detail).lineLimit(2) }
                 }
                 .ovenlightRows()
                 if rows.isEmpty {
@@ -83,13 +86,13 @@ struct SharePicker: View {
             AppIconView(app: row.app, image: registry.icon(for: row.app), size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.app.name).foregroundStyle(row.isUnreachable ? .secondary : .primary)
-                Text(ShareCopy.whose(row.app)).font(.footnote).foregroundStyle(.secondary)
+                Text(ShareCopy.whose(row.app)).font(.footnote).foregroundStyle(Self.detail)
             }
             Spacer()
             if sending == row.id {
                 ProgressView()
             } else if row.isUnreachable {
-                Text("Can’t be reached").font(.footnote).foregroundStyle(.secondary)
+                Text("Can’t be reached").font(.footnote).foregroundStyle(Self.detail)
             }
         }
     }
@@ -107,18 +110,21 @@ struct SharePicker: View {
 
     /// Only with its computer answering this moment: the item goes before the app opens, and
     /// the share is the page's to load, which a copy never takes (see `WebCoordinator.share`).
+    /// The request is the app's as listed once its computer answers, not as it was tapped.
     private func send(to app: WebApp) async {
-        guard let target = app.shareTarget, case .request(let request) = target.send(item, to: app) else { return }
         sending = app.id
         let reach = await ShareReach.reach(app)
         sending = nil
         // Closed or replaced meanwhile, nothing goes. Locked, the picker's still there past the lock.
-        guard router.mayStillSend(item), !lock.holdsLinks else { return }
-        ShareHandoff().delete()
+        guard let app = router.mayStillSend(item, to: app, among: registry.apps), !lock.holdsLinks,
+              let target = app.shareTarget, case .request(let request) = target.send(item, to: app) else { return }
+        // A failed one keeps the item until its alert's OK closes the picker, so a return to
+        // Ovenlight meanwhile finds the same share and leaves the alert up.
         guard reach == .reached else {
             failure = ShareCopy.cantReach(app)
             return
         }
+        ShareHandoff().delete()
         WebViewPool.shared.share(request, to: app)
         router.open(app)
     }
@@ -141,7 +147,7 @@ struct SharePicker: View {
         while !Task.isCancelled {
             if await ShareReach.reach(app) == .reached {
                 unreachable.remove(app.id)
-                await registry.refreshMetadata(for: app.id)
+                await registry.refreshMetadata(for: app.id, keepingIcon: true)
                 return
             }
             // A node still starting says nothing about the computer, for a while.
@@ -168,26 +174,31 @@ enum ShareReach {
 
 extension Router {
     /// Past the lock and in front: a share waiting shows its picker, or takes the place of the
-    /// one the picker shows. The sweep comes first, so a stale one never shows.
+    /// one the picker shows. The sweep comes first, so a stale one never shows, and a picker
+    /// whose share is gone closes.
     func shareMayShow(_ handoff: ShareHandoff = ShareHandoff()) {
         handoff.sweep()
-        guard let item = handoff.read() else { return }
+        guard let item = handoff.read() else {
+            if case .share = sheet { sheet = nil }
+            return
+        }
         shareItem = item
         presentSharePicker()
     }
 
-    /// The item still has a picker up, and is still the one at rest. `shareItem` alone lasts until
-    /// the picker is off the screen, which Cancel started a moment ago, and until a newer share
-    /// that landed meanwhile is read at the next look, which sending would delete unseen.
-    func mayStillSend(_ item: ShareItem, handoff: ShareHandoff = ShareHandoff()) -> Bool {
-        if case .share = sheet { return shareItem == item && handoff.read() == item }
-        return false
+    /// The app as listed now, while the item still has a picker up and is still the one at rest.
+    /// `shareItem` alone lasts until the picker is off the screen, which Cancel started a moment
+    /// ago, and until a newer share that landed meanwhile is read at the next look, which
+    /// sending would delete unseen. An app removed while its computer was asked gets nothing.
+    func mayStillSend(_ item: ShareItem, to app: WebApp, among apps: [WebApp], handoff: ShareHandoff = ShareHandoff()) -> WebApp? {
+        guard case .share = sheet, shareItem == item, handoff.read() == item else { return nil }
+        return apps.first { $0.id == app.id }
     }
 
     /// The picker has closed: the item goes, sent or not, with the notification that led to it.
     func shareClosed(_ handoff: ShareHandoff = ShareHandoff()) {
         handoff.delete()
         shareItem = nil
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["share"])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [ShareHandoff.notification])
     }
 }

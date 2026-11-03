@@ -742,29 +742,45 @@ func (n *appNode) refreshMeta() {
 	n.meta, n.metaAt, n.metaErr = &meta, time.Now(), err
 	n.mu.Unlock()
 	if err != nil {
-		n.logf("couldn't read the app's page for ovenlight.json (will retry): %v", err)
+		n.logf("couldn't read the app's page or web manifest for ovenlight.json (will retry): %v", err)
 	}
 }
 
-// siteManifest returns the cached manifest, refetching when the last try failed a
-// while ago (the app may have started after the connector).
+// siteManifest answers ovenlight.json, reading the app again first when the last read
+// failed 30 s ago (the app may have started after the connector): a phone saves what it
+// answers. Page loads ask lastManifest, which never waits on a reread.
 func (n *appNode) siteManifest() SiteManifest {
 	n.mu.Lock()
-	stale := n.meta == nil || (n.metaErr != nil && time.Since(n.metaAt) > 30*time.Second)
+	stale := n.meta != nil && n.metaErr != nil && time.Since(n.metaAt) > 30*time.Second
 	n.mu.Unlock()
 	if stale {
 		n.refreshMeta()
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return *n.meta
+	return n.lastManifest()
 }
+
+// lastManifest returns what the connector last read of the app, reading it first when it
+// never has.
+func (n *appNode) lastManifest() SiteManifest {
+	n.mu.Lock()
+	meta := n.meta
+	n.mu.Unlock()
+	if meta == nil {
+		n.refreshMeta()
+		n.mu.Lock()
+		meta = n.meta
+		n.mu.Unlock()
+	}
+	return *meta
+}
+
+var errLeavesApp = errors.New("redirect leaves the app")
 
 var metaClient = &http.Client{
 	Timeout: 5 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Hostname() != "127.0.0.1" || len(via) > 3 {
-			return errors.New("redirect leaves the app")
+			return errLeavesApp
 		}
 		return nil
 	},

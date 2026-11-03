@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// What a share sheet gave Ovenlight: text and links only.
 struct ShareItem: Codable, Equatable {
@@ -34,11 +35,63 @@ struct ShareItem: Codable, Equatable {
     }
 }
 
+extension ShareItem {
+    /// The first web URL and the first text a share sheet gives. A file's URL is not a share's:
+    /// this version takes no files, and Ovenlight never sends one on someone's say.
+    static func from(_ inputs: [NSExtensionItem]) async -> ShareItem {
+        var title = "", text = "", url = ""
+        var tookText = false
+        for input in inputs {
+            if title.isEmpty { title = input.attributedTitle?.string ?? "" }
+            if text.isEmpty { text = input.attributedContentText?.string ?? "" }
+            for provider in input.attachments ?? [] {
+                if url.isEmpty, provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+                   let found = await load(URL.self, from: provider), ["http", "https"].contains(found.scheme?.lowercased()) {
+                    url = found.absoluteString
+                } else if !tookText, provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
+                          !provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+                          let found = await self.text(from: provider), !found.isEmpty {
+                    // What the provider holds is what was chosen: the content text is often only a caption.
+                    text = found
+                    tookText = true
+                }
+            }
+        }
+        return ShareItem(title: title, text: text, url: url)
+    }
+
+    /// A text read only so far, so a huge one never loads whole: far past a field, so one cut
+    /// here is still too long once its edges are trimmed. One that comes as no file (an app
+    /// that hands over a string object) loads whole, and is cut to a field all the same.
+    private static func text(from provider: NSItemProvider) async -> String? {
+        let utf8 = UTType.utf8PlainText.identifier
+        guard provider.hasItemConformingToTypeIdentifier(utf8) else { return await load(String.self, from: provider) }
+        let read: String? = await withCheckedContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: utf8) { file, _ in
+                let handle = file.flatMap { try? FileHandle(forReadingFrom: $0) }
+                let data = try? handle?.read(upToCount: ShareItem.maxFieldBytes * 16)
+                try? handle?.close()
+                continuation.resume(returning: data.map { String(decoding: $0, as: UTF8.self) })
+            }
+        }
+        if let read { return read }
+        return await load(String.self, from: provider)
+    }
+
+    private static func load<T: _ObjectiveCBridgeable>(_ type: T.Type, from provider: NSItemProvider) async -> T? where T._ObjectiveCType: NSItemProviderReading {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: type) { value, _ in continuation.resume(returning: value) }
+        }
+    }
+}
+
 /// The one file a share rests in between the share sheet and the picker: readable only while
 /// the phone is unlocked, and out of backups. Writing replaces it, so one item at most is ever
 /// at rest. The app and its share extension share the folder through their App Group.
 struct ShareHandoff {
     static let appGroup = "group.com.snowyghost.ovenlight"
+    /// The notification that leads back to the picker. It goes with the share it's for.
+    static let notification = "share"
 
     let directory: URL?
 

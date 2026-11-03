@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 /// Where an app takes a share: its web manifest's `share_target`, from its connector's
 /// ovenlight.json or, without a connector, from the manifest itself.
@@ -32,17 +33,25 @@ struct ShareTarget: Codable, Hashable {
     }
 
     /// The manifest's `share_target`, as the connector reads it (`webManifest.shareTarget`):
-    /// nil for an action off the manifest's origin, a method other than GET or POST, or no
-    /// params. A multipart target stays as declared, and `canSend` turns it down for now.
+    /// nil for an action off the manifest's origin, or a member of another type, with keys as
+    /// the spec spells them, and a null member counts as none. Which methods and params a
+    /// phone sends is `canSend`'s to say, and a multipart target stays as declared for it.
     init?(manifest json: [String: Any], manifestURL: URL) {
-        let params = json["params"] as? [String: Any] ?? [:]
-        self.params = Params(title: params["title"] as? String, text: params["text"] as? String, url: params["url"] as? String)
-        method = (json["method"] as? String ?? "GET").uppercased()
-        enctype = (json["enctype"] as? String ?? Self.urlencoded).lowercased()
-        guard let action = json["action"] as? String, !action.isEmpty,
+        /// None for a missing or null member, and nil for one of another type.
+        func string(_ value: Any?) -> String?? {
+            guard let value, !(value is NSNull) else { return .some(nil) }
+            guard let string = value as? String else { return nil }
+            return string
+        }
+        let declared = json["params"].flatMap { $0 is NSNull ? nil : $0 } ?? [String: Any]()
+        guard let params = declared as? [String: Any], let title = string(params["title"]), let text = string(params["text"]),
+              let link = string(params["url"]), let method = string(json["method"]), let enctype = string(json["enctype"]),
+              let action = (json["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !action.isEmpty,
               let url = ManifestParser.resolve(action, against: manifestURL), NavigationPolicy.isAppOrigin(url, manifestURL),
-              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              !self.params.isEmpty, ["GET", "POST"].contains(method) else { return nil }
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        self.params = Params(title: title, text: text, url: link)
+        self.method = (method ?? "GET").uppercased()
+        self.enctype = (enctype ?? Self.urlencoded).lowercased()
         self.action = parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?\($0)" } ?? "")
     }
 
@@ -70,6 +79,11 @@ struct ShareTarget: Codable, Hashable {
             guard let name, !name.isEmpty, !value.isEmpty else { return nil }
             return (name, value)
         }
+    }
+
+    /// Whether the item gives the app more than a title, which alone is no share.
+    func takes(_ item: ShareItem) -> Bool {
+        !fields(for: ShareItem(text: item.text, url: item.url)).isEmpty
     }
 
     /// The request that sends `item`: a GET with the form in its query, or a POST with it as
@@ -110,19 +124,21 @@ struct ShareTarget: Codable, Hashable {
 
 extension ShareHandoff {
     /// How long a share waits for the picker. Nothing on the phone can run on time, so it goes
-    /// the first time Ovenlight runs past this, by the file's date, which reads on a locked phone.
+    /// the first time Ovenlight runs past this, by the file's date, which reads on a locked phone,
+    /// and its notification goes with it.
     static let maxAge: TimeInterval = 24 * 60 * 60
 
     func sweep(now: Date = .now) {
         guard let file, let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
               now.timeIntervalSince(written) >= Self.maxAge else { return }
         delete()
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.notification])
     }
 }
 
 /// The words a share's picker and its failures use.
 enum ShareCopy {
-    static let empty = "None of your apps takes shares yet."
+    static let empty = "None of your apps takes this yet."
     static let ownGroup = "Your computers"
     static let sharedGroup = "Shared with you"
     static let dontSend = "Don’t Send"
@@ -132,12 +148,20 @@ enum ShareCopy {
 
     static func whose(_ app: WebApp) -> String { app.isShared ? "\(owner(of: app))’s computer" : "Your computer" }
 
-    static func confirmTitle(_ app: WebApp) -> String { "Send to \(owner(of: app))’s Computer?" }
+    // With no sharer's name the confirmation has words of its own, since "Its owner" starts a sentence.
+    static func confirmTitle(_ app: WebApp) -> String { "Send to \(app.sharedBy ?? "Its Owner")’s Computer?" }
 
-    static func confirmMessage(_ app: WebApp) -> String { "\(owner(of: app)) runs \(app.name) and can read what you send." }
+    static func confirmMessage(_ app: WebApp) -> String {
+        app.sharedBy.map { "\($0) runs \(app.name) and can read what you send." } ?? "The person who runs \(app.name) can read what you send."
+    }
 
     static func cantReach(_ app: WebApp) -> String {
         "\(whose(app)) can’t be reached, so nothing was sent. Share it again when it’s back."
+    }
+
+    /// The share failed once its request had gone, so the app may have it, and a second could add it twice.
+    static func noAnswer(_ app: WebApp) -> String {
+        "Ovenlight couldn’t tell whether \(app.name) got what you shared. Check \(app.name) before you share it again."
     }
 
     private static func owner(of app: WebApp) -> String { app.sharedBy ?? "Its owner" }
@@ -161,7 +185,7 @@ struct ShareRows: Equatable {
 
     init(apps: [WebApp], item: ShareItem, unreachable: Set<UUID>) {
         for app in apps where !app.isStarter {
-            guard let target = app.shareTarget, target.canSend(to: app), !target.fields(for: item).isEmpty else { continue }
+            guard let target = app.shareTarget, target.canSend(to: app), target.takes(item) else { continue }
             let row = ShareRow(app: app, isUnreachable: unreachable.contains(app.id))
             if app.isShared { shared.append(row) } else { own.append(row) }
         }

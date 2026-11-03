@@ -121,6 +121,9 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // Back from Google Play with the WebView the update screen asked for.
         WebViewSetup.startIfFound(applicationContext)
+        // A share past its time goes on every return, before the lock: the privacy page says
+        // the next time Ovenlight opens.
+        model.shareHandoff.sweep()
         // Back from Android 10's screen lock screen asked for again before an invite or a
         // removal: its answer arrives after this, and a yes means the time away doesn't count.
         if (unlockPrompt.confirming && unlockPrompt.showingCredentialScreen) lockCheckWaits = true else lock.willBecomeActive()

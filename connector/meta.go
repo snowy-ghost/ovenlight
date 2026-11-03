@@ -2,9 +2,9 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -34,6 +34,13 @@ type ShareTarget struct {
 	Enctype string      `json:"enctype"`
 	Params  ShareParams `json:"params"`
 }
+
+// formEnctype is the one enctype phones send a share as. filesEnctype, the one other the Web
+// Share Target spec allows, is kept for the day they take files.
+const (
+	formEnctype  = "application/x-www-form-urlencoded"
+	filesEnctype = "multipart/form-data"
+)
 
 // ShareParams names the fields the app reads a share from.
 type ShareParams struct {
@@ -107,8 +114,23 @@ type webManifest struct {
 	ThemeColor string         `json:"theme_color"`
 	Icons      []manifestIcon `json:"icons"`
 	// Read apart from the rest, so a share_target of the wrong shape costs the app its
-	// shares and not its icon.
-	ShareTarget json.RawMessage `json:"share_target"`
+	// shares and not its icon, and by its exact name (see UnmarshalJSON).
+	ShareTarget json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON reads share_target by its exact name, as phones and the spec do:
+// encoding/json alone would also take SHARE_TARGET.
+func (m *webManifest) UnmarshalJSON(data []byte) error {
+	type fields webManifest
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, (*fields)(m)); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	m.ShareTarget = members["share_target"]
+	return nil
 }
 
 type manifestIcon struct {
@@ -176,36 +198,79 @@ func sameOriginPath(base *url.URL, ref string) (string, bool) {
 
 // shareTarget turns the manifest's share_target into what a phone can use. Without one
 // it returns nil and no reason; with one it can't use, nil and why, for ovenlight check.
+// Members are read by their exact names, as phones and the spec read them: a missing or
+// null one takes its default, and one of another type makes the target unusable.
 func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	if len(m.ShareTarget) == 0 || string(m.ShareTarget) == "null" {
 		return nil, ""
 	}
-	var declared struct {
-		Action  string      `json:"action"`
-		Method  string      `json:"method"`
-		Enctype string      `json:"enctype"`
-		Params  ShareParams `json:"params"`
-	}
+	var declared, params map[string]json.RawMessage
 	if err := json.Unmarshal(m.ShareTarget, &declared); err != nil {
 		return nil, "it isn't an object with action, method and params"
 	}
-	method := strings.ToUpper(cmp.Or(declared.Method, "GET"))
-	if method != "GET" && method != "POST" {
-		return nil, "its method is " + declared.Method + ", and only GET and POST work"
+	if raw, ok := declared["params"]; ok && json.Unmarshal(raw, &params) != nil {
+		return nil, "its params aren't an object"
 	}
-	if declared.Params == (ShareParams{}) {
+	action, okAction := stringMember(declared, "action", "")
+	method, okMethod := stringMember(declared, "method", "GET")
+	enctype, okEnctype := stringMember(declared, "enctype", formEnctype)
+	title, okTitle := stringMember(params, "title", "")
+	text, okText := stringMember(params, "text", "")
+	link, okURL := stringMember(params, "url", "")
+	switch {
+	case !okAction:
+		return nil, "its action isn't a string"
+	case !okMethod:
+		return nil, "its method isn't a string"
+	case !okEnctype:
+		return nil, "its enctype isn't a string"
+	case !okTitle:
+		return nil, "its params' title isn't a string"
+	case !okText:
+		return nil, "its params' text isn't a string"
+	case !okURL:
+		return nil, "its params' url isn't a string"
+	}
+	if upper := strings.ToUpper(method); upper != "GET" && upper != "POST" {
+		return nil, "its method is " + strconv.Quote(method) + ", and only GET and POST work"
+	} else {
+		method = upper
+	}
+	// The spec's two, each compared whole as the phones do, and files only with POST.
+	switch lower := strings.ToLower(enctype); {
+	case lower == filesEnctype && method != "POST":
+		return nil, "its enctype is " + filesEnctype + ", which needs method POST"
+	case lower != formEnctype && lower != filesEnctype:
+		return nil, "its enctype is " + strconv.Quote(enctype) + ", and only " + formEnctype + " and " + filesEnctype + " are allowed"
+	default:
+		enctype = lower
+	}
+	named := ShareParams{Title: title, Text: text, URL: link}
+	if named == (ShareParams{}) {
 		return nil, "its params name no title, text or url"
 	}
-	action, ok := sameOriginPath(manifestURL, declared.Action)
-	if !ok || strings.TrimSpace(declared.Action) == "" {
-		return nil, "its action, " + declared.Action + ", isn't a path on the app's own origin"
+	declaredAction := strings.TrimSpace(action)
+	if declaredAction == "" {
+		return nil, "it names no action"
 	}
-	return &ShareTarget{
-		Action:  action,
-		Method:  method,
-		Enctype: strings.ToLower(cmp.Or(declared.Enctype, "application/x-www-form-urlencoded")),
-		Params:  declared.Params,
-	}, ""
+	action, ok := sameOriginPath(manifestURL, declaredAction)
+	if !ok {
+		return nil, "its action, " + declaredAction + ", isn't a path on the app's own origin"
+	}
+	return &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}, ""
+}
+
+// stringMember reads obj[key] as a string, or as or when it's missing or null. It isn't ok
+// when the member is another type.
+func stringMember(obj map[string]json.RawMessage, key, or string) (string, bool) {
+	var v *string
+	if raw, found := obj[key]; found && json.Unmarshal(raw, &v) != nil {
+		return "", false
+	}
+	if v == nil {
+		return or, true
+	}
+	return *v, true
 }
 
 // buildSiteManifest combines the page and its web manifest (nil when there is none).
@@ -236,24 +301,30 @@ func buildSiteManifest(app App, pageURL *url.URL, page pageInfo, manifestURL *ur
 
 const maxMetaBody = 1 << 20
 
-// fetchSiteManifest reads the app's home page and web manifest from upstream. It
-// returns an error only when the home page itself can't be read.
+// fetchSiteManifest reads the app's home page and web manifest from upstream. It returns
+// an error when the page failed to load, or the manifest it links failed in a way a later
+// read may pass, and none for a manifest that reading again wouldn't change.
 func fetchSiteManifest(ctx context.Context, client *http.Client, upstream *url.URL, app App) (SiteManifest, error) {
 	d, err := discover(ctx, client, upstream)
 	if err != nil {
 		return SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1}, err
 	}
-	return buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest), nil
+	site := buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest)
+	if d.manifestFailed {
+		return site, d.manifestErr
+	}
+	return site, nil
 }
 
 // discovery is what the connector reads about an app: its home page, and the web
 // manifest that page links when it can be used.
 type discovery struct {
-	pageURL     *url.URL
-	page        pageInfo
-	manifestURL *url.URL // nil without a usable manifest
-	manifest    *webManifest
-	manifestErr error // why a linked manifest went unused
+	pageURL        *url.URL
+	page           pageInfo
+	manifestURL    *url.URL // nil without a usable manifest
+	manifest       *webManifest
+	manifestErr    error // why a linked manifest went unused
+	manifestFailed bool  // manifestErr is one a later read may pass: the network, a timeout, 5xx, 408 or 429
 }
 
 // discover reads the home page and its web manifest from upstream. It returns an error
@@ -275,7 +346,12 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 	}
 	data, err := fetch(ctx, client, u)
 	if err != nil {
-		d.manifestErr = err
+		// Another 4xx is the app's answer and a redirect off the app is like a bad link:
+		// reading again wouldn't change either.
+		var status statusError
+		passing := !errors.Is(err, errLeavesApp) && (!errors.As(err, &status) || status.code >= 500 ||
+			status.code == http.StatusRequestTimeout || status.code == http.StatusTooManyRequests)
+		d.manifestErr, d.manifestFailed = err, passing
 		return d, nil
 	}
 	var m webManifest
@@ -298,7 +374,15 @@ func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("GET %s: %s", u.Path, resp.Status)
+		return nil, statusError{u.Path, resp.Status, resp.StatusCode}
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
 }
+
+// statusError is an answer outside 2xx.
+type statusError struct {
+	path, status string
+	code         int
+}
+
+func (e statusError) Error() string { return "GET " + e.path + ": " + e.status }

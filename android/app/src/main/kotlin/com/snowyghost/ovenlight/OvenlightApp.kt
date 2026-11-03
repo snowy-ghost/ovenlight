@@ -275,8 +275,9 @@ class AppModel(context: Context) {
         if (openFeedback?.value?.holdsLinks == true) waitForFeedback()
     }
 
-    /** A tap may send [item]. Locked, the picker's still there past the lock. */
-    fun shareMaySend(item: ShareItem): Boolean = router.mayStillSend(item, shareHandoff) && !lock.holdsLinks
+    /** [app] as listed now, if a tap may still send [item] to it. Locked, the picker's still there past the lock. */
+    fun shareMaySend(item: ShareItem, app: WebApp): WebApp? =
+        router.mayStillSend(item, app, registry.apps, shareHandoff)?.takeUnless { lock.holdsLinks }
 
     /** A Firebase message, on the main thread (OvenlightMessagingService). */
     suspend fun pushReceived(data: Map<String, String>) = delivery.receive(data)
@@ -593,18 +594,26 @@ class Router(
      */
     fun shareMayShow(handoff: ShareHandoff) {
         handoff.sweep()
-        val item = handoff.read() ?: return
+        val item = handoff.read()
+        // Its share has gone past its time, and nothing in the picker could send.
+        if (item == null) {
+            if (sheet.value == RootSheet.Share) sheet.value = null
+            return
+        }
         shareItem.value = item
         if (holdsScreen() || sheet.value == RootSheet.Share) return
         present(RootSheet.Share)
     }
 
     /**
-     * The item still has a picker up, and is still the one waiting. [shareItem] alone says nothing
-     * of a picker closing, or of a new share that hasn't reached the picker yet.
+     * [app] as listed in [apps] now, while the item still has a picker up and is still the one
+     * waiting. [shareItem] alone says nothing of a picker closing, or of a new share that hasn't
+     * reached the picker yet. An app removed while its computer was asked gets nothing.
      */
-    fun mayStillSend(item: ShareItem, handoff: ShareHandoff): Boolean =
-        sheet.value == RootSheet.Share && shareItem.value == item && handoff.read() == item
+    fun mayStillSend(item: ShareItem, app: WebApp, apps: List<WebApp>, handoff: ShareHandoff): WebApp? {
+        if (sheet.value != RootSheet.Share || shareItem.value != item || handoff.read() != item) return null
+        return apps.firstOrNull { it.id == app.id }
+    }
 
     /** The picker has closed: the item goes, sent or not. */
     fun shareClosed(handoff: ShareHandoff) {

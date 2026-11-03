@@ -352,6 +352,17 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(PushRegistration.presentation(of: shown), [.list])
     }
 
+    /// The share notification leads into Ovenlight, so with Ovenlight open it shows nothing:
+    /// the picker is already there, or comes up at the next look.
+    func testTheShareNotificationStaysQuietInsideOvenlight() {
+        let content = UNMutableNotificationContent()
+        content.body = "Choose an app to share it with."
+        let share = UNNotificationRequest(identifier: ShareHandoff.notification, content: content, trigger: nil)
+        XCTAssertEqual(PushRegistration.presentation(of: share), [])
+        let other = UNNotificationRequest(identifier: "other", content: content, trigger: nil)
+        XCTAssertEqual(PushRegistration.presentation(of: other), [.banner, .list, .sound])
+    }
+
     /// A tap opens only what a key opens: a host and path the relay adds in the clear open
     /// nothing, with or without a sealed message, and the sleep alert opens no app.
     func testATapOpensOnlyWhatAKeyOpens() throws {

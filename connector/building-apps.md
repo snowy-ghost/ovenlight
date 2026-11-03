@@ -487,9 +487,10 @@ To let people share links and text from other apps on their phone into your app,
 ```
 
 - `action` is a relative URL on the app's own address. `method` is `GET` (the default) or
-  `POST`, which comes as `application/x-www-form-urlencoded`. Name at least one of `title`,
-  `text` and `url` in `params`, with whatever names your app reads. `ovenlight check` warns
-  about a target Ovenlight can't use. Files don't come through yet, so a
+  `POST`, which comes as `application/x-www-form-urlencoded`: leave `enctype` out or give
+  exactly that, with no charset. Name at least one of `title`, `text` and `url` in
+  `params`, with whatever names your app reads. `ovenlight check` warns about a target
+  Ovenlight can't use. Files don't come through yet, so a
   `multipart/form-data` target isn't offered.
 - Only the fields you name are sent, and only those with something in them. With no `url`
   param, a link goes at the end of `text`. Treat every field as optional, and don't count
@@ -500,15 +501,18 @@ To let people share links and text from other apps on their phone into your app,
   of a GET to `action` with a query, or of the page that GET's own load is redirected to,
   so it doesn't hold what was shared or ask for it again. The page a POST redirects to can
   be kept, and so can a later load of any redirect's target, such as the phone coming back
-  to it. So send `Cache-Control: no-store` with any page that holds the words: the
+  to it. A phone's web view also caches pages as a browser does. So send
+  `Cache-Control: no-store` with any page that holds the words: the answer to `action`, the
   redirect's target, and any other address your page puts them in.
 - A POST arrives with `Origin: null` and no `Referer`, so a same-origin or CSRF check has to
   let `action` through. Answer it with a 303 to a page that shows what arrived, so a reload
   or going back doesn't take it twice.
 - Accept that a person may see a share fail. It goes only to your live app, never to a
   Keep Warm copy, and nothing holds it for later: with the computer away, they're told
-  nothing was sent and to share it again. A share longer than 8 KB as a GET address or
-  64 KB as a POST body isn't sent.
+  nothing was sent and to share it again. If it left the phone and your app didn't answer it
+  (the app failed, timed out or wasn't running), they're told to check your app before
+  sharing it again. A share longer than 8 KB as a GET address or 64 KB as a POST body isn't
+  sent.
 
 The person chooses your app in Ovenlight after passing its lock, so a share comes in as
 that person, with the usual identity headers, as a top-level load in your app's own page.

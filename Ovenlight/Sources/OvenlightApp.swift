@@ -48,9 +48,12 @@ struct OvenlightApp: App {
         _ = NetworkPath.shared
         // Keep Warm's fetches may wait again as Ovenlight comes back. UIKit posts this before
         // the scene's .active, where the look starts and the page on screen brings its own.
+        // A share past its time goes on every return too, before the lock: the privacy page
+        // says the next time Ovenlight opens.
         _ = NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil,
                                                    queue: .main) { _ in
             MainActor.assumeIsolated { KeepWarmSession.setAway(false) }
+            ShareHandoff().sweep()
         }
     }
 

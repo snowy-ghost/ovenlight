@@ -1,5 +1,4 @@
 import UIKit
-import UniformTypeIdentifiers
 import UserNotifications
 
 /// Ovenlight's row in the share sheet. It saves what it's given for the picker, which shows past
@@ -32,44 +31,22 @@ final class ShareViewController: UIViewController {
         ])
 
         Task { @MainActor in
-            let item = await Self.item(from: extensionContext?.inputItems as? [NSExtensionItem] ?? [])
-            do {
-                guard !item.isEmpty else { throw CocoaError(.fileReadUnknown) }
-                try ShareHandoff().write(item)
-                message.text = "Open Ovenlight to choose an app"
+            let item = await ShareItem.from(extensionContext?.inputItems as? [NSExtensionItem] ?? [])
+            if item.text.isEmpty && item.url.isEmpty {
+                say("Ovenlight takes links and text, not files.")
+            } else if (try? ShareHandoff().write(item)) != nil {
+                say("Open Ovenlight to choose an app")
                 Self.notify()
-            } catch {
-                message.text = "Ovenlight couldn’t take this. Share it again."
+            } else {
+                say("Ovenlight couldn’t take this. Share it again.")
             }
         }
     }
 
-    /// The first web URL and the first text it's given. A file's URL is not a share's: this
-    /// version takes no files, and Ovenlight never sends one on someone's say.
-    private static func item(from inputs: [NSExtensionItem]) async -> ShareItem {
-        var title = "", text = "", url = ""
-        for input in inputs {
-            if title.isEmpty { title = input.attributedTitle?.string ?? "" }
-            if text.isEmpty { text = input.attributedContentText?.string ?? "" }
-            for provider in input.attachments ?? [] {
-                if url.isEmpty, provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                   let found = await load(URL.self, from: provider), ["http", "https"].contains(found.scheme?.lowercased()) {
-                    url = found.absoluteString
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
-                          !provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                          let found = await load(String.self, from: provider), !found.isEmpty {
-                    // What the provider holds is what was chosen; the content text is often only a caption.
-                    text = found
-                }
-            }
-        }
-        return ShareItem(title: title, text: text, url: url)
-    }
-
-    private static func load<T: _ObjectiveCBridgeable>(_ type: T.Type, from provider: NSItemProvider) async -> T? where T._ObjectiveCType: NSItemProviderReading {
-        await withCheckedContinuation { continuation in
-            _ = provider.loadObject(ofClass: type) { value, _ in continuation.resume(returning: value) }
-        }
+    /// The outcome, where VoiceOver goes as it shows.
+    private func say(_ words: String) {
+        message.text = words
+        UIAccessibility.post(notification: .screenChanged, argument: message)
     }
 
     /// A way back, only if notifications are already allowed: this never asks, and says nothing
@@ -80,7 +57,7 @@ final class ShareViewController: UIViewController {
             guard settings.authorizationStatus == .authorized else { return }
             let content = UNMutableNotificationContent()
             content.body = "Tap to choose where it goes"
-            center.add(UNNotificationRequest(identifier: "share", content: content, trigger: nil))
+            center.add(UNNotificationRequest(identifier: ShareHandoff.notification, content: content, trigger: nil))
         }
     }
 }

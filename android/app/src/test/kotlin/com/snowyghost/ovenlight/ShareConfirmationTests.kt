@@ -1,0 +1,45 @@
+package com.snowyghost.ovenlight
+
+import android.Manifest
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.net.URI
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** The question before a share goes to someone else's app, which whatever app sent the share can time an overlay over. */
+@RunWith(AndroidJUnit4::class)
+class ShareConfirmationTests {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Before
+    fun grantOverlayHiding() {
+        // The manifest's normal permission, which Robolectric doesn't grant by itself.
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS)
+    }
+
+    private fun guarded(): Boolean {
+        val app = WebApp("Recipe Box", URI("https://recipebox.tail1.ts.net/"), membershipID = "m-Riley", sharedBy = "Riley")
+        composeRule.setContent { ShareConfirmation(app, onDismiss = {}, onSend = {}) }
+        val decor = (composeRule.onNodeWithText(ShareCopy.send).fetchSemanticsNode().root as ViewRootForTest).view.rootView
+        return composeRule.runOnIdle { decor.filterTouchesWhenObscured }
+    }
+
+    @Test
+    fun testTheConfirmationGuardsItsWindowFromOverlays() = assertTrue(guarded())
+
+    /** As the join question: below 12 the guard would drop every tap under a screen-dimming app. */
+    @Test
+    @Config(sdk = [30])
+    fun testTheConfirmationTakesTapsUnderADimmerOnAndroid11() = assertFalse(guarded())
+}

@@ -574,9 +574,9 @@ class OpenPageTests {
             }
             runBlocking { model.lock.unlock(fingerprint) }
             waitFor("the picker past the lock") { onMain { model.router.sheet.value == RootSheet.Share } }
-            assertTrue(onMain { model.shareMaySend(item) })
+            assertEquals(app.id, onMain { model.shareMaySend(item, app)?.id })
             onMain { model.lock.lock() }
-            assertFalse(onMain { model.shareMaySend(item) })
+            assertNull(onMain { model.shareMaySend(item, app) })
             assertEquals(item, onMain { model.shareHandoff.read() })
         } finally {
             runBlocking { model.lock.unlock(fingerprint) }
@@ -584,6 +584,22 @@ class OpenPageTests {
                 model.router.sheet.value = null
                 model.shareHandoff.delete()
             }
+        }
+    }
+
+    /** A share past its time goes as Ovenlight comes back, with the lock on and before any unlock. */
+    @Test
+    fun testADayOldShareGoesAsOvenlightComesBack() {
+        try {
+            onMain {
+                model.shareHandoff.write(ShareItem(text = "Soup"))
+                assertTrue(model.shareHandoff.file.setLastModified(System.currentTimeMillis() - 25 * 60 * 60 * 1000))
+            }
+            leaveAndComeBackLocked()
+            assertTrue("locked", onMain { model.lock.isLocked.value })
+            assertNull(onMain { model.shareHandoff.read() })
+        } finally {
+            onMain { model.shareHandoff.delete() }
         }
     }
 

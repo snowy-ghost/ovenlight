@@ -220,7 +220,7 @@ fun LauncherView(model: AppModel) {
             enableOwner = nodes::enableOwner,
             move = registry::move,
             rename = registry::rename,
-            refreshIcon = { scope.launch { registry.refreshMetadata(it) } },
+            refreshIcon = { scope.launch { registry.refreshMetadata(it, refetchIcon = true) } },
             addToHomeScreen = { app: WebApp -> HomeShortcuts.request(context, app, IconDecoder.load(registry.iconFile(app))) }.takeIf { canPin },
             clearData = { scope.launch { registry.clearData(it) } },
             remove = { id -> scope.launch { registry.apps.firstOrNull { it.id == id }?.let { model.guests.remove(it) } } },

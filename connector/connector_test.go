@@ -365,14 +365,27 @@ func TestShareTarget(t *testing.T) {
 			&ShareTarget{"/app/share?from=phone", "POST", urlencoded, ShareParams{URL: "link"}}, ""},
 		{"multipart kept as declared", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"text": "body", "files": [{"name": "f", "accept": ["image/*"]}]}}`,
 			&ShareTarget{"/share", "POST", "multipart/form-data", ShareParams{Text: "body"}}, ""},
+		{"urlencoded with a charset", `{"action": "/share", "method": "POST", "enctype": "application/x-www-form-urlencoded; charset=utf-8", "params": {"text": "t"}}`, nil, "enctype"},
+		{"padded enctype", `{"action": "/share", "method": "POST", "enctype": " application/x-www-form-urlencoded ", "params": {"text": "t"}}`, nil, "enctype"},
+		{"params as a string", `{"action": "/share", "params": "text"}`, nil, "params aren't an object"},
+		{"text/plain", `{"action": "/share", "method": "POST", "enctype": "text/plain", "params": {"text": "t"}}`, nil, "enctype"},
+		{"GET multipart", `{"action": "/share", "enctype": "multipart/form-data", "params": {"text": "t"}}`, nil, "enctype"},
 		{"off origin", `{"action": "https://elsewhere.example/share", "params": {"url": "url"}}`, nil, "isn't a path on the app's own origin"},
 		{"another host in a path's clothes", `{"action": "//elsewhere.example/share", "params": {"url": "url"}}`, nil, "isn't a path on the app's own origin"},
-		{"no action", `{"params": {"url": "url"}}`, nil, "isn't a path on the app's own origin"},
+		{"no action", `{"params": {"url": "url"}}`, nil, "it names no action"},
+		{"empty action", `{"action": " ", "params": {"url": "url"}}`, nil, "it names no action"},
 		{"another method", `{"action": "/share", "method": "PUT", "params": {"url": "url"}}`, nil, "only GET and POST"},
 		{"no params", `{"action": "/share", "params": {}}`, nil, "no title, text or url"},
 		{"only files", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"files": []}}`, nil, "no title, text or url"},
 		{"wrong shape", `"share"`, nil, "isn't an object"},
-		{"wrong param shape", `{"action": "/share", "params": {"url": 1}}`, nil, "isn't an object"},
+		// The phones read these the same way (testAShareTargetReadsAsTheConnectorReadsIt).
+		{"empty method", `{"action": "/share", "method": "", "params": {"text": "t"}}`, nil, "method"},
+		{"null method", `{"action": "/share", "method": null, "params": {"text": "t"}}`, &ShareTarget{"/share", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
+		{"numeric method", `{"action": "/share", "method": 5, "params": {"text": "t"}}`, nil, "its method isn't a string"},
+		{"empty enctype", `{"action": "/share", "method": "POST", "enctype": "", "params": {"text": "t"}}`, nil, "enctype"},
+		{"numeric param", `{"action": "/share", "params": {"url": 1, "text": "t"}}`, nil, "its params' url isn't a string"},
+		{"upper-case keys", `{"ACTION": "/share", "Method": "POST", "Params": {"URL": "u"}}`, nil, "no title, text or url"},
+		{"padded action", `{"action": " /share ", "params": {"text": "t"}}`, &ShareTarget{"/share", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
 	}
 	for _, c := range cases {
 		var m webManifest
@@ -391,6 +404,13 @@ func TestShareTarget(t *testing.T) {
 		if !reflect.DeepEqual(site.ShareTarget, c.want) || site.ThemeColor == nil {
 			t.Errorf("%s: the site's manifest: %+v", c.name, site)
 		}
+	}
+	var m webManifest
+	if err := json.Unmarshal([]byte(`{"SHARE_TARGET": {"action": "/share", "params": {"text": "t"}}}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	if got, why := m.shareTarget(manifestURL); got != nil || why != "" {
+		t.Errorf("SHARE_TARGET read as share_target: %+v, %q", got, why)
 	}
 }
 
@@ -413,6 +433,63 @@ func TestFetchSiteManifestFromUpstream(t *testing.T) {
 	}
 	if got.Icon == nil || *got.Icon != "/i.png" || *got.ThemeColor != "#123456" {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// A manifest that failed to load (the network, a timeout, 5xx, 408 or 429) is read again by
+// the first ovenlight.json 30 s later, which answers what that read finds. Another 4xx is the
+// app's answer, which reading again wouldn't change.
+func TestAFailedManifestReadIsRetried(t *testing.T) {
+	for _, tc := range []struct {
+		code  int
+		again bool
+	}{{http.StatusServiceUnavailable, true}, {http.StatusTooManyRequests, true}, {http.StatusNotFound, false}, {http.StatusFound, false}} {
+		var failing atomic.Bool
+		failing.Store(true)
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/":
+				fmt.Fprint(w, `<link rel="manifest" href="/m.json">`)
+			case failing.Load() && tc.code == http.StatusFound:
+				http.Redirect(w, r, "http://elsewhere.example/m.json", tc.code)
+			case failing.Load():
+				http.Error(w, "not now", tc.code)
+			default:
+				fmt.Fprint(w, `{"share_target": {"action": "/share", "params": {"text": "text"}}}`)
+			}
+		})
+		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+		t.Cleanup(n.cancel)
+		n.refreshMeta()
+		failing.Store(false)
+		n.mu.Lock()
+		n.metaAt = time.Now().Add(-time.Hour)
+		n.mu.Unlock()
+		if again := n.siteManifest().ShareTarget != nil; again != tc.again {
+			t.Errorf("after a %d, the first ovenlight.json read the manifest again: %v, want %v", tc.code, again, tc.again)
+		}
+	}
+}
+
+// A page load asks whether it's the GET share target of what the connector last read, and
+// never waits on a reread of the app's page.
+func TestIsGETShareReadsTheLastManifest(t *testing.T) {
+	var pages atomic.Int32
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			pages.Add(1)
+		}
+		http.Error(w, "sign in", http.StatusUnauthorized)
+	})
+	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	t.Cleanup(n.cancel)
+	n.refreshMeta()
+	n.mu.Lock()
+	n.metaAt = time.Now().Add(-time.Hour)
+	n.mu.Unlock()
+	n.isGETShare(&url.URL{Path: "/notes", RawQuery: "x=1"})
+	if got := pages.Load(); got != 1 {
+		t.Errorf("the app's page was read %d times, want 1", got)
 	}
 }
 

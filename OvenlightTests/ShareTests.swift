@@ -57,13 +57,35 @@ final class ShareTests: XCTestCase {
         XCTAssertNil(ManifestParser.metadata(fromManifest: Data("{}".utf8), manifestURL: manifestURL).shareTarget)
     }
 
+    /// Whether the picker lists an app whose manifest declares `declared`, for an item with all three fields.
+    private func listed(_ declared: String) -> Bool {
+        let item = ShareItem(title: "Soup", text: "Leek and potato", url: "https://example.com/soup")
+        return !ShareRows(apps: [app(shareTarget: parsed(declared))], item: item, unreachable: []).isEmpty
+    }
+
     func testAShareTargetAPhoneCantUseIsNone() {
-        XCTAssertNil(parsed(#"{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"#), "off origin")
-        XCTAssertNil(parsed(#"{"action": "//elsewhere.example/share", "params": {"url": "url"}}"#), "another host as a path")
-        XCTAssertNil(parsed(#"{"params": {"url": "url"}}"#), "no action")
-        XCTAssertNil(parsed(#"{"action": "/share", "method": "PUT", "params": {"url": "url"}}"#), "another method")
-        XCTAssertNil(parsed(#"{"action": "/share", "params": {}}"#), "no params")
-        XCTAssertNil(parsed(#"{"action": "/share", "params": {"files": []}}"#), "only files")
+        XCTAssertFalse(listed(#"{"action": "https://elsewhere.example/share", "params": {"url": "url"}}"#), "off origin")
+        XCTAssertFalse(listed(#"{"action": "//elsewhere.example/share", "params": {"url": "url"}}"#), "another host as a path")
+        XCTAssertFalse(listed(#"{"params": {"url": "url"}}"#), "no action")
+        XCTAssertFalse(listed(#"{"action": "/share", "method": "PUT", "params": {"url": "url"}}"#), "another method")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": {}}"#), "no params")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": {"files": []}}"#), "only files")
+        XCTAssertTrue(listed(#"{"action": "/share", "params": {"url": "url"}}"#))
+    }
+
+    /// The connector's reading is the one to agree with: a field that's there with another type
+    /// makes the target unusable, an empty method is no method, keys go by their case, and spaces
+    /// around the action aren't part of it.
+    func testAShareTargetReadsAsTheConnectorReadsIt() {
+        XCTAssertFalse(listed(#"{"action": "/share", "method": "", "params": {"url": "url"}}"#), "empty method")
+        XCTAssertFalse(listed(#"{"action": "/share", "method": 5, "params": {"url": "url"}}"#), "numeric method")
+        XCTAssertFalse(listed(#"{"action": "/share", "enctype": 5, "params": {"url": "url"}}"#), "numeric enctype")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": {"url": 1, "text": "text"}}"#), "numeric param")
+        XCTAssertFalse(listed(#"{"action": "/share", "params": "url"}"#), "params not an object")
+        XCTAssertFalse(listed(#"{"ACTION": "/share", "Params": {"URL": "url"}}"#), "upper-case keys")
+        XCTAssertEqual(parsed(#"{"action": " share ", "params": {"url": "url"}}"#)?.action, "/app/share", "padded action")
+        XCTAssertTrue(listed(#"{"action": " /share ", "params": {"url": "url"}}"#), "padded action")
+        XCTAssertTrue(listed(#"{"action": "/share", "method": null, "params": {"url": "url", "text": null}}"#), "a null member is none")
     }
 
     /// Multipart stays as declared, for a later version, and this one sends nothing to it.
@@ -123,6 +145,16 @@ final class ShareTests: XCTestCase {
             XCTAssertEqual(ShareItem(text: text).url, "", text)
         }
         XCTAssertEqual(ShareItem(text: "https://example.com/b", url: "https://example.com/a").text, "https://example.com/b", "a URL it has already")
+    }
+
+    /// The share sheet's first text is the one kept, over the caption. How far a huge one is
+    /// read needs another app's share sheet on a device: a string made here passes either way.
+    func testTheExtensionKeepsTheFirstTextItsGiven() async {
+        let input = NSExtensionItem()
+        input.attributedContentText = NSAttributedString(string: "caption")
+        input.attachments = [NSItemProvider(object: "a" as NSString), NSItemProvider(object: "b" as NSString)]
+        let item = await ShareItem.from([input])
+        XCTAssertEqual(item.text, "a")
     }
 
     func testOnlyDeclaredParamsAreSent() {
@@ -232,13 +264,27 @@ final class ShareTests: XCTestCase {
                     app("Only Titles", shareTarget: target(params: .init(title: "t")))]
         XCTAssertEqual(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []), ShareRows(apps: [], item: ShareItem(), unreachable: []))
         XCTAssertTrue(ShareRows(apps: apps, item: ShareItem(text: "Soup"), unreachable: []).isEmpty)
-        XCTAssertEqual(ShareCopy.empty, "None of your apps takes shares yet.")
+        XCTAssertEqual(ShareCopy.empty, "None of your apps takes this yet.")
+    }
+
+    /// A title alone is no share: an app that takes only a title and a link isn't listed for
+    /// text with no link.
+    func testATitleAloneListsNoApp() {
+        let apps = [app("Bookmarks", shareTarget: target(params: .init(title: "title", url: "url")))]
+        XCTAssertTrue(ShareRows(apps: apps, item: ShareItem(title: "Groceries", text: "milk"), unreachable: []).isEmpty)
+        XCTAssertEqual(ShareRows(apps: apps, item: ShareItem(title: "Groceries", text: "milk", url: "https://a.example/"), unreachable: []).own.map(\.app), apps)
     }
 
     func testAShareToSomeonesAppSaysWhoCanReadIt() {
         let rileys = app("Recipe Box", sharedBy: "Riley")
         XCTAssertEqual(ShareCopy.confirmTitle(rileys), "Send to Riley’s Computer?")
         XCTAssertEqual(ShareCopy.confirmMessage(rileys), "Riley runs Recipe Box and can read what you send.")
+        var unnamed = app("Recipe Box")
+        unnamed.membershipID = "m-unnamed"
+        XCTAssertEqual(ShareCopy.confirmTitle(unnamed), "Send to Its Owner’s Computer?")
+        XCTAssertEqual(ShareCopy.confirmMessage(unnamed), "The person who runs Recipe Box can read what you send.")
+        XCTAssertEqual(ShareCopy.whose(unnamed), "Its owner’s computer")
+        XCTAssertEqual(ShareCopy.cantReach(unnamed), "Its owner’s computer can’t be reached, so nothing was sent. Share it again when it’s back.")
         XCTAssertEqual(ShareCopy.dontSend, "Don’t Send")
         XCTAssertEqual(ShareCopy.send, "Send")
     }
@@ -293,6 +339,31 @@ final class ShareTests: XCTestCase {
         router.shareMayShow(handoff)
         XCTAssertNil(router.shareItem)
         XCTAssertNil(router.sheet)
+    }
+
+    /// A picker left up past its share's time closes as Ovenlight comes back, rather than staying
+    /// with rows that send nothing.
+    func testAPickerLeftPastItsTimeCloses() throws {
+        let handoff = handoff()
+        try handoff.write(ShareItem(text: "Soup"))
+        let router = Router()
+        router.shareMayShow(handoff)
+        XCTAssertEqual(router.sheet?.id, "share")
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-25 * 60 * 60)], ofItemAtPath: XCTUnwrap(handoff.file).path)
+        router.shareMayShow(handoff)
+        XCTAssertNil(handoff.read())
+        XCTAssertNil(router.sheet)
+    }
+
+    /// A share past its time goes as Ovenlight comes back, before the lock: what UIKit posts
+    /// first on a return sweeps the app's own hand-off, and nothing on the way reads the lock.
+    func testADayOldShareGoesAsOvenlightComesBack() throws {
+        let handoff = ShareHandoff()
+        addTeardownBlock { handoff.delete() }
+        try handoff.write(ShareItem(text: "Soup"))
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-25 * 60 * 60)], ofItemAtPath: XCTUnwrap(handoff.file).path)
+        NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: nil)
+        XCTAssertNil(handoff.read())
     }
 
     func testAShareWaitingOpensThePicker() throws {
@@ -355,11 +426,29 @@ final class ShareTests: XCTestCase {
         let router = Router()
         router.shareItem = item
         router.present(.share)
-        XCTAssertTrue(router.mayStillSend(item, handoff: handoff))
-        XCTAssertFalse(router.mayStillSend(ShareItem(text: "Bread"), handoff: handoff))
+        let app = app()
+        XCTAssertNotNil(router.mayStillSend(item, to: app, among: [app], handoff: handoff))
+        XCTAssertNil(router.mayStillSend(ShareItem(text: "Bread"), to: app, among: [app], handoff: handoff))
         router.sheet = nil
         XCTAssertEqual(router.shareItem, item)
-        XCTAssertFalse(router.mayStillSend(item, handoff: handoff))
+        XCTAssertNil(router.mayStillSend(item, to: app, among: [app], handoff: handoff))
+    }
+
+    /// An app that leaves the list while its computer is asked (access ended, the owner
+    /// forgotten) gets nothing: no page, which would make its data store again, and no cover.
+    /// One still listed goes as it's listed now.
+    func testAnAppGoneWhileItsComputerIsAskedGetsNothing() throws {
+        let item = ShareItem(text: "Soup")
+        let handoff = handoff()
+        try handoff.write(item)
+        let router = Router()
+        router.shareItem = item
+        router.present(.share)
+        let asked = app(shareTarget: target())
+        var renamed = asked
+        renamed.name = "Recipes"
+        XCTAssertEqual(router.mayStillSend(item, to: asked, among: [renamed], handoff: handoff), renamed)
+        XCTAssertNil(router.mayStillSend(item, to: asked, among: [app("Notes")], handoff: handoff))
     }
 
     /// A newer share lands while the first's computer is being asked, with Ovenlight in the
@@ -372,7 +461,8 @@ final class ShareTests: XCTestCase {
         router.shareItem = item
         router.present(.share)
         try handoff.write(ShareItem(text: "Bread"))
-        XCTAssertFalse(router.mayStillSend(item, handoff: handoff))
+        let app = app()
+        XCTAssertNil(router.mayStillSend(item, to: app, among: [app], handoff: handoff))
     }
 
     /// An alert and a cover released together both fail to show, so a notice queued under the

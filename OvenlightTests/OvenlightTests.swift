@@ -3,6 +3,7 @@ import LocalAuthentication
 import SafariServices
 import SwiftUI
 import WebKit
+import os
 import XCTest
 @testable import Ovenlight
 
@@ -2056,6 +2057,33 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(registry.apps.map(\.themeColorHex), [nil, nil, nil, "#e05a00"])
         XCTAssertEqual(registry.apps.map { $0.iconFile != nil }, [false, false, false, true])
     }
+
+    /// The share picker reads each app again as it opens, but an icon the app has stays as it
+    /// is: only one it lacks is fetched.
+    func testThePickerKeepsAnIconItHas() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let apps = ["kept", "bare"].map { label in
+            let url = URL(string: "https://\(label).tailpicker.ts.net/")!
+            return WebApp(name: url.host!, startURL: url)
+        }
+        try JSONEncoder().encode(apps).write(to: dir.appendingPathComponent("apps.json"))
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StatusProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let registry = AppRegistry(directory: dir, session: { _ in session })
+        await registry.refreshMetadata(for: apps[0].id)
+        XCTAssertNotNil(registry.apps[0].iconFile)
+
+        StatusProtocol.fetched.withLock { $0.removeAll { $0.hasSuffix(".tailpicker.ts.net/icon.png") } }
+        for app in apps { await registry.refreshMetadata(for: app.id, keepingIcon: true) }
+        let icons = StatusProtocol.fetched.withLock { $0.filter { $0.hasSuffix(".tailpicker.ts.net/icon.png") } }
+        XCTAssertEqual(icons, ["bare.tailpicker.ts.net/icon.png"], "only the app with no icon fetches one")
+        XCTAssertEqual(registry.apps.map { $0.iconFile != nil }, [true, true])
+        XCTAssertEqual(registry.apps.map(\.name), ["Notes App", "Notes App"], "the rest is read again")
+    }
 }
 
 @MainActor
@@ -2657,8 +2685,12 @@ private final class StatusProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
+    /// Each host and path asked for, in order.
+    static let fetched = OSAllocatedUnfairLock(initialState: [String]())
+
     override func startLoading() {
         guard let url = request.url, let host = url.host else { return }
+        Self.fetched.withLock { $0.append(host + url.path) }
         let status = host.hasPrefix("moved") ? 302 : host.hasPrefix("broken") && url.path != "/" ? 404 : 200
         let body = switch url.path {
         case OvenlightManifest.path: Data(##"{"name":"Notes App","version":1,"themeColor":"#e05a00"}"##.utf8)

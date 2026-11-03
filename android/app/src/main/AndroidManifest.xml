@@ -176,7 +176,9 @@
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/*" />
+                <!-- What a text or link share is typed. A file of text is typed this way too, and
+                     ShareActivity turns it down, but another text type is only ever a file. -->
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

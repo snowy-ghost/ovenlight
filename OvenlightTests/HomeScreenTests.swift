@@ -252,4 +252,12 @@ final class FooterContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(header, 4.5, "a section header")
         XCTAssertGreaterThanOrEqual(description, 4.5, "an empty state's description")
     }
+
+    /// The share picker's lines under an app's name, and its "Can’t be reached", on the rows.
+    func testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode() throws {
+        let row = Text("Can’t be reached. Your own computer, shared with Sam.").font(.footnote).foregroundStyle(SharePicker.detail)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color.groupedRow)
+        XCTAssertGreaterThanOrEqual(try contrast(of: row, style: .light, scanning: 1), 4.5)
+    }
 }
