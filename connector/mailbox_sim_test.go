@@ -91,6 +91,7 @@ type sim struct {
 	unanswered map[time.Time]int
 	probing    bool                 // whether the round now running sent a probe
 	probeCopy  bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
+	overstated bool                 // whether a restart's ledger missed writes the relay counted, until the next copy
 	heard      bool                 // whether one of its writes was answered
 	probeDay   time.Time            // its relay day
 	crash      int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
@@ -600,6 +601,11 @@ func (m *sim) restart(lost bool) {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
 	m.d.sweepPush(nil) // as the daemon's load does
+	now := m.relayNow()
+	left := m.left(now)
+	p.box.mu.Lock()
+	m.overstated = p.box.writes.Day == now.Unix()/86_400 && p.box.writes.Left > left
+	p.box.mu.Unlock()
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
 }
@@ -723,7 +729,11 @@ func (m *sim) put(name string, object []byte) {
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
-		case read && m.reading.left == 0 && !m.probeCopy:
+		// The probe's own copy may finish past a 0 its answer read, and so may the first copy
+		// after a restart whose ledger missed writes the relay counted: a crash before the
+		// settle saves leaves the word high, one manifest lands on the kept room, and the
+		// next answer corrects it (the redesign doc's residual beside security-2's).
+		case read && m.reading.left == 0 && !m.probeCopy && !m.overstated:
 			m.fail("pace %s, slot %s: a copy's write went after the relay's day read 0 writes left (invariant 5)", paceName(at), w.who)
 		case over && !read && m.probed[day]:
 			m.fail("pace %s, slot %s: a copy's write went past the day's cap (429 %v, kept room %v) after a probe already had (invariant 4)", paceName(at), w.who, w.refused, w.kept)
@@ -758,6 +768,7 @@ func (m *sim) put(name string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
+	m.overstated = m.overstated && (w.slot == "" || revoking(w.kind))
 	m.puts = append(m.puts, w)
 }
 
