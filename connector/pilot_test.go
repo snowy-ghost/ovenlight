@@ -2110,7 +2110,7 @@ func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 
 	// A run saved while the clock ran a month ahead begins once the clock is back.
 	ahead := clock.now().Add(30 * 24 * time.Hour)
-	if err := d.pilot.update(func(st *pilotState) { st.Refusal = &refusal{Proof: st.Proof, At: ahead} }); err != nil {
+	if err := d.pilot.update(func(st *pilotState) { st.Refusal = refusalOf(st.Proof, ahead) }); err != nil {
 		t.Fatal(err)
 	}
 	asks := minutes(30 * 60)
@@ -2120,6 +2120,30 @@ func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 	}
 	if asks != 25 || again.st.Refusal == nil || !again.st.Refusal.At.Before(ahead) {
 		t.Errorf("a run saved ahead of the clock: %d asks in 30 hours, saved %v", asks, again.st.Refusal != nil && again.st.Refusal.At.Before(ahead))
+	}
+}
+
+// pilot.json keeps a refused purchase's run by its proof's SHA-256, never the proof, a
+// bearer credential that would outlive the purchase there once it's forgotten.
+func TestARefusalKeepsNoProof(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	proof := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(proof)
+	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	d.heartbeat()
+	if err := d.pilot.forgetProof(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(d.pilot.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), proof) {
+		t.Error("pilot.json holds the forgotten purchase's proof")
+	}
+	if !strings.Contains(string(raw), proofSum(proof)) {
+		t.Error("pilot.json holds no run of refusals for the purchase")
 	}
 }
 
@@ -2407,14 +2431,14 @@ func TestARefusalAnsweredAfterAHandOnKeepsTheNewPurchasesRun(t *testing.T) {
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
 	d.pilot.setProof(older)
-	run := refusal{Proof: stored, At: clock.now().Add(-time.Hour)}
+	run := refusalOf(stored, clock.now().Add(-time.Hour))
 	relay.mu.Lock()
 	relay.refuseFor = func(path string) *push.Error {
 		if path != "/v1/heartbeat" {
 			return nil
 		}
 		// The hand-on, as the check-in is on its way.
-		if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Refusal = stored, &run }); err != nil {
+		if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Refusal = stored, run }); err != nil {
 			t.Error(err)
 		}
 		return &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
@@ -2424,7 +2448,7 @@ func TestARefusalAnsweredAfterAHandOnKeepsTheNewPurchasesRun(t *testing.T) {
 	if beats := relay.calls("/v1/heartbeat"); len(beats) != 1 || beats[0].Body["proof"] != older {
 		t.Fatalf("%d check-ins", len(beats))
 	}
-	if r := d.pilot.st.Refusal; r == nil || *r != run {
+	if r := d.pilot.st.Refusal; r == nil || *r != *run {
 		t.Fatalf("the stored purchase's run is gone (%v) or moved from %v", r == nil, run.At)
 	}
 }

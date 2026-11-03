@@ -185,11 +185,19 @@ func (st *pilotState) settle(proof string) {
 	}
 }
 
-// refusal is a purchase's run of refusals: the purchase, and when it began.
+// refusal is a purchase's run of refusals: the purchase, by its proof's SHA-256 (see
+// proofSum), and when it began.
 type refusal struct {
 	Proof string    `json:"proof"`
 	At    time.Time `json:"at"`
 }
+
+func refusalOf(proof string, at time.Time) *refusal {
+	return &refusal{Proof: proofSum(proof), At: at}
+}
+
+// of is whether the run is proof's.
+func (r *refusal) of(proof string) bool { return r != nil && r.Proof == proofSum(proof) }
 
 // pilot is the daemon's Pilot Light.
 type pilot struct {
@@ -552,7 +560,7 @@ func (p *pilot) paid(proof string, err error) {
 		}
 		p.pokeMailbox()
 	}
-	if err == nil && p.st.Refusal != nil && p.st.Refusal.Proof == proof {
+	if err == nil && p.st.Refusal.of(proof) {
 		if err := p.saveLocked(func(st *pilotState) { st.Refusal = nil }); err != nil {
 			log.Printf("Pilot Light: %v", err)
 		}
@@ -561,8 +569,8 @@ func (p *pilot) paid(proof string, err error) {
 
 // refuseLocked begins a run of refusals for proof, unless one is under way. p.mu is held.
 func (p *pilot) refuseLocked(proof string) {
-	if r := p.st.Refusal; r == nil || r.Proof != proof {
-		if err := p.saveLocked(func(st *pilotState) { st.Refusal = &refusal{Proof: proof, At: p.now().Round(0)} }); err != nil {
+	if !p.st.Refusal.of(proof) {
+		if err := p.saveLocked(func(st *pilotState) { st.Refusal = refusalOf(proof, p.now().Round(0)) }); err != nil {
 			log.Printf("Pilot Light: %v", err)
 		}
 	}
@@ -572,11 +580,11 @@ func (p *pilot) refuseLocked(proof string) {
 // refusedWhile ago. A run saved while the clock ran ahead begins now. p.mu is held.
 func (p *pilot) recentLocked(proof string, now time.Time) bool {
 	r := p.st.Refusal
-	if r == nil || r.Proof != proof {
+	if !r.of(proof) {
 		return true
 	}
 	if r.At.After(now) {
-		at := &refusal{Proof: proof, At: now.Round(0)}
+		at := refusalOf(proof, now.Round(0))
 		if err := p.saveLocked(func(st *pilotState) { st.Refusal = at }); err != nil {
 			log.Printf("Pilot Light: %v", err)
 			p.st.Refusal = at
@@ -1593,8 +1601,8 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		// with no run under way, begins one to time its retries by. Any other is timed by
 		// the run there is, as two runs would keep beginning each other afresh, and a
 		// check-in under a purchase handed on meanwhile leaves its run be.
-		if r := st.Refusal; !lapsed && (proof == st.Proof && (r == nil || r.Proof != proof) || proof != st.Proof && len(down) == 0 && r == nil) {
-			st.Refusal = &refusal{Proof: proof, At: now}
+		if r := st.Refusal; !lapsed && (proof == st.Proof && !r.of(proof) || proof != st.Proof && len(down) == 0 && r == nil) {
+			st.Refusal = refusalOf(proof, now)
 		}
 		if lapsed {
 			// An older purchase that lapsed holds no watch the relay sends, so its stop, or
