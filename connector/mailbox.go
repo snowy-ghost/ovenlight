@@ -86,8 +86,9 @@ var maxManifest = push.MaxManifest
 // loads, and one to see nothing more is named. Once the paths settle, a round takes one.
 const maxStarterDepth = 4
 
-// mailboxState is the loop's. All of it but the ledger is in memory and only says when:
-// losing it at a restart costs an extra build, upload or wake at most.
+// mailboxState is the loop's. All of it but the ledger and the day's writes, which a round
+// saves in it, is in memory and only says when: losing it at a restart costs an extra
+// build, upload or wake at most.
 type mailboxState struct {
 	ledger *mailbox.Ledger
 	poke   chan struct{}
@@ -101,18 +102,13 @@ type mailboxState struct {
 	indexed []string         // the names it last indexed: a round is due when they change
 
 	mu       sync.Mutex
-	hold     time.Time // no round before this, or for a pause no copies or starters (see failed)
-	holdCode string    // the relay's code for the hold (see refusalCode)
-	holdFor  string    // the proof the relay paused or refused (see holdsLocked)
-	copyOnly bool      // the hold keeps back only copies and starters (see failed)
-	seen     time.Time // the wall clock as last read (see setBack)
-	left     int       // the day's writes the relay last said the purchase has left (see budget)
-	leftDay  int64     // the relay's UTC day it said so for, as days since 1970
-	leftFor  string    // the proof it said so under
-	paceAt   time.Time // when the pace now running began, in the relay's time (see budget)
-	paceLeft int       // left as it began
-	guestAt  time.Time // the pace a guest's copy or starter last went in
-	shortAt  time.Time // when a round last held a guest's copy or starter back for the budget
+	hold     time.Time      // no round before this, or for a pause no copies or starters (see failed)
+	holdCode string         // the relay's code for the hold (see refusalCode)
+	holdFor  string         // the proof the relay paused or refused (see holdsLocked)
+	copyOnly bool           // the hold keeps back only copies and starters (see failed)
+	seen     time.Time      // the wall clock as last read (see setBack)
+	writes   mailbox.Writes // the relay's last word on the day's writes (see budget), saved with the round
+	shortAt  time.Time      // when a round last held a guest's copy or starter back for the budget
 	tooLarge map[string]bool
 	gen      uint64                 // counts writes and pokes, so a round knows which came after it began
 	wrote    map[string]stamp       // each app's last write through it, or member's first opening
@@ -153,9 +149,11 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	}
 	b := &mailboxState{ledger: l, poke: make(chan struct{}, 1), built: map[string]stamp{}, waits: map[string]wait{}, paced: map[string]pace{},
 		tooLarge: map[string]bool{}, wrote: map[string]stamp{}, asked: map[string][]time.Time{}}
-	for _, slot := range l.Read().Slots {
+	rec := l.Read()
+	for _, slot := range rec.Slots {
 		b.seq = max(b.seq, slot.Seq)
 	}
+	b.writes = rec.Writes
 	return b, nil
 }
 
@@ -460,13 +458,13 @@ func (d *daemon) mailboxRound() bool {
 		}
 		if relayCode(err) == push.CodeStale {
 			r.undone = true // the next round's goes a day further ahead
-			return true
-		}
-		if err != nil {
+		} else if err != nil {
 			r.failed("sending the mailbox's index", err)
 			if !rateLimited(err) {
 				return true
 			}
+		}
+		if err != nil {
 			// A revocation needs no index first: it names no body, and the next index names its
 			// slot. Copies and starters go after one, and so do deletions.
 			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() })
@@ -1209,13 +1207,13 @@ func (r *boxRound) goes(t *boxTarget) bool {
 }
 
 // send uploads revocations first, then the copies and starters that changed, that the
-// relay lost, or that are due for a refresh, the owner's first, then guests' by their last
-// copy, each after the bodies it names that the relay lacks. Copies and starters go while
-// the pace's budget lasts, and a guest's once a pace whatever it is left, but never past
-// the day's writes left: one held back waits for the next pace (see hold). What the relay doesn't take of a copy fails its job, or waits until
-// the app changes if it was refused for what it holds, and holds back nothing else. A
-// revocation it refuses for good waits an hour. A failure of the relay itself ends the
-// round.
+// relay lost, or that are due for a refresh, the owner's first, then guests', each by its
+// last copy, after the bodies it names that the relay lacks. Copies and starters go while
+// the pace's budget lasts, and one of the owner's and one of guests' a pace whatever is
+// left of it, but never past the day's writes left: one held back waits for the next pace
+// (see hold). What the relay doesn't take of a copy fails its job, or waits until the app
+// changes if it was refused for what it holds, and holds back nothing else. A revocation
+// it refuses for good waits an hour. A failure of the relay itself ends the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
 	p := r.d.pilot
 	var revocations, due []*boxTarget
@@ -1229,9 +1227,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			r.fare(t.job, jobDone) // the relay holds it as built
 		}
 	}
-	// The owner's go first, so a short budget reaches them, then guests' by their last copy,
-	// the longest waiting first, so a short budget goes round them. Then what uploads the
-	// fewest bytes: with the box full, a smaller body may still fit where a larger one
+	// The owner's go first, so a short budget reaches them, then guests'. Each by its last
+	// copy, the longest waiting first, so a short budget goes round them. Then what uploads
+	// the fewest bytes: with the box full, a smaller body may still fit where a larger one
 	// didn't, and what uploads none surely does. Among equals, what overwrites an object the
 	// relay holds goes before a new one, which takes room of its own where an overwrite that
 	// doesn't grow takes none.
@@ -1255,12 +1253,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return 1
 	}
-	last := func(t *boxTarget) time.Time {
-		if guest(t) == 0 {
-			return time.Time{}
-		}
-		return r.rec.Slots[t.key].Sent
-	}
+	last := func(t *boxTarget) time.Time { return r.rec.Slots[t.key].Sent }
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
 		return cmp.Or(cmp.Compare(guest(x), guest(y)), last(x).Compare(last(y)), cmp.Compare(uploads(x), uploads(y)), cmp.Compare(fresh(x), fresh(y)))
 	})
@@ -1279,15 +1272,16 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	probed := false
 	for i, t := range queue {
 		if !t.revocation() {
-			now := p.relayTime(r.now)
+			at := p.now() // this copy's turn, which may come well into the round
+			now := p.relayTime(at)
 			// A copy may spend past the pace's budget, which the paces after it take up, but
 			// not past the day's writes left, since the relay lets a small manifest into the
-			// room it keeps for revocations. Once the budget is spent, a guest's copy still
-			// goes if none went this pace. With no word for today, one goes alone, and its
-			// answer gives the word.
+			// room it keeps for revocations. Once the budget is spent, revocations' writes
+			// counted, the pace's first copy of the owner's still goes, and so does its first
+			// of guests'. With no word for today, one goes alone, and its answer gives the word.
 			budget, left, known := p.box.budget(now, r.proof)
 			guest := guest(t) == 1
-			goes := known && writes(t) <= left && (budget > 0 || guest && p.box.guestFloor(now))
+			goes := known && writes(t) <= left && (budget > 0 || p.box.floor(now, guest))
 			if !known && !probed {
 				goes, probed = true, true
 			}
@@ -1299,11 +1293,10 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				if guest {
 					p.box.short(now)
 				}
-				r.hold(t, r.now.Add(nextPace(now).Sub(now)))
+				r.hold(t, at.Add(nextPace(now).Sub(now)))
 				continue
-			case guest:
-				p.box.guestWent(now)
 			}
+			p.box.went(now, guest)
 		}
 		var err error
 		taken := false
@@ -1495,17 +1488,20 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 	t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 }
 
-// store puts one object, noting what the relay says is left of the day's writes.
+// store puts one object, noting what the relay says is left of the day's writes. The first
+// answer for a new pool, a new day's or proof's, starts the pace running with what was left
+// before this write, so the writes that heard it count in the pace (see budget).
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
-	left, day, err := r.d.pilot.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
+	p := r.d.pilot
+	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
-		box := r.d.pilot.box
-		box.mu.Lock()
-		if day != box.leftDay || r.proof != box.leftFor {
-			box.paceAt = time.Time{} // a new pool, whose pace starts over
+		now := p.relayTime(p.now())
+		p.box.mu.Lock()
+		if day != p.box.writes.Day || r.proof != p.box.writes.For {
+			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
-		box.left, box.leftDay, box.leftFor = left, day, r.proof
-		box.mu.Unlock()
+		p.box.writes.Left, p.box.writes.Day, p.box.writes.For = left, day, r.proof
+		p.box.mu.Unlock()
 	}
 	return err
 }
@@ -1521,32 +1517,39 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, kn
 	if !b.knowsLocked(now, proof) {
 		return 0, 0, false
 	}
-	if at := paceOf(now); !at.Equal(b.paceAt) {
-		b.paceAt, b.paceLeft = at, b.left
+	if at := paceOf(now); !at.Equal(b.writes.PaceAt) {
+		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
-	paces := int(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(b.paceAt) / mailboxPace)
-	return (b.paceLeft+paces-1)/paces - (b.paceLeft - b.left), b.left, true
+	paces := int(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(b.writes.PaceAt) / mailboxPace)
+	return (b.writes.PaceLeft+paces-1)/paces - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, true
 }
 
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
 // at now. b.mu is held.
 func (b *mailboxState) knowsLocked(now time.Time, proof string) bool {
-	return b.leftFor == proof && b.leftDay == now.UTC().Truncate(24*time.Hour).Unix()/86_400
+	return b.writes.For == proof && b.writes.Day == now.UTC().Truncate(24*time.Hour).Unix()/86_400
 }
 
-// guestFloor is whether no guest's copy or starter went in the pace at now, so one may
-// whatever the budget, and guestWent notes one went. short notes one held back for the
-// budget.
-func (b *mailboxState) guestFloor(now time.Time) bool {
+// floor is whether none of the owner's copies, or none of guests' copies and starters,
+// went in the pace at now, so one may whatever the budget, and went notes one went. short
+// notes a guest's held back for the budget.
+func (b *mailboxState) floor(now time.Time, guest bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return !b.guestAt.Equal(paceOf(now))
+	return !b.wentAt(guest).Equal(paceOf(now))
 }
 
-func (b *mailboxState) guestWent(now time.Time) {
+func (b *mailboxState) went(now time.Time, guest bool) {
 	b.mu.Lock()
-	b.guestAt = paceOf(now)
+	*b.wentAt(guest) = paceOf(now)
 	b.mu.Unlock()
+}
+
+func (b *mailboxState) wentAt(guest bool) *time.Time {
+	if guest {
+		return &b.writes.GuestAt
+	}
+	return &b.writes.OwnerAt
 }
 
 func (b *mailboxState) short(now time.Time) {
@@ -1574,7 +1577,7 @@ func (b *mailboxState) guestCopies(now time.Time, proof string) string {
 	switch {
 	case !b.knowsLocked(now, proof):
 		return ""
-	case b.left <= 0:
+	case b.writes.Left <= 0:
 		return guestCopiesWaiting
 	case !b.shortAt.Before(paceOf(now).Add(-mailboxPace)):
 		return guestCopiesThinned
@@ -1583,10 +1586,16 @@ func (b *mailboxState) guestCopies(now time.Time, proof string) string {
 }
 
 // settle records, after an index the relay answered, what landed, the slots dropped, the
-// slots the relay lost, which aren't current any more, the recipients registered anew, and
-// the body names another connector took. The bodies no slot names go.
+// slots the relay lost, which aren't current any more, the recipients registered anew, the
+// body names another connector took, and the relay's word on the day's writes. The bodies
+// no slot names go.
 func (r *boxRound) settle(lost map[string]bool) {
-	err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+	box := r.d.pilot.box
+	box.mu.Lock()
+	writes := box.writes
+	box.mu.Unlock()
+	err := box.ledger.Edit(func(f *mailbox.Record) {
+		f.Writes = writes
 		for key := range r.drop {
 			delete(f.Slots, key)
 		}

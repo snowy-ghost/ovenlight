@@ -17,9 +17,9 @@ import (
 )
 
 // Ledger is the mailbox's record, <state>/mailbox.json: what the relay may hold, slot by
-// slot, whose phone each manifest slot is for, and each body's object and key. It's
-// written ahead of every PUT that names a new body or a new recipient (see Commit), so it
-// never names less than the relay may hold.
+// slot, whose phone each manifest slot is for, each body's object and key, and the relay's
+// last word on the day's writes. It's written ahead of every PUT that names a new body or
+// a new recipient (see Commit), so it never names less than the relay may hold.
 type Ledger struct {
 	mu      sync.Mutex
 	path    string
@@ -35,6 +35,21 @@ type Record struct {
 	// Slots are the manifests and starters the relay may hold, by object ("m/<name>" or
 	// "s/<name>").
 	Slots map[string]Slot `json:"slots"`
+	// Writes is the relay's last word on the day's writes, kept so a restart needn't ask
+	// again.
+	Writes Writes `json:"writes,omitzero"`
+}
+
+// Writes is what the relay last said is left of the purchase's writes for its UTC day,
+// and the pace the connector spends them at.
+type Writes struct {
+	Left     int       `json:"left"`
+	Day      int64     `json:"day"`              // the relay's UTC day, as days since 1970
+	For      string    `json:"for"`              // the proof it said so under
+	PaceAt   time.Time `json:"paceAt,omitzero"`  // when the pace now running began, in the relay's time
+	PaceLeft int       `json:"paceLeft"`         // Left as it began
+	OwnerAt  time.Time `json:"ownerAt,omitzero"` // the pace an owner's copy last went in
+	GuestAt  time.Time `json:"guestAt,omitzero"` // the pace a guest's copy or starter last went in
 }
 
 // Chunk is a body's object name and key, in standard base64, and its size.
