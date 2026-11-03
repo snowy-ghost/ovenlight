@@ -538,9 +538,14 @@ func (m *sim) restore(path string, saved []byte) {
 
 func (m *sim) setRelay(mode string) {
 	m.note("relay %q", mode)
+	was := m.mode
 	m.mode = mode
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
+	// A day whose writes were spent stays spent until it ends, as the relay's does.
+	if day := m.relayNow().UTC().Truncate(24 * time.Hour); was == "spent" && mode != "spent" && m.relay.wrote != nil {
+		m.relay.wrote[day] = max(m.relay.wrote[day], m.relay.writes)
+	}
 	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent = nil, m.gate(mode), false, 0, nil
 	switch mode {
 	case "down":
