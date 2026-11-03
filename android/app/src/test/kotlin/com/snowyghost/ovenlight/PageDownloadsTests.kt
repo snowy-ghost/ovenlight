@@ -1,5 +1,8 @@
 package com.snowyghost.ovenlight
 
+import android.os.Looper
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
@@ -23,6 +26,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 
 /**
  * Which blob and data downloads make a file: WebView's start and the page script's report must
@@ -197,6 +202,35 @@ class PageDownloadsTests {
         assertFalse("the page no longer counts as downloading", busy)
         assertTrue("and nothing reached the sheet", shelf().isEmpty())
         assertEquals(0, folder.listFiles()!!.size)
+    }
+
+    /**
+     * Android only: a download keeps Ovenlight's window on until it ends, wherever its page is:
+     * one whose view left the screen, as the person went back to the apps, would die at the
+     * screen's timeout.
+     */
+    @Test
+    fun testADownloadKeepsTheWindowOnUntilItEnds() {
+        held = java.util.concurrent.CountDownLatch(1)
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val downloading = DownloadingPages().also { it.keepOn(activity) }
+        // A page with no view on screen.
+        val page = Any()
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, scope, mayStart = { true },
+            client = { server }, freeBytes = { free }, busy = { downloading.busy(page, it) }, now = { clock },
+        )
+        fun keptOn(): Boolean {
+            shadowOf(Looper.getMainLooper()).idle()
+            return activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+        }
+        assertFalse(keptOn())
+        downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+        assertTrue("on while it runs", keptOn())
+        held!!.countDown()
+        assertEquals(1, shelf().size)
+        repeat(200) { if (keptOn()) Thread.sleep(10) }
+        assertFalse("and off once it ends", keptOn())
     }
 
     /** A page whose renderer goes on screen is replaced, and the download it can't carry on says it stopped, under its name. */

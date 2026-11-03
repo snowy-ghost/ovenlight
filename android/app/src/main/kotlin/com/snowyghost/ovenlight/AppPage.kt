@@ -165,8 +165,7 @@ class AppPage(
         freeBytes = { DownloadShelf.freeBytes(this.context.applicationContext) },
         busy = { busy ->
             isDownloading = busy
-            // A screen that times out mid-download would end it as leaving Ovenlight does.
-            view.keepScreenOn = busy
+            pool.downloading.busy(this, busy)
             if (!busy && rendererGone) pool.replace(this, copyWhenGone)
         },
         failed = { name ->

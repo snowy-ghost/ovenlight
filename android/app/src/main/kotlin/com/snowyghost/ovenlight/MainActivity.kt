@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         clearNavigationBarScrim()
+        model.pool.downloading.keepOn(this)
         // Recents keeps no picture of Ovenlight. Below Android 13 only a secure window does that,
         // always: a navigation gesture takes Recents' picture before Ovenlight is paused.
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false) else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
