@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -357,8 +358,8 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s.guest("coach", "Kim", kim)
 	s.phone("coach", kim, "Kim", "c3", true)
 	s.live(time.Hour)
-	if v := s.d.pilotView(); v.GuestCopies != "" {
-		t.Fatalf("with the day's writes to spare: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != "" {
+		t.Fatalf("with the day's writes to spare: %q", v.Copies)
 	}
 	// 50 left over the day's paces is short of both guests' copies the pace after it's heard.
 	s.relay.mu.Lock()
@@ -368,19 +369,19 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s.live(mailboxPace)
 	s.write("coach")
 	s.live(time.Minute)
-	if v := s.d.pilotView(); v.GuestCopies != guestCopiesThinned {
-		t.Errorf("a guest's copy held for the budget: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != copiesThinned {
+		t.Errorf("a guest's copy held for the budget: %q", v.Copies)
 	}
 	box := s.d.pilot.box
 	box.mu.Lock()
 	box.writes.Left = 0
 	box.mu.Unlock()
-	if v := s.d.pilotView(); v.GuestCopies != guestCopiesWaiting {
-		t.Errorf("none of the day's writes left: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != copiesWaiting {
+		t.Errorf("none of the day's writes left: %q", v.Copies)
 	}
 	s.clock.add(day.Add(24 * time.Hour).Sub(s.clock.now()))
-	if v := s.d.pilotView(); v.GuestCopies != "" {
-		t.Errorf("a new day, before the relay said what's left: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != "" {
+		t.Errorf("a new day, before the relay said what's left: %q", v.Copies)
 	}
 	// A pause says so instead, even with none of the day's writes left.
 	box.mu.Lock()
@@ -391,8 +392,8 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	})
 	s.write("coach")
 	s.round(mailboxPace)
-	if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.GuestCopies != "" {
-		t.Fatalf("a 429: held until %v, copies only %v, guests' copies %q", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.GuestCopies)
+	if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.Copies != "" {
+		t.Fatalf("a 429: held until %v, copies only %v, guests' copies %q", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.Copies)
 	}
 }
 
@@ -1270,6 +1271,9 @@ func TestMailboxScenarios(t *testing.T) {
 			})
 			s.write("coach")
 			s.round(mailboxPace)
+			if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.MailboxRemovalsHeld {
+				t.Errorf("a copy's 429: held until %v, copies only %v, removals held %v", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.MailboxRemovalsHeld)
+			}
 			s.remove(sam)
 			s.round(time.Minute)
 			tablet.want = mailbox.KindRemoved
@@ -1325,13 +1329,33 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}},
 		{"3 a revocation's own writes spent", func(t *testing.T, s *scene) {
-			// A removal the relay holds back for the day waits out its Retry-After, with no
-			// round to send it and the index again until then, and goes after.
+			// A removal the relay holds back for the day holds the whole mailbox until its
+			// Retry-After: no round, so no index, no other removal and no owed wake, and all
+			// of them go after.
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			sam := s.guest("coach", "Sam", samDev)
 			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			kim := s.guest("coach", "Kim", kimDev)
+			kimPhone := s.phone("coach", kimDev, "Kim", "c3", true)
+			lee := s.guest("coach", "Lee", leeDev)
+			leePhone := s.phone("coach", leeDev, "Lee", "d4", true)
 			s.round(0)
+			// Lee's removal lands, and its wake, refused for the moment, stays owed.
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/wake" {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+				}
+				return nil
+			})
+			s.remove(lee)
+			s.round(10 * time.Second)
+			if s.manifest(leePhone).Kind != mailbox.KindRemoved {
+				t.Fatalf("Lee's removal didn't land: %+v", s.manifest(leePhone))
+			}
+			if !slices.ContainsFunc(slices.Collect(maps.Values(s.d.pilot.box.ledger.Read().Slots)), func(slot mailbox.Slot) bool { return slot.Wake != nil }) {
+				t.Fatal("no wake owed for Lee's removal")
+			}
 			s.refuseFor(func(path string) *push.Error {
 				if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
 					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
@@ -1341,22 +1365,33 @@ func TestMailboxScenarios(t *testing.T) {
 			slot := strings.TrimPrefix(slotOf(t, tablet.device), "/v1/box/")
 			puts := s.putsTo(slot)
 			s.remove(sam)
-			s.round(10 * time.Second)
-			indexes := len(s.relay.calls("/v1/box/index"))
-			for range 29 {
-				s.round(10 * time.Second)
-			}
-			if got := len(s.relay.calls("/v1/box/index")); got != indexes {
-				t.Errorf("%d indexes while the removal waited out its 429", got-indexes)
+			s.round(time.Hour) // past the hour that holds Lee's phone at two wakes
+			if v := s.d.pilotView(); v.MailboxHeldUntil == nil || v.MailboxCopiesOnly || !v.MailboxRemovalsHeld {
+				t.Errorf("a removal's own 429: held until %v, copies only %v, removals held %v", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.MailboxRemovalsHeld)
 			}
 			if got := s.putsTo(slot) - puts; got != 1 {
-				t.Errorf("%d tries of the removal in 30 rounds 10 s apart within its Retry-After", got)
+				t.Errorf("%d tries of the removal in its round", got)
+			}
+			from := s.requests()
+			s.remove(kim)
+			for range 30 {
+				s.round(10 * time.Second)
+			}
+			if got := s.requests() - from; got != 0 {
+				t.Errorf("%d requests to the relay while the removal's 429 held: %v", got, s.relay.requests[from:])
 			}
 			s.refuseFor(nil)
 			s.round(10 * time.Hour)
-			tablet.want = mailbox.KindRemoved
-			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
-				t.Errorf("Sam's slot after the Retry-After: %+v", got)
+			tablet.want, kimPhone.want, leePhone.want = mailbox.KindRemoved, mailbox.KindRemoved, mailbox.KindRemoved
+			for _, p := range []*phone{tablet, kimPhone} {
+				if got := s.manifest(p); got.Kind != mailbox.KindRemoved {
+					t.Errorf("%s's slot after the Retry-After: %+v", p.name, got)
+				}
+			}
+			if wakes := s.wakesOf(leePhone, from); len(wakes) != 1 {
+				t.Errorf("Lee's owed wake after the Retry-After: %q", wakes)
+			} else {
+				s.isRecord(leePhone, wakes[0])
 			}
 		}},
 		{"4 manifests that don't land", func(t *testing.T, s *scene) {
@@ -5953,6 +5988,60 @@ func TestMailboxBudgetKeepsTheDaysWordAcrossARestart(t *testing.T) {
 				t.Errorf("a copy went to hear the day's writes %v, want %v", went, lost)
 			}
 		})
+	}
+}
+
+// A restart before the round that heard a new day's writes settles keeps that word, and
+// the pace's floors it spent: the connector asks the relay again no sooner than it would
+// have, however often it restarts.
+func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
+	s, _, phones, _ := shortDay(t, 60, "Sam")
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
+	// The process dies as Sam's copy goes, after the owner's heard the day.
+	path, sam := filepath.Join(s.d.stateDir, "mailbox.json"), slotOf(t, phones[0].device)
+	var died []byte
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == sam && died == nil {
+			died, _ = os.ReadFile(path)
+		}
+		return nil
+	})
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if died == nil {
+		t.Fatal("no copy of Sam's went in the round that heard the day")
+	}
+	if err := os.WriteFile(path, died, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, _ := s.d.pilot.current()
+	now := s.d.pilot.relayTime(s.clock.now())
+	if _, _, known := box.budget(now, proof); !known {
+		t.Error("the restart lost the day's word, so a copy goes alone to hear it again")
+	}
+	if box.floor(now, false) {
+		t.Error("the restart lost the owner's copy of the pace, so another goes on the floor")
+	}
+}
+
+// The ledger keeps the day's word on the relay's writes by the proof's SHA-256, never the
+// proof, a bearer credential that would outlive the purchase there.
+func TestMailboxLedgerKeepsNoProof(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam")
+	proof, _ := s.d.pilot.current()
+	raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), proof) {
+		t.Error("mailbox.json holds the purchase's proof")
+	}
+	if !strings.Contains(string(raw), proofSum(proof)) {
+		t.Error("mailbox.json holds no word on the day's writes under the proof")
 	}
 }
 

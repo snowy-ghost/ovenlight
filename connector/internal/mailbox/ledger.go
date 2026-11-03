@@ -45,7 +45,7 @@ type Record struct {
 type Writes struct {
 	Left     int       `json:"left"`
 	Day      int64     `json:"day"`              // the relay's UTC day, as days since 1970
-	For      string    `json:"for"`              // the proof it said so under
+	For      string    `json:"for"`              // the SHA-256, in hex, of the proof it said so under
 	PaceAt   time.Time `json:"paceAt,omitzero"`  // when the pace now running began, in the relay's time
 	PaceLeft int       `json:"paceLeft"`         // Left as it began
 	OwnerAt  time.Time `json:"ownerAt,omitzero"` // the pace an owner's copy last went in

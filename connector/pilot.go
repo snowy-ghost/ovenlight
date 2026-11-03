@@ -425,16 +425,18 @@ type pilotView struct {
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
-	// for a pause or refused this computer, MailboxHeldFor the relay's code, and
-	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does.
-	MailboxHeldUntil  *time.Time `json:"mailboxHeldUntil,omitempty"`
-	MailboxHeldFor    string     `json:"mailboxHeldFor,omitempty"`
-	MailboxCopiesOnly bool       `json:"mailboxCopiesOnly,omitempty"`
-	// GuestCopies is guestCopiesThinned while a round of this pace or the last held a
-	// guest's copy back for the budget, and guestCopiesWaiting once the relay said none of
-	// its day's writes are left, so no copy goes until 00:00 UTC (see
-	// mailboxState.guestCopies).
-	GuestCopies string `json:"guestCopies,omitempty"`
+	// for a pause or refused this computer, MailboxHeldFor the relay's code,
+	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does, and
+	// MailboxRemovalsHeld whether it's a pause a revocation's own 429 brought, which holds
+	// everything, revocations and wakes too.
+	MailboxHeldUntil    *time.Time `json:"mailboxHeldUntil,omitempty"`
+	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
+	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
+	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
+	// Copies is copiesThinned while a round of this pace or the last held a guest's copy
+	// back for the budget, and copiesWaiting once the relay said none of its day's writes
+	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies).
+	Copies string `json:"copies,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 	// TwoOwners is set while two people's nodes leave this computer no owner, so its
@@ -460,8 +462,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code, copyOnly := p.box.held(p.now(), proof); !until.IsZero() {
-		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, code, copyOnly
+	if until, code, copyOnly, revocations := p.box.held(p.now(), proof); !until.IsZero() {
+		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld = &until, code, copyOnly, revocations
 	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
@@ -485,15 +487,15 @@ func (d *daemon) pilotView() pilotView {
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
 		proof, _ := d.pilot.current()
-		v.GuestCopies = d.pilot.box.guestCopies(d.pilot.relayTime(d.pilot.now()), proof)
+		v.Copies = d.pilot.box.copies(d.pilot.relayTime(d.pilot.now()), proof)
 	}
 	return v
 }
 
-// The pilotView.GuestCopies there are.
+// The pilotView.Copies there are.
 const (
-	guestCopiesThinned = "thinned"
-	guestCopiesWaiting = "waiting"
+	copiesThinned = "thinned"
+	copiesWaiting = "waiting"
 )
 
 // current is the stored purchase, and whether hold keeps every request under it back.
