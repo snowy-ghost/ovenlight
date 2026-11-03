@@ -111,6 +111,7 @@ type mailboxState struct {
 	leftFor  string    // the proof it said so under
 	paceAt   time.Time // when the pace now running began, in the relay's time (see budget)
 	paceLeft int       // left as it began
+	ownerAt  time.Time // the pace an owner's copy last went in
 	guestAt  time.Time // the pace a guest's copy or starter last went in
 	shortAt  time.Time // when a round last held a guest's copy or starter back for the budget
 	tooLarge map[string]bool
@@ -1209,13 +1210,13 @@ func (r *boxRound) goes(t *boxTarget) bool {
 }
 
 // send uploads revocations first, then the copies and starters that changed, that the
-// relay lost, or that are due for a refresh, the owner's first, then guests' by their last
-// copy, each after the bodies it names that the relay lacks. Copies and starters go while
-// the pace's budget lasts, and a guest's once a pace whatever it is left, but never past
-// the day's writes left: one held back waits for the next pace (see hold). What the relay doesn't take of a copy fails its job, or waits until
-// the app changes if it was refused for what it holds, and holds back nothing else. A
-// revocation it refuses for good waits an hour. A failure of the relay itself ends the
-// round.
+// relay lost, or that are due for a refresh, the owner's first, then guests', each by its
+// last copy, after the bodies it names that the relay lacks. Copies and starters go while
+// the pace's budget lasts, and one of the owner's and one of guests' a pace whatever is
+// left of it, but never past the day's writes left: one held back waits for the next pace
+// (see hold). What the relay doesn't take of a copy fails its job, or waits until the app
+// changes if it was refused for what it holds, and holds back nothing else. A revocation
+// it refuses for good waits an hour. A failure of the relay itself ends the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
 	p := r.d.pilot
 	var revocations, due []*boxTarget
@@ -1277,12 +1278,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			now := p.relayTime(r.now)
 			// A copy may spend past the pace's budget, which the paces after it take up, but
 			// not past the day's writes left, since the relay lets a small manifest into the
-			// room it keeps for revocations. Once the budget is spent, a guest's copy still
-			// goes if none went this pace. With no word for today, one goes alone, and its
-			// answer gives the word.
+			// room it keeps for revocations. Once the budget is spent, revocations' writes
+			// counted, the pace's first copy of the owner's still goes, and so does its first
+			// of guests'. With no word for today, one goes alone, and its answer gives the word.
 			budget, left, known := p.box.budget(now, r.proof)
 			guest := guest(t) == 1
-			goes := known && writes(t) <= left && (budget > 0 || guest && p.box.guestFloor(now))
+			goes := known && writes(t) <= left && (budget > 0 || p.box.floor(now, guest))
 			if !known && !probed {
 				goes, probed = true, true
 			}
@@ -1296,9 +1297,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				}
 				r.hold(t, r.now.Add(nextPace(now).Sub(now)))
 				continue
-			case guest:
-				p.box.guestWent(now)
 			}
+			p.box.went(now, guest)
 		}
 		var err error
 		taken := false
@@ -1529,19 +1529,26 @@ func (b *mailboxState) knowsLocked(now time.Time, proof string) bool {
 	return b.leftFor == proof && b.leftDay == now.UTC().Truncate(24*time.Hour).Unix()/86_400
 }
 
-// guestFloor is whether no guest's copy or starter went in the pace at now, so one may
-// whatever the budget, and guestWent notes one went. short notes one held back for the
-// budget.
-func (b *mailboxState) guestFloor(now time.Time) bool {
+// floor is whether none of the owner's copies, or none of guests' copies and starters,
+// went in the pace at now, so one may whatever the budget, and went notes one went. short
+// notes a guest's held back for the budget.
+func (b *mailboxState) floor(now time.Time, guest bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return !b.guestAt.Equal(paceOf(now))
+	return !b.wentAt(guest).Equal(paceOf(now))
 }
 
-func (b *mailboxState) guestWent(now time.Time) {
+func (b *mailboxState) went(now time.Time, guest bool) {
 	b.mu.Lock()
-	b.guestAt = paceOf(now)
+	*b.wentAt(guest) = paceOf(now)
 	b.mu.Unlock()
+}
+
+func (b *mailboxState) wentAt(guest bool) *time.Time {
+	if guest {
+		return &b.guestAt
+	}
+	return &b.ownerAt
 }
 
 func (b *mailboxState) short(now time.Time) {

@@ -5728,8 +5728,9 @@ func TestMailboxBudgetOfNoneHoldsEveryCopyButRemovals(t *testing.T) {
 }
 
 // shortDay is a scene whose relay, once the owner and each guest named took a copy, has
-// left writes to spare over the day's paces from 01:30 UTC, about one a pace.
-func shortDay(t *testing.T, left int, guests ...string) (s *scene, owner *phone, phones []*phone) {
+// left writes to spare over the day's paces from 01:30 UTC, about one a pace. It returns
+// the guests' phones and their people.
+func shortDay(t *testing.T, left int, guests ...string) (s *scene, owner *phone, phones []*phone, people []string) {
 	s = newScene(t, keepWarmEveryone)
 	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 	s.clock.add(day.Add(30 * time.Minute).Sub(s.clock.now()))
@@ -5739,7 +5740,7 @@ func shortDay(t *testing.T, left int, guests ...string) (s *scene, owner *phone,
 	owner = s.phone("coach", ownerID, "Alex", "a1", true)
 	for i, name := range guests {
 		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
-		s.guest("coach", name, dev)
+		people = append(people, s.guest("coach", name, dev))
 		phones = append(phones, s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true))
 	}
 	s.live(time.Hour)
@@ -5749,13 +5750,13 @@ func shortDay(t *testing.T, left int, guests ...string) (s *scene, owner *phone,
 	// A pace to hear the writes left, which the next pace's budget starts from.
 	s.write("coach")
 	s.live(mailboxPace)
-	return s, owner, phones
+	return s, owner, phones, people
 }
 
 // A copy that needs more writes than its pace's share goes, and the paces after it take
 // up what it overdrew.
 func TestMailboxBudgetLetsACopyOverdrawItsPace(t *testing.T) {
-	s, owner, _ := shortDay(t, 60)
+	s, owner, _, _ := shortDay(t, 60)
 	s.write("coach")
 	s.live(mailboxPace)
 	if !s.current(owner) {
@@ -5766,7 +5767,7 @@ func TestMailboxBudgetLetsACopyOverdrawItsPace(t *testing.T) {
 // Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
 // one whose last copy is oldest, so a short day goes round the guests.
 func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
-	s, owner, guests := shortDay(t, 60, "Sam", "Kim")
+	s, owner, guests, _ := shortDay(t, 60, "Sam", "Kim")
 	var went []string
 	for pace := range 4 {
 		from := s.requests()
@@ -5794,7 +5795,7 @@ func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
 // Once the budget is spent, the owner's copies go round their devices too, the one whose
 // last copy is oldest first, so none waits past two paces while writes keep coming.
 func TestMailboxBudgetGoesRoundTheOwnersDevices(t *testing.T) {
-	s, mac, _ := shortDay(t, 60)
+	s, mac, _, _ := shortDay(t, 60)
 	owners := []*phone{mac,
 		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true),
 		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPhone"}, "Alex", "e6", true)}
@@ -5816,10 +5817,37 @@ func TestMailboxBudgetGoesRoundTheOwnersDevices(t *testing.T) {
 	}
 }
 
+// Revocations that spend past the pace's budget don't hold back the owner's copy: the
+// pace's first of the owner's goes while the day's writes allow, as guests' first does.
+func TestMailboxBudgetSpentOnRemovalsStillTakesTheOwnersCopy(t *testing.T) {
+	s, owner, phones, people := shortDay(t, 180, "Sam", "Kim", "Lee")
+	// A new pace, whose budget of two the guest's copy the last pace held back spends.
+	s.clock.add(mailboxPace)
+	from := s.requests()
+	s.round(0)
+	if len(s.manifestPuts(from)) == 0 {
+		t.Fatal("no guest's copy went as the pace began")
+	}
+	for _, person := range people {
+		s.remove(person)
+	}
+	s.round(time.Minute)
+	for _, p := range phones {
+		if got := s.manifest(p); got.Kind != mailbox.KindRemoved {
+			t.Errorf("%s's slot: %+v", p.name, got)
+		}
+	}
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy, the pace's first, after removals spent its budget: %q", s.start(owner))
+	}
+}
+
 // As the relay's day begins, with no word yet of the writes it leaves, one copy goes
 // alone, and its answer says whether the rest fit.
 func TestMailboxBudgetHearsANewDayFromOneCopy(t *testing.T) {
-	s, owner, guests := shortDay(t, 60, "Sam")
+	s, owner, guests, _ := shortDay(t, 60, "Sam")
 	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 	s.clock.add(day.Add(time.Minute).Sub(s.clock.now()))
 	s.relay.mu.Lock()
