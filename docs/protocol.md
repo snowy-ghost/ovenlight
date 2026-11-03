@@ -300,13 +300,13 @@ Every push to an address (an app's notification, a sleep alert or its all-clear,
 mailbox wake) carries its registration's `grant`. The connector forgets a registration
 once the device no longer reaches the app (as once its sync with the tailnet finds the
 device deleted). It forgets only the address and `grant`, keeping the key for copies, from
-every registration at an address the push service no longer takes, and from the
-registration holding both the address and the grant of a push the relay refuses because
-the phone there doesn't allow that grant (`not_allowed` for a send or a wake, or a sleep
-alert's index in a check-in answer's `notAllowed`). For the owner's devices it also reads
-the network maps of the running app nodes, and forgets a device's registration once the
-maps have shown it gone for 90 seconds or more. A device is gone when the maps lack it or
-hold it only with its key expired, as a phone's Sign Out leaves it. An offline device
+every registration at an address the push service no longer takes, and from each
+registration still holding both the address and the grant of a push the relay refuses
+because the phone there doesn't allow that grant (`not_allowed` for a send or a wake, or a
+sleep alert's index in a check-in answer's `notAllowed`). For the owner's devices it also
+reads the network maps of the running app nodes, and forgets a device's registration once
+the maps have shown it gone for 90 seconds or more. A device is gone when the maps lack it
+or hold it only with its key expired, as a phone's Sign Out leaves it. An offline device
 stays in the maps and is kept. How messages are sealed:
 [security.md](security.md#pilot-light).
 
