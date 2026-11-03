@@ -5,15 +5,23 @@ import java.net.URI
 import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -84,6 +92,32 @@ private fun bodyOf(request: Request) = Json.parseToJsonElement(Buffer().also { r
 private fun admitted(request: Request) = if (request.url.encodedPath == "/__ovenlight/whoami") answer(200, "{}") else null
 
 // Android only: iOS doesn't unit test its managers, and the plan asks for the join and claim flow.
+/**
+ * A main dispatcher that, [frozen], runs nothing, as the cached-app freezer stops Ovenlight with
+ * the phone awake: the delays that come due meanwhile all run at [thaw].
+ */
+@OptIn(InternalCoroutinesApi::class)
+private class FreezingDispatcher(private val running: TestDispatcher) : CoroutineDispatcher(), Delay {
+    var frozen = false
+    private val held = mutableListOf<Pair<CoroutineContext, Runnable>>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (frozen) held += context to block else running.dispatch(context, block)
+    }
+
+    override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) =
+        running.scheduleResumeAfterDelay(timeMillis, continuation)
+
+    override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle =
+        running.invokeOnTimeout(timeMillis, block, context)
+
+    fun thaw() {
+        frozen = false
+        held.forEach { (context, block) -> running.dispatch(context, block) }
+        held.clear()
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class GuestManagerTests {
     @get:Rule
@@ -96,17 +130,19 @@ class GuestManagerTests {
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
         deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(), io: CoroutineDispatcher? = null,
+        main: CoroutineDispatcher? = null,
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
+        val scope = main?.let { CoroutineScope(backgroundScope.coroutineContext + it) } ?: backgroundScope
         val nodes = NodeManager(
             clients, preferences, MembershipStore(ovenlight), File(folder, "tailscale"),
-            backgroundScope, io ?: dispatcher, { testScheduler.currentTime }, {},
+            scope, io ?: dispatcher, { testScheduler.currentTime }, {},
         )
         val registry = offlineRegistry(ovenlight, forgetPush)
         val router = Router()
         val guests = GuestManager(
-            nodes, registry, router, backgroundScope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock, renewPushKey = renewPushKey,
+            nodes, registry, router, scope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock, renewPushKey = renewPushKey,
             owesRemoval = owesRemoval, deviceRemoved = deviceRemoved,
         )
         return Setup(clients, nodes, registry, router, guests)
@@ -543,6 +579,48 @@ class GuestManagerTests {
     }
 
     /**
+     * A group claim accepted while the one before it is under way, which then ends with its
+     * name taken, waits for that one's rename too, rather than failing as if the network were down.
+     */
+    @Test
+    fun testAClaimBehindAnInFlightClaimThatEndsNameTakenWaits() = runTest {
+        val s = setup()
+        val notesPeer = """"k3":{"HostName":"notes","DNSName":"notes.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        s.clients.anyStatus = status("Running", peers = "$echoPeer,$notesPeer", suffix = "taildef456.ts.net")
+        val notesClaimURL = "https://notes.taildef456.ts.net/__ovenlight/claim"
+        s.clients.respond = { request ->
+            val url = request.url.toString()
+            val name = if (url == claimURL || url == notesClaimURL) bodyOf(request)["name"]?.jsonPrimitive?.content else null
+            when {
+                url == notesClaimURL -> answer(200, """{"name":"$name"}""")
+                url != claimURL -> null
+                name == "Annie" -> answer(409, """{"error":"someone here is already called \"annie\"; join under another name","code":"name_taken"}""")
+                else -> answer(200, """{"name":"$name","app":"echo-board","appName":"Echo Board","owner":"Riley"}""")
+            }
+        }
+        val held = CompletableDeferred<Unit>()
+        s.clients.beforeAnswer = { if (s.clients.requests.last().url.toString() == claimURL && !held.isCompleted) held.await() }
+        val notes = groupInvite.copy(invite = "8b9c0d1e2f", app = "notes", host = "notes.taildef456.ts.net", name = "Notes")
+        val first = backgroundScope.launch { s.guests.accept(groupInvite, name = "Annie") }
+        advanceTimeBy(5_000)
+        assertTrue("the first claim is under way", s.clients.requests.any { it.url.toString() == claimURL })
+
+        s.guests.accept(notes, name = "Annie")
+        assertEquals(JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        held.complete(Unit)
+        first.join()
+        advanceTimeBy(60_000)
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
+        assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
+
+        s.guests.rename(groupInvite.invite, "Annie B")
+        advanceTimeBy(60_000)
+        val added = s.registry.apps.single { Discovery.normalizedHost(it.host) == notes.host }
+        assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phases.value[notes.invite])
+    }
+
+    /**
      * A group join whose logout to register again won't end says Ovenlight is stuck, rather
      * than joining for good, and keeps the invite for the relaunch that ends it.
      */
@@ -565,6 +643,33 @@ class GuestManagerTests {
         assertEquals("the invite waits for the relaunch", membership.id, s.guests.membershipID(groupInvite.invite))
         io.release()
         advanceTimeBy(1_000)
+    }
+
+    /**
+     * A group join's logout that ends after Ovenlight was frozen past its limit, with the phone
+     * awake, isn't stuck: the time frozen counts once, as one tick.
+     */
+    @Test
+    fun testAJoinAwayPastTheLogoutLimitIsntStuck() = runTest {
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val main = FreezingDispatcher(StandardTestDispatcher(testScheduler))
+        val s = setup(io = io, main = main)
+        s.clients.anyStatus = guestRunning
+        val membership = Membership(groupInvite).copy(joined = true)
+        s.nodes.memberships.upsert(membership)
+        s.nodes.guestNode(membership.id)!!.start()
+        s.clients.onLogout = { io.holding = true }
+
+        backgroundScope.launch(main) { s.guests.accept(groupInvite, name = "Annie") }
+        advanceTimeBy(1_000)
+        // Frozen past the logout's 45 s, as the cached-app freezer holds Ovenlight away, and the logout ends just after.
+        main.frozen = true
+        advanceTimeBy(46_000)
+        main.thaw()
+        io.release()
+        advanceTimeBy(1_000)
+        assertNotEquals("the time frozen made it stuck", JoinPhase.Failed(JoinError.Stuck), s.guests.phases.value[groupInvite.invite])
+        assertTrue("the logout didn't end", s.clients.nodes.first().loggedOut)
     }
 
     /**

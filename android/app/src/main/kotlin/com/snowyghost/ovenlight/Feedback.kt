@@ -34,9 +34,14 @@ data class FeedbackPayload(
         const val maxScreenshot = 5 shl 20
         const val maxPageURL = 2048
 
+        /** The note as the connector reads it (push.Clean), so a note of only what it strips is empty here too. */
+        fun cleaned(note: String): String = note.filterNot {
+            Character.isISOControl(it) && it != '\n' && it != '\t' || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
+        }.trimmingWhitespaceAndNewlines()
+
         /** @throws Problem */
         fun make(note: String, pageURL: URI?, png: ByteArray?): FeedbackPayload {
-            val trimmed = note.trimmingWhitespaceAndNewlines()
+            val trimmed = cleaned(note)
             if (trimmed.isEmpty() && png == null) throw Problem.Empty
             // The connector counts code points, not what the eye sees as characters.
             if (trimmed.codePointCount(0, trimmed.length) > maxNote) throw Problem.NoteTooLong

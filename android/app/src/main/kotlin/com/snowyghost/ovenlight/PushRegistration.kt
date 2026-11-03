@@ -537,7 +537,8 @@ class PushRegistration(
     }
 
     /**
-     * Whether a removal's answer is the last: any but the connector's own failure (5xx). Through
+     * Whether a removal's answer is the last: any but the connector's own failure (5xx) or its
+     * not knowing this phone's node yet (`unknown_caller`), each worth another try. Through
      * the owner's node an answer without Pilot Light from a computer that took this phone's
      * registration isn't either: it may have been rolled back to 1.1.3, which its next update
      * brings back with the registration. A guest's node, which stays while one is owed, isn't
@@ -545,7 +546,7 @@ class PushRegistration(
      */
     private fun removalAnswered(outcome: Outcome?, owed: Pending): Boolean = when (outcome) {
         null -> false
-        is Outcome.Refused -> outcome.status < 500
+        is Outcome.Refused -> outcome.status < 500 && outcome.error != ConnectorError.UnknownCaller
         Outcome.Unsupported -> owed.membershipID != null || !owed.registered
         is Outcome.Registered -> true
     }
@@ -586,7 +587,7 @@ class PushRegistration(
 
         data object Unsupported : Outcome
 
-        data class Refused(val status: Int) : Outcome
+        data class Refused(val status: Int, val error: ConnectorError? = null) : Outcome
     }
 
     /**
@@ -642,7 +643,7 @@ class PushRegistration(
                 answer.status == 200 -> runCatching { decodeJSON(Reply.serializer(), answer.body) }.getOrNull()
                     .let { Outcome.Registered(push = it?.push == true, notifies = it?.notifies == true) }
                 answer.status == 404 && ConnectorError(answer.header(ConnectorError.header), answer.body) == ConnectorError.NotFound -> Outcome.Unsupported
-                else -> Outcome.Refused(answer.status)
+                else -> Outcome.Refused(answer.status, ConnectorError(answer.header(ConnectorError.header), answer.body))
             }
         }
 

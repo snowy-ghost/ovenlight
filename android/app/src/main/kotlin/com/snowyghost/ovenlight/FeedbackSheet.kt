@@ -126,7 +126,7 @@ fun FeedbackSheet(
     val haptics = LocalHapticFeedback.current
     val tooLong = stringResource(R.string.feedback_note_too_long)
     val canSend = !sending && result != FeedbackResult.Sent &&
-        (note.text.isNotBlank() || (includeScreenshot && screenshot != null))
+        (FeedbackPayload.cleaned(note.text.toString()).isNotEmpty() || (includeScreenshot && screenshot != null))
 
     fun submit() = scope.launch {
         // Taken at once, so a second tap while the PNG is made sends nothing more.

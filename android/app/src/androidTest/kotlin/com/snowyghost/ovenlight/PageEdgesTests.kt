@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -29,7 +30,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -543,23 +543,31 @@ class PageEdgesTests {
         assertTrue(started.intents.isEmpty())
     }
 
-    /** A picker's result waits for the unlock, then reaches the page. */
+    /** A picker's result waits for the unlock, then reaches the page: another app's document, as only those are used. */
     @Test
     fun testAPickedFileReachesThePageAfterTheUnlock() {
-        val file = onMain { CaptureFileProvider.newFile(composeRule.activity, "txt").apply { writeText("hello") } }
-        val uri = FileProvider.getUriForFile(composeRule.activity, CaptureFileProvider.authority(composeRule.activity), file)
-        started.answer = {
-            locked.value = true // the return from the picker locked Ovenlight
-            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        val resolver = composeRule.activity.contentResolver
+        val details = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, "picked-${SystemClock.uptimeMillis()}.txt")
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
         }
-        loadFileInput()
-        tap()
-        waitFor("the picker") { started.intents.isNotEmpty() }
-        Thread.sleep(1_500)
-        assertEquals("nothing while locked", "ready", title())
-        locked.value = false
-        waitFor("the file in the page") { title() == "picked 1 5" }
-        file.delete()
+        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, details))
+        try {
+            resolver.openOutputStream(uri)!!.use { it.write("hello".toByteArray()) }
+            started.answer = {
+                locked.value = true // the return from the picker locked Ovenlight
+                Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }
+            loadFileInput()
+            tap()
+            waitFor("the picker") { started.intents.isNotEmpty() }
+            Thread.sleep(1_500)
+            assertEquals("nothing while locked", "ready", title())
+            locked.value = false
+            waitFor("the file in the page") { title() == "picked 1 5" }
+        } finally {
+            resolver.delete(uri, null, null)
+        }
     }
 
     // Full screen

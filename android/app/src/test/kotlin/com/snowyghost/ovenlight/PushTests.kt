@@ -320,6 +320,19 @@ class PushTests {
         assertNull("nothing left owed", owed)
     }
 
+    /**
+     * A removal its connector answers `unknown_caller`, not knowing this phone's node yet, stays
+     * owed, as one the connector failed does: that code is worth another try.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnUnknownCallerRemovalStaysOwed() = runTest {
+        val (_, _, owed) = signOut(answering = 403, body = """{"error":"unknown caller","code":"unknown_caller"}""")
+        assertNotNull("the removal was dropped", owed)
+        val (_, _, refused) = signOut(answering = 403, body = """{"error":"not invited","code":"not_invited"}""")
+        assertNull("a refusal for good is the last", refused)
+    }
+
     /** A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -356,12 +369,72 @@ class PushTests {
     }
 
     /**
-     * Signs out with one app found on the owner's computer, whose connector answers its removal
-     * with [answering]: what was posted to it and when the node logged out, the removal, and what's
-     * still owed there.
+     * An owner app removed while a Sign Out waits on an asleep computer's removal gets its own
+     * try, before the logout, and the awake computer gets its removal once.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun TestScope.signOut(answering: Int): Triple<List<String>, String, JsonElement?> {
+    @Test
+    fun testAnAppRemovedDuringASignOutsWaitGetsItsTry() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net", "recipes.tailabc123.ts.net")
+        val (coach, recipes) = rig.apps
+        val gym = WebApp("Gym", URI("https://gym.tailabc123.ts.net/"), discovered = true)
+        val order = mutableListOf<String>()
+        val asleep = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            order += request.url.host
+            if (request.url.host == recipes.host) asleep.await()
+            FetchResponse(200, "{}".toByteArray())
+        }
+        rig.clients.onLogout = { order += "logout" }
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("asked the asleep computer") { recipes.host in order }
+        keys.key(gym.host, owner = true, create = true)!!
+        rig.push.forget(gym, apps = emptyList()).joinAll()
+        signOut.join()
+        assertTrue("the removed app's removal had no try before the logout", order.indexOf(gym.host) in 0 until order.indexOf("logout"))
+        assertEquals(1, order.count { it == coach.host })
+    }
+
+    /**
+     * A Reconnect during a Sign Out, while its removals wait, closes no node under them and
+     * starts none, then or after.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAReconnectDuringASignOutWaitsForIt() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net")
+        var removals = 0
+        var closedUnderIt = false
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if ("remove" in okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()) {
+                removals += 1
+                answer.await()
+                closedUnderIt = rig.clients.nodes.first().closed
+            }
+            FetchResponse(200, "{}".toByteArray())
+        }
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("sent the removal") { removals == 1 }
+        val restart = launch { rig.nodes.owner.restart() }
+        advanceTimeBy(1_000)
+        answer.complete(Unit)
+        signOut.join()
+        restart.join()
+        advanceTimeBy(2_500)
+        assertFalse("the Reconnect closed the node under the removal", closedUnderIt)
+        assertEquals("the removal's one try", 1, removals)
+        assertEquals("the Reconnect started a node", 1, rig.clients.nodes.size)
+        assertFalse(rig.nodes.owner.isRunning)
+    }
+
+    /**
+     * Signs out with one app found on the owner's computer, whose connector answers its removal
+     * with [answering] and [body]: what was posted to it and when the node logged out, the
+     * removal, and what's still owed there.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.signOut(answering: Int, body: String = "{}"): Triple<List<String>, String, JsonElement?> {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -375,7 +448,7 @@ class PushTests {
         val order = mutableListOf<String>()
         clients.respond = { request ->
             order += "${request.url} ${okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()}"
-            FetchResponse(answering, "{}".toByteArray())
+            FetchResponse(answering, body.toByteArray())
         }
         clients.onLogout = { order += "logout" }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")

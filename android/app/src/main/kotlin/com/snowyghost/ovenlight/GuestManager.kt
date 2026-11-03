@@ -305,7 +305,10 @@ class GuestManager(
 
     private suspend fun join(inviteID: String, membershipID: String) {
         nodes.guestNode(membershipID)?.let { node ->
-            if (Claim.waits(inviteID, store[membershipID], registry.apps)) {
+            val ahead = Claim.ahead(inviteID, store[membershipID], registry.apps)
+            // One ahead waits for another name, whose rename carries this on: it waits joining, as [start] leaves it.
+            if (ahead.any { it.nameTaken == true }) return
+            if (ahead.isNotEmpty()) {
                 log("invite $inviteID waits for the claims before it")
                 return fail(inviteID, membershipID, JoinError.Network, node)
             }

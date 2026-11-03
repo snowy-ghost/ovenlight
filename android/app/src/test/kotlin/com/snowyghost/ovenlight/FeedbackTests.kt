@@ -27,6 +27,15 @@ class FeedbackTests {
         assertEquals("no screenshot key at all", strings("note" to "hi", "pageUrl" to ""), json(noteOnly))
     }
 
+    /** A note of only what the connector strips is empty, as the connector would find it. */
+    @Test
+    fun testAFeedbackNoteOfStrippedCharactersIsEmpty() {
+        assertEquals(FeedbackPayload.Problem.Empty, assertThrows(FeedbackPayload.Problem::class.java) {
+            FeedbackPayload.make(note = "\u202A", pageURL = null, png = null)
+        })
+        assertEquals("Soup\n\tbowls", FeedbackPayload.make(note = " \u2066Soup\u0000\n\tbowls\u2069", pageURL = null, png = null).note)
+    }
+
     /**
      * A fragment can hold what the page keeps from its server, such as a share link's key. The
      * query goes too, as the connector drops it, so a long one doesn't lose the page.

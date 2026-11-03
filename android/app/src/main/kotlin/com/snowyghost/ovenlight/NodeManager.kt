@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.math.pow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -14,15 +15,16 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -354,7 +356,7 @@ class MembershipNode(
     private var generation = 0
     private val restarting = AtomicBoolean(false)
 
-    /** Set by [forget]: its membership is being removed, so no start brings the node back. */
+    /** Set by [forget] until [startAfresh]: its membership is being removed, or a Sign Out runs, so no start brings the node back. */
     private var forgotten = false
 
     val isRunning: Boolean get() = node != null
@@ -368,9 +370,14 @@ class MembershipNode(
 
     // Lifecycle
 
-    /** Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing to a restart under way. */
+    /**
+     * Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing
+     * to a restart under way. Not the owner's during a Sign Out, from its removals on: a mark left
+     * by a force quit is finished at launch.
+     */
     suspend fun restart() {
-        if (state.value.isStuck || !restarting.compareAndSet(false, true)) return
+        val signingOut = id == Membership.ownerID && preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY)
+        if (state.value.isStuck || forgotten || signingOut || !restarting.compareAndSet(false, true)) return
         try {
             stop()
             start()
@@ -408,14 +415,15 @@ class MembershipNode(
      * login's connection and write over the state, so nothing else opens that directory. Later
      * steps keep their place behind it, running if it ever ends. Past [stuckAfterMillis] the state
      * says to reopen Ovenlight until the step ends, and past [withinMillis] the caller goes on (null
-     * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main.
+     * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main,
+     * and count a stretch the cached-app freezer held Ovenlight for as one tick ([tick]).
      * True if the step ended before its caller went on.
      */
     private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit): Boolean {
         val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycle.withLock {
                 val watch = scope.launch {
-                    delay(stuckAfterMillis)
+                    tick(stuckAfterMillis)
                     send(NodeEvent.Error(ConnectionCopy.stuck))
                 }
                 try {
@@ -426,8 +434,33 @@ class MembershipNode(
                 }
             }
         }
-        if (withinMillis == null) step.join() else withTimeoutOrNull(withinMillis) { step.join() }
+        if (withinMillis != null) {
+            val limit = scope.launch { tick(withinMillis) }
+            try {
+                select {
+                    step.onJoin {}
+                    limit.onJoin {}
+                }
+            } finally {
+                limit.cancel()
+            }
+        } else {
+            step.join()
+        }
         return step.isCompleted
+    }
+
+    /**
+     * Sleeps for [millis] in half-second sleeps. A frozen process's delays come due all at once
+     * when it thaws, with the phone awake all along, so a stretch frozen counts as one of them.
+     */
+    private suspend fun tick(millis: Long) {
+        var waited = 0L
+        while (waited < millis) {
+            val step = minOf(500L, millis - waited)
+            delay(step)
+            waited += step
+        }
     }
 
     /** [stop]'s work, in its turn. */
@@ -552,10 +585,16 @@ class MembershipNode(
         }
     }
 
-    /** Logs out and forgets for good, as its membership goes: no start, even one waiting on the logout, runs after. */
+    /** Logs out and forgets, as its membership goes or a Sign Out runs: no start, even one waiting on the logout, runs until [startAfresh]. */
     suspend fun forget() {
         forgotten = true
         logOutAndForget()
+    }
+
+    /** Ends [forget]'s hold, as a Sign Out ends, and starts the node now if [starting]. */
+    suspend fun startAfresh(starting: Boolean) {
+        forgotten = false
+        if (starting) start()
     }
 
     // Status and reachability
@@ -924,9 +963,30 @@ class NodeManager(
         forgetOwner()
     }
 
-    /** The end of a Sign Out: the owner's node logs out and goes, then what it found. */
+    /**
+     * The end of a Sign Out: the owner's node logs out and goes, then what it found. A call
+     * while one runs waits for it, and goes again if it marked a Sign Out after that one
+     * cleared its mark. A pass that fails throws in each call waiting on it.
+     */
     private suspend fun forgetOwner() {
-        owner.logOutAndForget()
+        do {
+            val pass = signOut ?: CompletableDeferred<Unit>().also { pass ->
+                signOut = pass
+                scope.launch {
+                    val ended = runCatching { forgetOwnerSteps() }
+                    signOut = null
+                    pass.completeWith(ended)
+                }
+            }
+            pass.await()
+        } while (ownerSignOutPending)
+    }
+
+    private var signOut: CompletableDeferred<Unit>? = null
+
+    private suspend fun forgetOwnerSteps() {
+        // Held forgotten till its end, so a start from a return to the front or Reconnect can't bring the old login or name back.
+        owner.forget()
         clients.forget(Membership.ownerID)
         // Once the node has stopped, so no discovery from before can bring them back.
         rememberOwnerSuffix(null)
@@ -941,7 +1001,7 @@ class NodeManager(
         preferences.remove(SIGN_OUT_PENDING_KEY)
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
-        if (mutableOwnerEnabled.value) owner.start()
+        owner.startAfresh(starting = mutableOwnerEnabled.value)
     }
 
     /**
