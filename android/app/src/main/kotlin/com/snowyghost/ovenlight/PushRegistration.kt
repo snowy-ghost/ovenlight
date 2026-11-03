@@ -276,7 +276,8 @@ class PushRegistration(
     fun due(app: WebApp): Pair<String, CopyMisses.Counts?>? {
         val host = Discovery.normalizedHost(app.host)
         val key = keys.key(host, owner = !app.isShared, create = true) ?: return null
-        val to = if (host in wanted) withGrant(key) else null
+        // A binding that won't open just now sends nothing, rather than a registration without the address.
+        val to = if (host in wanted) withGrant(key, keys.binding().getOrElse { return null }) else null
         // Its grant isn't in the set the relay holds yet, as for a key just made.
         if (to == null && host in wanted && fcmAddress != null) scope.launch { syncGrants(look = true) }
         val body = body(keys.publicKey(key), to, alerts = alerts(app), sleep = !app.isShared && sleep())
@@ -455,10 +456,9 @@ class PushRegistration(
         }
         if (deleteDue && binding.retired.isNotEmpty()) {
             deleteDue = false
-            // The relay answers 204 to every DELETE it takes, whether or not the secret matched, and a 4xx but a 429 to one it never will.
+            // The relay answers 204 to every DELETE it takes, whether or not the secret matched: any other answer may be an edge's in front of it.
             val left = binding.retired.filter { retired ->
-                val status = relayCall("DELETE", JsonObject(mapOf("to" to PushRegistration.to(retired.to), "secret" to JsonPrimitive(retired.secret))))?.status
-                status != 204 && (status !in 400 until 500 || status == 429)
+                relayCall("DELETE", JsonObject(mapOf("to" to PushRegistration.to(retired.to), "secret" to JsonPrimitive(retired.secret))))?.status != 204
             }
             if (left != binding.retired) binding = binding.copy(retired = left).also { withContext(io) { keys.bind(it) } }
         }
@@ -558,12 +558,12 @@ class PushRegistration(
      * put first if it changed: null while it doesn't. The test after a purchase waits for it, as
      * the relay sends only to a grant it holds.
      */
-    suspend fun confirmed(key: ByteArray): Pair<String, String>? = if (syncGrants()) withContext(io) { withGrant(key) } else null
+    suspend fun confirmed(key: ByteArray): Pair<String, String>? = if (syncGrants()) withContext(io) { withGrant(key, keys.binding().getOrNull()) } else null
 
-    /** This phone's address and [key]'s grant, while the set the relay last confirmed for that address holds the grant. Reads the binding's file. */
-    private fun withGrant(key: ByteArray): Pair<String, String>? {
+    /** This phone's address and [key]'s grant, while the set the relay last confirmed in [binding] for that address holds the grant. */
+    private fun withGrant(key: ByteArray, binding: PushKeys.Binding?): Pair<String, String>? {
         val address = fcmAddress ?: return null
-        val binding = keys.binding().getOrNull()?.takeIf { it.to == address } ?: return null
+        if (binding?.to != address) return null
         val secret = binding.secret ?: return null
         return (address to grant(key)).takeIf { grantHash(key, secret) in binding.grants }
     }
@@ -577,7 +577,7 @@ class PushRegistration(
 
     /**
      * The grant hashes of [keys], made with this phone's [secret], with their hosts, in order.
-     * The relay takes 256 at most, and the self key's is always one.
+     * The relay takes 64 at most, and the self key's is always one.
      */
     private fun grants(keys: List<PushKeys.AppKey>, secret: String): List<Pair<String, String>> {
         val (own, apps) = keys.map { it.host to grantHash(it.key, secret) }.partition { it.first == PushKeys.SELF_HOST }
@@ -875,7 +875,7 @@ class PushRegistration(
         const val CLAIM_FIELD = "ovenlight-claim"
 
         /** The most grants the relay holds for one address. */
-        private const val MAX_GRANTS = 256
+        private const val MAX_GRANTS = 64
 
         /** How many times a PUT goes, the first and each after a 409. */
         private const val PUT_TRIES = 4

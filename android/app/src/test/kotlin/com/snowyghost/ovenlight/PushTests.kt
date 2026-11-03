@@ -2010,13 +2010,13 @@ class PushTests {
         assertNotNull(push.registered(chores)["to"])
     }
 
-    /** The relay takes 256 grants at most: the self key's stays in a set that's full, so Pilot Light's test can go. */
+    /** The relay takes 64 grants at most: the self key's stays in a set that's full, so Pilot Light's test can go. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testTheSelfKeysGrantStaysInAFullSet() = runTest {
         val relay = FakeRelay()
         val preferences = MemoryStore()
-        val hosts = (0..256).map { "app$it.example.ts.net" }
+        val hosts = (0..64).map { "app$it.example.ts.net" }
         preferences.putString(PushRegistration.NOTIFIES_KEY, Json.encodeToString(hosts))
         val push = granting(relay, preferences)
         val apps = hosts.map { keys.key(it, owner = false, create = true)!! }
@@ -2033,7 +2033,7 @@ class PushTests {
         push.updateGrants()
         runCurrent()
         val put = relay.puts.last()["grants"]!!.jsonArray
-        assertEquals(256, put.size)
+        assertEquals(64, put.size)
         assertTrue(JsonPrimitive(PushRegistration.grantHash(own, relay.secret)) in put)
     }
 
@@ -2124,20 +2124,19 @@ class PushTests {
         runCurrent()
         assertEquals("tried once", 1, relay.calls.count { it.method == "DELETE" })
 
-        // Neither a 429 nor an answer that isn't the relay's, as a 200 from a sign-in page, is through: each goes again at the next return.
-        for (status in listOf(429, 200)) {
+        // Only the relay's 204 is through: a 429, a 200 from a sign-in page, or a 400 or 403 from an edge in front of the relay goes again at the next return.
+        for (status in listOf(429, 200, 400, 403)) {
             relay.answer = { if (it.method == "DELETE") FetchResponse(status) else relay.honest(it) }
             push.cameToFront()
             runCurrent()
         }
-        // The relay answers every DELETE it takes 204: one it refuses otherwise won't go through either.
-        relay.answer = { if (it.method == "DELETE") FetchResponse(400) else relay.honest(it) }
+        relay.answer = relay::honest
         push.cameToFront()
         runCurrent()
-        assertEquals(List(4) { unbind }, relay.calls.filter { it.method == "DELETE" }.map { it.body })
+        assertEquals(List(6) { unbind }, relay.calls.filter { it.method == "DELETE" }.map { it.body })
         push.cameToFront()
         runCurrent()
-        assertEquals("gone once it got through", 4, relay.calls.count { it.method == "DELETE" })
+        assertEquals("gone once it got through", 6, relay.calls.count { it.method == "DELETE" })
     }
 
     /**
@@ -2166,6 +2165,52 @@ class PushTests {
         runCurrent()
         assertEquals("again at the front", 3, relay.puts.size)
         assertNotNull(push.registered(guide)["to"])
+    }
+
+    /**
+     * A binding that won't open just now leaves the registration unsent, rather than sent without
+     * the address, which would take it from the connector until the next one.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnUnreadableBindingSendsNoRegistration() = runTest {
+        val seal = FlakySeal()
+        val keys = PushKeys(File(temp.root, "flaky.json"), seal, sealing)
+        val relay = FakeRelay()
+        val push = granting(relay, keys = keys)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+
+        seal.failure = GeneralSecurityException("refused")
+        seal.failing = { it == "relay binding" }
+        assertNull(push.due(chores))
+        seal.failure = null
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), push.registered(chores)["to"])
+    }
+
+    /** The test after a purchase goes once the claim binds, with no return to the front: the claim's answer brings it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheTestGoesOnceTheClaimBinds() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        // A connector that wants the address, with no key for it here, so there's one and nothing to claim.
+        push.replied(chores.host, push = true)
+        runCurrent()
+        var challenge: String? = null
+        relay.challenge = { challenge = it }
+        val posted = CompletableDeferred<String>()
+        val tests = MemoryStore()
+        suspend fun send() = PilotLightTest.sendIfDue("play:t1", push.fcmAddress, keys, sealing, tests, shows = { true }, confirmed = push::confirmed) { posted.complete(it) }
+        push.onAddress = { backgroundScope.launch { send() } }
+        assertFalse("unbound, it claims", send())
+        assertEquals(listOf("POST /v1/phone/claim"), relay.requests())
+
+        push.answerClaim(challenge!!)
+        val body = json(posted.await())
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), body["to"])
+        assertEquals(JsonPrimitive(PushRegistration.grant(keys.key(PushKeys.SELF_HOST, owner = false, create = false)!!)), body["grant"])
     }
 
     /** A bound phone whose set is left with no grant deletes its row, so a phone with no Pilot Light computer holds none, and keeps the address and its secret until the DELETE gets through. */
