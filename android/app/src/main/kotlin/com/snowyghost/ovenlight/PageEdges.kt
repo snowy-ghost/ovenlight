@@ -789,11 +789,12 @@ internal suspend fun afterReturnAndUnlock(activity: ComponentActivity, isLocked:
 /**
  * Whether a picker's answer is a document another app serves: a content URI on an authority
  * Ovenlight's package doesn't hold. A file URI, or one of Ovenlight's own providers, would have
- * Ovenlight read or write its own files. The camera's answer is Ovenlight's own URI, which it
- * made itself, and doesn't come through here.
+ * Ovenlight read or write its own files. A user id before the authority (`0@`) still opens that
+ * authority's provider, so it's the authority after it that counts. The camera's answer is
+ * Ovenlight's own URI, which it made itself, and doesn't come through here.
  */
 internal fun Context.isAnotherAppsDocument(uri: Uri): Boolean {
-    val authority = uri.authority ?: return false
+    val authority = uri.authority?.substringAfterLast('@') ?: return false
     return uri.scheme == ContentResolver.SCHEME_CONTENT && packageManager.resolveContentProvider(authority, 0)?.packageName != packageName
 }
 

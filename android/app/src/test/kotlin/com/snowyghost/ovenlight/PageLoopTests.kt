@@ -232,6 +232,13 @@ class PageLoopTests {
         assertTrue(activity.isAnotherAppsDocument(Uri.parse("content://com.android.externalstorage.documents/document/primary%3Aa.pdf")))
     }
 
+    /** A user id before Ovenlight's own authority, which the resolver drops, still names Ovenlight's provider. */
+    @Test
+    fun testAUserIDBeforeOvenlightsAuthorityIsStillOvenlights() {
+        assertFalse(activity.isAnotherAppsDocument(Uri.parse("content://0@com.snowyghost.ovenlight.downloads/shelf/a.pdf")))
+        assertTrue(activity.isAnotherAppsDocument(Uri.parse("content://10@com.android.externalstorage.documents/document/primary%3Aa.pdf")))
+    }
+
     /** A file input's callback, counting its answers, and the last one. */
     private class Files : ValueCallback<Array<Uri>> {
         var answers = 0
