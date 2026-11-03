@@ -193,6 +193,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// launch prewarmed before the first unlock couldn't read. The relay catches up on what it
     /// missed (`syncRelay`).
     func registerAgain() {
+        takeOwedKeys()
         sent = [:]
         let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         if saved != off { off = saved }
@@ -230,8 +231,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// sleep alert for the key that's gone.
     /// `now`: its removal goes now, and else only once something sends what's owed.
     func forget(_ app: WebApp, now: Bool = true) {
-        let registered = app.hasConnector && PushKeys.key(for: app.host, owner: !app.isShared, create: false) != nil
-        forget(host: app.host, telling: registered, through: app.membershipID, now: now)
+        forget(host: app.host, telling: app.hasConnector, through: app.membershipID, now: now)
     }
 
     /// Sign Out: tells the relay to drop those apps' grants, and the computers of the apps
@@ -291,6 +291,7 @@ final class PushRegistration: NSObject, ObservableObject {
         // A read that failed is no word of which keys are gone: what's kept of each host
         // stays, so the next sweep can still tell its connector.
         guard let keys = PushKeys.all() else { return }
+        takeOwedKeys(keys)
         for key in keys where !kept.contains(key.account) {
             guard let host = notifies.first(where: { PushKeys.account($0) == key.account }) else {
                 PushKeys.delete(account: key.account)
@@ -319,22 +320,44 @@ final class PushRegistration: NSObject, ObservableObject {
             let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
             center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
         }
-        // A read that failed leaves the key and what's kept of its host, for a later sweep to
-        // tell its connector.
-        guard let keys = PushKeys.all() else { return }
+        // Nothing more goes to its connector, and the relay's next set leaves it out.
         remember(notifies: notifies.subtracting([host]))
         let took = registered.contains(host)
         if took { registered.remove(host) }
-        let key = keys.first { $0.account == PushKeys.account(host) }?.key
-        defer { PushKeys.delete(host: host) }
-        guard telling, let key else { return }
-        var all = pending
         let slot = Self.slot(host, through: membershipID)
-        all[slot] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)), membershipID: membershipID, since: .now, registered: took)
-        pending = all
+        // Owed before the key is read, which can fail: a removal already owed there stands,
+        // and else this one takes the key once the keys read (`takeOwedKeys`).
+        if telling, pending[slot] == nil {
+            var all = pending
+            all[slot] = Pending(body: nil, membershipID: membershipID, since: .now, registered: took)
+            pending = all
+        }
+        // Until they read, the relay still allows the removed computer.
+        guard let keys = PushKeys.all() else { return }
+        takeOwedKeys(keys)
+        PushKeys.delete(host: host)
         // Its own, even during a Sign Out, whose one try for each removal it found came before
         // this one. What else is owed goes at the next look.
         if now { sendRemoval(at: slot) }
+    }
+
+    /// Gives each removal owed while the keys couldn't be read the key its app had, then lets
+    /// the key go: one whose key is gone has nothing left to forget. At each return to the
+    /// front and each look, so at the first once the keys read again.
+    private func takeOwedKeys(_ read: [PushKeys.AppKey]? = nil) {
+        let unread = pending.filter { $0.value.body == nil }
+        guard !unread.isEmpty, let keys = read ?? PushKeys.all() else { return }
+        for (slot, _) in unread {
+            let host = String(slot.prefix { $0 != " " })
+            guard let key = keys.first(where: { $0.account == PushKeys.account(host) })?.key else {
+                drop(slot)
+                continue
+            }
+            var all = pending
+            all[slot]?.body = Self.removal(key: PushKeys.publicKey(of: key))
+            pending = all
+        }
+        for host in Set(unread.keys.map { String($0.prefix { $0 != " " }) }) { PushKeys.delete(host: host) }
     }
 
     /// Where a removal waits: its host and the guest membership whose node it goes through,
@@ -356,13 +379,14 @@ final class PushRegistration: NSObject, ObservableObject {
     func retryPending() -> [Task<Void, Never>] {
         // A Sign Out gives the owner's node's removals their one try itself (`forgetOwnersApps`).
         let signingOut = NodeManager.shared.signingOut
+        takeOwedKeys()
         return pending.compactMap { slot, owed in signingOut && owed.membershipID == nil ? nil : sendRemoval(at: slot) }
     }
 
     /// Sends the removal owed at `slot`, unless a send is on its way there or its node isn't up.
     @discardableResult
     private func sendRemoval(at slot: String) -> Task<Void, Never>? {
-        guard sending[slot] == nil, let owed = pending[slot] else { return nil }
+        guard sending[slot] == nil, let owed = pending[slot], let body = owed.body else { return nil }
         let nodes = NodeManager.shared
         let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
         guard let node, Date.now.timeIntervalSince(owed.since) < Self.pendingFor else {
@@ -371,7 +395,7 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         guard node.state == .ready, let session = node.makeSession(timeout: 20) else { return nil }
         let task = Task {
-            let outcome = await Self.post(owed.body, to: String(slot.prefix { $0 != " " }), session: session)
+            let outcome = await Self.post(body, to: String(slot.prefix { $0 != " " }), session: session)
             session.finishTasksAndInvalidate()
             sending[slot] = nil
             removing.remove(slot)
@@ -872,7 +896,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// it (nil for the owner's own), and when the app was removed.
     /// `registered`: its connector took this iPhone's registration (`registered`).
     struct Pending: Codable, Equatable {
-        var body: Data
+        /// None until the keys read, to find the key the app had (`takeOwedKeys`).
+        var body: Data?
         var membershipID: String?
         var since: Date
         var registered = false
