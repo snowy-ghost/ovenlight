@@ -129,9 +129,7 @@ final class AppRegistry: ObservableObject {
     /// stops being a starter, and starts in a fresh data store, since whoever relayed the link
     /// could have signed the starter. Every app of the membership takes the owner's name as
     /// this claim gave it, the same one its membership keeps. Nil, adding nothing, for a host
-    /// another membership holds (see `isShared(_:outside:)`), and nil too when the list
-    /// couldn't be saved: the app stays listed here, and the next save, or the same call
-    /// again, keeps it.
+    /// another membership holds (see `isShared(_:outside:)`) or when the list couldn't be saved.
     @discardableResult
     func addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = nil,
                    starterExpires: Date? = nil, starterInvite: String? = nil) -> WebApp? {
@@ -169,9 +167,12 @@ final class AppRegistry: ObservableObject {
         app.sharedBy = sharedBy
         app.isNew = true
         apps.append(app)
-        let saved = save()
+        guard save() else {
+            apps.removeLast()
+            return nil
+        }
         Task { await refreshMetadata(for: app.id) }
-        return saved ? app : nil
+        return app
     }
 
     /// Whether an app of a membership other than `membershipID` (any, when nil) is at `host`.

@@ -750,11 +750,9 @@ final class GuestManager: ObservableObject {
         // The membership's owner name stays until a claim gives one, and the claim's names
         // replace the link's on this app.
         let invite = claim.invite
-        // One listed though its save failed keeps its copy.
         if registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
                                sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
-                               starterExpires: starter.expires, starterInvite: inviteID) == nil,
-           registry?.apps.contains(where: { $0.dataStoreID == starter.storeID }) != true {
+                               starterExpires: starter.expires, starterInvite: inviteID) == nil {
             CopyStore.shared.remove(starter.storeID)
         }
     }

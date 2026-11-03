@@ -957,20 +957,27 @@ final class MembershipTests: XCTestCase {
         XCTAssertNotNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m2", sharedBy: "Kim"))
     }
 
-    /// An app whose list couldn't be saved isn't added as far as its claim knows, and the same
-    /// add again saves the app it left listed.
+    /// An app whose list couldn't be saved isn't added, and a claim for a starter app that
+    /// couldn't be saved ends the starter for good only once the same claim again is saved.
     func testAFailedRegistrySaveFailsTheAdd() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
-        registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley")
+        func claim(_ name: String, _ host: String) -> WebApp? {
+            registry.addShared(name: name, host: host, slug: name, membershipID: "m1", sharedBy: "Riley")
+        }
+        func saved() -> [WebApp] { AppRegistry(directory: dir, session: { _ in nil }).apps }
+        registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1",
+                           sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i0")
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path) }
-        XCTAssertNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley"))
-        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.name), ["Echo Board"])
+        XCTAssertNil(claim("Notes", "notes.taildef456.ts.net"))
+        XCTAssertEqual(registry.apps.map(\.name), ["Echo Board"], "nothing added")
+        XCTAssertNil(claim("Echo Board", "echo-board.taildef456.ts.net"))
+        XCTAssertEqual(saved().map(\.isStarter), [true])
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
-        XCTAssertNotNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley"))
-        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.name), ["Echo Board", "Notes"])
+        XCTAssertNotNil(claim("Echo Board", "echo-board.taildef456.ts.net"), "the starter it ended in memory is saved")
+        XCTAssertEqual(saved().map(\.isStarter), [false])
     }
 }
 
@@ -1372,7 +1379,8 @@ final class GuestCleanupTests: XCTestCase {
         let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
         await guests.claimed(invite.invite, in: membershipID, ClaimResponse(app: "echo-board", appName: "Echo Board", owner: "Riley"), node: node)
         XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [invite.invite])
-        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.count, 0)
+        XCTAssertEqual(guests.phases[invite.invite], .failed(.network), "not joined")
+        XCTAssertEqual(registry.apps.count, 0)
         guests.registry = launcher
         await guests.cancel(invite.invite)
         await NodeManager.shared.removeGuest(membershipID)
