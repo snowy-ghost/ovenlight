@@ -242,7 +242,7 @@ which a web page sends, gets 403 `bad_request`. Registers the calling phone's pu
 this app (Pilot Light):
 
 ```json
-{"key": "<the phone's X25519 public key for this app, base64>", "to": {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}, "alerts": true, "wakes": true, "sleep": true, "misses": {"none": 1, "old": 2}}
+{"key": "<the phone's X25519 public key for this app, base64>", "to": {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}, "grant": "<the phone's push grant for this app, base64url>", "alerts": true, "wakes": true, "sleep": true, "misses": {"none": 1, "old": 2}}
 ```
 
 `to` is where the phone takes pushes, an object naming exactly one transport: `apns` for
@@ -250,11 +250,15 @@ an iPhone's APNs device token, or an Android phone's Firebase installation ID (F
 `{"fcm": {"fid": "<FID>"}}`, 22 letters, digits, `_` and `-`, or on a phone whose Play
 services predate FID registration `{"fcm": {"token": "<FCM registration token>"}}`, 32 to
 4,096 letters, digits and `_:.-`: exactly one of the two, kept as given since its case
-matters. A phone sends `to` only to a computer whose last answer said `notifies` (an
-iPhone) or `push` (an Android phone), so it goes only to a computer that says it has
-Pilot Light (a modified connector can say so without a purchase), and the phone registers
-again at once when an answer changes that. Without `to`, as before such an answer
-or on an iPhone whose push registration failed, a phone still gets mailbox copies. `alerts`
+matters. `grant` is the phone's push grant for this app, 16 bytes in base64url without
+padding ([Push grants](#push-grants)): a `to` without one is 400 `bad_request`, and one
+without `to` isn't kept. A phone sends `to` and `grant` only once the relay has confirmed
+a set of grants holding this one at that address, and only to a computer whose last
+answer said `notifies` (an iPhone) or `push` (an Android phone), so they go only to a
+computer that says it has Pilot Light (a modified connector can say so without a
+purchase), and the phone registers again at once when an answer changes that. Without
+`to`, as before such an answer or on an iPhone whose push registration failed, a phone
+still gets mailbox copies. `alerts`
 sends it this app's notifications, `wakes` a push when its mailbox copy changes, and
 `sleep` the computer's sleep alert, honored only from the owner. Each needs `to`. On
 iPhone, `alerts` is notifications allowed and the app not muted, `sleep` is notifications
@@ -281,7 +285,7 @@ purchase that turns its Pilot Light on.
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the
 same person's with that key. It answers `{}`. Both answer 400 `bad_request` for a
-malformed body, key (one nothing can be sealed for included) or `to`, and 405
+malformed body, key (one nothing can be sealed for included), `to` or `grant`, and 405
 `bad_request` for a method other than POST. Ovenlight registers when the app's computer
 answers, once each time Ovenlight comes to the front and again whenever it changes (a new
 address, key or switch), at once when the person turns the app's notifications on or off
@@ -291,13 +295,18 @@ owner's tailnet logged in until then, even after Leave. That device holds nothin
 logs out once no removal is owed through it. One the owner removed owes none, since the
 connector forgot its registrations with it, and logs out at once. The connector keeps one registration for each app and device, and for each
 app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
-two, with or without an address. It forgets one once the device no longer reaches the app
-(as once its sync with the tailnet finds the device deleted) or the push service no
-longer takes its address. For the owner's devices it also reads the network maps of the
-running app nodes, and forgets a device's registration once the maps have shown it gone
-for 90 seconds or more. A device is gone when the maps lack it or hold it only with its
-key expired, as a phone's Sign Out leaves it. An offline device stays in the maps and is
-kept. How messages are sealed: [security.md](security.md#pilot-light).
+two, with or without an address. Every push to an address (an app's notification, a
+sleep alert or its all-clear, and a mailbox wake) carries its registration's `grant`.
+The connector forgets a registration once the device no longer reaches the app (as once
+its sync with the tailnet finds the device deleted). It forgets only the address and
+`grant`, keeping the key for copies, once the push service no longer takes the address,
+or once the relay answers that the phone there doesn't allow the grant (`not_allowed`
+for a send or a wake, or a sleep alert's index in a check-in answer's `notAllowed`), for
+every registration holding that grant. For the owner's devices it also reads the network
+maps of the running app nodes, and forgets a device's registration once the maps have
+shown it gone for 90 seconds or more. A device is gone when the maps lack it or hold it
+only with its key expired, as a phone's Sign Out leaves it. An offline device stays in
+the maps and is kept. How messages are sealed: [security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
 
@@ -690,6 +699,51 @@ On Android:
   `sleep`) as false at the next registration.
 - **A tap** opens the app at the message's `path`, under the same rule, once Ovenlight is
   unlocked.
+
+### Push grants
+
+On both phones, the relay sends to an address only for an app the phone there allows. An
+app's grant `g` is HKDF-SHA256 of the phone's push private key for the app as raw bytes,
+with an empty salt and the info `ovenlight push grant v1`: 16 bytes, in base64url without
+padding. Pilot Light's test notification uses the grant of the phone's own key for it.
+The connector sends `g` with each push. The phone tells the relay only `gh`, the SHA-256
+of SHA-256(`g`) followed by SHA-256(`S`), each 32 raw bytes, in base64url without
+padding, where `S` is the 32-byte secret the phone made for that address. A new `S` comes
+with each claim, so no two of the relay's rows hold the same hash, even one phone's
+before and after its address changes. For the key of bytes 0x01 to 0x20, `g` is
+`EuthPyuOWDx37c7miVWazQ` and SHA-256(`g`) is `ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0`.
+With `S` of bytes 0x21 to 0x40, SHA-256(`S`) is
+`fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
+`yFER6D2F8h37TRCO9VCZV46XfixsGqwnzoA2Ev2CdNI`.
+
+- **Claiming:** `POST /v1/phone/claim` with `{"to": <address>}`, `to` as in
+  [`POST /__ovenlight/push`](#post-__ovenlightpush), answers 202 `{}` whether or not
+  anything was pushed. The relay pushes the address a challenge `c` at most once in each
+  10-minute window and 6 times a day, whoever claims it: to APNs a background push,
+  `{"aps": {"content-available": 1}, "ovenlight-claim": "<c>"}`, and to FCM the data
+  `{"ovenlight-claim": "<c>"}` at normal priority, each kept 10 minutes. `c` holds in its
+  window and the next.
+- **Binding:** the phone answers with `PUT /v1/phone`, `{"to", "c", "newSecret", "seq",
+  "grants"}`, where `newSecret` is its new `S` in base64url without padding. That
+  replaces any binding before. Later PUTs carry `"secret"`, the same value, in place of
+  `c` and `newSecret`, each with a `seq` above the last. `grants` is the whole set, at
+  most 256 `gh`. A PUT answers 200 `{"seq"}`. When `c` or the secret doesn't match, it
+  answers 401 `unauthorized`, and the phone claims again. When `seq` isn't above the
+  relay's, it answers 409 `stale` with the relay's `seq`, and the phone sends again above
+  that. `DELETE /v1/phone` with `{"to", "secret"}` forgets the address, answering 204
+  either way.
+- **When:** a phone claims only once it has an app whose computer says it has Pilot
+  Light, or its own purchase makes the test notification's key, so a phone with no Pilot
+  Light computer never sends the relay its address. Its set holds a grant for each such
+  app, and the test notification's. It PUTs the set whenever that changes: an app added
+  or removed (by the person, or by the owner removing them), Sign Out, and the test key
+  made, before the test notification. A bound phone also PUTs at a return to the front
+  once its last confirmed PUT is over 300 days old, since the relay deletes an address's
+  row 400 days after its last use. When its token or FID changes, it deletes the old
+  address's row, keeping that address and its secret until the relay answers 204 (it
+  tries at each return to the front), and claims the new one.
+- **Registering:** a phone sends a computer `to` and `grant` only once the relay has
+  answered 200 to a `seq` whose `grants` holds that grant's `gh`.
 
 ## When sharing ends, on the phone
 

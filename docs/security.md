@@ -509,18 +509,40 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   the message. To Google, only the sealed message as data, which the Android phone opens
   and shows itself.
   Never an app's name or the text. The relay knows which computer sent it, by its random
-  ID, and the purchase that pays for it. After a purchase, or a restore that finds one,
+  ID, the purchase that pays for it, and the push grant it carries (below), which tells
+  a phone's apps apart without naming them. After a purchase, or a restore that finds one,
   the owner's phone itself sends the relay a test notification request, again until one
   reaches the phone, with the purchase and its push address, from the phone's own IP
   address. It also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its notifications to 15 phones,
   with 5 more places kept for the owner's sleep alerts. A guest's device can use up the 15
-  by registering new addresses, but not the 5, and an address keeps
-  its place for 30 days after its last alert, the owner's own phones included. The
-  connector sends the owner's registrations first, and the relay frees an address that
-  its push service answers is gone, but a device registering real addresses can still
-  fill the rest. Phones past the line get no alerts until a place frees, and
+  by registering new addresses, but not the 5, and only addresses whose phones allow that
+  app take one. An address keeps its place for 30 days after its last alert, the owner's
+  own phones included. The connector sends the owner's registrations first, and the
+  relay frees an address that its push service answers is gone, or whose phone no longer
+  allows the grant, but someone holding enough real addresses, each bound at the relay,
+  can still fill the rest. Phones past the line get no alerts until a place frees, and
   `ovenlight pilot-light` counts the alerts not delivered.
+- **Push grants.** A token alone gets nothing through the relay: it sends to an address
+  only for an app the phone there allows, by a grant derived from the phone's private key
+  for that app ([protocol.md](protocol.md#push-grants)). The phone hands a computer its
+  address only with that grant, once the relay has confirmed it. Every phone that uses an
+  app whose computer has Pilot Light, a guest's included, tells the relay its grants from
+  its own IP address: it claims its address, answers the challenge the relay pushes
+  there (at most one in 10 minutes and 6 a day), and sends its set under a secret it
+  made, again whenever the set changes and at least every 300 days while in use. A phone
+  with no Pilot Light computer and no purchase of its own never does. For each address,
+  under a hash of it, the relay keeps a hash of that secret, a counter, a hash of each
+  grant the phone allows (mixed with the secret's, so it matches no other row's), when it
+  last pushed a challenge there and how many that day, and the day the address was last
+  used: no token, key, computer or purchase. It deletes the row when the push service
+  says the address is gone, when the phone unbinds it (as when its token changes), or 400
+  days after its last use. Removing an app from Ovenlight and Sign Out take the app's
+  grant away at the relay as soon as the phone reaches it, even with the computer off,
+  and so does a removal by the app's owner once the phone learns of it. A computer that
+  kept the address then gets `not_allowed`, and its connector drops the address. Someone
+  who knows an address can spend its day's 6 challenges, holding back a phone that lost
+  its row until the next day.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
@@ -529,7 +551,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   needed. Whoever holds the proof
   can use the relay as that purchase, so
   it travels only between the owner's own devices, and the relay limits each purchase to
-  ten connectors, 100 messages a minute and 2,000 a day.
+  ten connectors, 100 messages a minute and 2,000 a day. The relay asks the store about
+  a purchase that counts once a day, and again after the store notifies it of a change,
+  so a refund ends Pilot Light within a day.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
@@ -563,14 +587,13 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   control socket, like every other command.
 - **Who registers.** Only Ovenlight itself: the connector refuses a registration that
   carries `Origin` or `Sec-Fetch-Site`, so no web page, not even the app's own, can send
-  someone's notifications to a device of its choosing. A message the phone can't open,
-  which anyone holding its token could send, shows the relay's generic text quietly on an
-  iPhone and nothing on Android.
+  someone's notifications to a device of its choosing.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, for every device of an unpublished app, and once the
   [sync](#revocation) finds the device deleted from the tailnet (within about 6
   minutes), yours included, which
-  needs an API credential stored with `ovenlight auth set`.
+  needs an API credential stored with `ovenlight auth set`. A registration loses its
+  address once the relay answers that the phone there no longer allows its grant.
 
 ### In the mailbox
 
@@ -593,9 +616,11 @@ somewhere that isn't the owner's, so it is sealed like a message.
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy.
   The relay paces wakes per phone token, two an hour across every computer, as Apple
-  asks. Someone who knows a phone's token (an owner of another computer it joined) can
-  spend that pace, and other computers' copies and removals then reach the phone when it
-  next opens or when the hour resets. Nothing is exposed.
+  asks, and counts only wakes for apps the phone allows. The purchases waking one phone
+  take turns: one woken there more recently than another that asked in the last 2 hours
+  waits until that one is woken, so one purchase's computers asking all the time can't
+  hold both wakes. Another computer's copies and removals can still wait for a later
+  wake, or until the phone next opens. Nothing is exposed.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
   of that person's devices the mailbox holds a copy for, and turning copies off seals an
   `off` record. A phone with only a direct copy (of an app the mailbox leaves out, or
