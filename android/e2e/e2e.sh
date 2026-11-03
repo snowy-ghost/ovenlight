@@ -80,7 +80,8 @@
 # fake FCM, and a connector holding a purchase the relay's test root signed. With no Firebase
 # project, the debug build's pushAddress stands in for Firebase's (an installation ID, or a token
 # with FCM_FIELD=token), and each send the fake FCM prints is handed to the phone through
-# DebugPushReceiver. The owner's phone registers its FCM address once a reply says push, and with
+# DebugPushReceiver. The owner's phone registers its FCM address once a reply says push and the
+# relay's challenge, handed over the same way, binds it, and with
 # alerts on once notifications are allowed; a notify reaches the fake at high priority with only
 # the sealed message, and shows on the app's channel; a write through Recipes reaches the relay
 # sealed at the connector's round; with the connector stopped and the phone's own copy deleted, a
@@ -990,6 +991,14 @@ EOF
     a shell "am broadcast -n $PKG/.DebugPushReceiver $*" >/dev/null
     until_ok 30 logged "$since" "debugPush: done" OvenlightLab || fail "the debug receiver didn't finish: $(a logcat -d -T "$since" -s OvenlightLab Ovenlight 2>/dev/null | tail -10)"
   }
+  # The relay's last challenge to address $2 since the first $1 sends, handed to the phone as
+  # Firebase would, so the phone binds its address and registers it with its grant.
+  claimed() {
+    local c
+    until_ok 90 send_to $1 $2 ovenlight-claim || fail "no challenge reached the fake FCM for $2: $(sends $1)"
+    c=$(sends $1 | python3 -c 'import json, sys; print([m for m in map(json.loads, sys.stdin) if m.get(sys.argv[2]) == sys.argv[1] and sys.argv[3] in m["data"]][-1]["data"][sys.argv[3]])' $2 $FCM_FIELD ovenlight-claim)
+    hand_over --es ovenlight-claim "'$c'"
+  }
   # Ovenlight's notifications in the shade: channel, title and text, one per line.
   shade() { a shell dumpsys notification --noredact | python3 -c '
 import re, sys
@@ -1061,9 +1070,11 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
     local pass=$1 token=$2 start key slot before since_open n send line
     say "pilotlight ($pass): the owner's phone registers Recipes, $([[ $token == - ]] && echo "with no address" || echo "with its FCM address once a reply says push")"
     since_open=$(phone_now)
+    n=$(sent_count)
     # Signed in as owner_launcher signs in, but the question may cover the launcher before it's read.
     launch --ei keepWarmSettleSeconds 2 --es controlURL $CTRL --es authKey $KEY
     start=$SECONDS
+    [[ $token == - ]] || claimed $n $token
     until_ok 120 registration owner $token 0 $owner_keys || fail "no registration for the owner's phone at token $token: $(cat $D/st/push.json 2>/dev/null)"
     key=$(registration owner $token 0 $owner_keys)
     if [[ $token == - ]]; then
@@ -1241,6 +1252,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   start=$SECONDS
   until_ok 120 box find s || fail "no starter copy reached the relay: $(tail -5 $D/connector.log)"
   starter=$(box find s)
+  # The name is held by an empty starter before the link exists, and the copy takes its place.
+  until_ok 120 box sealed $starter 'Recipe Box' || fail "the starter on the relay never held Recipes: $(box sealed $starter 'Recipe Box' 2>&1)"
   note "$(box sealed $starter 'Recipe Box'), $((SECONDS - start)) s after the invite"
   stop_connector
 
@@ -1278,11 +1291,13 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   # Sam's opening before Keep Warm covered guests counted for nothing: the copy waits for the
   # next, and so does a reply that says push.
   since_open=$(phone_now)
+  n=$(sent_count)
   launch
   start=$SECONDS
   # The claim's reply said notifies, with Recipes open: the question waited for the launcher.
   allow_notifications 60 || { shot pilotlight-guest-ask-failed; fail "Ovenlight didn't ask Sam for notifications: $(screen_text | tr '\n' '|')"; }
   await_text 60 "Recipes, from Owen" || fail "no Recipes in Sam's launcher: $(screen_text | tr '\n' '|')"
+  claimed $n $guest_token
   until_ok 60 registration guest $guest_token 1 || fail "Sam's phone didn't register its FCM address with alerts on: $(cat $D/st/push.json)"
   logged "$since_open" "notifications: Firebase started" || fail "no reply said push to Sam's phone"
   note "a reply said push, and Sam's phone registered its FCM address, wakes and alerts on, $((SECONDS - start)) s after the launch"
