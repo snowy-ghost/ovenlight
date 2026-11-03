@@ -297,7 +297,8 @@ func TestProxyClosesAfterABody(t *testing.T) {
 }
 
 // The connector's own namespace never reaches the app, however the path is spelled: the
-// guard cleans it, reads a backslash as a slash and ignores ASCII case.
+// guard looks at it raw and cleaned, reads a backslash as a slash, ignores ASCII case and
+// takes /__ovenlight with a ; parameter or a dot after it for itself.
 func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 	var hits atomic.Int32
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -323,6 +324,12 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 		{"/x/%2e%2e/__ovenlight/x", false},
 		{"/__OVENLIGHT/x", false},
 		{"/__ovenlight\\whoami", false},
+		{"/__ovenlight/../x", false},
+		{"/__ovenlight/..", false},
+		{"/__OVENLIGHT\\..\\x", false},
+		{"/__ovenlight;x/whoami", false},
+		{"/__ovenlight./x", false},
+		{"/__ovenlight%2e/x", false},
 		{"/__ovenlightx", true},
 		{"/app/__ovenlight/", true},
 	} {

@@ -238,11 +238,17 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 }
 
-// inOwnNamespace reports whether an app that cleans the path, reads a backslash as a slash
-// or ignores ASCII case would take it for one under /__ovenlight/.
+// inOwnNamespace reports whether an app that routes on the raw path or the cleaned one,
+// reads a backslash as a slash or ignores ASCII case would take it for one under
+// /__ovenlight/, or for /__ovenlight with a ; parameter or a dot after it.
 func inOwnNamespace(p string) bool {
-	p = strings.ToLower(path.Clean(strings.ReplaceAll(p, `\`, "/")))
-	return p == "/__ovenlight" || strings.HasPrefix(p, "/__ovenlight/")
+	p = strings.ToLower(strings.ReplaceAll(p, `\`, "/"))
+	for _, p := range []string{p, path.Clean(p)} {
+		if rest, ok := strings.CutPrefix(p, "/__ovenlight"); ok && (rest == "" || strings.ContainsRune("/;.", rune(rest[0]))) {
+			return true
+		}
+	}
+	return false
 }
 
 // whoami is who the caller is to this app.
