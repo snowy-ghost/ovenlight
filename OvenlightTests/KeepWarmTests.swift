@@ -4055,6 +4055,61 @@ final class StarterCopyTests: XCTestCase {
         await guests.leave(membershipID)
     }
 
+    /// A starter copy the link's key signed, for a host the node's status doesn't list, doesn't
+    /// open: whoever relayed the link could have swapped the host for a made-up one under the
+    /// owner's suffix and signed a starter for it. No app is added and the copy isn't kept. The
+    /// same starter opens once the status lists the host, offline as a computer that's off is.
+    func testAStarterForAHostMissingFromThePeersDoesntOpen() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let vectors = try MailboxVectors.load()
+        let signer = Curve25519.Signing.PrivateKey()
+        var link = invite()
+        link.sign = MailboxSeal.name(signer.publicKey.rawRepresentation)
+        NetworkPath.shared.pretend(satisfied: false)
+        await guests.accept(link)
+        NetworkPath.shared.pretend(satisfied: true)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: link.invite))
+        addTeardownBlock { @MainActor in await guests.leave(membershipID) }
+        NodeManager.shared.memberships.update(membershipID) { membership in
+            for index in membership.pendingClaims.indices { membership.pendingClaims[index].registeredNode = true }
+        }
+
+        // The relay serves the starter, made now and signed with the link's key, and its body.
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(vectors.starter.plain.utf8)) as? [String: Any])
+        fields["host"] = appHost
+        fields["invite"] = link.invite
+        fields["made"] = ISO8601DateFormatter().string(from: .now)
+        fields["expires"] = ISO8601DateFormatter().string(from: .now + 7 * 24 * 3600)
+        let plain = try JSONSerialization.data(withJSONObject: fields)
+        let keys = MailboxSeal.Starter(authKey: link.key, host: appHost)
+        let sealed = try XCTUnwrap(AES.GCM.seal(try signer.signature(for: plain) + plain, using: keys.key).combined)
+        let paths = ["/v1/box/s/\(keys.name)", "/v1/box/c/AAECAwQFBgcICQoLDA0ODw"]
+        StubProtocol.answers[paths[0]] = (200, [:], sealed)
+        StubProtocol.answers[paths[1]] = (200, [:], try XCTUnwrap(Data(base64Encoded: vectors.body.sealed)))
+        let store = temporaryStore(self)
+        let root = store.root.deletingLastPathComponent()
+        let mailbox = guests.mailbox
+        guests.mailbox = Mailbox(relay: URL(string: "https://relay.test/")!, session: StubProtocol.session(), store: store,
+                                 ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")),
+                                 staging: root.appendingPathComponent("staged"))
+        addTeardownBlock { @MainActor in
+            guests.mailbox = mailbox
+            for path in paths { StubProtocol.answers[path] = nil }
+        }
+        func status(listing peer: String) -> TailnetStatus? {
+            TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"riley@","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"Peer":{"p0":{"DNSName":"\#(peer).","OS":"linux","Online":false,"UserID":1,"Tags":["tag:ovenlight-app-recipes"]}}}"#.utf8))
+        }
+
+        await guests.openStarter(link.invite, in: membershipID, status: status(listing: "notes.tailabc123.ts.net"))
+        XCTAssertFalse(registry.apps.contains { $0.membershipID == membershipID }, "the starter for an unlisted host added its app")
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: store.root.path)) ?? [], [], "the starter's copy was kept")
+
+        await guests.openStarter(link.invite, in: membershipID, status: status(listing: appHost))
+        let starter = try XCTUnwrap(guests.starterApp(for: link.invite), "the starter for a listed host didn't open")
+        XCTAssertNotNil(store.copy(for: starter.dataStoreID))
+    }
+
     /// The claim starts the starter's app in a fresh data store and drops the starter's, copy
     /// and all: whoever relayed the link could have signed what the starter left there.
     func testAClaimStartsTheAppInAFreshDataStore() async throws {

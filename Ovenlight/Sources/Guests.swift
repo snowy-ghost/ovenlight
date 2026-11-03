@@ -311,6 +311,8 @@ final class GuestManager: ObservableObject {
     @Published var notice: GuestNotice?
     /// Invites whose join screen shows, which says itself why a join failed.
     var shownJoins: Set<String> = []
+    /// Where starter copies come from: tests serve their own.
+    var mailbox = Mailbox.shared
 
     private var inFlight: Set<String> = []
     /// Memberships whose leave is under way.
@@ -684,7 +686,7 @@ final class GuestManager: ObservableObject {
         phases[inviteID] = .claiming
         // A computer listed offline won't answer the claim soon: its starter copy, if it
         // left one, opens meanwhile.
-        if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID) }
+        if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID, status: status) }
         let pending = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }
         let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: pending?.accepted ?? .now),
                                   name: pending?.name)
@@ -714,7 +716,7 @@ final class GuestManager: ObservableObject {
                 router?.afterClear { self.notice = notice }
             }
         case .retry:
-            await openStarter(inviteID, in: membershipID)
+            await openStarter(inviteID, in: membershipID, status: await node.currentStatus())
             await fail(inviteID, in: membershipID, .network, node: node)
         }
     }
@@ -744,14 +746,20 @@ final class GuestManager: ObservableObject {
     /// Adds the app from the invite's starter copy, when its connector left one in the
     /// mailbox and the link's signing key signed it, so it opens while the claim waits for
     /// the computer. Not for an app already here, which keeps its own storage.
-    private func openStarter(_ inviteID: String, in membershipID: String) async {
+    /// Only for a host the node's `status` lists among its peers, online or offline. Whoever
+    /// relays a link can swap its host for a made-up one under the owner's suffix and sign a
+    /// starter for it, but a guest's tag reaches only the owner's app nodes, so a listed host is
+    /// the real one. A guest claiming a second app through another one has no starter until the
+    /// retag lists the host.
+    func openStarter(_ inviteID: String, in membershipID: String, status: TailnetStatus?) async {
         guard let claim = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID }),
+              status?.peers.contains(where: { Discovery.normalizedHost($0.dnsName) == claim.invite.host }) == true,
               claim.invite.sign != nil, NetworkPath.shared.isSatisfied,
               registry?.apps.contains(where: { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == claim.invite.host }) == false
         else { return }
-        guard let starter = await Mailbox.shared.openStarter(for: claim) else { return }
+        guard let starter = await mailbox.openStarter(for: claim) else { return }
         // The claim may have landed or been withdrawn meanwhile.
-        guard pendingInvite(inviteID, in: membershipID) != nil else { return CopyStore.shared.remove(starter.storeID) }
+        guard pendingInvite(inviteID, in: membershipID) != nil else { return mailbox.store.remove(starter.storeID) }
         log.notice("\(claim.invite.host, privacy: .private(mask: .hash)): opening its starter copy while the claim waits")
         // The membership's owner name stays until a claim gives one, and the claim's names
         // replace the link's on this app.
@@ -759,7 +767,7 @@ final class GuestManager: ObservableObject {
         if registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
                                sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
                                starterExpires: starter.expires, starterInvite: inviteID) == nil {
-            CopyStore.shared.remove(starter.storeID)
+            mailbox.store.remove(starter.storeID)
         }
     }
 
