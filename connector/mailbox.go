@@ -461,13 +461,13 @@ func (d *daemon) mailboxRound() bool {
 		}
 		if relayCode(err) == push.CodeStale {
 			r.undone = true // the next round's goes a day further ahead
-			return true
-		}
-		if err != nil {
+		} else if err != nil {
 			r.failed("sending the mailbox's index", err)
 			if !rateLimited(err) {
 				return true
 			}
+		}
+		if err != nil {
 			// A revocation needs no index first: it names no body, and the next index names its
 			// slot. Copies and starters go after one, and so do deletions.
 			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() })

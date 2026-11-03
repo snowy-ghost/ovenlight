@@ -5984,6 +5984,24 @@ func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
 	}
 }
 
+// An index refused stale even a day ahead, as after the clock went back further, holds back
+// no removal: it goes in the round that finds it, as it does past a rate limit.
+func TestMailboxIndexStaleTwiceStillSendsRemovals(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	phone := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.relay.mu.Lock()
+	s.relay.indexed = s.clock.now().Add(72 * time.Hour).UnixMilli()
+	s.relay.mu.Unlock()
+	s.remove(sam)
+	s.round(0)
+	if got := s.manifest(phone); got.Kind != mailbox.KindRemoved {
+		t.Errorf("Sam's slot after two stale indexes: %+v", got)
+	}
+}
+
 // The index's seq keeps rising across a restart, with the ledger kept or lost, so the
 // relay applies the first index after it without a stale refusal.
 func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
