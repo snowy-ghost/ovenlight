@@ -378,7 +378,8 @@ func (t *boxTarget) revocation() bool {
 }
 
 // placeholder is an empty starter, which keeps a name no starter should go to (see
-// holdName).
+// holdName). It goes as a revocation does: one small write naming no body, outside the
+// budget for copies and starters.
 func (t *boxTarget) placeholder() bool { return t.man.Kind == mailbox.KindStarter && t.job == nil }
 
 func (t *boxTarget) bodies() []string {
@@ -517,9 +518,9 @@ func (d *daemon) mailboxRound() bool {
 			}
 		}
 		if err != nil {
-			// A revocation needs no index first: it names no body, and the next index names its
-			// slot. Copies and starters go after one, and so do deletions.
-			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() })
+			// A revocation or an empty starter needs no index first: it names no body, and the
+			// next index names its slot. Copies and starters go after one, and so do deletions.
+			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !t.placeholder() })
 			clear(r.drop)
 			clear(r.unname)
 		} else {
@@ -575,9 +576,7 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 		r.rebuilding = now.Before(rb.Until) && slices.ContainsFunc(r.wanted, func(key string) bool { return !rb.Slots[key] })
 	}
 	if r.paused = held; held {
-		// A rate limit holds back only copies and starters (see failed), empty ones too.
-		r.jobs = nil
-		r.targets = slices.DeleteFunc(r.targets, (*boxTarget).placeholder)
+		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
 	}
 	// A revocation's wait ends with what it owed, so the slot's next one is a first try.
 	maps.DeleteFunc(box.waits, func(key string, _ wait) bool {
@@ -764,9 +763,10 @@ func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 		return
 	}
 	t := emptyStarter(key, slot.App, slot.Host, invites[i], slot.Hold, signer)
-	// It goes as a starter does, but for a spent day's, which the relay would refuse, and
-	// whatever the starter's job waits for until the app changes (see hold for its own).
-	if w := box.waits[key]; slot.Sum != t.sum() && (w.lasting || !box.waiting(key, slot.App, r.now)) && box.copies(r.d.pilot.relayTime(r.now), r.proof) != copiesWaiting {
+	// It goes as a revocation does, so what the slot held leaves the relay at once, but for
+	// its own wait after a failure (see send): whatever the starter's job waits for until
+	// the app changes holds it no more.
+	if w := box.waits[key]; slot.Sum != t.sum() && (w.lasting || !box.waiting(key, slot.App, r.now)) {
 		r.targets = append(r.targets, t)
 	}
 }
@@ -1130,9 +1130,9 @@ func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
 }
 
 // fit leaves out, while the round's names would pass maxBoxObjects, the app whose copies
-// and starters name the most the relay doesn't hold yet. Revocations stay, and so does
-// what the relay holds, which is within it. A revocation to a slot the index doesn't name
-// is a name too, which the copies give way to.
+// and starters name the most the relay doesn't hold yet. Revocations and empty starters
+// stay, and so does what the relay holds, which is within it. A revocation to a slot the
+// index doesn't name is a name too, which the copies give way to.
 func (r *boxRound) fit() {
 	held := map[string]bool{} // the bodies the index names already, as names() keeps them
 	for key, slot := range r.rec.Slots {
@@ -1149,13 +1149,14 @@ func (r *boxRound) fit() {
 		total := len(r.names())
 		counted := map[string]bool{} // the new bodies, which the index names once each
 		for _, t := range r.targets {
+			lane := t.revocation() || t.placeholder()
 			if !r.named(t.key) {
 				total++
-				if !t.revocation() {
+				if !lane {
 					more[t.app]++
 				}
 			}
-			if t.revocation() {
+			if lane {
 				continue
 			}
 			for _, h := range t.bodies() {
@@ -1172,7 +1173,7 @@ func (r *boxRound) fit() {
 		app := slices.MaxFunc(slices.Sorted(maps.Keys(more)), func(x, y string) int { return more[x] - more[y] })
 		var objs []*boxTarget
 		r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool {
-			if t.app == app && !t.revocation() {
+			if t.app == app && !t.revocation() && !t.placeholder() {
 				objs = append(objs, t)
 				return true
 			}
@@ -1350,24 +1351,28 @@ func (r *boxRound) goes(t *boxTarget) bool {
 	return t.revocation() || t.changed || r.now.Sub(r.rec.Slots[t.key].Sent) >= mailboxRefresh
 }
 
-// send uploads revocations first, then the copies and starters that changed, that the
-// relay lost, or that are due for a refresh, the owner's first, then guests', each by its
-// last copy, after the bodies it names that the relay lacks. Copies and starters go while
-// the pace's budget lasts, and one of the owner's and one of guests' a pace whatever is
-// left of it, but never past the day's writes left, since the relay would let a small
-// manifest into the room it keeps for revocations: one held back waits for the next pace
-// (see hold). With no word for today, one goes alone, and its answer gives the word. What
-// the relay doesn't take of a copy fails its job, or waits until the app
-// changes if it was refused for what it holds, and holds back nothing else. A revocation
-// or an empty starter it refuses for good waits an hour. A failure of the relay itself
-// ends the round.
+// send uploads revocations first, then empty starters, then the copies and starters that
+// changed, that the relay lost, or that are due for a refresh, the owner's first, then
+// guests', each by its last copy, after the bodies it names that the relay lacks. Copies
+// and starters go while the pace's budget lasts, and one of the owner's and one of guests'
+// a pace whatever is left of it, but never past the day's writes left, since the relay
+// would let a small manifest into the room it keeps for revocations: one held back waits
+// for the next pace (see hold). With no word for today, one goes alone, and its answer
+// gives the word. What the relay doesn't take of a copy fails its job, or waits until the
+// app changes if it was refused for what it holds, and holds back nothing else. A
+// revocation or an empty starter it refuses for good waits an hour, and an empty
+// starter's 429 holds it alone until its Retry-After: the relay keeps its room for
+// revocations to manifests, so it takes none on a spent day. A failure of the relay
+// itself ends the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
 	p := r.d.pilot
-	var revocations, due []*boxTarget
+	var revocations, placeholders, due []*boxTarget
 	for _, t := range r.targets {
 		switch {
 		case t.revocation():
 			revocations = append(revocations, t)
+		case t.placeholder():
+			placeholders = append(placeholders, t)
 		case r.goes(t) || lost[t.key]:
 			due = append(due, t)
 		default:
@@ -1415,12 +1420,13 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return n
 	}
-	queue := append(revocations, due...)
+	queue := slices.Concat(revocations, placeholders, due)
 	probed := false
 	for i, t := range queue {
 		var now time.Time // a copy's turn by the relay's clock, which may come well into the round
 		asGuest := false
-		if !t.revocation() {
+		lane := t.revocation() || t.placeholder()
+		if !lane {
 			at := p.now()
 			now = p.relayTime(at)
 			// The rule is send's. A copy may overdraw the pace's budget, which the paces
@@ -1471,7 +1477,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			continue
 		}
 		if err == nil {
-			if !t.revocation() {
+			if !lane {
 				// Only one that goes takes the floor, of the pace its manifest lands in.
 				p.box.went(p.relayTime(p.now()), asGuest)
 			}
@@ -1514,6 +1520,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				log.Printf("Pilot Light: uploading to the mailbox: %v", err)
 			} else {
 				r.failed("uploading to the mailbox", err)
+			}
+			if e := (*push.Error)(nil); t.placeholder() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests {
+				p.box.waits[t.key] = wait{stamp: r.stamp(), wait: max(e.RetryAfter, time.Minute)}
 			}
 			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
 				// The purchase's room for revocations is spent until its Retry-After: no round
@@ -1580,7 +1589,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
-	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation()); err != nil {
+	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation() && !t.placeholder()); err != nil {
 		if t.job != nil && !errors.As(err, new(*push.Error)) {
 			r.pace(t, false) // no answer: it may have landed
 		}
@@ -1646,12 +1655,8 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 // hold leaves a copy or starter the pace's budget has no room for until release, as
 // though it went then a pace before, but not built for, so it keeps its reason and its job
 // builds ahead of its app's others then (see buildAll). Early, it takes no copy on a write
-// before then (see mayCopy). An empty starter waits until release.
+// before then (see mayCopy).
 func (r *boxRound) hold(t *boxTarget, release time.Time) {
-	if t.job == nil {
-		r.d.pilot.box.waits[t.key] = wait{stamp: r.stamp(), wait: release.Sub(r.now)}
-		return
-	}
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
 	last := box.paced[paced]
 	box.paced[paced] = pace{stamp: stamp{release.Add(-mailboxPace), r.gen}, copied: last.copied, early: true}
