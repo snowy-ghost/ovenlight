@@ -403,8 +403,7 @@ class AppRegistry(
         }
     }
 
-    /** Saves only a change: refreshes repeat on every return to the front. */
-    /** Whether the change is on disk now ([save]). */
+    /** Saves only a change, as refreshes repeat on every return to the front. True once it's on disk ([save]), and for no change. */
     private fun update(id: UUID, change: (WebApp) -> WebApp): Boolean {
         val updated = apps.map { if (it.id == id) change(it) else it }
         if (updated == apps) return true
