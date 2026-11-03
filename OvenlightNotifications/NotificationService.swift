@@ -20,7 +20,7 @@ final class NotificationService: UNNotificationServiceExtension {
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         waiting.withLock { $0 = (PushHandoff(arrived: request.content), contentHandler) }
-        let content = PushRendering.content(for: request.content, keys: PushKeys.all(), seen: PushSeen(defaults: .standard), now: .now)
+        let content = PushRendering.content(for: request.content, keys: PushKeys.all() ?? [], seen: PushSeen(defaults: .standard), now: .now)
         waiting.withLock { $0?.handoff.computed = content }
         PushRendering.replace(with: content, identifier: request.identifier, center: .current()) { [self] in finish(with: content) }
     }

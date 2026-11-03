@@ -131,19 +131,23 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
      * is left out, as nothing sealed to it opens here.
      */
     @Synchronized
-    fun keysOf(hosts: Set<String>): List<AppKey>? = (read() ?: return null).filterKeys { it in hosts }.mapNotNull { (host, saved) ->
+    fun keysOf(hosts: Set<String>): List<AppKey>? = opening((read() ?: return null).filterKeys { it in hosts })
+
+    /**
+     * The mailbox slot of every key, as [keysOf] reads them, so a key that won't open just now
+     * keeps its ledger record. One that's broken leaves, and its record goes with those of keys
+     * that are gone: nothing sealed to it opens here.
+     */
+    @Synchronized
+    fun slots(): Set<String>? = opening(read() ?: return null)?.map { sealing.slotName(sealing.publicKey(it.key)) }?.toSet()
+
+    /** The keys of [saved] that open, leaving out those that are broken, or null when one won't open just now. */
+    private fun opening(saved: Map<String, Saved>): List<AppKey>? = saved.mapNotNull { (host, found) ->
         try {
-            AppKey(host, saved.owner, open(host, saved))
+            AppKey(host, found.owner, open(host, found))
         } catch (e: Exception) {
             if (e.broken()) null else return null
         }
-    }
-
-    /** The mailbox slot of every key, or null unless each one opens, so a key that won't open just now keeps its ledger record. */
-    @Synchronized
-    fun slots(): Set<String>? {
-        val saved = read() ?: return null
-        return saved.map { (host, found) -> opened(host, found) ?: return null }.map { sealing.slotName(sealing.publicKey(it)) }.toSet()
     }
 
     /** The public half, as connectors take it: its raw 32 bytes in standard base64. */

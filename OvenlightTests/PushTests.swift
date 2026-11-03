@@ -349,11 +349,11 @@ final class PushMessageTests: XCTestCase {
         let registration = PushRegistration(defaults: defaults)
         registration.setOn(false, for: app)
         XCTAssertNotNil(registration.due(app))
-        XCTAssertEqual(PushKeys.all().map(\.muted), [true], "the extension can tell")
+        XCTAssertEqual(PushKeys.all()?.map(\.muted), [true], "the extension can tell")
         registration.setOn(true, for: app)
-        XCTAssertEqual(PushKeys.all().map(\.muted), [false])
+        XCTAssertEqual(PushKeys.all()?.map(\.muted), [false])
         registration.setOn(false, for: app)
-        XCTAssertEqual(PushKeys.all().map(\.muted), [true])
+        XCTAssertEqual(PushKeys.all()?.map(\.muted), [true])
 
         let vectors = try PushVectors.load()
         let seen = PushSeen(defaults: defaults)
@@ -865,10 +865,10 @@ final class PushRegistrationTests: XCTestCase {
         let guide = try XCTUnwrap(PushKeys.key(for: "guide.other.ts.net", owner: false, create: true))
         XCTAssertNotEqual(guide.rawRepresentation, chores.rawRepresentation)
         XCTAssertEqual(Data(base64Encoded: PushKeys.publicKey(of: chores))?.count, 32)
-        let owners = Dictionary(uniqueKeysWithValues: PushKeys.all().map { ($0.account, $0.owner) })
+        let owners = Dictionary(uniqueKeysWithValues: try XCTUnwrap(PushKeys.all()).map { ($0.account, $0.owner) })
         XCTAssertEqual(owners, [PushKeys.account("chores.example.ts.net"): true, PushKeys.account("guide.other.ts.net"): false])
         PushKeys.delete(host: "chores.example.ts.net")
-        XCTAssertEqual(PushKeys.all().map(\.account), [PushKeys.account("guide.other.ts.net")])
+        XCTAssertEqual(PushKeys.all()?.map(\.account), [PushKeys.account("guide.other.ts.net")])
         XCTAssertNotNil(PushKeys.accessGroup, "the group the extension shares")
     }
 
@@ -888,13 +888,40 @@ final class PushRegistrationTests: XCTestCase {
         let gone = try XCTUnwrap(PushKeys.key(for: "gone.example.ts.net", owner: true, create: false))
         let kept = WebApp(name: "Chores", startURL: URL(string: "https://Chores.Example.ts.net./")!)
         PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
-        XCTAssertEqual(Set(PushKeys.all().map(\.account)), Set(["chores.example.ts.net", PushKeys.selfHost].map(PushKeys.account)))
+        XCTAssertEqual(Set(try XCTUnwrap(PushKeys.all()).map(\.account)), Set(["chores.example.ts.net", PushKeys.selfHost].map(PushKeys.account)))
         let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey).flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         XCTAssertEqual(Array(owed.keys), ["gone.example.ts.net"],
                        "a guest's network that's gone forgot this iPhone with it, and a computer without Pilot Light has nothing to stop")
         let removal = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0)["gone.example.ts.net"]?.body })
         XCTAssertEqual(removal, PushRegistration.removal(key: PushKeys.publicKey(of: gone)), "by the key the app had")
+    }
+
+    /// A Keychain read that fails, as for something other than the lock, is no word of which
+    /// keys are gone: the launch sweep drops no ledger record, which would let an older copy
+    /// back in for every app.
+    func testAKeychainReadThatFailsKeepsTheLedger() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let ledger = MailboxLedger(file: file)
+        XCTAssertNotNil(ledger.read())
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!)
+        let slot = MailboxSeal.slot(for: try XCTUnwrap(PushKeys.key(for: app.host, owner: true, create: true)).publicKey)
+        for each in [slot, "gone"] { ledger.set(.init(seq: 3, etag: nil, store: nil), for: each) }
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, [slot, "gone"])
+        PushKeys.readsFail = false
+        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, [slot], "once the Keychain reads")
+        PushKeys.delete(host: app.host)
+        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        XCTAssertEqual(MailboxLedger(file: file).read()?.isEmpty, true, "a Keychain with no key left")
     }
 
     /// A removed app's missed copies go with its registration, and so do those of apps gone
@@ -1963,6 +1990,22 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(sent.first?.body["grants"] as? [String], [renewed])
         XCTAssertNotNil(registration.binding?.secret)
         XCTAssertNotNil(try registered(app, at: registration)["to"])
+    }
+
+    /// A Keychain read of the keys that fails while the binding reads, as for something other
+    /// than the lock, is no word of which keys are left: the address isn't retired as though
+    /// none were, and nothing goes to the relay until the keys read.
+    func testAKeychainReadThatFailsSendsNothing() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let held = try XCTUnwrap(registration.binding)
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        let before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.count, before, "a relay step with the keys unread")
+        XCTAssertEqual(registration.binding, held)
     }
 
     /// The test after a purchase is sealed to the self key, whose grant the relay must hold
