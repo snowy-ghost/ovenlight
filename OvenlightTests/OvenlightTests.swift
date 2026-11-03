@@ -1902,7 +1902,7 @@ final class AppRegistryTests: XCTestCase {
 
     /// Use My Own Computers tapped during a Sign Out survives a force quit between the end's
     /// writes: the launch after it keeps owner mode on.
-    func testAForceQuitAsASignOutEndsKeepsTheTap() async throws {
+    func testATapDuringASignOutIsKeptThroughAForceQuitAtItsEnd() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let defaults = UserDefaults.standard
@@ -1944,6 +1944,7 @@ final class AppRegistryTests: XCTestCase {
         await nodes.finishSignOut()
         XCTAssertTrue(nodes.ownerEnabled, "the tap is lost")
         XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
         await nodes.disableOwner()
         XCTAssertFalse(nodes.ownerEnabled)
     }
