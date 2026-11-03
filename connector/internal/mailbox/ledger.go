@@ -112,6 +112,7 @@ type Recipient struct {
 	Key    string        `json:"key"`    // its push key for the app, standard base64
 	Owner  bool          `json:"owner,omitempty"`
 	To     *push.Address `json:"to,omitempty"`
+	Grant  string        `json:"grant,omitempty"` // its push grant for the app, with To
 	Wakes  bool          `json:"wakes,omitempty"` // whether it takes wakes at To
 }
 

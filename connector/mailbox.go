@@ -1190,7 +1190,7 @@ func wakeOf(to *mailbox.Recipient) *push.Address {
 }
 
 func recipient(reg push.Registration) *mailbox.Recipient {
-	return &mailbox.Recipient{Device: reg.Device, Key: reg.Key, Owner: reg.Owner, To: reg.To, Wakes: reg.Wakes}
+	return &mailbox.Recipient{Device: reg.Device, Key: reg.Key, Owner: reg.Owner, To: reg.To, Grant: reg.Grant, Wakes: reg.Wakes}
 }
 
 func roleOf(reg push.Registration) Role {
@@ -1520,7 +1520,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		now.Owed = r.now // its month starts again, whatever it owed before
 	}
 	if w := wakeOf(t.to); t.revocation() && w != nil && (slot.Sum != t.sum() || slot.Wake != nil) {
-		now.Wake = &push.Device{To: *w, Record: base64.StdEncoding.EncodeToString(object)}
+		now.Wake = &push.Device{To: *w, Grant: t.to.Grant, Record: base64.StdEncoding.EncodeToString(object)}
 	}
 	r.rec.Slots[t.key] = now
 	if !t.revocation() {
@@ -1842,8 +1842,8 @@ func (r *boxRound) settle(lost map[string]bool) {
 // go twice an hour to its tailnet device too, whatever keys, addresses or apps it
 // registers, so one that keeps changing them can't spend the purchase's wakes. A copy's
 // wake the relay doesn't send is lost: the phone looks at its next opening. A
-// revocation's is owed until the relay sends it, finds the address gone or fails for
-// good.
+// revocation's is owed until the relay sends it, finds the address gone, finds its grant
+// not allowed or fails for good.
 func (r *boxRound) wake(ctx context.Context, conn string) {
 	p, box := r.d.pilot, r.d.pilot.box
 	var copied []*boxTarget
@@ -1855,15 +1855,15 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 	var devices []push.Device
 	var owed []string      // the slot each device's wake is owed for, "" for a copy's
 	at := p.now().Round(0) // when the wakes go, which may be well into the round
-	ask := func(to push.Address, record, slot, phone string) {
-		id := to.ID()
+	ask := func(dev push.Device, slot, phone string) {
+		id := dev.To.ID()
 		if phone != "" {
 			phone = "device:" + phone
 		}
 		if slices.ContainsFunc(devices, func(d push.Device) bool { return d.To.ID() == id }) || len(box.asked[id]) >= 2 || phone != "" && len(box.asked[phone]) >= 2 {
 			return
 		}
-		devices, owed = append(devices, push.Device{To: to, Record: record}), append(owed, slot)
+		devices, owed = append(devices, dev), append(owed, slot)
 		box.asked[id] = append(box.asked[id], at)
 		if phone != "" {
 			box.asked[phone] = append(box.asked[phone], at)
@@ -1880,11 +1880,11 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(rec.Slots)) {
 		if w := rec.Slots[key].Wake; w != nil {
-			ask(w.To, w.Record, key, "")
+			ask(*w, key, "")
 		}
 	}
 	for _, t := range copied {
-		ask(*wakeOf(t.to), "", "", t.to.Device)
+		ask(push.Device{To: *wakeOf(t.to), Grant: t.to.Grant}, "", t.to.Device)
 	}
 	box.mu.Unlock()
 	if len(devices) == 0 {
@@ -1901,10 +1901,14 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		results = append(results, copies...)
 	}
 	var gone []push.Address
+	var denied []string
 	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
-		if res.Status == push.StatusGone {
+		switch res.Status {
+		case push.StatusGone:
 			gone = append(gone, devices[i].To)
+		case push.StatusNotAllowed:
+			denied = append(denied, devices[i].Grant)
 		}
 		switch {
 		case owed[i] == "":
@@ -1922,6 +1926,11 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 	if len(gone) > 0 {
 		if err := p.reg.DropAddresses(gone); err != nil {
 			log.Printf("Pilot Light: forgetting phones their push service no longer takes: %v", err)
+		}
+	}
+	if len(denied) > 0 {
+		if err := p.reg.DropGrants(denied); err != nil {
+			log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow wakes: %v", err)
 		}
 	}
 	if err != nil {

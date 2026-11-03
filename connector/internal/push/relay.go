@@ -22,6 +22,7 @@ const MaxBatch = 100
 // Outgoing is one sealed message for one phone, as the relay takes it.
 type Outgoing struct {
 	To     Address `json:"to"`
+	Grant  string  `json:"grant"` // the registration's: the relay sends only if To allows it
 	Sealed string  `json:"sealed"`
 	// Collapse is the computer's alert key on its sleep alert and its all-clear, which the
 	// relay gives APNs as apns-collapse-id, so the all-clear replaces the alert in place.
@@ -29,11 +30,11 @@ type Outgoing struct {
 }
 
 // Result is what became of one Outgoing: StatusSent, StatusGone (the push service no
-// longer takes the address, so its registrations go), StatusFailed, or for an alert
-// StatusPhoneLimit. A failed one has the push service's reason, and Passing, the relay's
-// word on whether it may go through if tried again: the service couldn't be reached or
-// answered 429 or 5xx, or FCM turned down the relay's access token, which the relay
-// signs again for the next send.
+// longer takes the address, so its registrations go), StatusNotAllowed, StatusFailed, or
+// for an alert StatusPhoneLimit. A failed one has the push service's reason, and Passing,
+// the relay's word on whether it may go through if tried again: the service couldn't be
+// reached or answered 429 or 5xx, or FCM turned down the relay's access token, which the
+// relay signs again for the next send.
 type Result struct {
 	Status  string `json:"status"`
 	Reason  string `json:"reason,omitempty"`
@@ -44,6 +45,10 @@ const (
 	StatusSent   = "sent"
 	StatusGone   = "gone"
 	StatusFailed = "failed"
+	// StatusNotAllowed is a push the relay didn't send: the phone at that address doesn't
+	// allow its grant (it removed the app, or has no binding at the relay), so the
+	// registrations holding that grant go without their address (see Registry.DropGrants).
+	StatusNotAllowed = "not_allowed"
 	// StatusPhoneLimit is an alert the relay didn't send: the connector sent alerts to
 	// as many phones as it may in the last 30 days, and this one isn't among them.
 	StatusPhoneLimit = "phone_limit"
@@ -147,6 +152,9 @@ type Beat struct {
 	// Refused is the down messages, by index, the relay won't send: phones past its
 	// line of SleepLinePhones.
 	Refused []int `json:"refused"`
+	// NotAllowed is the down messages, by index, whose phone doesn't allow their grant:
+	// the relay neither sends nor watches them, and they take no place in its line.
+	NotAllowed []int `json:"notAllowed"`
 	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
 	// on every check-in and stop after that until one echoes it as heard: none otherwise.
 	AlertedAt int64 `json:"alertedAt"`

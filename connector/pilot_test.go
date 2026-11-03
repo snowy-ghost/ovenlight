@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -35,16 +36,19 @@ import (
 	"tailscale.com/ipn/ipnstate"
 )
 
-// fakeRelay stands in for Pilot Light's relay: it records what it's sent, answers each
-// message or wake to a token in results with that result (sent for the rest), names the
-// down messages to tokens in sleepRefused as refused, watching only while one isn't, and
-// refuses everything while refuse is set.
+// fakeRelay stands in for Pilot Light's relay: it records what it's sent, refuses 400 a
+// send, wake or check-in with an item that carries no grant, answers each message or wake
+// whose grant is in notAllowed not_allowed, and each to a token in results with that
+// result (sent for the rest), names the down messages whose grant is in notAllowed as
+// such and those to tokens in sleepRefused as refused, watching only while one is
+// neither, and refuses everything while refuse is set.
 type fakeRelay struct {
 	*httptest.Server
 	mu           sync.Mutex
 	requests     []relayCall
 	results      map[string]push.Result
 	sleepRefused map[string]bool
+	notAllowed   map[string]bool // grants no phone allows
 	refuse       *push.Error
 	// box is the mailbox's objects, by kind/name, with each manifest's seq, and indexed
 	// the last index's.
@@ -103,9 +107,12 @@ type relayCall struct {
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
-	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{},
+	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, notAllowed: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{},
 		until: map[string]time.Time{}, replaced: map[string]string{}}
 	result := func(m any) push.Result {
+		if f.notAllowed[grantOf(m)] {
+			return push.Result{Status: push.StatusNotAllowed}
+		}
 		apns, _ := m.(map[string]any)["to"].(map[string]any)["apns"].(map[string]any)
 		if sandbox, ok := f.issued[tokenOf(m)]; ok && apns["sandbox"] != sandbox {
 			return push.Result{Status: push.StatusGone}
@@ -143,6 +150,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && f.refusePut != nil && e == nil && r.Method == http.MethodPut {
 			e = f.refusePut(name, raw)
+		}
+		if items, _ := cmp.Or(body["messages"], body["devices"], body["down"]).([]any); e == nil && slices.ContainsFunc(items, func(m any) bool { return grantOf(m) == "" }) {
+			e = &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}
 		}
 		if f.spent != nil && e == nil && f.spent(r.URL.Path) && !keptFor(r, raw, body) {
 			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
@@ -187,15 +197,21 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case "/v1/heartbeat":
 			down := body["down"].([]any)
-			var refused []int
+			var refused, notAllowed []int
 			for i, m := range down {
-				if f.sleepRefused[tokenOf(m)] {
+				switch {
+				case f.notAllowed[grantOf(m)]:
+					notAllowed = append(notAllowed, i)
+				case f.sleepRefused[tokenOf(m)]:
 					refused = append(refused, i)
 				}
 			}
-			reply := map[string]any{"watching": len(down) > len(refused)}
+			reply := map[string]any{"watching": len(down) > len(refused)+len(notAllowed)}
 			if refused != nil {
 				reply["refused"] = refused
+			}
+			if notAllowed != nil {
+				reply["notAllowed"] = notAllowed
 			}
 			f.answerAlert(body, reply)
 			json.NewEncoder(w).Encode(reply)
@@ -364,6 +380,12 @@ func tokenOf(m any) string {
 	return ""
 }
 
+// grantOf is a message's or a wake's grant.
+func grantOf(m any) string {
+	grant, _ := m.(map[string]any)["grant"].(string)
+	return grant
+}
+
 // answerAlert puts alertedAt on reply, or forgets it if body echoes it, and loses the
 // answer while lostAnswers is set. f.mu is held.
 func (f *fakeRelay) answerAlert(body map[string]any, reply map[string]any) {
@@ -439,11 +461,13 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	return d, relay, clock
 }
 
-// device is a phone's push key and APNs token.
+// device is a phone's push key, APNs token, and push grant for the app, which the relay
+// allows unless it's in notAllowed.
 type device struct {
 	priv  []byte
 	key   string
 	token string
+	grant string
 }
 
 func newDevice(t *testing.T, token string) device {
@@ -452,7 +476,7 @@ func newDevice(t *testing.T, token string) device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return device{priv, base64.StdEncoding.EncodeToString(pub), strings.Repeat(token, 64/len(token))}
+	return device{priv, base64.StdEncoding.EncodeToString(pub), strings.Repeat(token, 64/len(token)), base64.RawURLEncoding.EncodeToString([]byte(rand.Text())[:16])}
 }
 
 // register posts a device's registration to the node as who.
@@ -466,7 +490,7 @@ func register(n *appNode, who Identity, body string) *httptest.ResponseRecorder 
 // body is an iPhone's registration: alerts while the app's notifications are on, and
 // wakes and the sleep alert always.
 func (dv device) body(alerts bool) string {
-	return fmt.Sprintf(`{"key": %q, "to": %s, "alerts": %v, "wakes": true, "sleep": true}`, dv.key, dv.to(), alerts)
+	return fmt.Sprintf(`{"key": %q, "to": %s, "grant": %q, "alerts": %v, "wakes": true, "sleep": true}`, dv.key, dv.to(), dv.grant, alerts)
 }
 
 func (dv device) to() string {
@@ -608,7 +632,7 @@ func TestFCMRegistration(t *testing.T) {
 	fcmTo := `{"fcm":{"token":"` + fcmToken + `"}}`
 	as := func(device string) Identity { who := ownerID; who.DeviceID = device; return who }
 	register(n, ownerID, iphone.body(true))
-	if rec := register(n, as("nPixel"), `{"key": "`+pixel.key+`", "to": `+fcmTo+`, "alerts": true, "wakes": true, "sleep": true}`); rec.Code != 200 {
+	if rec := register(n, as("nPixel"), `{"key": "`+pixel.key+`", "to": `+fcmTo+`, "grant": "`+pixel.grant+`", "alerts": true, "wakes": true, "sleep": true}`); rec.Code != 200 {
 		t.Fatalf("FCM: %d %s", rec.Code, rec.Body)
 	}
 	again, err := push.OpenRegistry(filepath.Join(d.stateDir, "push.json"))
@@ -660,6 +684,130 @@ func TestFCMRegistration(t *testing.T) {
 	d.notify(t.Context(), "coach", nil, true, "Again", "", "")
 	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return r.To != nil && r.To.FCM != nil }); len(got) != 0 {
 		t.Fatalf("after gone: %+v", got)
+	}
+}
+
+// An address comes with the push grant the relay confirmed the phone allows there, or
+// the registration is refused. A grant with no address isn't kept.
+func TestPushRegistrationNeedsAGrant(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	for _, grant := range []string{"", `, "grant": ""`, `, "grant": "short"`, `, "grant": "` + phone.grant + `=="`,
+		`, "grant": "` + base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + `"`,
+		`, "grant": "AAAAAAAAAAAAAAAAAAAAAB"`, // 16 bytes, not as base64url writes them
+	} {
+		body := `{"key": "` + phone.key + `", "to": ` + phone.to() + grant + `, "alerts": true}`
+		if rec := register(n, ownerID, body); rec.Code != 400 || rec.Header().Get("Ovenlight-Error") != codeBadRequest || !strings.Contains(rec.Body.String(), "grant") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if regs := d.pilot.reg.All(); len(regs) != 0 {
+		t.Fatalf("kept without a grant: %+v", regs)
+	}
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("with a grant: %d %s", rec.Code, rec.Body)
+	}
+	if regs := d.pilot.reg.All(); len(regs) != 1 || regs[0].Grant != phone.grant {
+		t.Fatalf("registrations = %+v", regs)
+	}
+	ipad := ownerID
+	ipad.DeviceID = "nIPad"
+	if rec := register(n, ipad, `{"key": "`+tablet.key+`", "grant": "`+tablet.grant+`", "wakes": true}`); rec.Code != 200 {
+		t.Fatalf("a grant with no address: %d %s", rec.Code, rec.Body)
+	}
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return r.Device == "nIPad" }); len(got) != 1 || got[0].Grant != "" {
+		t.Fatalf("a grant with no address = %+v", got)
+	}
+}
+
+// Each push carries its registration's grant, which the relay checks: a notification,
+// the sleep alert's down messages and the all-clear.
+func TestPushesCarryTheirGrant(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	grants := func(path, field string) (out []string) {
+		for _, c := range relay.calls(path) {
+			for _, m := range c.Body[field].([]any) {
+				out = append(out, grantOf(m))
+			}
+		}
+		return out
+	}
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("notify: %+v, %v", sent, err)
+	}
+	if got := grants("/v1/send", "messages"); !slices.Equal(got, []string{phone.grant}) {
+		t.Errorf("the notification's grants: %q", got)
+	}
+	d.heartbeat()
+	if got := grants("/v1/heartbeat", "down"); !slices.Equal(got, []string{phone.grant}) {
+		t.Errorf("the down messages' grants: %q", got)
+	}
+	relay.mu.Lock()
+	relay.alertedAt = wireT0.Unix() + 600
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(t.Context())
+	if got := grants("/v1/send", "messages"); !slices.Equal(got, []string{phone.grant, phone.grant}) {
+		t.Errorf("the notification's and the all-clear's grants: %q", got)
+	}
+}
+
+// A push the relay answers not_allowed, a notification's or a down message's at
+// check-in, takes the address from the registrations holding its grant, and only from
+// them: each keeps its key, so its copies still go, and the phone registers again once
+// the relay allows it.
+func TestNotAllowedDropsOnlyItsGrant(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	as := func(device string) Identity { who := ownerID; who.DeviceID = device; return who }
+	phone, tablet, pixel := newDevice(t, "a1"), newDevice(t, "b2"), newDevice(t, "c3")
+	register(n, ownerID, phone.body(true))
+	register(n, as("nIPad"), tablet.body(true))
+	register(n, as("nPixel"), pixel.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	addressed := func() (out []string) {
+		for _, reg := range d.pilot.reg.All() {
+			if reg.To != nil {
+				out = append(out, reg.Device)
+			}
+		}
+		return out
+	}
+
+	relay.mu.Lock()
+	relay.notAllowed[tablet.grant] = true
+	relay.mu.Unlock()
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 2 {
+		t.Fatalf("notify: %+v, %v", sent, err)
+	}
+	if got := addressed(); !slices.Equal(got, []string{"nMBP", "nPixel"}) {
+		t.Fatalf("after a notification's not_allowed, addresses for %v", got)
+	}
+	if regs := d.pilot.reg.All(); len(regs) != 3 || regs[1].Key != tablet.key || regs[1].Grant != "" {
+		t.Fatalf("the tablet's registration: %+v", regs)
+	}
+
+	relay.mu.Lock()
+	relay.notAllowed[phone.grant] = true
+	relay.mu.Unlock()
+	d.heartbeat()
+	if got := addressed(); !slices.Equal(got, []string{"nPixel"}) {
+		t.Fatalf("after a check-in's not_allowed, addresses for %v", got)
+	}
+	if got := d.pilot.st.AlertTo; !slices.Equal(got, []string{pixel.address().ID()}) {
+		t.Errorf("the alert goes to %v", got)
+	}
+
+	// Allowed again, the phone registers its address once more.
+	clock.add(time.Minute)
+	register(n, ownerID, phone.body(true))
+	if got := addressed(); !slices.Equal(got, []string{"nPixel", "nMBP"}) {
+		t.Fatalf("after registering again, addresses for %v", got)
 	}
 }
 
@@ -1073,8 +1221,9 @@ func TestNotify(t *testing.T) {
 
 	// A device stored with a key nothing seals for (before keys were checked) doesn't stop
 	// the others, and a device that turned the app off gets nothing.
+	old := newDevice(t, "e5")
 	d.pilot.reg.Set(push.Registration{App: "coach", Device: "nOld", UserID: "alex@example.com", Owner: true,
-		To: newDevice(t, "e5").address(), Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Alerts: true, Updated: wireT0})
+		To: old.address(), Grant: old.grant, Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Alerts: true, Updated: wireT0})
 	register(n, samDev, tablet.body(false))
 	if sent, err := d.notify(ctx, "coach", nil, true, "Still", "", ""); err != nil || sent.Devices != 1 {
 		t.Fatalf("with a bad key and an off device: %+v, %v", sent, err)
@@ -1244,7 +1393,7 @@ func TestWhoGetsWhat(t *testing.T) {
 	phone, tablet, android := newDevice(t, "a1"), newDevice(t, "b2"), newDevice(t, "c3")
 	as := func(device string) Identity { who := ownerID; who.DeviceID = device; return who }
 	register(n, ownerID, phone.body(true))
-	register(n, as("nIPad"), `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "alerts": false, "wakes": true, "sleep": false}`)
+	register(n, as("nIPad"), `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "grant": "`+tablet.grant+`", "alerts": false, "wakes": true, "sleep": false}`)
 	register(n, as("nPixel"), `{"key": "`+android.key+`", "alerts": true, "wakes": true, "sleep": true}`)
 	if len(d.pilot.reg.All()) != 3 {
 		t.Fatalf("registrations: %+v", d.pilot.reg.All())
