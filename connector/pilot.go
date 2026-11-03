@@ -433,11 +433,10 @@ type pilotView struct {
 	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
 	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
-	// GuestCopies is guestCopiesThinned while a round of this pace or the last held a
-	// guest's copy back for the budget, and guestCopiesWaiting once the relay said none of
-	// its day's writes are left, so no copy goes until 00:00 UTC (see
-	// mailboxState.guestCopies).
-	GuestCopies string `json:"guestCopies,omitempty"`
+	// Copies is copiesThinned while a round of this pace or the last held a guest's copy
+	// back for the budget, and copiesWaiting once the relay said none of its day's writes
+	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies).
+	Copies string `json:"copies,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 	// TwoOwners is set while two people's nodes leave this computer no owner, so its
@@ -488,15 +487,15 @@ func (d *daemon) pilotView() pilotView {
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
 		proof, _ := d.pilot.current()
-		v.GuestCopies = d.pilot.box.guestCopies(d.pilot.relayTime(d.pilot.now()), proof)
+		v.Copies = d.pilot.box.copies(d.pilot.relayTime(d.pilot.now()), proof)
 	}
 	return v
 }
 
-// The pilotView.GuestCopies there are.
+// The pilotView.Copies there are.
 const (
-	guestCopiesThinned = "thinned"
-	guestCopiesWaiting = "waiting"
+	copiesThinned = "thinned"
+	copiesWaiting = "waiting"
 )
 
 // current is the stored purchase, and whether hold keeps every request under it back.

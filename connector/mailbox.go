@@ -1574,20 +1574,20 @@ func paceOf(t time.Time) time.Time {
 
 func nextPace(t time.Time) time.Time { return paceOf(t).Add(mailboxPace) }
 
-// guestCopies is how the budget treats guests' copies at now, in the relay's time, under
-// proof: guestCopiesWaiting once the relay said none of its day's writes are left, so no
-// copy goes, the owner's too, guestCopiesThinned while a round of this pace or the last
-// held a guest's back for the budget, and empty otherwise.
-func (b *mailboxState) guestCopies(now time.Time, proof string) string {
+// copies is how the budget treats copies at now, in the relay's time, under proof:
+// copiesWaiting once the relay said none of its day's writes are left, so no copy goes,
+// the owner's too, copiesThinned while a round of this pace or the last held a guest's
+// back for the budget, and empty otherwise.
+func (b *mailboxState) copies(now time.Time, proof string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
 	case !b.knowsLocked(now, proof):
 		return ""
 	case b.writes.Left <= 0:
-		return guestCopiesWaiting
+		return copiesWaiting
 	case !b.shortAt.Before(paceOf(now).Add(-mailboxPace)):
-		return guestCopiesThinned
+		return copiesThinned
 	}
 	return ""
 }

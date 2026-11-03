@@ -357,8 +357,8 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s.guest("coach", "Kim", kim)
 	s.phone("coach", kim, "Kim", "c3", true)
 	s.live(time.Hour)
-	if v := s.d.pilotView(); v.GuestCopies != "" {
-		t.Fatalf("with the day's writes to spare: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != "" {
+		t.Fatalf("with the day's writes to spare: %q", v.Copies)
 	}
 	// 50 left over the day's paces is short of both guests' copies the pace after it's heard.
 	s.relay.mu.Lock()
@@ -368,19 +368,19 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s.live(mailboxPace)
 	s.write("coach")
 	s.live(time.Minute)
-	if v := s.d.pilotView(); v.GuestCopies != guestCopiesThinned {
-		t.Errorf("a guest's copy held for the budget: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != copiesThinned {
+		t.Errorf("a guest's copy held for the budget: %q", v.Copies)
 	}
 	box := s.d.pilot.box
 	box.mu.Lock()
 	box.writes.Left = 0
 	box.mu.Unlock()
-	if v := s.d.pilotView(); v.GuestCopies != guestCopiesWaiting {
-		t.Errorf("none of the day's writes left: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != copiesWaiting {
+		t.Errorf("none of the day's writes left: %q", v.Copies)
 	}
 	s.clock.add(day.Add(24 * time.Hour).Sub(s.clock.now()))
-	if v := s.d.pilotView(); v.GuestCopies != "" {
-		t.Errorf("a new day, before the relay said what's left: %q", v.GuestCopies)
+	if v := s.d.pilotView(); v.Copies != "" {
+		t.Errorf("a new day, before the relay said what's left: %q", v.Copies)
 	}
 	// A pause says so instead, even with none of the day's writes left.
 	box.mu.Lock()
@@ -391,8 +391,8 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	})
 	s.write("coach")
 	s.round(mailboxPace)
-	if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.GuestCopies != "" {
-		t.Fatalf("a 429: held until %v, copies only %v, guests' copies %q", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.GuestCopies)
+	if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.Copies != "" {
+		t.Fatalf("a 429: held until %v, copies only %v, guests' copies %q", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.Copies)
 	}
 }
 

@@ -2798,9 +2798,9 @@ func TestPilotRelayLines(t *testing.T) {
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
 		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
 			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM on 28 Oct 2026: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
-		{"guests' copies thinned", &pilotView{GuestCopies: guestCopiesThinned},
+		{"guests' copies thinned", &pilotView{Copies: copiesThinned},
 			[]string{"Guests' copies update less often so the relay's daily writes last until 00:00 UTC (" + dayEnd + "). Yours go first. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
-		{"guests' copies waiting", &pilotView{GuestCopies: guestCopiesWaiting},
+		{"guests' copies waiting", &pilotView{Copies: copiesWaiting},
 			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
@@ -2833,8 +2833,8 @@ func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 	if checks := mailboxChecks(&pilotView{Active: true}, now); checks != nil {
 		t.Fatalf("nothing held: %+v", checks)
 	}
-	checks := mailboxChecks(&pilotView{Active: true, GuestCopies: guestCopiesThinned}, now)
-	line, fix := mailboxLine(&pilotView{GuestCopies: guestCopiesThinned}, now)
+	checks := mailboxChecks(&pilotView{Active: true, Copies: copiesThinned}, now)
+	line, fix := mailboxLine(&pilotView{Copies: copiesThinned}, now)
 	if len(checks) != 1 || checks[0].ID != "mailbox" || checks[0].Status != statusWarn || checks[0].Message != line || checks[0].Fix != fix || checks[0].Actor != actorPerson {
 		t.Fatalf("guests' copies thinned: %+v", checks)
 	}
