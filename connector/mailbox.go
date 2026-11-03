@@ -1182,8 +1182,10 @@ func (r *boxRound) writeAhead() {
 
 func slotKey(reg keyed) string { return push.BoxManifest + "/" + seal.SlotName(reg.key) }
 
+// wakeOf is where to wake the phone, if anywhere: none without a grant, which the relay
+// would refuse the whole request for.
 func wakeOf(to *mailbox.Recipient) *push.Address {
-	if to == nil || !to.Wakes {
+	if to == nil || !to.Wakes || to.Grant == "" {
 		return nil
 	}
 	return to.To
@@ -1853,8 +1855,9 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		}
 	}
 	var devices []push.Device
-	var owed []string      // the slot each device's wake is owed for, "" for a copy's
-	at := p.now().Round(0) // when the wakes go, which may be well into the round
+	var owed []string           // the slot each device's wake is owed for, "" for a copy's
+	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
+	at := p.now().Round(0)      // when the wakes go, which may be well into the round
 	ask := func(dev push.Device, slot, phone string) {
 		id := dev.To.ID()
 		if phone != "" {
@@ -1879,7 +1882,10 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(rec.Slots)) {
-		if w := rec.Slots[key].Wake; w != nil {
+		switch w := rec.Slots[key].Wake; {
+		case w != nil && w.Grant == "":
+			done[key] = w.Record // never goes, as on gone
+		case w != nil:
 			ask(*w, key, "")
 		}
 	}
@@ -1887,7 +1893,7 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		ask(push.Device{To: *wakeOf(t.to), Grant: t.to.Grant}, "", t.to.Device)
 	}
 	box.mu.Unlock()
-	if len(devices) == 0 {
+	if len(devices) == 0 && len(done) == 0 {
 		return
 	}
 	k := slices.Index(owed, "") // the owed come first
@@ -1902,7 +1908,6 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 	}
 	var gone []push.Address
 	var denied []string
-	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
 		switch res.Status {
 		case push.StatusGone:

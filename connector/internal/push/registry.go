@@ -142,6 +142,14 @@ func OpenRegistry(path string) (*Registry, error) {
 		os.Rename(path, path+".damaged") // the next save writes a new one, kept aside or not
 		return r, nil
 	}
+	// An address saved without a grant loses it, as DropGrants takes one: the relay
+	// refuses a whole batch for one item with no grant. The phone hands its address on
+	// again once the relay confirms its grant.
+	for i, reg := range f.Devices {
+		if reg.To != nil && reg.Grant == "" {
+			f.Devices[i].To = nil
+		}
+	}
 	r.regs = f.Devices
 	return r, nil
 }

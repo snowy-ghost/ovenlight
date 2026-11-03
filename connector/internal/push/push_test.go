@@ -406,6 +406,24 @@ func TestDropGrants(t *testing.T) {
 	}
 }
 
+// A registration saved with an address and no grant loads without the address, as
+// DropGrants leaves one: the relay would refuse every push sent beside it.
+func TestRegistryLoadsNoAddressWithoutAGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "push.json")
+	os.WriteFile(path, []byte(`{"devices": [
+		{"app": "chores", "device": "old", "userId": "me", "owner": true, "to": {"apns": {"token": "`+apns("01").APNs.Token+`", "sandbox": false}}, "key": "k1", "alerts": true},
+		{"app": "chores", "device": "new", "userId": "me", "owner": true, "to": {"apns": {"token": "`+apns("02").APNs.Token+`", "sandbox": false}}, "grant": "g2", "key": "k2", "alerts": true}
+	]}`), 0o600)
+	r, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.All()
+	if len(got) != 2 || got[0].To != nil || got[0].Key != "k1" || !got[0].Alerts || got[1].To == nil || got[1].Grant != "g2" {
+		t.Fatalf("loaded %+v", got)
+	}
+}
+
 // One person's registration never replaces another's, whatever key it claims.
 func TestRegistryKeepsPeopleApart(t *testing.T) {
 	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
