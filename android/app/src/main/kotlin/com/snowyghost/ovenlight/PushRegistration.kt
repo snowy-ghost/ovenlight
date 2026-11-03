@@ -413,13 +413,15 @@ class PushRegistration(
      * has logged out. One still owed then stays owed, for a later sign-in to the same tailnet.
      */
     suspend fun ownerSigningOut(gone: List<WebApp>) {
+        // Taken before the forgets suspend, so a removal that ends during them is still the one try.
+        val onItsWay = removing.toSet()
         val left = apps() - gone.toSet()
         for (app in gone) forget(app, left, send = false)
         val owed = pending.filterValues { it.membershipID == null }.keys
         withTimeoutOrNull(removalsWaitMillis) {
             for (slot in owed) {
                 // A removal already on its way is the slot's one try.
-                val tried = slot in removing
+                val tried = slot in onItsWay || slot in removing
                 launch {
                     sending[slot]?.join()
                     if (tried) return@launch

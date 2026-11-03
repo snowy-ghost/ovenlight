@@ -599,6 +599,35 @@ class PushTests {
         assertEquals("the removal isn't owed", setOf(coach.host), json(rig.preferences.getString(PushRegistration.PENDING_KEY)!!).keys)
     }
 
+    /** Android only: a removal ending while the Sign Out forgets its apps, which the iPhone's forgets (they don't suspend) never allow, is still the slot's one try. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutCountsARemovalEndingDuringItsForgetsAsItsTry() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net", "notes.tailabc123.ts.net")
+        val (coach, notes) = rig.apps
+        val posts = mutableMapOf<String, Int>()
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            val host = request.url.host
+            posts[host] = (posts[host] ?: 0) + 1
+            if (host == coach.host) {
+                onItsWay.complete(Unit)
+                answer.await()
+                FetchResponse(503, "{}".toByteArray())
+            } else {
+                FetchResponse(200, "{}".toByteArray())
+            }
+        }
+        launch { rig.push.forget(coach, listOf(notes)) }
+        until("the removal is on its way") { onItsWay.isCompleted }
+        // The Sign Out forgets coach, then notes: the removal's computer answers during the first.
+        notices.onRemoveChannel = { if (it == PushChannels.app(coach.host)) answer.complete(Unit) }
+        rig.nodes.disableOwner()
+        assertEquals("the removal was sent again", 1, posts[coach.host])
+        assertEquals("notes' removal", 1, posts[notes.host])
+    }
+
     /**
      * A registration answered after Sign Out forgot its app isn't taken: its host stays out of
      * what's wanted and what notifies, and Firebase doesn't start for it.
