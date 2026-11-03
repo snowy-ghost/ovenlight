@@ -173,11 +173,14 @@ struct InviteLink: Codable, Equatable, Hashable {
         return link
     }
 
-    /// Finds an invite in pasted text, for example the whole message the owner sent.
+    /// Finds an invite in pasted text, for example the whole message the owner sent. Punctuation
+    /// after the link ends the sentence, not the link, whose last field is the version number.
     static func parse(text: String, allowLocalHTTP: Bool = isDebugBuild) throws(ParseError) -> InviteLink {
         let pattern = #"(ovenlight://join\?|https://(open\.)?ovenlight\.app/join(\.html|/)?#)[^\s<>"']+"#
-        guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]),
-              let url = URL(string: String(text[range])) else { throw .notAnInvite }
+        guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { throw .notAnInvite }
+        var link = text[range]
+        while let last = link.last, ".,;:!?)]}".contains(last) { link.removeLast() }
+        guard let url = URL(string: String(link)) else { throw .notAnInvite }
         return try parse(url, allowLocalHTTP: allowLocalHTTP)
     }
 

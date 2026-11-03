@@ -87,6 +87,15 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertThrowsError(try InviteLink.parse(text: "no link here", allowLocalHTTP: false))
     }
 
+    /// A sentence's punctuation after the link isn't read as part of its version.
+    func testALinkEndingASentenceKeepsItsVersion() throws {
+        for end in [".", ",", ";", ":", "!", "?", ")", "]", "}", ").", "!)"] {
+            XCTAssertEqual(try InviteLink.parse(text: "Open this link (\(connectorLink)\(end) on your iPhone", allowLocalHTTP: false).invite,
+                           "3f9a1c2b7e", end)
+            XCTAssertEqual(try InviteLink.parse(text: "Open \(universalLink)\(end)", allowLocalHTTP: false).invite, "3f9a1c2b7e", end)
+        }
+    }
+
     func testChecksVersionControlAndRequiredFields() {
         XCTAssertEqual(error("ovenlight://open?app=Coach"), .notAnInvite)
         XCTAssertEqual(error("https://example.com/join?v=1"), .notAnInvite)
