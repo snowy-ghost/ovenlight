@@ -1695,7 +1695,7 @@ class PushTests {
         push.replied(chores.host, push = true, notifies = true)
         runCurrent()
         relay.answer = {
-            if (it.method == "PUT" && it.body["secret"] != null && it.seq <= 7) FetchResponse(409, """{"seq":7}""".toByteArray()) else relay.honest(it)
+            if (it.method == "PUT" && it.body["secret"] != null && it.seq <= 7) FetchResponse(409, """{"error":"The relay holds this seq or a later one.","code":"stale","seq":7}""".toByteArray()) else relay.honest(it)
         }
         keys.key(guide.host, owner = false, create = true)!!
         push.replied(guide.host, push = false, notifies = true)
@@ -1762,16 +1762,26 @@ class PushTests {
         assertNull(push.registered(chores)["to"])
     }
 
-    /** A 401 says the relay holds no binding for this secret: the grants are withheld from connectors, and the address is claimed again. */
+    /**
+     * A 401 says the relay holds no binding for this secret: each app registers again without the
+     * address, so connectors lose it, and the address is claimed again.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testA401ClaimsAgain() = runTest {
         val relay = FakeRelay()
         val push = granting(relay)
+        val posted = mutableListOf<JsonObject>()
+        val send: Send = { request ->
+            posted += json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+        }
         keys.key(chores.host, owner = true, create = true)!!
         push.replied(chores.host, push = true, notifies = true)
         runCurrent()
-        assertNotNull(push.registered(chores)["to"])
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertNotNull(posted.single()["to"])
         relay.answer = { if (it.method == "PUT") FetchResponse(401, "{}".toByteArray()) else relay.honest(it) }
         relay.challenge = {}
         val before = relay.calls.size
@@ -1780,7 +1790,10 @@ class PushTests {
         runCurrent()
         assertEquals(listOf("PUT /v1/phone", "POST /v1/phone/claim"), relay.requests().drop(before))
         assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)))), relay.calls.last().body)
-        assertNull("the binding wasn't dropped", push.registered(chores)["to"])
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertEquals("registered again", 2, posted.size)
+        assertNull("without the address", posted.last()["to"])
     }
 
     /** A new address (Firebase's token or installation ID) unbinds the old one with its secret, best effort, and claims the new one. */

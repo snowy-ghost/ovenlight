@@ -418,8 +418,8 @@ class PushRegistration(
      * says so or a claim is owed, and the claim's answer carries the set ([answerClaim]). Bound,
      * the set goes only when it changed since the relay last confirmed one. A 409 goes again
      * above the seq the relay answers, and a 401 says the relay holds no binding for this
-     * secret, so the address is claimed again. One that fails goes again at the next change or
-     * return to the front.
+     * secret: each app registers again without the address, and the address is claimed again.
+     * One that fails otherwise, as a 429, goes again at the next change or return to the front.
      */
     suspend fun syncGrants(claim: Boolean = false): Boolean = relayCalls.withLock {
         val address = fcmAddress
@@ -450,6 +450,7 @@ class PushRegistration(
                 }
                 401 -> {
                     withContext(io) { keys.bind(null) }
+                    sendAgain(wanted)
                     claim(address)
                     return@withLock false
                 }
@@ -516,13 +517,17 @@ class PushRegistration(
      */
     private suspend fun kept(binding: PushKeys.Binding, grants: List<Pair<String, String>>, before: List<String>): Boolean {
         if (!withContext(io) { keys.bind(binding) }) return false
-        val gained = grants.filter { it.second !in before }.map { it.first }
-        for (host in gained) {
+        sendAgain(grants.filter { it.second !in before }.map { it.first })
+        return true
+    }
+
+    /** Each app of [hosts] registers again, with the address or without it as the binding now says. */
+    private fun sendAgain(hosts: Collection<String>) {
+        for (host in hosts) {
             sent.remove(host)
             outOfDate(host)
         }
-        if (gained.isNotEmpty()) registerAll()
-        return true
+        if (hosts.isNotEmpty()) registerAll()
     }
 
     /** Asks the relay to send [address] a challenge ([answerClaim]): owed until the relay takes the ask. */
