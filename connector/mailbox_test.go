@@ -1163,7 +1163,9 @@ func TestMailboxScenarios(t *testing.T) {
 		hold time.Duration
 	}{
 		{"429 per IP", "/v1/box/index", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}, time.Minute},
-		{"429 daily cap", "", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}, 10 * time.Hour},
+		// Past a minute, but not to the relay's next day, as the daily cap's is (see "3 a
+		// copy's daily cap"): a pause for its Retry-After, with the day's writes left.
+		{"429 for hours", "", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}, 10 * time.Hour},
 		{"403 too_many_connectors", "/v1/box/index", &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}, time.Hour},
 		{"503", "", &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}, 0},
 		{"unreachable", "/v1/box/index", errCut, 0},
@@ -1196,14 +1198,8 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			puts := func() int { return s.relay.putsOf(push.BoxManifest) + s.relay.putsOf(push.BoxBody) }
 			indexes, before := len(s.relay.calls("/v1/box/index")), puts()
-			hold := limit.hold
-			if limit.on == "" && limit.err.Status == http.StatusTooManyRequests {
-				// A copy's 429 past a minute holds copies to the relay's next day, where the
-				// relay's own Retry-After ends.
-				hold = s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(s.clock.now())
-			}
-			if hold > 0 {
-				s.round(hold - time.Second)
+			if limit.hold > 0 {
+				s.round(limit.hold - time.Second)
 				// A copy's rate limit holds copies and starters only (see "3 a copy's daily cap").
 				if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 && limit.on != "" {
 					t.Fatalf("indexes within the hold: %d", got)
@@ -1212,10 +1208,6 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatalf("PUTs within the hold: %d", got)
 				}
 				s.round(time.Second)
-				if hold != limit.hold {
-					// Sam's spent build in the hold counts against Sam's pace (see finish).
-					s.round(mailboxPace)
-				}
 			} else if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Fatalf("the next round is due in %v", due.Sub(s.clock.now()))
 			} else {

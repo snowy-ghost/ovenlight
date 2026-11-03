@@ -1423,11 +1423,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 			return
 		case !object:
-			// The relay's own failure, or its refusal of this computer. A copy's 429 past a
-			// minute is the day's writes spent, by another computer on the purchase perhaps:
-			// none left holds copies to the relay's next day as a hold would, and a spent day
-			// still builds to find an off (see consider), which a hold's rounds don't.
-			if e := (*push.Error)(nil); !t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute && p.box.spend(p.relayTime(p.now()), r.proof) {
+			// The relay's own failure, or its refusal of this computer. A copy's 429 to the
+			// relay's next day is the day's writes spent, by another computer on the purchase
+			// perhaps: none left holds copies to then as a hold would, and a spent day still
+			// builds to find an off (see consider), which a hold's rounds don't.
+			if e := (*push.Error)(nil); !t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && p.box.spend(p.relayTime(p.now()), r.proof, e.RetryAfter) {
 				log.Printf("Pilot Light: uploading to the mailbox: %v", err)
 			} else {
 				r.failed("uploading to the mailbox", err)
@@ -1676,9 +1676,14 @@ func (b *mailboxState) saveWrites() {
 	}
 }
 
-// spend notes that none of the day's writes are left, and saves it, if the day and proof
-// at now are the ones known.
-func (b *mailboxState) spend(now time.Time, proof string) bool {
+// spend notes that none of the day's writes are left, and saves it, if a 429's Retry-After
+// at now, in the relay's time, ends with the relay's day, as only its daily cap's does (its
+// per-address limits answer a minute), and the day and proof are the ones known.
+func (b *mailboxState) spend(now time.Time, proof string, retryAfter time.Duration) bool {
+	end := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if d := now.Add(retryAfter).Sub(end); retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
+		return false
+	}
 	b.mu.Lock()
 	known := b.knowsLocked(now, proof)
 	if known {
