@@ -1553,19 +1553,22 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 }
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
-// answer for a new pool, a new day's or proof's, starts the pace with what was left before
-// this write (see budget), and so does the first of a copy's or starter's writes in a pace
-// (copying true), so one that goes as a pace ends is charged where its writes land. The first
-// answer for a pool is saved at once (see saveWrites), and so is the first that says none
-// are left, which holds copies for the rest of the day.
+// answer for a new day starts the pace with what was left before this write (see budget),
+// and so does the first of a copy's or starter's writes in a pace (copying true), so one
+// that goes as a pace ends is charged where its writes land. A new proof on the same day
+// doesn't, unless more is left than the pace began with: the relay counts a purchase's
+// writes across its renewals, and a smaller pool of another purchase only holds copies to
+// the next pace. The first answer for a day or proof is saved at once (see saveWrites), and
+// so is the first that says none are left, which holds copies for the rest of the day.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time, copying bool) error {
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
-		pool := day != p.box.writes.Day || proofSum(r.proof) != p.box.writes.For
-		if pool || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
+		newDay := day != p.box.writes.Day
+		pool := newDay || proofSum(r.proof) != p.box.writes.For
+		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
 		save := pool || left <= 0 && p.box.writes.Left > 0

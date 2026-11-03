@@ -6607,6 +6607,33 @@ func TestMailboxBudgetAdmittedBeforeMidnight(t *testing.T) {
 	}
 }
 
+// A renewal brings no new pool, as the relay counts a purchase's writes across its
+// renewals: a pace the owner's copies spent stays spent under the renewed proof, and the
+// next copy waits for the next pace.
+func TestMailboxBudgetRenewalKeepsThePace(t *testing.T) {
+	s, owner, _, people := shortDay(t, 264, "Sam")
+	s.addApp("zeta")
+	s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(mailboxPace)
+	now := s.clock.now()
+	s.clock.add(paceOf(now).Add(mailboxPace + time.Second).Sub(now))
+	s.write("coach")
+	s.write("zeta")
+	s.live(2 * time.Minute) // past the pace's share
+	s.d.pilot.relay.Answered(s.d.pilot.st.Proof, signedTransaction(monthly, wireT0.Add(60*24*time.Hour)), time.Time{})
+	s.remove(people[0]) // a revocation, the first answer under the renewed proof
+	s.live(time.Minute)
+	s.write("coach")
+	s.live(3 * time.Minute)
+	if s.current(owner) {
+		t.Error("the owner's copy went again in a pace its copies spent, once the purchase renewed")
+	}
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy in the next pace: %q", s.start(owner))
+	}
+}
+
 // A manifest the relay refuses stale spent a write all the same, as the relay counts it
 // before its seq check: the pace charges the tries of a seq climbing past one never
 // noted, so the copies after them don't go past the day's writes.
