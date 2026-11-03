@@ -256,7 +256,7 @@ final class PilotLightStore: ObservableObject {
     func sweepTestKey() {
         guard transaction == nil else { return }
         PushKeys.delete(host: PushKeys.selfHost)
-        PushRegistration.shared.updateGrants()
+        PushRegistration.shared.syncRelay()
     }
 
     /// Reads the purchase that covers now, and sends it on unless `handingOff` is false, as in

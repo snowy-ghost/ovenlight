@@ -528,7 +528,8 @@ struct RootView: View {
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))
             await registry.sweepUnusedDataStores()
-            if registry.readInFull, node.memberships.readInFull {
+            // Not in the test host, whose sweep would take the keys the tests make.
+            if !NodeManager.isRunningTests, registry.readInFull, node.memberships.readInFull {
                 PushRegistration.shared.sweep(keeping: registry.apps, memberships: node.memberships.memberships)
             }
         }
