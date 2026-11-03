@@ -51,9 +51,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -175,13 +173,6 @@ object SharingCopy {
     /** Removing one of someone's devices. */
     fun removalOfDevice(copies: Boolean) = if (copies) R.string.person_remove_device_copies_message else R.string.person_remove_device_message
 
-    /** Removing someone who joined through a group link that's still open. */
-    fun removeAndStop(links: Int) = if (links == 1) "Remove and stop the link" else "Remove and stop the links"
-    fun stopLinks(links: Int) = if (links == 1) "Stop the link" else "Stop the links"
-    fun openLinksTitle(links: Int) = if (links == 1) "The link is still open" else "The links are still open"
-    fun openLinks(labels: List<String>) =
-        "Anyone with the ${if (labels.size == 1) "link" else "links"} for ${ConnectionCopy.listed(labels)} can still join."
-
     const val cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
 
     /** What a removal adds when the person has unused invites, [to] that app alone when it names one; a review invite is said so, as canceling it alone is. */
@@ -191,6 +182,16 @@ object SharingCopy {
     /** The same, when removing the person from [app] (named [appName]), or from every app, cancels an open invite. */
     fun invitesCanceled(guests: AdminGuestList?, person: String, app: String? = null, appName: String? = null) =
         if (guests?.hasOpenInvites(person, app) == true) invitesCanceled(review = guests.hasOpenInvites(person, app, review = true), to = appName) else ""
+
+    /**
+     * What a removal adds, before [invitesCanceled], when the people removed joined through
+     * [links] group links still open: the connector cancels those with the removal.
+     */
+    fun groupLinksCanceled(links: Int) = when (links) {
+        0 -> ""
+        1 -> " The group link they joined with is canceled, so no one else can join with it."
+        else -> " The group links they joined with are canceled, so no one else can join with them."
+    }
 
     const val thisIsSomeoneElse = "This is someone else…"
     const val someoneYouShareWith = "Someone you share with"
@@ -234,101 +235,10 @@ object SharingCopy {
     private val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 }
 
-/** Group links a removal left open on one computer, which the owner may stop. */
-data class OpenLinks(val machine: OwnerSharing.Machine, val groups: List<AdminRevokeResult.Group>) {
-    /** The links to stop now, and those to offer to stop. */
-    data class Plan(val stop: List<AdminRevokeResult.Group>, val offer: List<AdminRevokeResult.Group>)
-
-    companion object {
-        /**
-         * After a removal: the links to stop now (those offered and any more the answer names,
-         * when the owner chose to stop them), or else those the answer names that weren't offered
-         * before it, to offer now.
-         */
-        fun after(answer: List<AdminRevokeResult.Group>, offered: List<AdminRevokeResult.Group>, stopping: Boolean): Plan {
-            val more = answer.filter { it !in offered }
-            return if (stopping) Plan(offered + more, emptyList()) else Plan(emptyList(), more)
-        }
-
-        /** Cancels each link; the first failure's words. */
-        suspend fun stop(groups: List<AdminRevokeResult.Group>, client: AdminClient): String? {
-            var problem: String? = null
-            for (group in groups) {
-                try {
-                    client.cancelInvite(group.id)
-                } catch (failure: AdminError) {
-                    problem = problem ?: failure.message
-                }
-            }
-            return problem
-        }
-
-        /**
-         * Settles a removal's [result] by [after]: stops what it says to and hands [offer] the
-         * rest. The problems, the stopping's first.
-         */
-        suspend fun settle(
-            result: AdminRevokeResult, offered: List<AdminRevokeResult.Group>, stopping: Boolean, client: AdminClient,
-            offer: (List<AdminRevokeResult.Group>) -> Unit,
-        ): List<String> {
-            val plan = after(result.openGroups, offered, stopping)
-            val problem = stop(plan.stop, client)
-            if (plan.offer.isNotEmpty()) offer(plan.offer)
-            return listOfNotNull(problem) + result.errors.orEmpty()
-        }
-    }
-}
-
-/**
- * Removing someone, with "Remove and stop the link" beside Remove when they joined through
- * group links still open ([links] of them).
- */
+/** Removing someone, with a single Remove. */
 @Composable
-internal fun RemoveConfirmation(title: String, message: String, links: Int, onDismiss: () -> Unit, remove: (stopping: Boolean) -> Unit) {
-    if (links == 0) return Confirmation(title, message, stringResource(R.string.sharing_remove), onDismiss) { remove(false) }
-    val danger = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { DialogText(message) },
-        // Stacked, as three choices with a long one don't fit side by side.
-        confirmButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = {
-                    onDismiss()
-                    remove(true)
-                }, colors = danger) { Text(SharingCopy.removeAndStop(links)) }
-                TextButton(onClick = {
-                    onDismiss()
-                    remove(false)
-                }, colors = danger) { Text(stringResource(R.string.sharing_remove)) }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-            }
-        },
-    )
-}
-
-/**
- * After a removal, offers to stop the group links it left open that weren't offered with it.
- * Stopping them is done only once they're stopped, so a failure shows on the page that asked.
- */
-@Composable
-internal fun OfferToStopLinks(links: List<OpenLinks>, state: SharingState, scope: CoroutineScope, onDone: () -> Unit, failed: (String) -> Unit) {
-    var stopping by remember(links) { mutableStateOf(false) }
-    if (links.isEmpty() || stopping) return
-    val labels = links.flatMap { it.groups }.map { it.label }
-    Confirmation(
-        SharingCopy.openLinksTitle(labels.size), SharingCopy.openLinks(labels), SharingCopy.stopLinks(labels.size), onDismiss = { if (!stopping) onDone() },
-        cancel = stringResource(R.string.not_now),
-    ) {
-        stopping = true
-        scope.launch {
-            for (open in links) state.send(open.machine) { listOfNotNull(OpenLinks.stop(open.groups, it)) }?.let(failed)
-            state.refresh()
-            onDone()
-        }
-    }
-}
+internal fun RemoveConfirmation(title: String, message: String, onDismiss: () -> Unit, remove: () -> Unit) =
+    Confirmation(title, message, stringResource(R.string.sharing_remove), onDismiss, action = remove)
 
 /** The owner's People & sharing. */
 object SharingList {
@@ -708,7 +618,6 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     val app = machine?.apps?.firstOrNull { it.slug == page.slug }
     var removing by remember { mutableStateOf<GuestPerson?>(null) }
     var cancelingReview by remember { mutableStateOf<AdminInvite?>(null) }
-    var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
 
@@ -815,20 +724,17 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     }
     val person = removing
     if (person != null && machine != null) {
-        val offered = openGroups(person)
         // As the iPhone says it: an app missing from the list isn't named by its slug, which people don't know.
         val appName = app?.name ?: "the app"
         RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
             stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, appName) +
-                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug, appName),
-            offered.size, onDismiss = { removing = null },
-        ) { stopping ->
+                SharingCopy.groupLinksCanceled(openGroups(person).size) + SharingCopy.invitesCanceled(machine.guests, person.id, page.slug, appName),
+            onDismiss = { removing = null },
+        ) {
             scope.launch {
                 if (!state.confirm(resources.getString(R.string.sharing_remove_person, person.name))) return@launch
-                error = state.change(machine) { client ->
-                    OpenLinks.settle(client.removeGuest(person, page.slug), offered, stopping, client) { openLinks = listOf(OpenLinks(machine, it)) }
-                }
+                error = state.change(machine) { client -> client.removeGuest(person, page.slug).errors }
             }
         }
     }
@@ -838,7 +744,6 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
             stringResource(R.string.sharing_cancel_invite), onDismiss = { cancelingReview = null }, cancel = stringResource(R.string.sharing_keep),
         ) { cancel(invite) }
     }
-    OfferToStopLinks(openLinks, state, scope, onDone = { openLinks = emptyList() }, failed = { error = it })
 }
 
 /**

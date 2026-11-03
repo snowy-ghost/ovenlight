@@ -468,10 +468,10 @@ data class AdminGuestList(
     /** Whether these guests' device can move to another person: not one that joined through a review invite, which the connector refuses. */
     fun canMove(guests: List<AdminGuest>): Boolean = offersMove && guests.none { it.review }
 
-    /** The open group links these guests joined through, which removing them leaves open. */
-    fun openGroups(of: List<AdminGuest>): List<AdminRevokeResult.Group> {
+    /** The open group links these guests joined through, which removing them cancels. */
+    fun openGroups(of: List<AdminGuest>): List<AdminInvite> {
         val used = of.mapNotNull { it.inviteId }.toSet()
-        return groupInvites.filter { it.state == AdminInvite.sent && it.id in used }.map { AdminRevokeResult.Group(it.id, it.to) }
+        return groupInvites.filter { it.state == AdminInvite.sent && it.id in used }
     }
 
     /** Whether the person has an open invite, for [app] or any: removing them cancels those. */
@@ -551,26 +551,10 @@ private fun JsonObject.connectorErrors(): List<String>? = this["errors"]?.let {
     }
 }
 
-data class AdminRevokeResult(
-    val removed: List<AdminGuest>,
-    val errors: List<String>? = null,
-    /** The group links still open that removed devices joined through. */
-    val openGroups: List<Group> = emptyList(),
-) {
-    /** A group link, by its invite ID and label. */
-    data class Group(val id: String, val label: String) {
-        companion object {
-            val decoder = ObjectDecoder("AdminRevokeResult.Group") { fields -> Group(fields.requiredString("id"), fields.requiredString("label")) }
-        }
-    }
-
+data class AdminRevokeResult(val removed: List<AdminGuest>, val errors: List<String>? = null) {
     companion object {
         val decoder = ObjectDecoder("AdminRevokeResult") { fields ->
-            AdminRevokeResult(
-                removed = fields.each("removed", AdminGuest.decoder),
-                errors = fields.connectorErrors(),
-                openGroups = fields.each("openGroups", Group.decoder),
-            )
+            AdminRevokeResult(removed = fields.each("removed", AdminGuest.decoder), errors = fields.connectorErrors())
         }
     }
 }

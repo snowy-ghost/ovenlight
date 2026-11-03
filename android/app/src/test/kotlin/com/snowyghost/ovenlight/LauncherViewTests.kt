@@ -233,23 +233,25 @@ class LauncherViewTests {
 
     /** A confirmation's message, the warning about what the step does, scrolls when the largest text leaves it too little room. */
     @Test
-    @Config(qualifiers = "w700dp-h320dp-land")
+    @Config(qualifiers = "w700dp-h240dp-land")
     fun testAConfirmationScrollsAtTheLargestText() {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val removal = context.getString(R.string.sharing_remove_from_app_copies_message, "Sam", "Recipe Box")
+        // The longest removal: copies kept, the group link Sam joined with, and an unused invite.
+        val removal = context.getString(R.string.sharing_remove_from_app_copies_message, "Sam", "Recipe Box") +
+            SharingCopy.groupLinksCanceled(1) + SharingCopy.invitesCanceled(review = false, to = "Recipe Box")
         var showing by mutableStateOf(0)
         composeRule.setContent {
             OvenlightTheme {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                     when (showing) {
-                        0 -> RemoveConfirmation("Remove Sam from Recipe Box?", removal, links = 1, onDismiss = {}) {}
+                        0 -> RemoveConfirmation("Remove Sam from Recipe Box?", removal, onDismiss = {}) {}
                         else -> LeaveConfirmation("Riley", onDismiss = {}) {}
                     }
                 }
             }
         }
-        for ((dialog, last) in listOf(0 to "30 days at most", 1 to ConnectionCopy.leaveDetail("Riley").takeLast(24))) {
+        for ((dialog, last) in listOf(0 to removal.takeLast(24), 1 to ConnectionCopy.leaveDetail("Riley").takeLast(24))) {
             showing = dialog
             composeRule.waitForIdle()
             val message = composeRule.onNode(hasScrollAction() and hasText(last, substring = true))

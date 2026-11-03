@@ -78,7 +78,6 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
     var selecting by place::selecting
     val selection = place.selection
     var removing by remember { mutableStateOf(emptyList<PersonRef>()) }
-    var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { state.refreshIfStale() }
@@ -97,12 +96,12 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         ?.let { machine -> GuestPerson.all(machine.guests.guests).firstOrNull { it.id == ref.person }?.name } ?: resources.getString(R.string.people_them)
 
     /** The group links still open that these people, on one computer, joined through. */
-    fun openGroups(refs: List<PersonRef>, machine: OwnerSharing.Machine): List<AdminRevokeResult.Group> {
+    fun openGroups(refs: List<PersonRef>, machine: OwnerSharing.Machine): List<AdminInvite> {
         val people = refs.filter { it.machineID == machine.id }.map { it.person }.toSet()
         return machine.guests.openGroups(machine.guests.guests.filter { it.isActive && it.person in people })
     }
 
-    suspend fun remove(refs: List<PersonRef>, stopping: Boolean) {
+    suspend fun remove(refs: List<PersonRef>) {
         val reason = if (refs.size == 1) {
             resources.getString(R.string.sharing_remove_person, name(refs[0]))
         } else {
@@ -111,28 +110,22 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         if (refs.isEmpty() || !state.confirm(reason)) return
         working = true
         val problems = mutableListOf<String>()
-        val left = mutableListOf<OpenLinks>()
         for (machine in state.machines.value) {
             val theirs = refs.filter { it.machineID == machine.id }
             if (theirs.isEmpty()) continue
-            val offered = openGroups(theirs, machine)
             state.send(machine) { client ->
-                val answered = mutableListOf<AdminRevokeResult.Group>()
                 val errors = mutableListOf<String>()
                 for (ref in theirs) {
                     try {
-                        val result = client.removePerson(ref.person)
-                        errors += result.errors.orEmpty()
-                        answered += result.openGroups.filter { it !in answered }
+                        errors += client.removePerson(ref.person).errors.orEmpty()
                     } catch (failure: AdminError) {
                         errors += failure.message
                     }
                 }
-                OpenLinks.settle(AdminRevokeResult(emptyList(), errors, answered), offered, stopping, client) { left += OpenLinks(machine, it) }
+                errors
             }?.let { problems += it }
         }
         error = problems.firstOrNull()
-        openLinks = left
         state.refresh()
         working = false
         stopSelecting()
@@ -230,14 +223,14 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         val copies = machines.any { machine ->
             SharingCopy.keepsCopies(machine.guests.guests.filter { guest -> guest.isActive && refs.any { it.machineID == machine.id && it.person == guest.person } }, machine.apps)
         }
-        val message = stringResource(SharingCopy.removal(copies), who) + if (invited(review = false)) SharingCopy.invitesCanceled(review = invited(review = true)) else ""
         val links = machines.flatMap { openGroups(refs, it) }.toSet().size
+        val message = stringResource(SharingCopy.removal(copies), who) + SharingCopy.groupLinksCanceled(links) +
+            if (invited(review = false)) SharingCopy.invitesCanceled(review = invited(review = true)) else ""
         RemoveConfirmation(
             if (refs.size == 1) stringResource(R.string.remove_title, name(refs[0])) else englishPluralResource(R.plurals.people_remove_several_title, refs.size, refs.size),
-            message, links, onDismiss = { removing = emptyList() },
-        ) { stopping -> scope.launch { remove(refs, stopping) } }
+            message, onDismiss = { removing = emptyList() },
+        ) { scope.launch { remove(refs) } }
     }
-    OfferToStopLinks(openLinks, state, scope, onDone = { openLinks = emptyList() }, failed = { error = it })
 }
 
 /** What to remove from one person's page. */
@@ -265,12 +258,11 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
     // While the move sheet is up, the person as it was when it opened: a move can take them off the list.
     val person = person(machines) ?: moving?.person
     var removing by remember { mutableStateOf<Removal?>(null) }
-    var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     /** The group links still open that the guests a removal takes joined through. */
-    fun openGroups(removal: Removal): List<AdminRevokeResult.Group> {
+    fun openGroups(removal: Removal): List<AdminInvite> {
         val found = person ?: return emptyList()
         val guests = when (removal) {
             is Removal.App -> found.guests.filter { it.app == removal.app.slug }
@@ -280,7 +272,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
         return machine?.guests?.openGroups(guests).orEmpty()
     }
 
-    fun remove(removal: Removal, stopping: Boolean) = scope.launch {
+    fun remove(removal: Removal) = scope.launch {
         val found = person ?: return@launch
         val reason = when (removal) {
             is Removal.App -> resources.getString(R.string.person_reason_from, found.name, removal.app.name)
@@ -289,18 +281,16 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
         }
         if (machine == null || !state.confirm(reason)) return@launch
         working = true
-        val offered = openGroups(removal)
         error = state.change(machine) { client ->
-            val result = when (removal) {
+            when (removal) {
                 is Removal.App -> client.removeGuest(found, removal.app.slug)
                 is Removal.Device -> client.removeDevice(removal.id)
                 Removal.Everything -> client.removePerson(found.id)
-            }
-            OpenLinks.settle(result, offered, stopping, client) { openLinks = listOf(OpenLinks(machine, it)) }
+            }.errors
         }
         working = false
-        // Gone from every app: back to the list, unless there's a problem to read here or links to offer to stop.
-        if (person(state.machines.value) == null && error == null && openLinks.isEmpty()) back()
+        // Gone from every app: back to the list, unless there's a problem to read here.
+        if (person(state.machines.value) == null && error == null) back()
     }
 
     GroupedScreen(person?.name.orEmpty(), onBack = back, scroll = scroll, refresh = state.refresh) {
@@ -380,23 +370,16 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
             is Removal.Device -> stringResource(R.string.person_remove_device_title)
             Removal.Everything -> stringResource(R.string.remove_title, name)
         }
+        val links = SharingCopy.groupLinksCanceled(openGroups(removal).size)
         val message = when (removal) {
-            is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name) +
+            is Removal.App -> stringResource(SharingCopy.removalFromApp(removal.app.guestsKeepCopies), name, removal.app.name) + links +
                 SharingCopy.invitesCanceled(machine?.guests, page.personID, removal.app.slug, removal.app.name)
-            is Removal.Device -> stringResource(SharingCopy.removalOfDevice(SharingCopy.keepsCopies(person.guests.filter { it.deviceId == removal.id }, machine?.apps.orEmpty())), name)
-            Removal.Everything -> stringResource(SharingCopy.removal(SharingCopy.keepsCopies(person.guests, machine?.apps.orEmpty())), name) +
+            is Removal.Device -> stringResource(SharingCopy.removalOfDevice(SharingCopy.keepsCopies(person.guests.filter { it.deviceId == removal.id }, machine?.apps.orEmpty())), name) + links
+            Removal.Everything -> stringResource(SharingCopy.removal(SharingCopy.keepsCopies(person.guests, machine?.apps.orEmpty())), name) + links +
                 SharingCopy.invitesCanceled(machine?.guests, page.personID)
         }
-        RemoveConfirmation(title, message, openGroups(removal).size, onDismiss = { removing = null }) { stopping -> remove(removal, stopping) }
+        RemoveConfirmation(title, message, onDismiss = { removing = null }) { remove(removal) }
     }
-    OfferToStopLinks(
-        openLinks, state, scope, failed = { error = it },
-        onDone = {
-            openLinks = emptyList()
-            // Gone from every app, once the links it left are dealt with: back to the list.
-            if (person(state.machines.value) == null && error == null) back()
-        },
-    )
     val move = moving
     if (move != null) {
         MoveDeviceSheet(state, move.machine, move.person, move, scope, onMoved = { moving = move.copy(movedWith = it) }) {

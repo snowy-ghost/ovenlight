@@ -684,75 +684,85 @@ class SharingViewTests {
         assertEquals("It works for up to 10 phones: $link", send.getStringExtra(Intent.EXTRA_TEXT))
     }
 
-    /** Android only: group links list with how many joined, a canceled one says why, and removing someone who joined through an open one can stop it. */
+    /** Android only: group links list with how many joined, and a canceled one says why, with nothing to cancel. */
     @Test
-    fun testGroupLinksListAndRemovingCanStopThem() {
-        answer = { request ->
-            val body = if (request.url.encodedPath.startsWith("/v1/invites/")) {
-                """{"id":"g1","to":"Family chat","person":"","app":"book-club","state":"canceled","expires":"${now.plusSeconds(60)}"}"""
-            } else {
-                """{"removed":[]}"""
-            }
-            FetchResponse(200, body.toByteArray())
-        }
+    fun testGroupLinksListAndACanceledOneSaysWhy() {
         show(state(listOf(groupMachine)), SharingPage.App(machine.id, "book-club"))
         text("Family chat").assertIsDisplayed()
         text("Group, 1 of 10 joined, expires in 2 days").assertIsDisplayed()
         text("Canceled: the link may have reached people outside the group.").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Book club options").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Kim options").performScrollTo().performClick()
-        composeRule.onNodeWithText("Remove Kim").performClick()
-        inDialog("Remove and stop the link").performClick()
-        composeRule.waitForIdle()
-        assertEquals(listOf("DELETE /v1/guests/p2?app=book-club&by=person", "DELETE /v1/invites/g1"), requests.map { it.line() })
-        composeRule.onNodeWithText(SharingCopy.openLinksTitle(1)).assertDoesNotExist()
     }
 
-    /** Android only: a link the removal's answer names that the list didn't is offered to stop afterwards. */
+    /**
+     * Removing someone who joined through a group link still open says the connector cancels it,
+     * after the removal and before their unused invites, with a single Remove. From one app, from
+     * every app and for one device, where it ends the message. The list then says why the link went.
+     */
     @Test
-    fun testALinkLeftOpenIsOfferedAfterTheRemoval() {
+    fun testRemovingAGroupJoinerSaysTheLinkCloses() {
+        val one = "The group link they joined with is canceled, so no one else can join with it."
+        val two = "The group links they joined with are canceled, so no one else can join with them."
+        val devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        val team = AdminInvite("g3", "Team", "", "book-club", AdminInvite.sent, expires = now.plusSeconds(86_400 * 2), group = true, joined = 1, places = 10)
+        val joined = groupMachine.copy(
+            guests = groupMachine.guests.copy(
+                guests = groupMachine.guests.guests.map {
+                    when (it.deviceId) {
+                        "n1" -> it.copy(inviteId = "g1")
+                        "n4" -> it.copy(inviteId = "g3")
+                        else -> it
+                    }
+                },
+                invites = groupMachine.guests.invites + AdminInvite("i5", "Sam", "p1", "book-club", AdminInvite.sent, expires = now.plusSeconds(86_400)),
+                groupInvites = groupMachine.guests.groupInvites + team,
+            ),
+        )
+        val machines = MutableStateFlow(listOf(joined))
         answer = { request ->
-            if (request.method == "DELETE" && request.url.encodedPath.startsWith("/v1/guests/")) {
-                FetchResponse(200, """{"removed":[],"openGroups":[{"id":"g3","label":"Team"}]}""".toByteArray())
-            } else {
-                FetchResponse(200, """{"id":"g3","to":"Team","person":"","app":"book-club","state":"canceled","expires":"${now.plusSeconds(60)}"}""".toByteArray())
+            // The connector cancels the link Kim joined with, which the list shows once it's read again.
+            if (request.url.encodedPath == "/v1/guests/p2") {
+                machines.value = listOf(
+                    joined.copy(
+                        guests = joined.guests.copy(
+                            guests = joined.guests.guests.filter { it.person != "p2" },
+                            groupInvites = joined.guests.groupInvites.map {
+                                if (it.id == "g1") it.copy(state = "canceled", canceledWhy = "you removed someone who joined with it") else it
+                            },
+                        ),
+                    ),
+                )
             }
+            FetchResponse(200, """{"removed":[]}""".toByteArray())
         }
-        show(state(), SharingPage.App(machine.id, "book-club"))
+        show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         composeRule.onNodeWithContentDescription("Sam options").performClick()
         composeRule.onNodeWithText("Remove Sam").performClick()
+        inDialog("Sam can’t open Book Club anymore, on any device. $devices $two Their unused invites to Book Club are canceled too.").assertIsDisplayed()
+        inDialog("Remove and stop the links").assertDoesNotExist()
+        inDialog("Cancel").performClick()
+
+        composeRule.onNodeWithContentDescription("Kim options").performClick()
+        composeRule.onNodeWithText("Remove Kim").performClick()
+        inDialog("Kim can’t open Book Club anymore, on any device. $devices $one").assertIsDisplayed()
         inDialog("Remove and stop the link").assertDoesNotExist()
         inDialog("Remove").performClick()
         composeRule.waitForIdle()
-        inDialog(SharingCopy.openLinksTitle(1)).assertIsDisplayed()
-        inDialog("Anyone with the link for Team can still join.").assertIsDisplayed()
-        inDialog("Stop the link").performClick()
-        composeRule.waitForIdle()
-        assertEquals(listOf("DELETE /v1/guests/p1?app=book-club&by=person", "DELETE /v1/invites/g3"), requests.map { it.line() })
-    }
+        assertEquals("the removal alone", listOf("DELETE /v1/guests/p2?app=book-club&by=person"), requests.map { it.line() })
+        text("Canceled: you removed someone who joined with it.").assertIsDisplayed()
 
-    /** A link that fails to stop after someone's last app went says so on their page, which stays open to show it. */
-    @Test
-    fun testALinkThatFailsToStopSaysSoOnThePersonsPage() {
-        val machines = MutableStateFlow(listOf(machine))
-        answer = { request ->
-            if (request.url.encodedPath.startsWith("/v1/guests/")) {
-                machines.value = listOf(machine.copy(guests = machine.guests.copy(guests = machine.guests.guests.filter { it.person != "p2" })))
-                FetchResponse(200, """{"removed":[],"openGroups":[{"id":"g3","label":"Team"}]}""".toByteArray())
-            } else {
-                FetchResponse(400, """{"error":"the link was not stopped","code":"bad_request"}""".toByteArray())
-            }
-        }
-        val place = SharingPlace(SharingPage.People).apply { pages += SharingPage.Person(machine.id, "p2") }
-        show(state(flow = machines), place)
-        composeRule.onNodeWithContentDescription("Book Club options").performClick()
+        // Sam's first device joined with the link now canceled, and the other with Team, still open.
+        text("Sam").performClick()
+        val second = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US).format(ago(63).atZone(ZoneId.systemDefault()))
+        composeRule.onNodeWithContentDescription("Joined $second options").performScrollTo().performClick()
         composeRule.onNodeWithText("Remove").performClick()
-        inDialog("Remove").performClick()
-        composeRule.waitForIdle()
-        inDialog("Stop the link").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("The link was not stopped", substring = true).assertIsDisplayed()
-        assertEquals(SharingPage.Person(machine.id, "p2"), place.pages.last())
+        inDialog("Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. $one").assertIsDisplayed()
+        inDialog("Remove and stop the link").assertDoesNotExist()
+        inDialog("Cancel").performClick()
+        text("Remove Sam").performClick()
+        inDialog("Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network. $one Their unused invites are canceled too.")
+            .assertIsDisplayed()
+        inDialog("Remove and stop the link").assertDoesNotExist()
     }
 
     /** Android only: "This is someone else" moves a device to someone new or someone shared with, and shows the connector's refusal. */
