@@ -22,6 +22,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -459,12 +461,11 @@ class NodeManagerTests {
     }
 
     /**
-     * A force quit between the two writes of a tap during a Sign Out leaves the mark and owner
-     * mode on disk together: the launch finishes the Sign Out whatever owner mode says, then
-     * the owner's node starts afresh.
+     * Android only: owner mode and the mark on disk together, with no tap saved, come of nothing
+     * the person did: the launch finishes the Sign Out and leaves owner mode off.
      */
     @Test
-    fun testASignOutMarkedWithOwnerModeOnFinishesAtLaunch() = runTest {
+    fun testASignOutMarkedWithOwnerModeOnFinishesWithOwnerModeOff() = runTest {
         val clients = FakeClients()
         val preferences = MemoryStore()
         preferences.putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
@@ -481,9 +482,9 @@ class NodeManagerTests {
         advanceTimeBy(2_500)
         assertEquals("the Sign Out wasn't finished", 1, forgotten)
         assertTrue("the saved login logs out", clients.nodes.first().loggedOut)
-        assertTrue("then the tap's node runs", nodes.owner.isRunning)
-        assertTrue(nodes.ownerEnabled.value)
-        assertTrue(preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse("no node starts for a tap nobody made", nodes.owner.isRunning)
+        assertFalse(nodes.ownerEnabled.value)
+        assertFalse(preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
         assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
     }
 

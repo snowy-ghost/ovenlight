@@ -910,8 +910,9 @@ class NodeManager(
     suspend fun disableOwner() = withContext(NonCancellable) {
         mutableOwnerEnabled.value = false
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
-        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
+        // Owner mode goes first: a force quit between the two writes leaves the node's login with neither key, which a launch finishes (finishSignOut).
         preferences.remove(OWNER_ENABLED_KEY)
+        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         onOwnerSigningOut()
         forgetOwner()
     }
@@ -925,9 +926,9 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
-        // Tapped during a Sign Out, which a force quit may have cut short.
-        if (preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)) mutableOwnerEnabled.value = true
-        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true)
+        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force quit may have cut short.
+        mutableOwnerEnabled.value = preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)
+        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         preferences.remove(SIGN_OUT_PENDING_KEY)
         // A tap meanwhile found the node up and started nothing: the node starts afresh.
