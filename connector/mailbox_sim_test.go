@@ -888,6 +888,15 @@ func (m *sim) settle() {
 			live++
 		}
 	}
+	// A phone answered with an error may still be registered, and the connector copies to
+	// it unseen (see watch): its copy takes a pace too.
+	for _, r := range m.d.pilot.reg.All() {
+		for _, dv := range m.denied {
+			if r.App == "coach" && r.Key == dv.key {
+				live++
+			}
+		}
+	}
 	// The day's writes may not cover every phone's copy: they start over at the relay's
 	// 00:00, a sleep away. Then every guest takes a pace, and the owner and the paces in
 	// hand two more. A day too short for them all takes another.
