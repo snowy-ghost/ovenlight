@@ -35,7 +35,7 @@ func TestMailboxSimulator(t *testing.T) {
 	}
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, lost: map[string]bool{}, failed: map[string]bool{},
+			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 				holds: map[string]time.Time{}, probes: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -58,11 +58,12 @@ type sim struct {
 	*scene
 	seed    int64
 	rng     *rand.Rand
-	did     []string          // each step, for a failure's report
-	failing map[string][]byte // state files that can't be saved, each with what it held as last saved
-	mode    string            // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
-	back    time.Duration     // how far the clock was set back in all: real time is the clock's plus this
-	lost    map[string]bool   // devices deleted from the tailnet, which each guest sync finds
+	did     []string           // each step, for a failure's report
+	failing map[string][]byte  // state files that can't be saved, each with what it held as last saved
+	denied  map[string]*device // the slots of phones whose registration was answered with an error
+	mode    string             // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
+	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
+	lost    map[string]bool    // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
 	made    int                    // devices made, for fresh names
 	seen    int                    // relay requests checked
@@ -109,6 +110,7 @@ type simPut struct {
 	guest, slow           bool
 	cost, left            int
 	counts, refused, kept bool
+	stale                 bool // refused for its seq
 }
 
 // simReading is the day's writes left, as the last answer that said put it.
@@ -351,6 +353,7 @@ func (m *sim) register(dev Identity, name, person string) {
 	rec := m.send("coach", dev, http.MethodPost, pushPath, dv.body(true))
 	m.note("%s registers %s: %d", name, dev.DeviceID, rec.Code)
 	if rec.Code != http.StatusOK {
+		m.denied[slotOf(m.t, dv)] = &dv
 		return
 	}
 	m.send("coach", dev, http.MethodGet, "/", "")
@@ -527,6 +530,10 @@ func (m *sim) restart(lost bool) {
 		for _, p := range m.phones {
 			p.had = false
 		}
+		// So does the order among guests: none of their copies before it counts (invariant 3).
+		for _, s := range m.slots {
+			s.landed = time.Time{}
+		}
 	} else {
 		m.note("restart")
 	}
@@ -597,9 +604,21 @@ func (m *sim) put(name string, object []byte) {
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
 				w.kind = man.Kind
-				if man.Kind == mailbox.KindCopy {
+				// One whose seq isn't above what the slot last took is refused stale, so it lands
+				// nothing and says nothing of the day.
+				m.relay.mu.Lock()
+				w.stale = man.Seq <= m.relay.seqs[name]
+				m.relay.mu.Unlock()
+				if man.Kind == mailbox.KindCopy && !w.stale {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
+			}
+		}
+		// A revocation of one never followed is still a revocation.
+		if dv := m.denied[name]; dv != nil && w.who == name {
+			var man mailbox.Manifest
+			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
+				w.kind = man.Kind
 			}
 		}
 		if w.kind != mailbox.KindRemoved {
@@ -624,7 +643,7 @@ func (m *sim) put(name string, object []byte) {
 			m.probed[day] = true
 		}
 	}
-	answered := w.counts && !w.refused && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
+	answered := w.counts && !w.refused && !w.stale && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
 	if answered {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
 	}
@@ -854,7 +873,7 @@ func (m *sim) watch() {
 		m.paceAt, m.landed, m.first = pace, false, nil
 	}
 	for _, w := range m.puts[m.watched:] {
-		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused {
+		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.stale {
 			continue
 		}
 		m.landed = true
