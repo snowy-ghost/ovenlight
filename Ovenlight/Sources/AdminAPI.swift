@@ -351,10 +351,10 @@ struct AdminGuestList: Decodable, Equatable {
         offersMove && !guests.contains { $0.review == true }
     }
 
-    /// The open group links these guests joined through, which removing them leaves open.
-    func openGroups(of guests: [AdminGuest]) -> [AdminRevokeResult.Group] {
+    /// The open group links these guests joined through, which removing them cancels.
+    func openGroups(of guests: [AdminGuest]) -> [AdminInvite] {
         let used = Set(guests.compactMap(\.inviteId))
-        return groupInvites.filter { $0.state == AdminInvite.sent && used.contains($0.id) }.map { .init(id: $0.id, label: $0.to) }
+        return groupInvites.filter { $0.state == AdminInvite.sent && used.contains($0.id) }
     }
 
     /// Whether the person has an open invite, for `app` or any: removing them cancels those.
@@ -406,25 +406,16 @@ struct AdminMoveResult: Decodable, Equatable {
 }
 
 struct AdminRevokeResult: Decodable, Equatable {
-    /// A group link, by its invite ID and label.
-    struct Group: Decodable, Equatable, Hashable {
-        var id: String
-        var label: String
-    }
-
     var removed: [AdminGuest]
     var errors: [String]?
-    /// The group links still open that removed devices joined through.
-    var openGroups: [Group]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         removed = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .removed))?.elements ?? []
         errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.shown)
-        openGroups = (try? c.decodeIfPresent(EachDecoded<Group>.self, forKey: .openGroups))?.elements ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case removed, errors, openGroups }
+    private enum CodingKeys: String, CodingKey { case removed, errors }
 }
 
 struct AdminFeedback: Decodable, Equatable, Identifiable {

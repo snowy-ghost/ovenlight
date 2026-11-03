@@ -1995,7 +1995,7 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(list.groupInvites.count, try count(data, "groupInvites"))
                 XCTAssertTrue(list.offersGroupInvites && list.offersMove)
                 XCTAssertEqual(list.groupInvites.map { $0.canceledWhy != nil }, [false, true])
-                XCTAssertEqual(list.openGroups(of: list.guests).map(\.label), ["Family chat"], "Annie joined through the open link")
+                XCTAssertEqual(list.openGroups(of: list.guests).map(\.to), ["Family chat"], "Annie joined through the open link")
                 XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false, false, false])
                 XCTAssertEqual(list.guests.map { $0.review == true }, [false, false, false, false, true], "App Review's phone")
                 XCTAssertNotNil(list.openedSince)
@@ -2041,7 +2041,6 @@ final class AdminAPITests: XCTestCase {
             case "guest-removed", "guest-removed-with-errors":
                 let result = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: data)
                 XCTAssertEqual(result.removed.count, try count(data, "removed"))
-                XCTAssertEqual(result.openGroups.count, try count(data, "openGroups"))
             case "feedback":
                 let items = try AdminAPI.decoder.decode(EachDecoded<AdminFeedback>.self, from: data).elements
                 XCTAssertEqual(items.map(\.hasScreenshot), [true, false])
@@ -2717,33 +2716,43 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.inviteDetail(link, now: now), "Canceled: the link may have reached people outside the group.")
     }
 
-    /// Removing someone who joined through a group link still open offers to stop it with the
-    /// removal, and afterwards any the connector names that the list didn't.
-    func testRemovingOffersToStopTheGroupLinksLeftOpen() throws {
+    /// Removing someone who joined through a group link still open says the link closes, since
+    /// the connector cancels it with the removal. The line comes after the removal text and
+    /// before the unused invites and the review warning, and ends the device confirmation. A
+    /// link canceled already isn't counted.
+    func testRemovingAGroupJoinerSaysTheLinkCloses() {
         func group(_ id: String, _ label: String, state: String = AdminInvite.sent) -> AdminInvite {
-            var invite = AdminInvite(id: id, to: label, person: "", app: "coach", state: state, expires: now)
+            var invite = AdminInvite(id: id, to: label, person: "", app: "recipes", state: state, expires: now)
             invite.group = true
             return invite
         }
-        var annie = guest("nAnnie", person: "pAnnie", name: "Annie", claimed: daysAgo(1))
-        annie.inviteId = "g1"
-        var bo = guest("nBo", person: "pBo", name: "Bo", claimed: daysAgo(1))
-        bo.inviteId = "g2"
-        let list = AdminGuestList(guests: [annie, bo], groupInvites: [group("g1", "Family chat"), group("g2", "Book club", state: "canceled")])
-        let family = AdminRevokeResult.Group(id: "g1", label: "Family chat")
-        XCTAssertEqual(list.openGroups(of: [annie, bo]), [family], "a canceled link is stopped already")
+        var phone = guest("nAnnie", person: "pAnnie", name: "Annie", app: "recipes", claimed: daysAgo(2))
+        phone.inviteId = "g1"
+        var pad = guest("nAnniePad", person: "pAnnie", name: "Annie", app: "recipes", claimed: daysAgo(1))
+        pad.inviteId = "g2"
+        var bo = guest("nBo", person: "pBo", name: "Bo", app: "recipes", claimed: daysAgo(1))
+        bo.inviteId = "g3"
+        let unused = AdminInvite(id: "i1", to: "Annie", person: "pAnnie", app: "recipes", state: AdminInvite.sent, expires: now)
+        let list = AdminGuestList(guests: [phone, pad, bo], invites: [unused],
+                                  groupInvites: [group("g1", "Family chat"), group("g2", "Book club"), group("g3", "Team", state: "canceled")])
+        XCTAssertEqual(list.openGroups(of: [bo]), [], "a canceled link is closed already")
+        XCTAssertEqual(SharingCopy.groupLinksCanceled(list.openGroups(of: [bo]).count), "")
 
-        let answer = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(
-            #"{"removed":[],"openGroups":[{"id":"g1","label":"Family chat"},{"id":"g3","label":"Team"}]}"#.utf8))
-        let team = AdminRevokeResult.Group(id: "g3", label: "Team")
-        XCTAssertEqual(answer.openGroups, [family, team])
-        XCTAssertEqual(try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(#"{"removed":[]}"#.utf8)).openGroups, [])
-        XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: true).stop, [family, team])
-        XCTAssertEqual(OpenLinks.after([team], offered: [family], stopping: true).stop, [team],
-                       "an offered link that closed meanwhile isn't stopped again")
-        XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: false).offer, [team], "only what wasn't offered")
-        XCTAssertEqual(SharingCopy.removeAndStop(2), "Remove and Stop the Links")
-        XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
+        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        XCTAssertEqual(SharingCopy.removal("Annie", from: "Recipes", copies: false)
+                        + SharingCopy.groupLinksCanceled(list.openGroups(of: [phone]).count)
+                        + SharingCopy.invitesCanceled(list, person: "pAnnie", app: "recipes", appName: "Recipes"),
+                       "Annie can’t open Recipes anymore, on any device. \(devices) The group link they joined with is canceled, so no one else can join with it. Their unused invites to Recipes are canceled too.")
+        XCTAssertEqual(SharingCopy.removal("Annie", copies: false)
+                        + SharingCopy.groupLinksCanceled(list.openGroups(of: [phone, pad]).count)
+                        + SharingCopy.invitesCanceled(list, person: "pAnnie"),
+                       "Annie can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network. The group links they joined with are canceled, so no one else can join with them. Their unused invites are canceled too.")
+        let kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        XCTAssertEqual(SharingCopy.removal("Annie", from: "Recipes", copies: true) + SharingCopy.groupLinksCanceled(2)
+                        + SharingCopy.invitesCanceled(review: true, to: "Recipes"),
+                       "Annie can’t open Recipes anymore. \(kept) \(devices) The group links they joined with are canceled, so no one else can join with them. Their unused invites to Recipes are canceled too. \(SharingCopy.cancelReview)")
+        XCTAssertEqual(SharingCopy.removal(deviceOf: "Annie", copies: true) + SharingCopy.groupLinksCanceled(list.openGroups(of: [pad]).count),
+                       "Annie can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. The group link they joined with is canceled, so no one else can join with it.")
     }
 
     /// Every removal confirmation says a phone keeps its copy when an app the removal takes
