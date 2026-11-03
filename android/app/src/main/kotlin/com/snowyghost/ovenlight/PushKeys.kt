@@ -108,13 +108,18 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
                 return key
             }
         }
-        if (!create) return null
-        return runCatching {
-            val key = sealing.newPushKey()
-            write(saved + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
-            key
-        }.getOrNull()
+        return if (create) made(saved, name, owner) else null
     }
+
+    /** A new key for [host] in place of the one it had, in one write, so it's never without one: null while one can't be kept, and the old one stays. */
+    @Synchronized
+    fun replace(host: String, owner: Boolean): ByteArray? = made(read() ?: return null, Discovery.normalizedHost(host), owner)
+
+    private fun made(saved: Map<String, Saved>, name: String, owner: Boolean): ByteArray? = runCatching {
+        val key = sealing.newPushKey()
+        write(saved + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
+        key
+    }.getOrNull()
 
     /** Every app's key, for a notification or a wake's record to be tried with, and for the keys of apps gone to be found and forgotten (see PushRegistration). */
     @Synchronized

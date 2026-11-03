@@ -1833,10 +1833,10 @@ final class PushGrantTests: XCTestCase {
     /// folder is new, starts without it, and claims afresh.
     func testABindingLeftFromAnEarlierInstallGoes() async throws {
         try await bind(try registration("\(#function).earlier"))
-        XCTAssertNotNil(PushKeys.binding())
+        XCTAssertNotEqual(PushKeys.binding(), .missing)
         let reinstalled = try registration()
         XCTAssertNil(reinstalled.binding)
-        XCTAssertNil(PushKeys.binding(), "the earlier install's secret is still kept")
+        XCTAssertEqual(PushKeys.binding(), .missing, "the earlier install's secret is still kept")
         let before = relay.requests.count
         reinstalled.didRegister(Data([0xab, 0x12]))
         try await hearPilotLight(Self.chores, at: reinstalled)
@@ -1854,7 +1854,7 @@ final class PushGrantTests: XCTestCase {
         let held = try XCTUnwrap(installed.binding)
         let prewarmed = try registration(folder: FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(#function).installed", isDirectory: true))
         XCTAssertNil(prewarmed.binding, "trusted")
-        XCTAssertNotNil(PushKeys.binding(), "taken for an earlier install's")
+        XCTAssertNotEqual(PushKeys.binding(), .missing, "taken for an earlier install's")
         let before = relay.requests.count
         prewarmed.didRegister(Data([0xab, 0x12]))
         prewarmed.cameToFront()
@@ -1941,7 +1941,55 @@ final class PushGrantTests: XCTestCase {
         await settle(registration)
         XCTAssertEqual(relay.requests.dropFirst(before).map(\.body), [["to": Self.address, "secret": secret]])
         XCTAssertNil(registration.binding)
-        XCTAssertNil(PushKeys.binding())
+        XCTAssertEqual(PushKeys.binding(), .missing)
+    }
+
+    /// A Keychain read that fails now, as at a background launch the Keychain turns away, is
+    /// no sign the binding is gone: nothing reaches the relay and nothing is written, and the
+    /// binding is as it was once the read works again.
+    func testABindingThatWontReadNowIsKeptAndClaimsNothing() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let held = try XCTUnwrap(registration.binding), stored = PushKeys.binding()
+        PushKeys.bindingUnreadable = true
+        defer { PushKeys.bindingUnreadable = false }
+        let before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        try await hearPilotLight(Self.guide, at: registration)
+        await registration.answer("c9").value
+        XCTAssertEqual(relay.requests.count, before, "a relay step with the binding unread")
+        XCTAssertEqual(UserDefaults(suiteName: #function)?.bool(forKey: PushRegistration.bindingKey), true, "its mark cleared")
+        PushKeys.bindingUnreadable = false
+        XCTAssertEqual(PushKeys.binding(), stored, "the item was written")
+        XCTAssertEqual(registration.binding, held)
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [try grantHash(Self.chores.host, at: registration), try grantHash(Self.guide.host, at: registration)],
+                       "not caught up once the read works")
+    }
+
+    /// A fresh invite to an app already listed makes its key anew: with that app the only
+    /// grant, the relay's set still goes from the old grant to the new one in one PUT, never
+    /// through an empty set that would unbind the address and claim it again.
+    func testARenewedKeyIsPutWithoutClaimingAgain() async throws {
+        let registration = try registration()
+        var app = Self.chores
+        app.membershipID = "m1"
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(app, at: registration)
+        await registration.answer("c1").value
+        let old = try grantHash(app.host, at: registration), before = relay.requests.count
+        registration.renewKey(of: app)
+        registration.cameToFront()
+        await settle(registration)
+        let sent = Array(relay.requests.dropFirst(before))
+        XCTAssertEqual(sent.map(\.method), ["PUT"])
+        let renewed = try grantHash(app.host, at: registration)
+        XCTAssertNotEqual(renewed, old, "the key wasn't made anew")
+        XCTAssertEqual(sent.first?.body["grants"] as? [String], [renewed])
+        XCTAssertNotNil(registration.binding?.secret)
+        XCTAssertNotNil(try registered(app, at: registration)["to"])
     }
 
     /// A Keychain read of the keys that fails while the binding reads, as for something other

@@ -152,8 +152,7 @@ final class AppRegistry: ObservableObject {
                 apps[index].dataStoreID = UUID()
                 Task { await Self.removeDataStore(starterStore) }
             } else if starterExpires == nil {
-                // The registration after the claim takes the new key to the connector.
-                PushKeys.delete(host: host)
+                PushRegistration.shared.renewKey(of: apps[index])
             }
             return save() ? apps[index] : nil
         }
