@@ -67,6 +67,21 @@ class PageDownloadsTests {
         )
     }
 
+    /** The page's thread, run a task at a time. */
+    private val queued = object : CoroutineDispatcher() {
+        val tasks = LinkedBlockingQueue<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) { tasks.add(block) }
+    }
+
+    /** Runs the page's thread a task at a time until [done] holds (or for 5 seconds). */
+    private fun runUntil(done: () -> Boolean) {
+        repeat(500) {
+            if (done()) return
+            queued.tasks.poll()?.run() ?: Thread.sleep(10)
+        }
+        assertTrue(done())
+    }
+
     @After
     fun cleanUp() {
         scope.cancel()
@@ -249,18 +264,6 @@ class PageDownloadsTests {
      */
     @Test
     fun testADownloadThatJustFinishedDoesntSayItStopped() {
-        // The page's thread, run a task at a time.
-        val queued = object : CoroutineDispatcher() {
-            val tasks = LinkedBlockingQueue<Runnable>()
-            override fun dispatch(context: CoroutineContext, block: Runnable) { tasks.add(block) }
-        }
-        fun runUntil(done: () -> Boolean) {
-            repeat(500) {
-                if (done()) return
-                queued.tasks.poll()?.run() ?: Thread.sleep(10)
-            }
-            assertTrue(done())
-        }
         val downloads = PageDownloads(
             app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
             client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
@@ -271,6 +274,32 @@ class PageDownloadsTests {
         runUntil { queued.tasks.isNotEmpty() }
         queued.tasks.poll()!!.run()
         assertEquals("only the letting go waits", 1, queued.tasks.size)
+        downloads.left()
+        downloads.returned()
+        downloads.cancel(saying = true)
+        assertEquals(emptyList<String?>(), failures.toList())
+    }
+
+    /**
+     * One whose file is on the shelf says nothing either, while its job's end has yet to reach
+     * the page's thread: the file is made.
+     */
+    @Test
+    fun testADownloadOnTheShelfDoesntSayItStopped() {
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
+            client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
+        )
+        held = java.util.concurrent.CountDownLatch(1)
+        // Named already, so the job's first turn goes straight to the file's work.
+        downloads.clicked("https://$host/export.csv", "export.csv")
+        downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+        queued.tasks.poll()!!.run()
+        assertTrue("the rest is off the page's thread", queued.tasks.isEmpty())
+        held!!.countDown()
+        // The page's thread runs nothing more, so the job's end can't reach it.
+        repeat(200) { if (DownloadShelf.waiting.value[app].orEmpty().isEmpty()) Thread.sleep(10) }
+        assertEquals(1, shelf().size)
         downloads.left()
         downloads.returned()
         downloads.cancel(saying = true)
