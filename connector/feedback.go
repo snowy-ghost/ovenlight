@@ -50,8 +50,8 @@ type tooLarge struct{ error }
 
 // pageAddress is the page the feedback came from without its query or fragment, as the
 // access log keeps a path: either can hold a token or a share link's key, and feedback
-// reaches the owner's coding agent and its AI provider. The phones cut the fragment
-// already; this is the one place every phone's feedback goes through.
+// reaches the owner's coding agent and its AI provider. It's cut as feedback is stored
+// and again as it's shown, since an older release stored the whole address.
 func pageAddress(raw string) string {
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		raw = raw[:i]
