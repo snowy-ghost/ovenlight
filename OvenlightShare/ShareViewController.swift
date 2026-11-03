@@ -6,6 +6,9 @@ import UserNotifications
 /// nothing to ask here. An extension may not open its app, so the person does.
 final class ShareViewController: UIViewController {
     private let message = UILabel()
+    private lazy var done = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in
+        self?.extensionContext?.completeRequest(returningItems: nil)
+    })
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -15,9 +18,8 @@ final class ShareViewController: UIViewController {
         message.adjustsFontForContentSizeCategory = true
         message.numberOfLines = 0
         message.textAlignment = .center
-        let done = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in
-            self?.extensionContext?.completeRequest(returningItems: nil)
-        })
+        // Until the outcome shows: ending the extension sooner could end it before the share is saved.
+        done.isEnabled = false
         let stack = UIStackView(arrangedSubviews: [message, done])
         stack.axis = .vertical
         stack.spacing = 24
@@ -46,6 +48,7 @@ final class ShareViewController: UIViewController {
     /// The outcome, where VoiceOver goes as it shows.
     private func say(_ words: String) {
         message.text = words
+        done.isEnabled = true
         UIAccessibility.post(notification: .screenChanged, argument: message)
     }
 
