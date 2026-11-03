@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"golang.org/x/net/html"
 )
@@ -234,9 +235,21 @@ func ishex(c byte) bool {
 	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
-// maxShareRef bounds a share target's action and param names at 2 KB, as the phones bound
-// an action they read from a manifest themselves.
-const maxShareRef = 2048
+// maxShareTarget is the longest share target the phones keep from the connector's answer,
+// counted as both phones' ShareTarget.size counts it: its action, method, enctype and params
+// together, in UTF-16 units. They drop a longer one.
+const maxShareTarget = 2048
+
+// size is the share target's length as the phones count it, for maxShareTarget.
+func (s ShareTarget) size() int {
+	n := 0
+	for _, field := range []string{s.Action, s.Method, s.Enctype, s.Params.Title, s.Params.Text, s.Params.URL} {
+		for _, r := range field {
+			n += utf16.RuneLen(r)
+		}
+	}
+	return n
+}
 
 // shareTarget turns the manifest's share_target into what a phone can use. Without one
 // it returns nil and no reason; with one it can't use, nil and why, for ovenlight check.
@@ -292,23 +305,20 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	if named.Text == "" && named.URL == "" {
 		return nil, "its params name no text or url"
 	}
-	for _, p := range []struct{ name, value string }{{"title", title}, {"text", text}, {"url", link}} {
-		if len(p.value) > maxShareRef {
-			return nil, "its param name for " + p.name + " is over 2 KB"
-		}
-	}
 	declaredAction := strings.TrimSpace(action)
-	switch {
-	case declaredAction == "":
+	if declaredAction == "" {
 		return nil, "it names no action"
-	case len(declaredAction) > maxShareRef:
-		return nil, "its action is over 2 KB"
 	}
 	action, ok := sameOriginPath(manifestURL, declaredAction)
 	if !ok {
 		return nil, "its action, " + declaredAction + ", isn't a path on the app's own origin"
 	}
-	return &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}, ""
+	// Measured as resolved and encoded, which is what the phones get.
+	target := &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}
+	if n := target.size(); n > maxShareTarget {
+		return nil, fmt.Sprintf("its action, method, enctype and params come to %d UTF-16 units, and the phones keep at most %d", n, maxShareTarget)
+	}
+	return target, ""
 }
 
 // stringMember reads obj[key] as a string, or as or when it's missing or null. It isn't ok

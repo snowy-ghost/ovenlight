@@ -403,10 +403,11 @@ func TestShareTarget(t *testing.T) {
 		{"numeric param", `{"action": "/share", "params": {"url": 1, "text": "t"}}`, nil, "its params' url isn't a string"},
 		{"upper-case keys", `{"ACTION": "/share", "Method": "POST", "Params": {"URL": "u"}}`, nil, "no text or url"},
 		{"padded action", `{"action": " /share ", "params": {"text": "t"}}`, &ShareTarget{"/share", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
-		{"long action", `{"action": "/` + strings.Repeat("a", 2048) + `", "params": {"text": "t"}}`, nil, "its action is over 2 KB"},
-		{"long param", `{"action": "/share", "params": {"text": "` + strings.Repeat("t", 2049) + `"}}`, nil, "its param name for text is over 2 KB"},
-		{"params at the bound", `{"action": "/` + strings.Repeat("a", 2047) + `", "params": {"text": "` + strings.Repeat("t", 2048) + `"}}`,
-			&ShareTarget{"/" + strings.Repeat("a", 2047), "GET", urlencoded, ShareParams{Text: strings.Repeat("t", 2048)}}, ""},
+		// The phones drop a target whose six fields come to more than 2048 UTF-16 units.
+		{"past the bound together", `{"action": "/` + strings.Repeat("a", 1499) + `", "params": {"text": "` + strings.Repeat("t", 600) + `"}}`,
+			nil, "come to 2136 UTF-16 units"},
+		{"at the bound", `{"action": "/` + strings.Repeat("a", 1499) + `", "params": {"text": "` + "\U0001F600" + strings.Repeat("t", 510) + `"}}`,
+			&ShareTarget{"/" + strings.Repeat("a", 1499), "GET", urlencoded, ShareParams{Text: "\U0001F600" + strings.Repeat("t", 510)}}, ""},
 		// Encoded as RFC 3986 asks, so Android's java.net.URI parses it.
 		{"loose query", `{"action": "/share?tag=a b&x={y}&p=100%&e=%41&é=[1]", "params": {"text": "t"}}`,
 			&ShareTarget{"/share?tag=a%20b&x=%7By%7D&p=100%25&e=%41&%C3%A9=%5B1%5D", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
