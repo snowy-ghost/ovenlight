@@ -683,7 +683,8 @@ func (m *sim) put(name string, object []byte) {
 	// the ledger and each probe whose answer never came.
 	box := m.d.pilot.box
 	box.mu.Lock()
-	knows := box.knowsLocked(at, box.writes.For)
+	// The sim keeps one proof, so a reading under any proof is under this one.
+	knows := box.writes.For != "" && box.writes.Day == day.Unix()/86_400
 	box.mu.Unlock()
 	if !revoking(w.kind) && !knows && !m.probing {
 		m.probing, m.heard, m.probeDay = true, false, day
@@ -1161,7 +1162,7 @@ func TestMailboxSimulatorNodeDownAtALostLedger(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			box, err := openMailbox(s.d.stateDir)
+			box, err := openMailbox(s.d.stateDir, true)
 			if err != nil {
 				t.Fatal(err)
 			}
