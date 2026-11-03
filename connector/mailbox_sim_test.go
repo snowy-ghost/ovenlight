@@ -85,8 +85,7 @@ type sim struct {
 	wiped    map[time.Time]int  // the restarts each relay day without the ledger
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
-	proof    string             // the proof the connector holds, as put last saw it
-	older    string             // the one before, which the round that heard the change may still send under
+	proof    string             // the proof the last PUT carried
 	renewals int                // the proofs the relay handed on
 	// unanswered counts the probes each relay day whose answer the connector never had.
 	unanswered map[time.Time]int
@@ -665,7 +664,7 @@ func revoking(kind string) bool {
 // goes once the day's writes read 0 but the rest of the probe's own copy (invariant 5),
 // and none past the cap but one probe a day with no reading of it, so none is 429'd for
 // them or lands on the room kept for revocations (invariant 4).
-func (m *sim) put(name string, object []byte) {
+func (m *sim) put(name, proof string, object []byte) {
 	// The connector stops between the probe's answer and the round's settle: what the
 	// round saves from here on is lost.
 	if m.crash == 1 && m.probing && m.heard {
@@ -676,11 +675,9 @@ func (m *sim) put(name string, object []byte) {
 	}
 	at := m.relayNow()
 	day := at.UTC().Truncate(24 * time.Hour)
-	// A new proof starts the day's word over: the connector probes under it once more. A
-	// round planned before the change sends under the old one, so either may carry this PUT,
-	// and its first copy may be the new proof's probe, finishing past a 0 its answer read.
-	if was, proof := m.proof, m.proofNow(); proof != was {
-		m.older, m.proof, m.reading, m.probed, m.probeCopy = was, proof, simReading{}, map[time.Time]bool{}, true
+	// A new proof starts the day's word over: the connector probes under it once more.
+	if proof != m.proof {
+		m.proof, m.reading, m.probed = proof, simReading{}, map[time.Time]bool{}
 		m.renewed[day]++
 	}
 	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID}
@@ -752,7 +749,7 @@ func (m *sim) put(name string, object []byte) {
 	// the ledger, each probe whose answer never came and each new proof.
 	box := m.d.pilot.box
 	box.mu.Lock()
-	knows := box.writes.Day == day.Unix()/86_400 && (box.writes.For == proofSum(m.proof) || m.older != "" && box.writes.For == proofSum(m.older))
+	knows := box.writes.Day == day.Unix()/86_400 && box.writes.For == proofSum(proof)
 	box.mu.Unlock()
 	if !revoking(w.kind) && !knows && !m.probing {
 		m.probing, m.probeCopy, m.heard, m.probeDay = true, true, false, day
@@ -952,7 +949,7 @@ func (m *sim) watch() {
 	if m.probing && !m.heard {
 		m.unanswered[m.probeDay]++
 	}
-	m.probing, m.probeCopy, m.older = false, false, ""
+	m.probing, m.probeCopy = false, false
 	if m.crash == 1 {
 		m.crash = 0 // nothing came after the answer
 	}
