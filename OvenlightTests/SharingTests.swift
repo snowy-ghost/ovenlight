@@ -1224,6 +1224,36 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A group join whose logout to register again won't end says Ovenlight is stuck, rather
+    /// than joining for good, and keeps the invite for the relaunch that ends it.
+    @MainActor
+    func testAGroupJoinWhoseLogoutIsStuckSaysSo() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared, nodes = NodeManager.shared
+        var membership = Membership(invite: invite)
+        membership.joined = true
+        nodes.memberships.upsert(membership)
+        let node = try XCTUnwrap(nodes.guestNode(membership.id))
+        await node.start()
+        let released = FirstResult<Void>()
+        node.closeNode = { await released.value; try await $0.close() }
+        node.stepLimit = .milliseconds(100)
+        let ended = FirstResult<Bool>()
+        Task { await guests.accept(invite, name: "Annie"); ended.offer(true) }
+        Task { try? await Task.sleep(for: .seconds(15)); ended.offer(false) }
+        let returned = await ended.value
+        XCTAssertTrue(returned, "the join waited on the logout for good")
+        XCTAssertEqual(guests.phases[invite.invite], .failed(.stuck))
+        XCTAssertEqual(JoinError.stuck.title(owner: "Riley", app: "Echo Board"), "Can’t Finish Joining Riley’s Echo Board")
+        XCTAssertEqual(JoinError.stuck.message(owner: "Riley", app: "Echo Board"), ConnectionCopy.stuck)
+        XCTAssertEqual(guests.membershipID(for: invite.invite), membership.id, "the invite waits for the relaunch")
+        released.offer(())
+        node.stepLimit = .seconds(20)
+        await guests.cancel(invite.invite)
+        await nodes.removeGuest(membership.id)
+    }
+
     func testAFullGroupSaysSo() {
         let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))

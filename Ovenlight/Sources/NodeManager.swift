@@ -612,14 +612,32 @@ final class MembershipNode: ObservableObject {
     /// carried go with it. A node that isn't running, but has a saved login, starts from it
     /// first, after any start under way, so the device doesn't stay listed on the network.
     /// Offline, the logout fails and the state goes anyway. It's one step, so a stop or start
-    /// meanwhile waits for it, and it holds `forgetting` throughout.
-    func logOutAndForget() async {
-        if let loggingOut { return await loggingOut.value }
+    /// meanwhile waits for it, and it holds `forgetting` throughout. `untilStuck` waits only
+    /// as long as the step has before the state says it's stuck, and is false if that ran out.
+    @discardableResult
+    func logOutAndForget(untilStuck: Bool = false) async -> Bool {
+        let task = loggingOut ?? startLogout()
+        guard untilStuck else {
+            await task.value
+            return true
+        }
+        let ended = FirstResult<Bool>()
+        Task { await task.value; ended.offer(true) }
+        Task {
+            try? await Task.sleep(for: logoutStuckAfter, clock: .suspending)
+            ended.offer(false)
+        }
+        return await ended.value
+    }
+
+    /// A start and a close, each given a step's time, and the logout its 5 seconds.
+    private var logoutStuckAfter: Duration { stepLimit * 2 + .seconds(5) }
+
+    private func startLogout() -> Task<Void, Never> {
         let task = Task { [self] in
             WebViewPool.shared.discard(attachedTo: self)
             front.stop()
-            // A start and a close, each given a step's time, and the logout its 5 seconds.
-            await inOrder(within: nil, stuckAfter: stepLimit * 2 + .seconds(5)) { [self] in
+            await inOrder(within: nil, stuckAfter: logoutStuckAfter) { [self] in
                 if node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() {
                     generation += 1
                     await launch(settings, generation: generation, forLogout: true)
@@ -637,10 +655,10 @@ final class MembershipNode: ObservableObject {
             answers = nil
             discovered = []
             seenHosts = []
+            loggingOut = nil
         }
         loggingOut = task
-        await task.value
-        loggingOut = nil
+        return task
     }
 
     /// Ends a `forget`: the node may start again, and does now if `starting`.

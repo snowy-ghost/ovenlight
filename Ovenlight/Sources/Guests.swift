@@ -24,6 +24,9 @@ enum JoinError: Error, Equatable {
     case wrongNetwork
     /// A group invite's places are all taken, or it ended.
     case groupFull
+    /// The node's logout to register again is stuck, which only a relaunch ends. The invite is
+    /// kept for then.
+    case stuck
 
     /// Reads the message `up()` fails with when the control server refuses the key:
     /// "authkey already used", "authkey expired" (Headscale), "invalid key: ..." (Tailscale).
@@ -52,6 +55,8 @@ enum JoinError: Error, Equatable {
 
     /// Kept for Try Again: nothing says the invite itself is bad.
     var isRetryable: Bool { self == .network }
+    /// Whether the invite waits to be joined again, rather than going with the failure.
+    var keepsInvite: Bool { isRetryable || self == .stuck }
 
     /// As registering with a group link's key fails: the connector deletes the key once its
     /// last place is taken, so a refused, used or expired one means the group is full or ended.
@@ -68,6 +73,7 @@ enum JoinError: Error, Equatable {
         case .usedOnAnotherDevice: "This Invite Was Used on Another Phone"
         case .someoneElses: "This Invite Is for Someone Else"
         case .network: "Can’t Reach \(owner)’s \(app)"
+        case .stuck: "Can’t Finish Joining \(owner)’s \(app)"
         case .canceled: "Joining Canceled"
         case .ownApp: "\(app) Is Already Yours"
         case .wrongNetwork: "This Invite Leads Somewhere Else"
@@ -86,6 +92,7 @@ enum JoinError: Error, Equatable {
         case .ownApp: "This invite is for one of your own apps. Open it from your apps instead."
         case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight added nothing. Ask \(owner) for a new one."
         case .groupFull: "Ask \(owner) for an invite of your own."
+        case .stuck: ConnectionCopy.stuck
         }
     }
 }
@@ -595,7 +602,9 @@ final class GuestManager: ObservableObject {
         if let membership = store[membershipID], Claim.registersAgain(inviteID, membership: membership, apps: registry?.apps ?? []) {
             // Registered again with the group's key, its node is a new device.
             log.notice("\(membershipID, privacy: .private(mask: .hash)): no app and no other claim, registering again for group invite \(inviteID, privacy: .private(mask: .hash))")
-            await nodes.guestNode(membershipID)?.logOutAndForget()
+            if let node = nodes.guestNode(membershipID), !(await node.logOutAndForget(untilStuck: true)) {
+                return await fail(inviteID, in: membershipID, .stuck, node: node)
+            }
             store.update(membershipID) { $0.joined = false }
         }
         guard let invite = pendingInvite(inviteID, in: membershipID), let node = nodes.guestNode(membershipID) else {
@@ -753,7 +762,7 @@ final class GuestManager: ObservableObject {
         // A node that never joined shouldn't sit on a refused or unused key; the next
         // start registers with the next invite's key.
         if store[membershipID]?.joined == false { await node.stop() }
-        if error.isRetryable { return }
+        if error.keepsInvite { return }
         store.update(membershipID) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
         if let starter { await registry?.remove(starter.id) }
         // Its row in the launcher goes with it, so with its screen closed, a notice says why.
