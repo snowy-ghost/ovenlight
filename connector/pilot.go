@@ -832,7 +832,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 			return
 		}
-		if g, err := base64.RawURLEncoding.Strict().DecodeString(body.Grant); err != nil || len(g) != 16 {
+		if !push.ValidGrant(body.Grant) {
 			writeError(w, http.StatusBadRequest, codeBadRequest, `"to" needs "grant": the phone's push grant for this app, 16 bytes in base64url with no padding`)
 			return
 		}

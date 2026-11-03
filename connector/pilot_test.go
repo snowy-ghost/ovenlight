@@ -712,6 +712,8 @@ func TestPushRegistrationNeedsAGrant(t *testing.T) {
 	for _, grant := range []string{"", `, "grant": ""`, `, "grant": "short"`, `, "grant": "` + phone.grant + `=="`,
 		`, "grant": "` + base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + `"`,
 		`, "grant": "AAAAAAAAAAAAAAAAAAAAAB"`, // 16 bytes, not as base64url writes them
+		// Decoding skips line breaks, which the relay refuses.
+		`, "grant": "` + phone.grant[:12] + `\n` + phone.grant[12:] + `"`, `, "grant": "` + phone.grant + `\n"`, `, "grant": "` + phone.grant + `\r"`,
 	} {
 		body := `{"key": "` + phone.key + `", "to": ` + phone.to() + grant + `, "alerts": true}`
 		if rec := register(n, ownerID, body); rec.Code != 400 || rec.Header().Get("Ovenlight-Error") != codeBadRequest || !strings.Contains(rec.Body.String(), "grant") {
