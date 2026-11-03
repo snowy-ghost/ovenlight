@@ -437,6 +437,30 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
     }
 
+    /// A node whose loopback died while Ovenlight was suspended, as during a Sign Out's wait at
+    /// the Home Screen, starts again for its logout, so the device doesn't stay listed.
+    @MainActor
+    func testALogoutOnADeadLoopbackGoesThroughANewNode() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
+        await node.start()
+        XCTAssertTrue(node.isRunning)
+        var asked: [URL] = [], sent: URL?
+        node.askLoopback = { request in
+            if let url = request.url { asked.append(url) }
+            return false
+        }
+        node.sendLogout = { sent = $0.url }
+        await node.logOutAndForget()
+        let dead = try XCTUnwrap(asked.first, "the loopback wasn't checked"), logout = try XCTUnwrap(sent, "no logout went")
+        XCTAssertNotEqual(logout.port, dead.port, "the logout went to the dead loopback")
+        XCTAssertFalse(node.isRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
     /// Two logouts of one node at once log it out once, and leave it free to start after.
     @MainActor
     func testOverlappingLogoutsOfOneNodeLogItOutOnce() async throws {

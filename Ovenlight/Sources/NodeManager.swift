@@ -3,6 +3,7 @@ import Foundation
 import Network
 import os
 import TailscaleKit
+import UIKit
 import WebKit
 
 /// Where one of Ovenlight's connections is: the owner's own tailnet, or a guest node in
@@ -306,6 +307,14 @@ final class MembershipNode: ObservableObject {
     private var cachedSession: URLSession?
     private(set) var stores: [UUID: WKWebsiteDataStore] = [:]
     private(set) var pollTask: Task<Void, Never>?
+    /// Whether the node's local API answers over the loopback listener (`loopbackIsAlive`);
+    /// tests replace it.
+    var askLoopback: (URLRequest) async -> Bool = { request in
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        guard let (_, response) = try? await session.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
     /// Sends the logout request of `logOutAndForget`; tests replace it.
     var sendLogout: (URLRequest) async -> Void = { _ = try? await URLSession.shared.data(for: $0) }
     /// Closes a node; tests replace it.
@@ -372,10 +381,7 @@ final class MembershipNode: ObservableObject {
     /// SOCKS5 proxy uses.
     private func loopbackIsAlive() async -> Bool {
         guard let request = localAPIRequest("status?peers=false", method: "GET", timeout: 1.5) else { return false }
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
-        guard let (_, response) = try? await session.data(for: request) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 200
+        return await askLoopback(request)
     }
 
     private func localAPIRequest(_ path: String, method: String, timeout: TimeInterval) -> URLRequest? {
@@ -642,6 +648,12 @@ final class MembershipNode: ObservableObject {
             WebViewPool.shared.discard(attachedTo: self)
             front.stop()
             await inOrder(within: nil, stuckAfter: logoutStuckAfter) { [self] in
+                // One whose loopback died while Ovenlight was suspended starts again for the
+                // logout, as `ensureRunning` replaces it.
+                if node != nil, !(await loopbackIsAlive()) {
+                    log.notice("\(self.id, privacy: .private(mask: .hash)): loopback is dead, starting the node again to log out")
+                    await close()
+                }
                 if node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() {
                     generation += 1
                     await launch(settings, generation: generation, forLogout: true)
@@ -1286,6 +1298,13 @@ final class NodeManager: ObservableObject {
     /// call while one runs waits for it, and goes again if it marked a Sign Out after that one
     /// cleared its mark.
     private func forgetOwner() async {
+        // Gone to the Home Screen meanwhile, Ovenlight has iOS's time to tell the computers and log out.
+        var background = UIBackgroundTaskIdentifier.invalid
+        background = UIApplication.shared.beginBackgroundTask(withName: "Sign Out") {
+            UIApplication.shared.endBackgroundTask(background)
+            background = .invalid
+        }
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
         repeat {
             if signOut == nil {
                 signOut = Task {
