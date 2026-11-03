@@ -462,7 +462,7 @@ sorts them by name.
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
 | `owner` | no | how the owner calls themself |
 | `name` | no | the app's name |
-| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite), and only once the relay holds the starter's name for it; without it the phone fetches no starter copy ([Starter copies](#starter-copies)) |
+| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite), and only once the relay holds the starter's name for this connector; without it the phone fetches no starter copy ([Starter copies](#starter-copies)) |
 | `to` | no | the name the owner gave the person invited; never on a group invite |
 | `group` | with `v=2` | `1`: a group invite, where each person joining types their name |
 
@@ -478,18 +478,21 @@ A link with `sign` has a starter copy in Pilot Light's mailbox, under a name and
 derived from the SHA-256 of the link's `key` and its `host`, and sealed with the
 signature first, then the manifest's JSON. The manifest is a copy's, with `kind`
 `starter`, `expires` (the invite's expiry, claim grace included) and `invite`, the ID of
-the invite it was made for. The phone opens a starter only when the signature checks
-with `sign`, and `kind`, `host` and `invite` are the link's: anyone holding two links to
-one app could seal one's signed starter again under the other's key, and only `invite`
-tells them apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one
-and one sealed again under another invite's key, which the phone refuses.
+the invite it was made for. The phone opens a starter only when the link's `host` is
+among its tailnet peers, the signature checks with `sign`, and `kind`, `host` and
+`invite` are the link's. A guest's tag reaches only the owner's app nodes, so a `host`
+made up by someone relaying the link gets no starter. Anyone holding two links to one
+app could seal one's signed starter again under the other's key, and only `invite` tells
+them apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one and
+one sealed again under another invite's key, which the phone refuses.
 
 Before the link exists, the connector writes an empty starter at the name, with no
-entries, which the phone opens as none, and the link gets `sign` only if the relay took
-it: the relay gives a name to the first connector that writes it. A starter's
-`Ovenlight-Expires` is its name's hold, 30 days after the invite's expiry and at most
+entries, which the phone opens as none. The relay gives a name to the first connector
+that writes it, and the link gets `sign` only if the relay took this one. A starter's
+`Ovenlight-Expires` is its name's hold: 30 days after the invite's expiry, and at most
 92 days after the name was taken. Once the invite closes, goes to someone else or loses
-Keep Warm, the name holds the empty starter until then.
+Keep Warm, the connector writes the empty starter there at its next round, and the name
+holds it until the hold ends.
 
 ## Joining, on the phone
 

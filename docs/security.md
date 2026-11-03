@@ -617,24 +617,28 @@ somewhere that isn't the owner's, so it is sealed like a message.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   where the connector writes that invite's starter itself (Pilot Light active, Keep Warm
   not off, and not a group invite), and only once the relay holds the starter's name for
-  it. The relay gives a name to the first connector that writes there, so before the link
-  exists the connector writes an empty starter, which a phone opens as none. If the relay
-  hasn't taken it within about 10 seconds, the link goes without `sign`. The name stays
-  the connector's while its hold lasts (see Retention): once the invite is claimed,
-  canceled or expires, goes to someone else, or Keep Warm turns off, an empty starter takes
-  the starter's place. Someone who relays a link can replace its `sign` with a key of their
-  own, but can't write at its name, so that only keeps the starter away, and the phone
-  opens a starter only for a host it can see, so a `host` of theirs gets none either. Two
-  cases leave a name free while a phone may still look there: a claim still pending 30
-  days after the invite expires, with the owner's computer unreachable all that time, and
-  a lost mailbox ledger, which forgets the names of invites already closed. Someone holding
-  the link could then upload a starter signed with a key of their own: until the claim
-  lands, the phone shows their pages at the app's real address, under the owner's name. A
-  starter copy opens no other site or app on either phone (a link, `window.open` or a form
-  to another site is refused, since the phone's browser would load it over the phone's
-  own internet), but the pages can say anything. Their scripts can still send what the pages show, or what the
-  person types, to a server the forger picks: on both phones through the WebRTC gap in a
-  frame's first document (see [On the phone](#on-the-phone)), on iOS 26 also through
+  this computer. The relay gives a name to the first connector that writes there, so
+  before the link exists the connector writes an empty starter at it, which a phone opens
+  as none. If the relay hasn't taken it within about 10 seconds, the link goes without
+  `sign`. The name stays this computer's until its hold ends (see Retention). Once the
+  invite closes or goes to someone else, or Keep Warm turns off, the connector puts an
+  empty starter in the starter's place the next time it reaches the relay. Someone who
+  relays a link can replace its `sign` with a key of their own, but they can't write at
+  its name, so that only keeps the starter away. A made-up `host` gets no starter either:
+  a phone opens a starter only for a host among its tailnet peers, and a guest's tag
+  reaches only the owner's app nodes. So a guest who already has another of the owner's
+  apps gets no starter for a new one while the owner's computer is off, since the new
+  app's host joins their peers only once the claim lands. Two cases leave a name free
+  while a phone may still look there: a claim still pending when the name's hold ends,
+  with the owner's computer unreachable all that time, and a lost mailbox ledger, which
+  forgets the names of invites already closed. Someone holding the link could then upload
+  a starter signed with a key of their own: until the claim lands, the phone shows their
+  pages at the app's real address, under the owner's name. A starter copy opens no other
+  site or app on either phone (a link, `window.open` or a form to another site is
+  refused, since the phone's browser would load it over the phone's own internet), but
+  the pages can say anything. Their scripts can still send what the pages show, or what
+  the person types, to a server the forger picks: on both phones through the WebRTC gap
+  in a frame's first document (see [On the phone](#on-the-phone)), on iOS 26 also through
   WebTransport, and on Android also through DNS prefetch. That is no more than the same
   person gets by sending their own invite in its place. The claimed app then starts in a
   fresh data store.
@@ -653,11 +657,11 @@ somewhere that isn't the owner's, so it is sealed like a message.
   already join. Once the subscription has ended, a claim or cancel no longer empties it,
   and the relay keeps it as Retention says. A group invite has no starter: it belongs to
   no one, so there's no one to build it as.
-- **Retention.** A phone opens a starter only until its invite expires, with an hour's
-  claim grace. The relay deletes a starter within an hour after its name's hold ends, 30
-  days after the invite expires and at most 92 days after the link was made, and
-  everything a connector keeps 30 days and up to an hour after the connector last wrote
-  with a purchase that counts.
+- **Retention.** A phone opens a starter only until the expiry the connector signs into
+  it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
+  hour after its name's hold ends, which is 30 days after the invite expires and at most
+  92 days after the link was made. It deletes everything a connector keeps 30 days, and
+  up to an hour, after the connector last wrote with a purchase that counts.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it is
   unlocked.
