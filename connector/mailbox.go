@@ -495,9 +495,6 @@ func (d *daemon) mailboxRound() bool {
 	lost := r.lost(set(missing))
 	r.send(ctx, conn, set(missing), lost)
 	r.settle(lost)
-	if _, _, _, all := box.held(now, r.proof); all {
-		return true // wakes draw on the revocations' room the relay just said is spent
-	}
 	// Its own time, so a round cut off still wakes the phones whose copies landed.
 	waking, done := context.WithTimeout(live, wakeTimeout)
 	defer done()
@@ -1391,10 +1388,10 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			// The relay's own failure, or its refusal of this computer.
 			r.failed("uploading to the mailbox", err)
 			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
-				// The purchase's room for revocations is spent until its Retry-After, and wakes
-				// draw on it too: no round goes before then, so none spends a request on the
-				// same 429. The relay's per-IP limit answers a minute at most, and that one
-				// stays an ordinary pause.
+				// The purchase's room for revocations is spent until its Retry-After: no round
+				// goes before then, so none spends a request on the same 429. Wakes have a pool
+				// of their own, so this round's still go. The relay's per-IP limit answers a
+				// minute at most, and that one stays an ordinary pause.
 				p.box.mu.Lock()
 				p.box.revoked = true
 				p.box.mu.Unlock()

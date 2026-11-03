@@ -1327,8 +1327,8 @@ func TestMailboxScenarios(t *testing.T) {
 		}},
 		{"3 a revocation's own writes spent", func(t *testing.T, s *scene) {
 			// A removal the relay holds back for the day holds the whole mailbox until its
-			// Retry-After: no round, so no index, no other removal and no owed wake, and all
-			// of them go after.
+			// Retry-After: no round after its own, so no index and no other removal, and both
+			// go after. Its round's owed wake goes, on the wakes' own pool.
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			sam := s.guest("coach", "Sam", samDev)
@@ -1360,7 +1360,7 @@ func TestMailboxScenarios(t *testing.T) {
 				return nil
 			})
 			slot := strings.TrimPrefix(slotOf(t, tablet.device), "/v1/box/")
-			puts := s.putsTo(slot)
+			puts, held := s.putsTo(slot), s.requests()
 			s.remove(sam)
 			s.round(time.Hour) // past the hour that holds Lee's phone at two wakes
 			if v := s.d.pilotView(); v.MailboxHeldUntil == nil || v.MailboxCopiesOnly || !v.MailboxRemovalsHeld {
@@ -1368,6 +1368,12 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			if got := s.putsTo(slot) - puts; got != 1 {
 				t.Errorf("%d tries of the removal in its round", got)
+			}
+			leePhone.want = mailbox.KindRemoved
+			if wakes := s.wakesOf(leePhone, held); len(wakes) != 1 {
+				t.Errorf("Lee's owed wake in the round of Sam's 429: %q", wakes)
+			} else {
+				s.isRecord(leePhone, wakes[0])
 			}
 			from := s.requests()
 			s.remove(kim)
@@ -1379,16 +1385,48 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.refuseFor(nil)
 			s.round(10 * time.Hour)
-			tablet.want, kimPhone.want, leePhone.want = mailbox.KindRemoved, mailbox.KindRemoved, mailbox.KindRemoved
+			tablet.want, kimPhone.want = mailbox.KindRemoved, mailbox.KindRemoved
 			for _, p := range []*phone{tablet, kimPhone} {
 				if got := s.manifest(p); got.Kind != mailbox.KindRemoved {
 					t.Errorf("%s's slot after the Retry-After: %+v", p.name, got)
 				}
 			}
-			if wakes := s.wakesOf(leePhone, from); len(wakes) != 1 {
-				t.Errorf("Lee's owed wake after the Retry-After: %q", wakes)
-			} else {
-				s.isRecord(leePhone, wakes[0])
+		}},
+		{"3 a revocation's wake past its writes spent", func(t *testing.T, s *scene) {
+			// Wakes draw on a pool of their own: a removal that landed before another's 429
+			// still wakes its phone in the round.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			kim := s.guest("coach", "Kim", kimDev)
+			kimPhone := s.phone("coach", kimDev, "Kim", "c3", true)
+			s.round(0)
+			manifests := 0
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+					if manifests++; manifests > 1 {
+						return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+					}
+				}
+				return nil
+			})
+			from := s.requests()
+			s.remove(sam)
+			s.remove(kim)
+			s.round(10 * time.Second)
+			if v := s.d.pilotView(); !v.MailboxRemovalsHeld {
+				t.Fatalf("the second removal's 429 held no removals: %+v", v)
+			}
+			landed := tablet
+			if s.manifest(kimPhone).Kind == mailbox.KindRemoved {
+				landed = kimPhone
+			}
+			if landed.want = mailbox.KindRemoved; s.manifest(landed).Kind != mailbox.KindRemoved {
+				t.Fatal("neither removal landed")
+			}
+			if wakes := s.wakesOf(landed, from); len(wakes) != 1 {
+				t.Errorf("%s's removal landed and woke its phone %d times in the round", landed.name, len(wakes))
 			}
 		}},
 		{"3 a revocation turned back for the minute", func(t *testing.T, s *scene) {
