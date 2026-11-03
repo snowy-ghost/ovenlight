@@ -6483,7 +6483,9 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	a.refuses = "Sam"
 	a.mu.Unlock()
 	s.write("coach")
-	s.live(mailboxPace + 10*time.Minute)
+	// Sam's last build may be the spent one just now, so the next waits the pace, and the
+	// app's refusal is taken for a moment's until it has lasted 10 minutes: two retries on.
+	s.live(2*mailboxPace + 5*time.Minute)
 	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
 		t.Errorf("Sam's slot once the app refused Sam on a spent day: %s", got)
 	}
