@@ -1187,8 +1187,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
   runs from the moment Ovenlight's screen goes, even for a file picker or Tailscale's
   sign-in tab, unlike on iPhone, since Android can't tell someone still in a picker from
   someone who left. A file picked meanwhile reaches the page only after the unlock.
-  Recents shows no picture of Ovenlight. On Android 10 to 12 that takes a secure window, so
-  screenshots and screen recordings of Ovenlight come out black there.
+  Recents shows no picture of Ovenlight. On Android 10 to 12 that takes a secure window,
+  so screenshots and screen recordings can't capture Ovenlight there, though a list or
+  date picker a page has open may still show.
 - **Microphone and camera.** WebView can't stop a stream it handed out. On lock and when
   an app closes to the launcher, Ovenlight's page script stops the tracks it saw, and if
   the phone still records or holds a camera two seconds later, Ovenlight closes any
