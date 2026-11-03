@@ -1423,8 +1423,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 			return
 		case !object:
-			// The relay's own failure, or its refusal of this computer.
-			r.failed("uploading to the mailbox", err)
+			// The relay's own failure, or its refusal of this computer. A copy's 429 past a
+			// minute is the day's writes spent, by another computer on the purchase perhaps:
+			// none left holds copies to the relay's next day as a hold would, and a spent day
+			// still builds to find an off (see consider), which a hold's rounds don't.
+			if e := (*push.Error)(nil); !t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute && p.box.spend(p.relayTime(p.now()), r.proof) {
+				log.Printf("Pilot Light: uploading to the mailbox: %v", err)
+			} else {
+				r.failed("uploading to the mailbox", err)
+			}
 			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
 				// The purchase's room for revocations is spent until its Retry-After: no round
 				// goes before then, so none spends a request on the same 429. Wakes have a pool
@@ -1667,6 +1674,21 @@ func (b *mailboxState) saveWrites() {
 	if err := b.ledger.Edit(func(f *mailbox.Record) { f.Writes = writes }); err != nil {
 		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 	}
+}
+
+// spend notes that none of the day's writes are left, and saves it, if the day and proof
+// at now are the ones known.
+func (b *mailboxState) spend(now time.Time, proof string) bool {
+	b.mu.Lock()
+	known := b.knowsLocked(now, proof)
+	if known {
+		b.writes.Left = 0
+	}
+	b.mu.Unlock()
+	if known {
+		b.saveWrites()
+	}
+	return known
 }
 
 func (b *mailboxState) wentAt(guest bool) *time.Time {

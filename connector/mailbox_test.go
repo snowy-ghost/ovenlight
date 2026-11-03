@@ -1195,8 +1195,14 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			puts := func() int { return s.relay.putsOf(push.BoxManifest) + s.relay.putsOf(push.BoxBody) }
 			indexes, before := len(s.relay.calls("/v1/box/index")), puts()
-			if limit.hold > 0 {
-				s.round(limit.hold - time.Second)
+			hold := limit.hold
+			if limit.on == "" && limit.err.Status == http.StatusTooManyRequests {
+				// A copy's 429 past a minute holds copies to the relay's next day, where the
+				// relay's own Retry-After ends.
+				hold = s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(s.clock.now())
+			}
+			if hold > 0 {
+				s.round(hold - time.Second)
 				// A copy's rate limit holds copies and starters only (see "3 a copy's daily cap").
 				if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 && limit.on != "" {
 					t.Fatalf("indexes within the hold: %d", got)
@@ -1205,6 +1211,10 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatalf("PUTs within the hold: %d", got)
 				}
 				s.round(time.Second)
+				if hold != limit.hold {
+					// Sam's spent build in the hold counts against Sam's pace (see finish).
+					s.round(mailboxPace)
+				}
 			} else if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Fatalf("the next round is due in %v", due.Sub(s.clock.now()))
 			} else {
@@ -1253,38 +1263,32 @@ func TestMailboxScenarios(t *testing.T) {
 	cases = append(cases, []scenario{
 		{"3 a copy's daily cap", func(t *testing.T, s *scene) {
 			// The relay's daily cap on writes, answered to a copy, holds copies and starters
-			// for its Retry-After. A revocation still goes: the relay keeps it room in each
-			// daily pool it spends.
+			// to the relay's next day. A revocation still goes: the relay keeps it room in
+			// each daily pool it spends.
 			s.keepWarm("coach", keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			sam := s.guest("coach", "Sam", samDev)
 			tablet := s.phone("coach", samDev, "Sam", "b2", true)
 			s.round(0)
-			s.refuseFor(func(path string) *push.Error {
-				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
-					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
-				}
-				return nil
-			})
+			day := s.clock.now().UTC().Truncate(24 * time.Hour)
+			s.relay.mu.Lock()
+			s.relay.writes = s.relay.wrote[day] // by another computer on the purchase
+			s.relay.mu.Unlock()
 			s.write("coach")
 			s.round(mailboxPace)
-			if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.MailboxRemovalsHeld {
-				t.Errorf("a copy's 429: held until %v, copies only %v, removals held %v", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.MailboxRemovalsHeld)
-			}
 			s.remove(sam)
 			s.round(time.Minute)
 			tablet.want = mailbox.KindRemoved
 			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
 				t.Fatalf("Sam's slot within the hold: %+v", got)
 			}
-			s.refuseFor(nil)
 			s.round(time.Hour)
 			if s.current(owner) {
 				t.Fatal("the owner's copy went within the hold")
 			}
-			s.round(9 * time.Hour)
+			s.round(day.Add(24 * time.Hour).Sub(s.clock.now()))
 			if !s.current(owner) {
-				t.Error("the owner's copy didn't go after the hold")
+				t.Error("the owner's copy didn't go on the relay's next day")
 			}
 		}},
 		{"3 the day's indexes spent", func(t *testing.T, s *scene) {
@@ -6503,6 +6507,32 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	defer a.mu.Unlock()
 	if len(a.asked) > asked+1 {
 		t.Errorf("built more than once a pace on a spent day written every 3 minutes: %q", a.asked[asked:])
+	}
+}
+
+// A day another computer on the purchase spent shows here as a copy's 429 until the
+// relay's next day, with writes left as far as this computer heard: it's taken as none
+// left, so the day's builds still find an off for a person the app now refuses.
+func TestMailboxBudgetSpentElsewhereStillFindsAnOff(t *testing.T) {
+	s, owner, phones, _ := shortDay(t, 60, "Sam")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.wrote[day] = s.relay.writes // by the other computer
+	s.relay.mu.Unlock()
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(2*mailboxPace + 5*time.Minute) // a retry and the refusal's 10 minutes (see above)
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Errorf("copies %q after a copy's 429 to the relay's next day", got)
+	}
+	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot once the app refused Sam on a day spent elsewhere: %s", got)
+	}
+	if s.current(owner) {
+		t.Error("the owner's changed copy went on a spent day")
 	}
 }
 
