@@ -437,8 +437,8 @@ func TestFetchSiteManifestFromUpstream(t *testing.T) {
 }
 
 // A manifest that failed to load (the network, a timeout, 5xx, 408 or 429) is read again by
-// the first ovenlight.json 30 s later, which answers what that read finds. Another 4xx is the
-// app's answer, which reading again wouldn't change.
+// the next ovenlight.json, which answers what that read finds. Another 4xx is the app's
+// answer, which reading again wouldn't change.
 func TestAFailedManifestReadIsRetried(t *testing.T) {
 	for _, tc := range []struct {
 		code  int
@@ -462,12 +462,51 @@ func TestAFailedManifestReadIsRetried(t *testing.T) {
 		t.Cleanup(n.cancel)
 		n.refreshMeta()
 		failing.Store(false)
-		n.mu.Lock()
-		n.metaAt = time.Now().Add(-time.Hour)
-		n.mu.Unlock()
 		if again := n.siteManifest().ShareTarget != nil; again != tc.again {
 			t.Errorf("after a %d, the first ovenlight.json read the manifest again: %v, want %v", tc.code, again, tc.again)
 		}
+	}
+}
+
+// A reread the app is slow to answer holds ovenlight.json only up to 2 s, so a phone's probe
+// still gets an answer, and asks meanwhile start no second read.
+func TestASlowRereadHoldsOvenlightJSONBriefly(t *testing.T) {
+	var reads atomic.Int32
+	release := make(chan struct{})
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if reads.Add(1) == 1 {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		<-release
+		fmt.Fprint(w, `<title>Coach</title>`)
+	})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	t.Cleanup(n.cancel)
+	n.refreshMeta()
+	for range 2 {
+		start := time.Now()
+		n.siteManifest()
+		if waited := time.Since(start); waited > 3*time.Second {
+			t.Fatalf("ovenlight.json waited %v on the reread", waited)
+		}
+	}
+	if got := reads.Load(); got != 2 {
+		t.Errorf("the app was read %d times, want 2: the first read and one reread", got)
+	}
+	close(release)
+	n.siteManifest()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.metaErr != nil {
+		t.Errorf("after the reread ended, the last read failed: %v", n.metaErr)
 	}
 }
 
@@ -484,9 +523,6 @@ func TestIsGETShareReadsTheLastManifest(t *testing.T) {
 	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
 	t.Cleanup(n.cancel)
 	n.refreshMeta()
-	n.mu.Lock()
-	n.metaAt = time.Now().Add(-time.Hour)
-	n.mu.Unlock()
 	n.isGETShare(&url.URL{Path: "/notes", RawQuery: "x=1"})
 	if got := pages.Load(); got != 1 {
 		t.Errorf("the app's page was read %d times, want 1", got)
