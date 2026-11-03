@@ -332,7 +332,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		}
 	}
 	p.relay.Answered, p.relay.Hold, p.relay.Done, p.relay.Dated = p.answered, p.hold, p.paid, p.dated
-	if p.box, err = openMailbox(stateDir, p.st.Proof != ""); err != nil {
+	if p.box, err = openMailbox(stateDir); err != nil {
 		return nil, err
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
