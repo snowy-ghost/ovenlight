@@ -230,7 +230,7 @@ final class CopyServer: @unchecked Sendable {
 
     private func listenAgain() {
         guard !lock.withLock({ stopped }) else { return }
-        Self.log.info("\(self.host, privacy: .public): the copy server's listener failed, listening again")
+        Self.log.info("\(self.host, privacy: .private(mask: .hash)): the copy server's listener failed, listening again")
         Task { try? await listen() }
     }
 
@@ -260,7 +260,7 @@ final class CopyServer: @unchecked Sendable {
             guard let self else { return }
             let late = lock.withLock { self.unannounced[port] === connection ? self.unannounced.removeValue(forKey: port) : nil }
             if late != nil {
-                Self.log.error("\(self.host, privacy: .public): refused a connection the front proxy didn't open")
+                Self.log.error("\(self.host, privacy: .private(mask: .hash)): refused a connection the front proxy didn't open")
                 connection.cancel()
             }
         }

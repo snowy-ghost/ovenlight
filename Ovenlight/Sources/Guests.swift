@@ -354,14 +354,14 @@ final class GuestManager: ObservableObject {
             guard let self, let membership = store[id], let apps = registry?.apps else { return }
             let gone = GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: hosts)
             guard !gone.isEmpty else { return }
-            log.notice("\(id, privacy: .public): \(hosts.sorted().joined(separator: ", "), privacy: .public) left the peers")
+            log.notice("\(id, privacy: .private(mask: .hash)): \(hosts.sorted().joined(separator: ", "), privacy: .private(mask: .hash)) left the peers")
             accessEnded(for: gone)
         }
         node.onLoginLost = { [weak self] in
             // The owner removed this iPhone: only once it had joined, since a first join
             // passes through NeedsLogin briefly. The node asks only after it held a moment.
             guard let self, let membership = store[id], membership.joined else { return }
-            log.notice("\(id, privacy: .public): the owner removed this device")
+            log.notice("\(id, privacy: .private(mask: .hash)): the owner removed this device")
             let apps = (registry?.apps ?? []).filter { $0.membershipID == id }
             // An invite accepted since, as the owner's next one after the removal, waits: the
             // node signs in again with its key (`Membership.joinKey`), and only the apps go.
@@ -589,12 +589,12 @@ final class GuestManager: ObservableObject {
 
     private func join(_ inviteID: String, in membershipID: String) async {
         if Claim.waits(inviteID, in: store[membershipID]), let node = nodes.guestNode(membershipID) {
-            log.notice("invite \(inviteID, privacy: .public) waits for the claims before it")
+            log.notice("invite \(inviteID, privacy: .private(mask: .hash)) waits for the claims before it")
             return await fail(inviteID, in: membershipID, .network, node: node)
         }
         if let membership = store[membershipID], Claim.registersAgain(inviteID, membership: membership, apps: registry?.apps ?? []) {
             // Registered again with the group's key, its node is a new device.
-            log.notice("\(membershipID, privacy: .public): no app and no other claim, registering again for group invite \(inviteID, privacy: .public)")
+            log.notice("\(membershipID, privacy: .private(mask: .hash)): no app and no other claim, registering again for group invite \(inviteID, privacy: .private(mask: .hash))")
             await nodes.guestNode(membershipID)?.logOutAndForget()
             store.update(membershipID) { $0.joined = false }
         }
@@ -615,7 +615,7 @@ final class GuestManager: ObservableObject {
             await node.stop() // after any start under way, which then closes its node
         }
 
-        log.notice("joining \(invite.host, privacy: .public) (invite \(inviteID, privacy: .public), membership \(membershipID, privacy: .public))")
+        log.notice("joining \(invite.host, privacy: .private(mask: .hash)) (invite \(inviteID, privacy: .private(mask: .hash)), membership \(membershipID, privacy: .private(mask: .hash)))")
         let wasJoined = store[membershipID]?.joined == true
         var up: Result<Void, JoinError> = .failure(.canceled)
         // A foreground can replace a node whose listener iOS reclaimed, which ends this
@@ -647,7 +647,7 @@ final class GuestManager: ObservableObject {
         case .unknown:
             return await fail(inviteID, in: membershipID, .network, node: node)
         case .elsewhere(let leave):
-            log.error("invite \(inviteID, privacy: .public) names \(invite.networkDomain, privacy: .public) but the node is in \(suffix ?? "", privacy: .public)")
+            log.error("invite \(inviteID, privacy: .private(mask: .hash)) names \(invite.networkDomain, privacy: .private(mask: .hash)) but the node is in \(suffix ?? "", privacy: .private(mask: .hash))")
             if leave { await node.logOutAndForget() }
             return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
         }
@@ -664,7 +664,7 @@ final class GuestManager: ObservableObject {
         let apps = (registry?.apps ?? []).filter { $0.membershipID == membershipID }.map(\.host)
         let hosts = Claim.hosts(for: invite, apps: apps, in: status)
         if hosts.first != invite.host {
-            log.notice("\(invite.host, privacy: .public) isn't among the peers, claiming through \(hosts.dropLast().joined(separator: ", "), privacy: .public)")
+            log.notice("\(invite.host, privacy: .private(mask: .hash)) isn't among the peers, claiming through \(hosts.dropLast().joined(separator: ", "), privacy: .private(mask: .hash))")
         }
         phases[inviteID] = .claiming
         // A computer listed offline won't answer the claim soon: its starter copy, if it
@@ -693,14 +693,14 @@ final class GuestManager: ObservableObject {
                 $0.ownerName = owner
                 if let name = InviteLink.label(response.name) { $0.guestName = name }
             }
-            log.notice("claimed \(invite.host, privacy: .public)")
+            log.notice("claimed \(invite.host, privacy: .private(mask: .hash))")
             phases[inviteID] = .joined(app.id)
             await node.rediscover()
         case .failed(let error):
             await fail(inviteID, in: membershipID, error, node: node)
         case .nameTaken:
             let taken = pending?.name ?? ""
-            log.notice("invite \(inviteID, privacy: .public): the name is taken")
+            log.notice("invite \(inviteID, privacy: .private(mask: .hash)): the name is taken")
             store.update(membershipID) { membership in
                 if let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
                     membership.pendingClaims[index].nameTaken = true
@@ -727,7 +727,7 @@ final class GuestManager: ObservableObject {
         guard let starter = await Mailbox.shared.openStarter(for: claim) else { return }
         // The claim may have landed or been withdrawn meanwhile.
         guard pendingInvite(inviteID, in: membershipID) != nil else { return CopyStore.shared.remove(starter.storeID) }
-        log.notice("\(claim.invite.host, privacy: .public): opening its starter copy while the claim waits")
+        log.notice("\(claim.invite.host, privacy: .private(mask: .hash)): opening its starter copy while the claim waits")
         // The membership's owner name stays until a claim gives one, and the claim's names
         // replace the link's on this app.
         let invite = claim.invite
@@ -739,7 +739,7 @@ final class GuestManager: ObservableObject {
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
-        log.notice("invite \(inviteID, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+        log.notice("invite \(inviteID, privacy: .private(mask: .hash)) failed: \(String(describing: error), privacy: .public)")
         // An invite for an app already here that couldn't be claimed again (an old link)
         // still leaves the app; say so rather than fail.
         let invite = pendingInvite(inviteID, in: membershipID)
@@ -836,7 +836,7 @@ final class GuestManager: ObservableObject {
             (deviceRemoved ? !isWaitingStarter(app) : !isClaiming(app)) && registry?.apps.contains { $0.id == app.id } == true
         }
         guard !apps.isEmpty else { return nil }
-        log.notice("access ended for \(apps.map(\.host).joined(separator: ", "), privacy: .public)")
+        log.notice("access ended for \(apps.map(\.host).joined(separator: ", "), privacy: .private(mask: .hash))")
         closePages(of: apps)
         let told = apps.filter { !isClaiming($0) }
         let notice = told.first.map { GuestNotice.accessEnded(owner: $0.sharedBy ?? "Its owner", apps: told.map(\.name)) }
@@ -895,7 +895,7 @@ final class GuestManager: ObservableObject {
             if case .joined(let id) = phase, !apps.contains(where: { $0.id == id }) { phases[invite] = nil }
         }
         for id in GuestCleanup.orphans(store.memberships, apps: apps) where !PushRegistration.shared.owes(through: id) {
-            log.notice("\(id, privacy: .public): no apps left, leaving")
+            log.notice("\(id, privacy: .private(mask: .hash)): no apps left, leaving")
             await nodes.removeGuest(id)
         }
     }

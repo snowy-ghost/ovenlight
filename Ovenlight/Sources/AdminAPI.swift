@@ -821,7 +821,7 @@ final class OwnerSharing: ObservableObject {
         var asked = Set<String>()
         var failedHosts: [String: AdminError] = [:]
         func failed(_ host: String, _ error: AdminError) {
-            log.info("admin \(host, privacy: .public): \(String(describing: error), privacy: .public)")
+            log.info("admin \(host, privacy: .private(mask: .hash)): \(String(describing: error), privacy: .public)")
             failedHosts[host] = error
         }
         var round = Self.firstRound(candidates, known: machines)

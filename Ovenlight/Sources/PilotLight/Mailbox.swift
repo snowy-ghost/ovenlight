@@ -667,7 +667,7 @@ enum MailboxRefresh {
     private static func handle(_ outcome: Mailbox.Outcome, for app: WebApp) {
         switch outcome {
         case .updated, .staged, .removed, .off, .refused:
-            log.notice("mailbox: \(app.host, privacy: .public): \(String(describing: outcome), privacy: .public)")
+            log.notice("mailbox: \(app.host, privacy: .private(mask: .hash)): \(String(describing: outcome), privacy: .public)")
         default:
             break
         }

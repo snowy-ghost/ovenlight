@@ -529,7 +529,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // owner was signed in to before: Can't Reach at once, and nothing goes out, not
         // even a probe.
         if node == nil && NodeManager.shared.route(for: app.startURL) == .refused {
-            Self.log.notice("\(self.app.host, privacy: .public): on no known tailnet, refused")
+            Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): on no known tailnet, refused")
             return await giveUp()
         }
         // An invite still being claimed opens as its starter copy at once: until the claim
@@ -639,7 +639,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // The copy may have gone off screen while the probe was out.
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }
                     if copyMade != nil {
-                        Self.log.notice("\(self.app.host, privacy: .public): its computer is back")
+                        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): its computer is back")
                         // Once the copy's page is gone, the live app loads, whatever started
                         // meanwhile. Until then the copy stays, and the next probe tries again.
                         guard await leaveCopy() else { break }
@@ -690,7 +690,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
         // looks for the computer.
         guard copyMade == nil else { return }
-        Self.log.notice("\(self.app.host, privacy: .public): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
+        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
         if copy, await showCopy() { return }
         guard !Task.isCancelled else { return }
         // The mailbox may have a copy its computer left there.
@@ -812,7 +812,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func dropShare() -> String? {
         guard pendingShare != nil else { return nil }
         pendingShare = nil
-        Self.log.notice("\(self.app.host, privacy: .public): a share wasn't sent")
+        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): a share wasn't sent")
         return shareStarted ? ShareCopy.noAnswer(app) : ShareCopy.cantReach(app)
     }
 
@@ -937,7 +937,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         noteCrossing()
         webView?.configuration.userContentController.add(rules)
         copyRules = (rules, leaving, dropped)
-        Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
+        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): showing its copy")
         copyMade = made
         // Only a page at the app's own address: one of its blob documents, say, is gone once
         // the copy replaces it, and would fail to load at every try.
@@ -1061,7 +1061,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         clearing = navigation
         Task { [weak self] in
             guard (try? await Task.sleep(for: Self.clearingWait)) != nil, let self, clearing === navigation else { return }
-            Self.log.notice("\(self.app.host, privacy: .public): its page didn't give way")
+            Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): its page didn't give way")
             underWay.removeAll { $0 === navigation }
             superseded.append(navigation)
             givenUp = navigation
@@ -1235,7 +1235,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// drops this view and the app's screen makes a new one through the right node.
     private func routeIsCurrent() -> Bool {
         if Routing.mayLoad(built: node, current: NodeManager.shared.node(for: app)) { return true }
-        Self.log.notice("\(self.app.host, privacy: .public): route changed, making a new view")
+        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): route changed, making a new view")
         WebViewPool.shared.replace(self)
         return false
     }
@@ -1254,7 +1254,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let url = action.request.url else { return decisionHandler(.allow) }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
-            Self.log.notice("\(self.app.host, privacy: .public): refused Back or Forward across its copy")
+            Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): refused Back or Forward across its copy")
             // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
             // request it had out fails, and a crossing's first page that hasn't loaded yet
             // loads again (see `noteCrossing`). Once a crossing: a page that steps at every
@@ -1285,7 +1285,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if isMainFrame, decision == .allow, !action.shouldPerformDownload,
            action.navigationType != .backForward, !navigations.next() {
             if navigations.count == PageNavigations.limit + 1 {
-                Self.log.notice("\(self.app.host, privacy: .public): over \(PageNavigations.limit) navigations in \(PageNavigations.window), refusing them")
+                Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): over \(PageNavigations.limit) navigations in \(PageNavigations.window), refusing them")
             }
             return decisionHandler(.cancel)
         }
@@ -1322,7 +1322,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             decisionHandler(.cancel)
             openExternally(external)
         case .refuse:
-            Self.log.info("\(self.app.host, privacy: .public): refused a \(url.scheme ?? "schemeless", privacy: .public) link")
+            Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): refused a \(url.scheme ?? "schemeless", privacy: .public) link")
             decisionHandler(.cancel)
         }
     }
@@ -1386,7 +1386,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         let delay = AppLoadGate.appDownRetries[appDownLoads]
         appDownLoads += 1
-        Self.log.notice("\(self.app.host, privacy: .public): the app is down, trying again in \(delay) s")
+        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): the app is down, trying again in \(delay) s")
         gateTask?.cancel()
         gateTask = Task { [weak self] in
             // Where the load was going: the page a copy gave way to keeps its place.
@@ -1565,7 +1565,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // handshake looks like NSURLError -1000 through the proxy): check the path again.
             if failedLoads < Self.maxFailedLoads {
                 failedLoads += 1
-                Self.log.info("\(self.app.host, privacy: .public): error \(ns.code), checking the path again")
+                Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): error \(ns.code), checking the path again")
                 advance(.loadFailed)
                 openGate()
                 return
@@ -1586,7 +1586,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         } else {
             // WebKit's own words ("The URL was blocked by a content blocker") mean nothing here.
             #if DEBUG
-            Self.log.debug("\(self.app.host, privacy: .public): load failed: \(ns.domain, privacy: .public) \(ns.code): \(ns.localizedDescription, privacy: .public)")
+            Self.log.debug("\(self.app.host, privacy: .private(mask: .hash)): load failed: \(ns.domain, privacy: .public) \(ns.code): \(ns.localizedDescription, privacy: .public)")
             #endif
             fail(ConnectionCopy.pageFailed, Self.failure(ns))
         }
@@ -1856,7 +1856,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        Self.log.info("\(self.app.host, privacy: .public): download failed: \(error.localizedDescription, privacy: .public)")
+        Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): download failed: \(error.localizedDescription, privacy: .public)")
         // None after `stop()`, which cancelled them all.
         guard let failed = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         if let file = failed.file { DownloadPolicy.removeFolder(of: file) }
