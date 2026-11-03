@@ -318,17 +318,22 @@ func clockAt(t, now time.Time) string {
 // hold, or guests' copies paced to the day's writes, and fix, what the owner can do when
 // the purchase's spending brought it. Empty while nothing holds it back.
 func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
-	const fewer = "Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."
-	day := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now)
+	const fewer = "Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."
+	day := clockAt(dayEnd(now), now)
 	switch {
+	case v.MailboxHeldUntil != nil && v.MailboxRemovalsHeld:
+		return fmt.Sprintf("Pilot Light's mailbox sends nothing until %s, removals included: the relay's daily room for them is spent.", clockAt(*v.MailboxHeldUntil, now)), ""
+	case v.Copies == copiesWaiting:
+		if v.MailboxHeldUntil != nil { // the relay's midnight, on this computer's clock
+			day = clockAt(*v.MailboxHeldUntil, now)
+		}
+		return fmt.Sprintf("Your copies and guests' stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts.", day), fewer
 	case v.MailboxHeldUntil != nil && v.MailboxCopiesOnly:
-		return fmt.Sprintf("Pilot Light sends no new copies to its mailbox until %s: the relay asked for a pause. Removals still reach phones.", clockAt(*v.MailboxHeldUntil, now)), fewer
+		return fmt.Sprintf("Pilot Light sends no new copies to its mailbox until %s: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts.", clockAt(*v.MailboxHeldUntil, now)), fewer
 	case v.MailboxHeldUntil != nil:
 		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
-	case v.GuestCopies == guestCopiesThinned:
-		return fmt.Sprintf("Guests' copies update less often until 00:00 UTC (%s), so the relay's daily writes last. Yours update as usual.", day), fewer
-	case v.GuestCopies == guestCopiesWaiting:
-		return fmt.Sprintf("Guests' copies stop updating until 00:00 UTC (%s), when the relay's daily writes start over. Yours update as usual.", day), fewer
+	case v.Copies == copiesThinned:
+		return fmt.Sprintf("Guests' copies update less often so the relay's daily writes last until 00:00 UTC (%s). Yours go first.", day), fewer
 	}
 	return "", ""
 }

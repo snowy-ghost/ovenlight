@@ -2489,6 +2489,15 @@ func TestCLIFencesWhatOthersChose(t *testing.T) {
 	if !strings.Contains(out, f.wrap("eve@evil.example")) || strings.Contains(out, "\teve@evil.example") || strings.Contains(out, f.wrap(d.cfg.Owner)) || !strings.Contains(out, d.cfg.Owner) {
 		t.Errorf("status: %s", out)
 	}
+
+	// guests --move takes a terminal, so its words are checked without the command.
+	out, f = run(func([]string) error {
+		printMoved(&paths{config: d.configPath}, "nSam", &moveResult{From: evil, To: evil, Guests: []Guest{{DeviceName: evil, App: "coach"}}})
+		return nil
+	})
+	if want := "Moved " + f.wrap(evil) + " (nSam) from " + f.wrap(evil) + " to " + f.wrap(evil) + ": Interview Coach\n"; out != want {
+		t.Errorf("guests --move: %q, want %q", out, want)
+	}
 }
 
 // The plain status and pilot-light lines fence the logins two owners leave the computer with.

@@ -197,6 +197,11 @@ func TestLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A ledger that starts over rebuilds, whatever the connector holds: the relay keeps what
+	// it held for a month.
+	if l.Read().Rebuilding == nil {
+		t.Fatal("a new ledger isn't Rebuilding")
+	}
 	l.Edit(func(r *Record) {
 		r.Bodies["ab"] = Chunk{Name: "n", Key: "k"}
 		r.Slots["m/x"] = Slot{App: "coach", Kind: KindCopy, Seq: 9, Bodies: []string{"ab"}}

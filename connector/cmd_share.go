@@ -363,7 +363,15 @@ func moveGuestDevice(p *paths, device string, ref guestRef) error {
 	if err != nil {
 		return daemonRequired(p, err)
 	}
-	res := reply.Moved
+	printMoved(p, device, reply.Moved)
+	return nil
+}
+
+// printMoved says what guests --move moved, with the names others chose fenced, as guests
+// fences them.
+func printMoved(p *paths, device string, res *moveResult) {
+	f := newFence(othersChose)
+	defer f.noticeTo(os.Stderr)
 	cfg, _ := LoadConfig(p.config)
 	var apps []string
 	for _, g := range res.Guests {
@@ -375,11 +383,10 @@ func moveGuestDevice(p *paths, device string, ref guestRef) error {
 		}
 		apps = append(apps, name)
 	}
-	fmt.Printf("Moved %s (%s) from %s to %s: %s\n", orDash(res.Guests[0].DeviceName), device, res.From, res.To, strings.Join(apps, ", "))
+	fmt.Printf("Moved %s (%s) from %s to %s: %s\n", orDash(f.wrap(res.Guests[0].DeviceName)), device, f.wrap(res.From), f.wrap(res.To), strings.Join(apps, ", "))
 	for _, e := range res.Errors {
 		fmt.Println("  " + e)
 	}
-	return nil
 }
 
 // taggedShare is how much of the tailnet's tagged devices Ovenlight uses: "3 of your

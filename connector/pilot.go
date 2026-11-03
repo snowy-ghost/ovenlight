@@ -12,7 +12,6 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -67,9 +66,9 @@ const (
 	// which bypasses hold. A day after the first look at a held alert the relay forgets
 	// it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
-	// relayAhead is how far ahead of the computer's clock the relay's time is taken, and
-	// stampAhead how far ahead of the relay's time a stamp goes on from the last one kept:
-	// the phones count a message more than that ahead as sent then (quietSlack).
+	// relayAhead is how far ahead of the computer's clock the relay's time is taken for a
+	// stamp, and stampAhead how far ahead of the relay's time a stamp goes on from the last
+	// one kept: the phones count a message more than that ahead as sent then (quietSlack).
 	relayAhead = 24 * time.Hour
 	stampAhead = 5 * time.Minute
 	// alertNews is how long after its stamp the phones sound a sleep alert
@@ -187,11 +186,19 @@ func (st *pilotState) settle(proof string) {
 	}
 }
 
-// refusal is a purchase's run of refusals: the purchase, and when it began.
+// refusal is a purchase's run of refusals: the purchase, by its proof's SHA-256 (see
+// proofSum), and when it began.
 type refusal struct {
 	Proof string    `json:"proof"`
 	At    time.Time `json:"at"`
 }
+
+func refusalOf(proof string, at time.Time) *refusal {
+	return &refusal{Proof: proofSum(proof), At: at}
+}
+
+// of is whether the run is proof's.
+func (r *refusal) of(proof string) bool { return r != nil && r.Proof == proofSum(proof) }
 
 // pilot is the daemon's Pilot Light.
 type pilot struct {
@@ -431,15 +438,19 @@ type pilotView struct {
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
-	// for a pause or refused this computer, MailboxHeldFor the relay's code, and
-	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does.
-	MailboxHeldUntil  *time.Time `json:"mailboxHeldUntil,omitempty"`
-	MailboxHeldFor    string     `json:"mailboxHeldFor,omitempty"`
-	MailboxCopiesOnly bool       `json:"mailboxCopiesOnly,omitempty"`
-	// GuestCopies is guestCopiesThinned or guestCopiesWaiting while the day's writes the
-	// relay says are left run short, so guests' copies go further apart or wait for the
-	// next UTC day (see copyPace), and empty while they don't. The owner's go on.
-	GuestCopies string `json:"guestCopies,omitempty"`
+	// for a pause or refused this computer, MailboxHeldFor the relay's code,
+	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does, and
+	// MailboxRemovalsHeld whether it's a pause a revocation's own 429 brought, which holds
+	// everything, revocations and wakes too.
+	MailboxHeldUntil    *time.Time `json:"mailboxHeldUntil,omitempty"`
+	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
+	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
+	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
+	// Copies is copiesThinned while a round of this pace or the last held a guest's copy
+	// back for the budget, and copiesWaiting once the relay said none of its day's writes
+	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies), which shows as
+	// a copies-only hold too.
+	Copies string `json:"copies,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 	// TwoOwners is set while two people's nodes leave this computer no owner, so its
@@ -465,8 +476,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code, copyOnly := p.box.held(p.now(), proof); !until.IsZero() {
-		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, code, copyOnly
+	if until, code, copyOnly, revocations := p.box.held(p.now(), proof); !until.IsZero() {
+		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld = &until, code, copyOnly, revocations
 	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
@@ -489,20 +500,24 @@ func (d *daemon) pilotView() pilotView {
 		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
-		switch every := d.pilot.box.copyPace(d.pilot.now(), d.pilot.box.ledger.Read(), d.oneOwner()); {
-		case every == math.MaxInt64:
-			v.GuestCopies = guestCopiesWaiting
-		case every > mailboxPace:
-			v.GuestCopies = guestCopiesThinned
+		proof, _ := d.pilot.current()
+		now := d.pilot.now()
+		relayNow := d.pilot.relayTime(now)
+		v.Copies = d.pilot.box.copies(relayNow, proof)
+		if v.Copies == copiesWaiting {
+			// A spent day holds copies and starters to the relay's next, as its 429 did:
+			// the phones read the hold.
+			until := now.Add(dayEnd(relayNow).Sub(relayNow))
+			v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, push.CodeRateLimited, true
 		}
 	}
 	return v
 }
 
-// The pilotView.GuestCopies there are.
+// The pilotView.Copies there are.
 const (
-	guestCopiesThinned = "thinned"
-	guestCopiesWaiting = "waiting"
+	copiesThinned = "thinned"
+	copiesWaiting = "waiting"
 )
 
 // current is the stored purchase, and whether hold keeps every request under it back.
@@ -559,7 +574,7 @@ func (p *pilot) paid(proof string, err error) {
 		}
 		p.pokeMailbox()
 	}
-	if err == nil && p.st.Refusal != nil && p.st.Refusal.Proof == proof {
+	if err == nil && p.st.Refusal.of(proof) {
 		if err := p.saveLocked(func(st *pilotState) { st.Refusal = nil }); err != nil {
 			log.Printf("Pilot Light: %v", err)
 		}
@@ -568,8 +583,8 @@ func (p *pilot) paid(proof string, err error) {
 
 // refuseLocked begins a run of refusals for proof, unless one is under way. p.mu is held.
 func (p *pilot) refuseLocked(proof string) {
-	if r := p.st.Refusal; r == nil || r.Proof != proof {
-		if err := p.saveLocked(func(st *pilotState) { st.Refusal = &refusal{Proof: proof, At: p.now().Round(0)} }); err != nil {
+	if !p.st.Refusal.of(proof) {
+		if err := p.saveLocked(func(st *pilotState) { st.Refusal = refusalOf(proof, p.now().Round(0)) }); err != nil {
 			log.Printf("Pilot Light: %v", err)
 		}
 	}
@@ -579,11 +594,11 @@ func (p *pilot) refuseLocked(proof string) {
 // refusedWhile ago. A run saved while the clock ran ahead begins now. p.mu is held.
 func (p *pilot) recentLocked(proof string, now time.Time) bool {
 	r := p.st.Refusal
-	if r == nil || r.Proof != proof {
+	if !r.of(proof) {
 		return true
 	}
 	if r.At.After(now) {
-		at := &refusal{Proof: proof, At: now.Round(0)}
+		at := refusalOf(proof, now.Round(0))
 		if err := p.saveLocked(func(st *pilotState) { st.Refusal = at }); err != nil {
 			log.Printf("Pilot Light: %v", err)
 			p.st.Refusal = at
@@ -1451,17 +1466,12 @@ type relayClock struct {
 	boot       time.Duration
 }
 
-// dated notes the relay's time an answer carried, at most relayAhead ahead of the
-// computer's clock: further, the stamps it gives would make old messages news on the
-// phones for that long.
+// dated notes the relay's time an answer carried.
 func (p *pilot) dated(date time.Time) {
 	now := p.now().Round(0)
 	var boot time.Duration
 	if p.wake.boot != nil {
 		boot = p.wake.boot()
-	}
-	if limit := now.Add(relayAhead); date.After(limit) {
-		date = limit
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1485,12 +1495,25 @@ func (p *pilot) relayNowLocked(now time.Time) (time.Time, bool) {
 	return c.date.Add(max(since, 0)), true
 }
 
+// relayTime is the relay's time at now (see relayNowLocked).
+func (p *pilot) relayTime(now time.Time) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t, _ := p.relayNowLocked(now)
+	return t
+}
+
 // stampLocked is the at of a sleep alert or all-clear, in Unix seconds: the relay's time,
-// and after the last stamp kept unless that one is more than stampAhead ahead of it, as a
-// lying relay would leave it (relayAhead before the relay's first answer, while the
-// computer's clock stands in). It returns the relay's time too. p.mu is held.
+// at most relayAhead ahead of the computer's clock, as further the stamps would make old
+// messages news on the phones for that long, and after the last stamp kept unless that
+// one is more than stampAhead ahead of it, as a lying relay would leave it (relayAhead
+// before the relay's first answer, while the computer's clock stands in). It returns the
+// relay's time, so cut, too. p.mu is held.
 func (p *pilot) stampLocked(st *pilotState, now time.Time) (int64, time.Time) {
 	t, known := p.relayNowLocked(now)
+	if limit := now.Round(0).Add(relayAhead); t.After(limit) {
+		t = limit
+	}
 	ahead := relayAhead
 	if known {
 		ahead = stampAhead
@@ -1642,8 +1665,8 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		// with no run under way, begins one to time its retries by. Any other is timed by
 		// the run there is, as two runs would keep beginning each other afresh, and a
 		// check-in under a purchase handed on meanwhile leaves its run be.
-		if r := st.Refusal; !lapsed && (proof == st.Proof && (r == nil || r.Proof != proof) || proof != st.Proof && len(down) == 0 && r == nil) {
-			st.Refusal = &refusal{Proof: proof, At: now}
+		if r := st.Refusal; !lapsed && (proof == st.Proof && !r.of(proof) || proof != st.Proof && len(down) == 0 && r == nil) {
+			st.Refusal = refusalOf(proof, now)
 		}
 		if lapsed {
 			// An older purchase that lapsed holds no watch the relay sends, so its stop, or

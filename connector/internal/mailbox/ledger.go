@@ -17,9 +17,9 @@ import (
 )
 
 // Ledger is the mailbox's record, <state>/mailbox.json: what the relay may hold, slot by
-// slot, whose phone each manifest slot is for, and each body's object and key. It's
-// written ahead of every PUT that names a new body or a new recipient (see Commit), so it
-// never names less than the relay may hold.
+// slot, whose phone each manifest slot is for, each body's object and key, and the relay's
+// last word on the day's writes. It's written ahead of every PUT that names a new body or
+// a new recipient (see Commit), so it never names less than the relay may hold.
 type Ledger struct {
 	mu      sync.Mutex
 	path    string
@@ -35,6 +35,38 @@ type Record struct {
 	// Slots are the manifests and starters the relay may hold, by object ("m/<name>" or
 	// "s/<name>").
 	Slots map[string]Slot `json:"slots"`
+	// Writes is the relay's last word on the day's writes, kept so a restart needn't ask
+	// again.
+	Writes Writes `json:"writes,omitzero"`
+	// Seq is the highest seq the connector sent under, an index's too, which a restart's
+	// seqs go on above: an index names no slot, so its seq is kept nowhere else.
+	Seq int64 `json:"seq,omitempty"`
+	// Rebuilding is set while a ledger that started over, missing or damaged, may know less
+	// than the relay holds: the relay's copies name bodies an index would delete, so none
+	// goes until each slot that should hold a copy has landed one since, or until a day
+	// after. That index names only the copies and starters that landed, so the relay drops
+	// the rest whole, and they go again after it.
+	Rebuilding *Rebuild `json:"rebuilding,omitempty"`
+}
+
+// Rebuild is what landed since the ledger started over, the slots and the object names of
+// the bodies they named, and when the rebuild ends whatever is still to land.
+type Rebuild struct {
+	Until  time.Time       `json:"until,omitzero"` // set by the first round (see mailboxPlan)
+	Slots  map[string]bool `json:"slots"`
+	Bodies map[string]bool `json:"bodies"`
+}
+
+// Writes is what the relay last said is left of the purchase's writes for its UTC day,
+// and the pace the connector spends them at.
+type Writes struct {
+	Left     int       `json:"left"`
+	Day      int64     `json:"day"`              // the relay's UTC day, as days since 1970
+	For      string    `json:"for"`              // the SHA-256, in hex, of the proof it said so under
+	PaceAt   time.Time `json:"paceAt,omitzero"`  // when the pace now running began, in the relay's time
+	PaceLeft int       `json:"paceLeft"`         // Left as it began
+	OwnerAt  time.Time `json:"ownerAt,omitzero"` // the pace an owner's copy last went in
+	GuestAt  time.Time `json:"guestAt,omitzero"` // the pace a guest's copy or starter last went in
 }
 
 // Chunk is a body's object name and key, in standard base64, and its size.
@@ -89,19 +121,33 @@ const RevocationKept = 30 * 24 * time.Hour
 
 // OpenLedger reads the ledger at path. A missing file is an empty ledger, and so is a
 // damaged one, which it logs and keeps aside: the next round sends everything again, under
-// new sequence numbers, and the revocations it held are lost.
+// new sequence numbers, and the revocations it held are lost. Either is Rebuilding, since
+// the relay may hold copies for it from before.
 func OpenLedger(path string) (*Ledger, error) {
 	l := &Ledger{path: path}
 	data, err := jsonfile.ReadFile(path)
+	over := false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		over = true
 	case err != nil:
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, &l.f); err != nil {
 			log.Printf("Pilot Light: the mailbox's ledger %s is damaged, so it's kept as %s.damaged and the mailbox starts over: %v", path, filepath.Base(path), err)
 			os.Rename(path, path+".damaged") // the next save writes a new one, kept aside or not
-			l.f = Record{}
+			l.f, over = Record{}, true
+		}
+	}
+	if over {
+		l.f.Rebuilding = &Rebuild{}
+	}
+	if r := l.f.Rebuilding; r != nil {
+		if r.Slots == nil {
+			r.Slots = map[string]bool{}
+		}
+		if r.Bodies == nil {
+			r.Bodies = map[string]bool{}
 		}
 	}
 	if l.f.Bodies == nil {
@@ -122,6 +168,9 @@ func (l *Ledger) Read() Record {
 
 func (f Record) clone() Record {
 	f.Bodies, f.Slots = maps.Clone(f.Bodies), maps.Clone(f.Slots)
+	if r := f.Rebuilding; r != nil {
+		f.Rebuilding = &Rebuild{Until: r.Until, Slots: maps.Clone(r.Slots), Bodies: maps.Clone(r.Bodies)}
+	}
 	return f
 }
 

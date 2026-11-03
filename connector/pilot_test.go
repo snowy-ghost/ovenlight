@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -45,9 +46,11 @@ type fakeRelay struct {
 	results      map[string]push.Result
 	sleepRefused map[string]bool
 	refuse       *push.Error
-	// box is the mailbox's objects, by kind/name, with each manifest's seq.
-	box  map[string][]byte
-	seqs map[string]int64
+	// box is the mailbox's objects, by kind/name, with each manifest's seq, and indexed
+	// the last index's.
+	box     map[string][]byte
+	seqs    map[string]int64
+	indexed int64
 	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
 	// relay answers it.
 	putHook func(name string, object []byte)
@@ -64,14 +67,15 @@ type fakeRelay struct {
 	lose bool
 	// spent, when set, is whether the daily pool a request's path spends is spent but for
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
-	// keptFor).
+	// keptFor), and a box PUT kept for one is past the day's writes.
 	spent func(path string) bool
-	// writes, when set, is the purchase's writes a day, by the UTC day of date: each box
-	// PUT spends one, those past it are 429 until the day ends but for the room kept for
-	// revocations, and each answers how many are left, as the relay does. wrote is what
-	// each day spent.
+	// writes is the purchase's writes a day, by the UTC day of date, or 100,000 unset: each
+	// box PUT spends one, those past it are 429 until the day ends but for the 1,000 kept
+	// for revocations, and each answers how many are left and the day, as the relay does.
+	// wrote is what each day spent, and kept what it spent past its writes.
 	writes int
 	wrote  map[time.Time]int
+	kept   map[time.Time]int
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
 	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
 	issued map[string]bool
@@ -88,6 +92,8 @@ type fakeRelay struct {
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
 	// none, answers carry no Date, so the connector goes by its own clock.
 	date func() time.Time
+	// now is the computer's clock, which the day of the writes left goes by with no date.
+	now func() time.Time
 }
 
 type relayCall struct {
@@ -110,8 +116,17 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		return push.Result{Status: push.StatusSent}
 	}
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The relay admits a box PUT on its headers, before the body comes, so the day it's
+		// charged to and what's left are as of then, before putHook takes upload time.
+		clock := time.Now
 		f.mu.Lock()
 		hook := f.putHook
+		if f.date != nil {
+			clock = f.date
+		} else if f.now != nil {
+			clock = f.now
+		}
+		admitted := clock()
 		f.mu.Unlock()
 		raw, _ := io.ReadAll(r.Body)
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
@@ -132,17 +147,24 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		if f.spent != nil && e == nil && f.spent(r.URL.Path) && !keptFor(r, raw, body) {
 			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
 		}
-		left := -1
-		if f.writes > 0 && e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
-			day := f.date().UTC().Truncate(24 * time.Hour)
+		left, relayDay := -1, int64(0)
+		if e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
+			day, writes := admitted.UTC().Truncate(24*time.Hour), cmp.Or(f.writes, 100_000)
 			if f.wrote == nil {
-				f.wrote = map[time.Time]int{}
+				f.wrote, f.kept = map[time.Time]int{}, map[time.Time]int{}
 			}
-			if f.wrote[day] >= f.writes && !keptFor(r, raw, body) {
-				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(f.date())}
+			past := f.wrote[day] >= writes || f.spent != nil && f.spent(r.URL.Path)
+			if past && (!keptFor(r, raw, body) || f.kept[day] >= 1_000) {
+				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(admitted)}
 			} else {
 				f.wrote[day]++
-				left = max(f.writes-f.wrote[day], 0)
+				if past {
+					f.kept[day]++
+				}
+				left, relayDay = max(writes-f.wrote[day], 0), day.Unix()/86_400
+				if past {
+					left = 0
+				}
 			}
 		}
 		if e == errCut {
@@ -188,6 +210,15 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				w.Write([]byte(`{"error": "The body is too large.", "code": "bad_request"}`))
 				return
 			}
+			// One whose seq isn't above the last applied's changes nothing, as the relay's.
+			if seq, err := strconv.ParseInt(r.Header.Get("Ovenlight-Seq"), 10, 64); err == nil {
+				if seq <= f.indexed {
+					w.WriteHeader(http.StatusConflict)
+					w.Write([]byte(`{"error": "stale", "code": "stale"}`))
+					return
+				}
+				f.indexed = seq
+			}
 			missing := []string{}
 			listed := map[string]bool{}
 			for _, name := range body["names"].([]any) {
@@ -230,7 +261,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				}
 				reply := map[string]any{}
 				if left >= 0 {
-					reply["writes"] = left
+					reply["writes"], reply["day"] = left, relayDay
 				}
 				json.NewEncoder(w).Encode(reply)
 				return
@@ -281,14 +312,33 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	return f
 }
 
+// The fake relay charges a box PUT to the day it admitted it in, and answers what that
+// day has left, though the upload ends in the next, as the relay does.
+func TestFakeRelayChargesAtAdmission(t *testing.T) {
+	f := newFakeRelay(t)
+	clock := &testClock{t: time.Date(2026, 11, 2, 23, 59, 30, 0, time.UTC)}
+	before := clock.now().Truncate(24 * time.Hour)
+	f.mu.Lock()
+	f.date, f.writes, f.wrote, f.kept = clock.now, 2, map[time.Time]int{before: 1}, map[time.Time]int{}
+	f.putHook = func(string, []byte) { clock.add(2 * time.Minute) }
+	f.mu.Unlock()
+	left, day, err := (&push.Relay{Base: f.URL}).Put(context.Background(), "proof", "conn", push.BoxBody, "x", []byte("body"), 0, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if left != 0 || day != before.Unix()/86_400 || f.wrote[before.Add(24*time.Hour)] != 0 {
+		t.Errorf("a PUT admitted before 00:00 UTC and uploaded after: %d left on day %d, %d charged to the next", left, day, f.wrote[before.Add(24*time.Hour)])
+	}
+}
+
 // keptFor is whether the relay lets the request in on the room it keeps for revocations
-// once the day's pools are spent: a manifest of at most a KiB, an index marked as a
-// revocation's, or a wake whose every device carries a record. Sends and heartbeats spend
-// pools of their own.
+// once the day's pools are spent: a manifest of at most a KiB, or a wake whose every
+// device carries a record. An index has none. Sends and heartbeats spend pools of their
+// own.
 func keptFor(r *http.Request, raw []byte, body map[string]any) bool {
 	switch {
-	case r.URL.Path == "/v1/box/index":
-		return r.Header.Get("Ovenlight-Revocation") == "1"
 	case r.URL.Path == "/v1/wake":
 		return !slices.ContainsFunc(body["devices"].([]any), func(d any) bool { record, _ := d.(map[string]any)["record"].(string); return record == "" })
 	case strings.HasPrefix(r.URL.Path, "/v1/box/"):
@@ -383,6 +433,9 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	relay := newFakeRelay(t)
 	clock := &testClock{t: wireT0, boot: time.Hour}
 	d.pilot.relay.Base, d.pilot.now, d.pilot.wake.boot = relay.URL, clock.now, clock.sinceBoot
+	relay.now = clock.now
+	// A new state folder's ledger starts over, Rebuilding: these start from one that settled.
+	d.pilot.box.ledger.Edit(func(f *mailbox.Record) { f.Rebuilding = nil })
 	return d, relay, clock
 }
 
@@ -2091,7 +2144,7 @@ func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 
 	// A run saved while the clock ran a month ahead begins once the clock is back.
 	ahead := clock.now().Add(30 * 24 * time.Hour)
-	if err := d.pilot.update(func(st *pilotState) { st.Refusal = &refusal{Proof: st.Proof, At: ahead} }); err != nil {
+	if err := d.pilot.update(func(st *pilotState) { st.Refusal = refusalOf(st.Proof, ahead) }); err != nil {
 		t.Fatal(err)
 	}
 	asks := minutes(30 * 60)
@@ -2101,6 +2154,30 @@ func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 	}
 	if asks != 25 || again.st.Refusal == nil || !again.st.Refusal.At.Before(ahead) {
 		t.Errorf("a run saved ahead of the clock: %d asks in 30 hours, saved %v", asks, again.st.Refusal != nil && again.st.Refusal.At.Before(ahead))
+	}
+}
+
+// pilot.json keeps a refused purchase's run by its proof's SHA-256, never the proof, a
+// bearer credential that would outlive the purchase there once it's forgotten.
+func TestARefusalKeepsNoProof(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	proof := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(proof)
+	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+	d.heartbeat()
+	if err := d.pilot.forgetProof(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(d.pilot.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), proof) {
+		t.Error("pilot.json holds the forgotten purchase's proof")
+	}
+	if !strings.Contains(string(raw), proofSum(proof)) {
+		t.Error("pilot.json holds no run of refusals for the purchase")
 	}
 }
 
@@ -2388,14 +2465,14 @@ func TestARefusalAnsweredAfterAHandOnKeepsTheNewPurchasesRun(t *testing.T) {
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
 	d.pilot.setProof(older)
-	run := refusal{Proof: stored, At: clock.now().Add(-time.Hour)}
+	run := refusalOf(stored, clock.now().Add(-time.Hour))
 	relay.mu.Lock()
 	relay.refuseFor = func(path string) *push.Error {
 		if path != "/v1/heartbeat" {
 			return nil
 		}
 		// The hand-on, as the check-in is on its way.
-		if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Refusal = stored, &run }); err != nil {
+		if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Refusal = stored, run }); err != nil {
 			t.Error(err)
 		}
 		return &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
@@ -2405,7 +2482,7 @@ func TestARefusalAnsweredAfterAHandOnKeepsTheNewPurchasesRun(t *testing.T) {
 	if beats := relay.calls("/v1/heartbeat"); len(beats) != 1 || beats[0].Body["proof"] != older {
 		t.Fatalf("%d check-ins", len(beats))
 	}
-	if r := d.pilot.st.Refusal; r == nil || *r != run {
+	if r := d.pilot.st.Refusal; r == nil || *r != *run {
 		t.Fatalf("the stored purchase's run is gone (%v) or moved from %v", r == nil, run.At)
 	}
 }
@@ -2772,15 +2849,19 @@ func TestPilotRelayLines(t *testing.T) {
 		{"nothing set", &pilotView{Active: true}, nil},
 		{"nil view", nil, nil},
 		{"a pause asked for", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
-			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM: the relay asked for a pause. Removals still reach phones. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."}},
+			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
+		{"a removal's own pause", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxRemovalsHeld: true},
+			[]string{"Pilot Light's mailbox sends nothing until 3:40 PM, removals included: the relay's daily room for them is spent."}},
 		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeNotSubscribed},
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
 		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
-			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM on 28 Oct 2026: the relay asked for a pause. Removals still reach phones. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."}},
-		{"guests' copies thinned", &pilotView{GuestCopies: guestCopiesThinned},
-			[]string{"Guests' copies update less often until 00:00 UTC (" + dayEnd + "), so the relay's daily writes last. Yours update as usual. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."}},
-		{"guests' copies waiting", &pilotView{GuestCopies: guestCopiesWaiting},
-			[]string{"Guests' copies stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Yours update as usual. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes."}},
+			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM on 28 Oct 2026: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
+		{"guests' copies thinned", &pilotView{Copies: copiesThinned},
+			[]string{"Guests' copies update less often so the relay's daily writes last until 00:00 UTC (" + dayEnd + "). Yours go first. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
+		{"guests' copies waiting", &pilotView{Copies: copiesWaiting},
+			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
+		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
+			[]string{"Your copies and guests' stop updating until 00:00 UTC (3:40 PM), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
@@ -2812,8 +2893,8 @@ func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 	if checks := mailboxChecks(&pilotView{Active: true}, now); checks != nil {
 		t.Fatalf("nothing held: %+v", checks)
 	}
-	checks := mailboxChecks(&pilotView{Active: true, GuestCopies: guestCopiesThinned}, now)
-	line, fix := mailboxLine(&pilotView{GuestCopies: guestCopiesThinned}, now)
+	checks := mailboxChecks(&pilotView{Active: true, Copies: copiesThinned}, now)
+	line, fix := mailboxLine(&pilotView{Copies: copiesThinned}, now)
 	if len(checks) != 1 || checks[0].ID != "mailbox" || checks[0].Status != statusWarn || checks[0].Message != line || checks[0].Fix != fix || checks[0].Actor != actorPerson {
 		t.Fatalf("guests' copies thinned: %+v", checks)
 	}

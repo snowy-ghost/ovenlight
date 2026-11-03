@@ -57,10 +57,10 @@ func (q quietHours) check() error {
 	return nil
 }
 
-// end is when the first window that holds alert, or a moment up to within after it,
-// ends, in alert's location, or zero when none does. Its start and end are resolved on
-// the day each falls on (see wallTime).
-func (q quietHours) end(alert time.Time, within time.Duration) time.Time {
+// end is when the last window that holds alert, or a moment up to within after it, ends,
+// in alert's location, or zero when none does. Its start and end are resolved on the day
+// each falls on (see wallTime), so a change to summer time can bring two windows within.
+func (q quietHours) end(alert time.Time, within time.Duration) (last time.Time) {
 	from, _ := clockMinutes(q.From)
 	to, _ := clockMinutes(q.To)
 	y, m, d := alert.Date()
@@ -72,11 +72,11 @@ func (q quietHours) end(alert time.Time, within time.Duration) time.Time {
 			endDay++
 		}
 		start, end := wallTime(alert.Location(), y, m, day, from), wallTime(alert.Location(), y, m, endDay, to)
-		if !alert.Add(within).Before(start) && alert.Before(end) {
-			return end
+		if !alert.Add(within).Before(start) && alert.Before(end) && end.After(last) {
+			last = end
 		}
 	}
-	return time.Time{}
+	return last
 }
 
 // wallTime is minutes past midnight on y-m-d in loc. A time a change to summer time skips
