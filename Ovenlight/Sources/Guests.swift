@@ -749,8 +749,8 @@ final class GuestManager: ObservableObject {
     /// Only for a host the node's `status` lists among its peers, online or offline. Whoever
     /// relays a link can swap its host for a made-up one under the owner's suffix and sign a
     /// starter for it, but a guest's tag reaches only the owner's app nodes, so a listed host is
-    /// the real one. A guest claiming a second app through another one has no starter until the
-    /// retag lists the host.
+    /// the real one. A guest who already has another of the owner's apps gets no starter for a
+    /// new one until the retag lists its host, so none while the computer is off.
     func openStarter(_ inviteID: String, in membershipID: String, status: TailnetStatus?) async {
         guard let claim = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID }),
               status?.peers.contains(where: { Discovery.normalizedHost($0.dnsName) == claim.invite.host }) == true,

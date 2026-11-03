@@ -427,9 +427,10 @@ class GuestManager(
      * Adds the app from the invite's starter copy, when its connector left one in the mailbox and
      * the link's signing key signed it, so it opens while the claim waits for the computer. Not
      * for an app already here, which keeps its own storage. Only for a host the node's [status]
-     * lists, online or offline: a guest's tag reaches only app nodes, so a listed host is the real
-     * one, while a link relayed with a made-up host and the relayer's own signing key opens nothing.
-     * A guest claiming a second app through another one has no starter until the retag lists the host.
+     * lists, online or offline: a guest's tag reaches only the owner's app nodes, so a listed host is
+     * the real one, while a link relayed with a made-up host and the relayer's own signing key opens
+     * nothing. A guest who already has another of the owner's apps gets no starter for a new one
+     * until the retag lists its host, so none while the computer is off.
      */
     private suspend fun openStarter(inviteID: String, membershipID: String, status: TailnetStatus?) {
         val starters = starters ?: return
