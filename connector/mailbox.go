@@ -842,11 +842,11 @@ func (r *boxRound) finish() {
 				if !j.spent { // a spent day's copy didn't go (see consider)
 					box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
 				}
-				// One that sent nothing leaves a copy this round sent, and an early copy within
-				// its pace, as they are.
+				// One that sent nothing leaves a copy this round sent (stamped as it landed, so
+				// not before the round), and an early copy within its pace, as they are.
 				paced := j.paced(key)
 				last := box.paced[paced]
-				kept := last.copied.Equal(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
+				kept := !last.copied.Before(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
 				if (ended && o <= jobNoCopy || j.spent && !ended) && !kept {
 					// A spent day's build counts as early, so a write doesn't bring the next within
 					// the pace (see mayCopy).
@@ -1523,12 +1523,13 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	return nil
 }
 
-// pace counts a copy that landed, or that the relay refused, against its device's pace.
-// A refusal counts as early, so the next try waits the pace out.
+// pace counts a copy that landed, or that the relay refused, against its device's pace
+// from that answer, which slow bodies can bring minutes after the round began. A refusal
+// counts as early, so the next try waits the pace out.
 func (r *boxRound) pace(t *boxTarget, refused bool) {
-	box, paced := r.d.pilot.box, t.job.paced(t.key)
+	box, paced, now := r.d.pilot.box, t.job.paced(t.key), r.d.pilot.now().Round(0)
 	last := box.paced[paced]
-	box.paced[paced] = pace{stamp: r.stamp(), copied: r.now, early: refused || r.now.Sub(last.copied) < mailboxPace}
+	box.paced[paced] = pace{stamp: stamp{now, r.gen}, copied: now, early: refused || now.Sub(last.copied) < mailboxPace}
 }
 
 func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk) error {

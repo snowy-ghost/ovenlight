@@ -6503,6 +6503,67 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	}
 }
 
+// A copy whose bodies upload slowly counts in its phone's pace from when it lands, not
+// from its round's start, so the next waits a full pace from the landing.
+func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
+	s := newScene(t, "")
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	var slowBody func(name string, _ []byte)
+	slowBody = func(name string, _ []byte) {
+		s.relay.mu.Lock()
+		slow := strings.HasPrefix(name, push.BoxBody+"/")
+		if slow {
+			s.relay.putHook = nil
+		}
+		s.relay.mu.Unlock()
+		if slow {
+			s.clock.add(4 * time.Minute)
+		}
+	}
+	s.relay.mu.Lock()
+	s.relay.putHook = slowBody
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // an early copy, its bodies 4 minutes uploading
+	landed, from := s.clock.now(), s.requests()
+	copies := func() int {
+		return len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot }))
+	}
+	for s.clock.now().Before(landed.Add(mailboxPace - time.Minute)) {
+		s.write("coach")
+		s.live(time.Minute)
+	}
+	if got := copies(); got != 0 {
+		t.Errorf("%d copies within a pace of the last one's landing, the app written each minute", got)
+	}
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if copies() == 0 {
+		t.Error("no copy a pace after the last one's landing")
+	}
+	// A copy that isn't early, slow too, keeps the pace from its landing past the round.
+	s.live(mailboxPace)
+	s.relay.mu.Lock()
+	s.relay.putHook = slowBody
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	box, found := s.d.pilot.box, false
+	for key, p := range box.paced {
+		if p.copied.Equal(s.clock.now()) {
+			found = true
+			if !p.at.Equal(p.copied) || p.early {
+				t.Errorf("%s's pace after a copy that landed 4 minutes into its round: at %v, landed %v, early %v", key, p.at, p.copied, p.early)
+			}
+		}
+	}
+	if !found {
+		t.Error("no pace stamped as the copy landed")
+	}
+}
+
 // A guest's copy held to the next pace for the budget goes at that pace's start all the
 // same once the wall clock is set back, not a pace from the set back.
 func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
