@@ -554,7 +554,7 @@ class PushTests {
 
     /** The owner's node up with an app found at each of [hosts], each with a key, and Sign Out wired to tell their connectors. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun TestScope.ownerRig(vararg hosts: String, removalsWait: Long = 20_000L, relay: FakeRelay? = null): OwnerRig {
+    private fun TestScope.ownerRig(vararg hosts: String, removalsWait: Long = 20_000L, relay: FakeRelay? = null, keys: PushKeys = this@PushTests.keys): OwnerRig {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = NodeManager(
@@ -1668,6 +1668,70 @@ class PushTests {
     }
 
     /**
+     * An app removed while Keystore refuses its key, in a refusal that may pass, is owed its
+     * removal at once, and its key stays: once the keys read, the next return to the
+     * front puts the smaller set, tells its connector to forget this phone, and deletes the key.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovalDuringAKeyReadFailureGoesOnceReadsRecover() = runTest {
+        unreadAtFirst { rig, coach -> rig.push.forget(coach, apps = emptyList()).joinAll() }
+    }
+
+    /** As [testARemovalDuringAKeyReadFailureGoesOnceReadsRecover], for an app a Sign Out forgets. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASignOutDuringAKeyReadFailureGoesOnceReadsRecover() = runTest {
+        unreadAtFirst { rig, _ -> rig.push.ownerSigningOut(rig.apps) }
+    }
+
+    /**
+     * The owner's app, with Pilot Light and its grant in the set beside a guest's app, [removed]
+     * while no key reads, then the keys reading again before a return to the front.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.unreadAtFirst(removed: suspend (OwnerRig, WebApp) -> Unit) {
+        val seal = FlakySeal()
+        val keys = PushKeys(File(temp.root, "flaky.json"), seal, sealing)
+        val relay = FakeRelay()
+        val rig = ownerRig("coach.tailabc123.ts.net", removalsWait = 2_000, relay = relay, keys = keys)
+        val coach = rig.apps.single()
+        val removals = mutableListOf<String>()
+        rig.clients.respond = { request ->
+            okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8().takeIf { "remove" in it }?.let { removals += it }
+            FetchResponse(200, "{}".toByteArray())
+        }
+        val own = keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        val key = keys.key(coach.host, owner = true, create = false)!!
+        val guideKey = keys.key(guide.host, owner = false, create = true)!!
+        rig.push.replied(coach.host, push = true, notifies = true)
+        // A guest's app, which keeps the address.
+        rig.push.replied(guide.host, push = true)
+        runCurrent()
+        assertEquals(relay.grants(own, guideKey, key), relay.puts.last()["grants"])
+        val puts = relay.puts.size
+
+        // Keystore busy: not a refusal that says the key is broken.
+        seal.failure = GeneralSecurityException("Keystore busy")
+        removed(rig, coach)
+        rig.push.cameToFront()
+        runCurrent()
+        val owed = rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[coach.host] }
+        assertNotNull("its removal is owed from the start", owed)
+        assertEquals("nothing went unread", listOf<String>(), removals)
+        assertEquals("no set went unread", puts, relay.puts.size)
+
+        seal.failure = null
+        assertArrayEquals("the key stays until its removal is made", key, keys.key(coach.host, owner = true, create = false))
+        rig.push.cameToFront()
+        until("the removal went and the smaller set") { removals.isNotEmpty() && relay.puts.size > puts }
+        assertEquals(relay.grants(own, guideKey), relay.puts.last()["grants"])
+        assertEquals(listOf(PushRegistration.removal(keys.publicKey(key))), removals)
+        assertNull("the key went", keys.key(coach.host, owner = true, create = false))
+        assertNull("its connector answered", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[coach.host] })
+    }
+
+    /**
      * The relay's challenge comes as an FCM data message, which Firebase hands over with
      * Ovenlight in front or not, in a process the message may have started: it's answered from
      * what this phone keeps, while there's no binding for its address. Once bound, a challenge
@@ -2010,13 +2074,13 @@ class PushTests {
         assertNotNull(push.registered(chores)["to"])
     }
 
-    /** The relay takes 256 grants at most: the self key's stays in a set that's full, so Pilot Light's test can go. */
+    /** The relay takes 64 grants at most: the self key's stays in a set that's full, so Pilot Light's test can go. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testTheSelfKeysGrantStaysInAFullSet() = runTest {
         val relay = FakeRelay()
         val preferences = MemoryStore()
-        val hosts = (0..256).map { "app$it.example.ts.net" }
+        val hosts = (0..64).map { "app$it.example.ts.net" }
         preferences.putString(PushRegistration.NOTIFIES_KEY, Json.encodeToString(hosts))
         val push = granting(relay, preferences)
         val apps = hosts.map { keys.key(it, owner = false, create = true)!! }
@@ -2033,7 +2097,7 @@ class PushTests {
         push.updateGrants()
         runCurrent()
         val put = relay.puts.last()["grants"]!!.jsonArray
-        assertEquals(256, put.size)
+        assertEquals(64, put.size)
         assertTrue(JsonPrimitive(PushRegistration.grantHash(own, relay.secret)) in put)
     }
 
@@ -2124,20 +2188,19 @@ class PushTests {
         runCurrent()
         assertEquals("tried once", 1, relay.calls.count { it.method == "DELETE" })
 
-        // Neither a 429 nor an answer that isn't the relay's, as a 200 from a sign-in page, is through: each goes again at the next return.
-        for (status in listOf(429, 200)) {
+        // Only the relay's 204 is through: a 429, a 200 from a sign-in page, or a 400 or 403 from an edge in front of the relay goes again at the next return.
+        for (status in listOf(429, 200, 400, 403)) {
             relay.answer = { if (it.method == "DELETE") FetchResponse(status) else relay.honest(it) }
             push.cameToFront()
             runCurrent()
         }
-        // The relay answers every DELETE it takes 204: one it refuses otherwise won't go through either.
-        relay.answer = { if (it.method == "DELETE") FetchResponse(400) else relay.honest(it) }
+        relay.answer = relay::honest
         push.cameToFront()
         runCurrent()
-        assertEquals(List(4) { unbind }, relay.calls.filter { it.method == "DELETE" }.map { it.body })
+        assertEquals(List(6) { unbind }, relay.calls.filter { it.method == "DELETE" }.map { it.body })
         push.cameToFront()
         runCurrent()
-        assertEquals("gone once it got through", 4, relay.calls.count { it.method == "DELETE" })
+        assertEquals("gone once it got through", 6, relay.calls.count { it.method == "DELETE" })
     }
 
     /**
@@ -2166,6 +2229,52 @@ class PushTests {
         runCurrent()
         assertEquals("again at the front", 3, relay.puts.size)
         assertNotNull(push.registered(guide)["to"])
+    }
+
+    /**
+     * A binding that won't open just now leaves the registration unsent, rather than sent without
+     * the address, which would take it from the connector until the next one.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnUnreadableBindingSendsNoRegistration() = runTest {
+        val seal = FlakySeal()
+        val keys = PushKeys(File(temp.root, "flaky.json"), seal, sealing)
+        val relay = FakeRelay()
+        val push = granting(relay, keys = keys)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+
+        seal.failure = GeneralSecurityException("refused")
+        seal.failing = { it == "relay binding" }
+        assertNull(push.due(chores))
+        seal.failure = null
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), push.registered(chores)["to"])
+    }
+
+    /** The test after a purchase goes once the claim binds, with no return to the front: the claim's answer brings it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheTestGoesOnceTheClaimBinds() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        // A connector that wants the address, with no key for it here, so there's one and nothing to claim.
+        push.replied(chores.host, push = true)
+        runCurrent()
+        var challenge: String? = null
+        relay.challenge = { challenge = it }
+        val posted = CompletableDeferred<String>()
+        val tests = MemoryStore()
+        suspend fun send() = PilotLightTest.sendIfDue("play:t1", push.fcmAddress, keys, sealing, tests, shows = { true }, confirmed = push::confirmed) { posted.complete(it) }
+        push.onAddress = { backgroundScope.launch { send() } }
+        assertFalse("unbound, it claims", send())
+        assertEquals(listOf("POST /v1/phone/claim"), relay.requests())
+
+        push.answerClaim(challenge!!)
+        val body = json(posted.await())
+        assertEquals(PushRegistration.to(FakeAddress.fid(1)), body["to"])
+        assertEquals(JsonPrimitive(PushRegistration.grant(keys.key(PushKeys.SELF_HOST, owner = false, create = false)!!)), body["grant"])
     }
 
     /** A bound phone whose set is left with no grant deletes its row, so a phone with no Pilot Light computer holds none, and keeps the address and its secret until the DELETE gets through. */
