@@ -419,17 +419,20 @@ kept as carefully as the app's own:
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends, when the connector says
   there's none, and after 30 days without a new one. On iPhone it's readable only while
-  the phone is unlocked. On Android, each of its files is sealed (AES-GCM, under its own
-  name) with a key in Android Keystore. From Android 15 that key works only while the
-  phone is unlocked. Android advises against such a key on earlier versions, so on
-  Android 10 to 14 a copy is protected like its app's data: encrypted, and readable from
-  the first unlock after a restart. After an update to Android 15, Ovenlight's first
-  launch deletes the copies made before it and makes the new key. If that key stops
-  working, the next fetch deletes every copy and makes a new key. Until a copy from the
-  mailbox is kept, whether it's waiting on the relay or staged while the phone is locked,
-  it opens with the phone's push key for the app, which works from the first unlock after
-  a restart, on both phones. A guest keeps their copy until Ovenlight on their phone next
-  goes online and learns of it, 30 days at most.
+  the phone is unlocked. A plain note beside it says when it was made, which the phone can
+  read from the first unlock after a restart. On Android, the copy and each of its bodies
+  are sealed (AES-GCM, each under its own name) with a key in Android Keystore, and a
+  plain note beside them says when it was made, which the phone can read while locked.
+  From Android 15 that key works only while the phone is unlocked. Android advises against
+  such a key on earlier versions, so on Android 10 to 14 a copy is protected like its
+  app's data: encrypted, and readable from the first unlock after a restart. After an
+  update to Android 15, Ovenlight's first launch deletes the copies made before it and
+  makes the new key. If that key stops working, the next fetch deletes every copy and
+  makes a new key. Until a copy from the mailbox is kept, whether it's waiting on the
+  relay or staged while the phone is locked, it opens with the phone's push key for the
+  app, which works from the first unlock after a restart, on both phones. A guest keeps
+  their copy until Ovenlight on their phone next goes online and learns of it, 30 days at
+  most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
