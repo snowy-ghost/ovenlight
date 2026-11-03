@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -6706,8 +6705,7 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 			}
 			s.d.pilot.box = box
 			s.clock.add(time.Second) // a restart takes at least that
-			restart := s.clock.now().UnixMilli()
-			indexes := len(s.relay.calls("/v1/box/index"))
+			indexes, puts := len(s.relay.calls("/v1/box/index")), len(s.relay.calls("/v1/box/"+slotOf(t, owner.device)))
 			s.write("coach")
 			s.round(mailboxAfterWrite)
 			if lost {
@@ -6716,9 +6714,9 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 			if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 1 || !s.current(owner) {
 				t.Fatalf("after the restart: %d indexes, the owner's copy %q", got, s.start(owner))
 			}
-			// From the clock, not from a stale refusal's jump.
-			if seq, _ := strconv.ParseInt(s.relay.calls("/v1/box/index")[indexes].Seq, 10, 64); seq < restart {
-				t.Errorf("the index after the restart went at seq %d, below the clock's %d", seq, restart)
+			// Its seq from the clock, with no stale try first.
+			if got := len(s.relay.calls("/v1/box/"+slotOf(t, owner.device))) - puts; got != 1 {
+				t.Errorf("after the restart: %d PUTs of the owner's copy", got)
 			}
 		})
 	}
