@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -423,11 +424,13 @@ internal data class Moving(val machine: OwnerSharing.Machine, val person: GuestP
 private fun MoveDeviceSheet(
     state: SharingState, machine: OwnerSharing.Machine, person: GuestPerson, moving: Moving, scope: CoroutineScope, onMoved: (String) -> Unit, onDismiss: () -> Unit,
 ) {
-    val name = remember { TextFieldState() }
+    val name = rememberTextFieldState()
     // Gone with the keyboard up, say at the lock, its stale back callback would swallow the next Back.
     val keyboard = LocalSoftwareKeyboardController.current
     DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
-    var chosen by remember { mutableStateOf<GuestPerson?>(null) }
+    val choices = remember(machine) { GuestPerson.invitable(machine.guests).filter { it.id != person.id } }
+    var chosenID by rememberSaveable { mutableStateOf<String?>(null) }
+    val chosen = choices.firstOrNull { it.id == chosenID }
     var working by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
     val done = moving.movedWith != null
@@ -437,11 +440,10 @@ private fun MoveDeviceSheet(
     // Typing a name is choosing someone new. An error says why Move failed for the person it was for.
     LaunchedEffect(name) {
         snapshotFlow { name.text.toString() }.collect {
-            if (it.isNotEmpty()) chosen = null
+            if (it.isNotEmpty()) chosenID = null
             failed = null
         }
     }
-    val choices = remember(machine) { GuestPerson.invitable(machine.guests).filter { it.id != person.id } }
     // Someone already shared with who has the typed name: the connector would refuse the move, after the screen lock.
     val namesake = if (chosen == null) GuestPerson.namesake(name.text.toString(), machine.guests) else null
     val target = chosen?.let { AdminMoveTarget.Person(it.id) } ?: typed?.takeIf { namesake == null }?.let { AdminMoveTarget.New(it) }
@@ -493,11 +495,11 @@ private fun MoveDeviceSheet(
                     SettingsGroup(header = SharingCopy.someoneYouShareWith, choices = true) {
                         for (choice in choices) {
                             row(choice.id) { shape ->
-                                val picked = chosen?.id == choice.id
+                                val picked = chosenID == choice.id
                                 SettingsRow(
                                     shape, choice.name, leading = { RadioButton(selected = picked, onClick = null) }, picked = picked,
                                     onClick = {
-                                        chosen = choice
+                                        chosenID = choice.id
                                         name.clearText()
                                         failed = null
                                     },
