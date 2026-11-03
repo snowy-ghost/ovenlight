@@ -143,6 +143,34 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         if (name in saved) runCatching { write(saved - name) }
     }
 
+    /**
+     * This phone's binding at the relay: the address it claimed, the secret it made for that
+     * claim, the relay's last seq, and the grant hashes in the set the relay last confirmed
+     * (see PushRegistration.syncGrants). It's sealed as the keys are, in its own file beside
+     * them, so no backup takes it, and an uninstall takes it with the Keystore key it's sealed
+     * under: a new install has none, and claims afresh.
+     */
+    @Serializable
+    data class Binding(val to: String, val secret: String, val seq: Long, val grants: List<String>)
+
+    private val bindingFile = File(file.absoluteFile.parentFile, "push-binding.json")
+
+    /** The binding, or null for none, as while it won't open: the next claim makes a new one. */
+    @Synchronized
+    fun binding(): Binding? = runCatching {
+        if (bindingFile.exists()) json.decodeFromString<Binding>(seal.open(bindingFile.readBytes(), BINDING).decodeToString()) else null
+    }.getOrNull()
+
+    /** Keeps [binding] in place of the one before, or keeps none for null. False when it couldn't be kept. */
+    @Synchronized
+    fun bind(binding: Binding?): Boolean = runCatching {
+        if (binding == null) {
+            if (bindingFile.exists() && !bindingFile.delete()) error("not deleted")
+        } else {
+            CopyStore.write(bindingFile, sealed(json.encodeToString(binding).toByteArray(), BINDING))
+        }
+    }.isSuccess
+
     private fun open(host: String, saved: Saved): ByteArray = seal.open(Base64.getDecoder().decode(saved.key), host)
 
     private fun opened(host: String, saved: Saved): ByteArray? = runCatching { open(host, saved) }.getOrNull()
@@ -181,6 +209,9 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
          * this phone holds no purchase (PilotLightStore.cameToFront).
          */
         const val SELF_HOST = "self"
+
+        /** What the binding is sealed under: no host has a space. */
+        private const val BINDING = "relay binding"
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
