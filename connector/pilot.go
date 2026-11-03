@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -225,6 +226,10 @@ type pilot struct {
 	wake wakeWatch
 	// clock is the relay's time, as its last answer put it (see dated).
 	clock relayClock
+	// mapMissed is when a sweep first found each owner device gone from the app nodes'
+	// maps, of the sweeps in a row that did (see leftMaps), kept in memory: a restart waits
+	// for one more.
+	mapMissed map[string]time.Time
 	// refused is a purchase whose check-in the relay turned down (403 or 402, say): asked
 	// again only hourly, or once it changes or the owner's devices do. While the relay may
 	// hold a watch, it's asked every minute for refusedWhile (see heartbeat).
@@ -1124,11 +1129,12 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 	}
 }
 
-// sweepPush forgets the registrations of apps no longer published and of devices that
-// no longer reach their app: with inTailnet, the guest sync's from the tailnet's device
-// list, also of devices it says the tailnet no longer holds. With no config file read, it
-// forgets none. Forgetting is the whole of a removal: pushes stop at once, saved or not,
-// and the mailbox finds the phone gone from what decides access (see reachesAs).
+// sweepPush forgets the registrations of apps no longer published, of devices that no
+// longer reach their app, and of the owner's devices the app nodes' maps let go (see
+// leftMaps): with inTailnet, the guest sync's from the tailnet's device list, also of
+// devices it says the tailnet no longer holds. With no config file read, it forgets none.
+// Forgetting is the whole of a removal: pushes stop at once, saved or not, and the mailbox
+// finds the phone gone from what decides access (see reachesAs).
 func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	d.mu.Lock()
 	cfg, loaded := d.cfg, d.loaded
@@ -1136,10 +1142,10 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	if !loaded {
 		return
 	}
-	reaches := d.reachesApp(cfg)
+	reaches, left := d.reachesApp(cfg), d.leftMaps()
 	var gone []push.Registration
 	err := d.pilot.reg.Keep(func(reg push.Registration) bool {
-		if reaches(reg) && (inTailnet == nil || inTailnet(reg)) {
+		if reaches(reg) && (inTailnet == nil || inTailnet(reg)) && !left(reg) {
 			return true
 		}
 		gone = append(gone, reg)
@@ -1156,6 +1162,55 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	if slices.ContainsFunc(gone, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
 		d.pilot.pokeHeartbeat()
 	}
+}
+
+// leftMaps is whether an owner registration's device has left the network maps of every
+// app node running, or stays in them only with its key expired, as a phone's Sign Out
+// leaves it: a logout expires the key, and the device may stay listed, expired, until it's
+// deleted. So a computer asleep through the phone's removal stops pushing to it, with no
+// admin API. As with the guest sync's list, one map may be incomplete, so the device goes
+// on a sweep relistAfter or more after the first in a row that found it gone, and one
+// found again is kept. An offline device stays in the maps, and a phone forgotten by
+// mistake registers again the next time Ovenlight comes to the front and its computer
+// answers.
+func (d *daemon) leftMaps() func(push.Registration) bool {
+	now, held, read := d.pilot.now(), map[string]bool{}, false
+	for _, n := range d.snapshot() {
+		if n.status().Backend != "Running" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		peers, err := n.peers(ctx)
+		cancel()
+		if err != nil {
+			continue
+		}
+		read = true
+		for _, p := range peers {
+			held[p.ID] = held[p.ID] || !p.expired
+		}
+	}
+	if !read {
+		return func(push.Registration) bool { return false }
+	}
+	// Every owner registration, not only the sleep alert's (see Owners): app notifications
+	// and copies go to the rest too.
+	regs := d.pilot.reg.All()
+	gone, missed := map[string]bool{}, map[string]time.Time{}
+	d.pilot.mu.Lock()
+	for _, reg := range regs {
+		if !reg.Owner || held[reg.Device] || reg.Updated.After(now) {
+			continue
+		}
+		if first, seen := d.pilot.mapMissed[reg.Device]; seen && now.Sub(first) >= relistAfter {
+			gone[reg.Device] = true
+		} else {
+			missed[reg.Device] = cmp.Or(first, now)
+		}
+	}
+	d.pilot.mapMissed = missed
+	d.pilot.mu.Unlock()
+	return func(reg push.Registration) bool { return reg.Owner && gone[reg.Device] && !reg.Updated.After(now) }
 }
 
 // startHeartbeat starts the heartbeat loop, whose last request awaitHeartbeatEnd waits
