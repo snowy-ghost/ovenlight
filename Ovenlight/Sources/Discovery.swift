@@ -19,11 +19,13 @@ struct OvenlightManifest: Decodable, Equatable {
     func shareTarget(keeping saved: ShareTarget?) -> ShareTarget? { readShareTarget ? shareTarget : saved }
 
     /// The name is cleaned like an invite's labels (see `InviteLink.label`): it names the
-    /// app on its tile, and a shared app's comes from someone else's computer.
+    /// app on its tile, and a shared app's comes from someone else's computer. A share target past
+    /// `ShareTarget.maxSaved` is none, as no app's manifest declares one that long.
     static func parse(_ data: Data) -> OvenlightManifest? {
         guard var manifest = try? JSONDecoder().decode(OvenlightManifest.self, from: data),
               manifest.version >= 1, let name = InviteLink.label(manifest.name) else { return nil }
         manifest.name = name
+        if let target = manifest.shareTarget, target.size > ShareTarget.maxSaved { manifest.shareTarget = nil }
         return manifest
     }
 }

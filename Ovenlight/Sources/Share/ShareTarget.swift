@@ -21,6 +21,9 @@ struct ShareTarget: Codable, Hashable {
     static let urlencoded = "application/x-www-form-urlencoded"
     static let maxURL = 8 * 1024
     static let maxBody = 64 * 1024
+    /// The longest share target a connector's ovenlight.json saves, as a manifest's links are
+    /// held to 2 KB (`ManifestParser.resolve`).
+    static let maxSaved = 2 * 1024
     /// Tells the app's connector this request is a share, so it keeps no copy of the answer and
     /// no record of the address (the connector's `shareHeader`).
     static let header = "Ovenlight-Share"
@@ -61,6 +64,9 @@ struct ShareTarget: Codable, Hashable {
         self.enctype = enctype
         self.params = params
     }
+
+    /// Its characters, which `OvenlightManifest.parse` holds to `maxSaved`.
+    var size: Int { [action, method, enctype, params.title, params.text, params.url].reduce(0) { $0 + ($1?.utf16.count ?? 0) } }
 
     /// Text and links, as a GET or an urlencoded POST, to the app's own origin. This comes from
     /// the app's manifest as saved, so nothing it says is taken on trust.

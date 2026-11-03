@@ -2114,6 +2114,22 @@ final class AppRegistryTests: XCTestCase {
         await registry.refreshMetadata(for: app.id)
         XCTAssertNil(registry.apps.first?.shareTarget)
     }
+
+    /// A share target past 2 KB, which no app's manifest declares, isn't saved: a sharer's
+    /// connector could fill the guest's apps.json with one.
+    func testAnOversizedShareTargetIsNotSaved() async throws {
+        let (registry, app) = try coach()
+        func answer(_ action: String) {
+            let body = #"{"name":"Coach","version":1,"shareTarget":{"action":"\#(action)","method":"GET","enctype":"application/x-www-form-urlencoded","params":{"text":"t"}}}"#
+            StubProtocol.answers = [OvenlightManifest.path: (200, [:], Data(body.utf8))]
+        }
+        answer("/share")
+        await registry.refreshMetadata(for: app.id)
+        XCTAssertEqual(registry.apps.first?.shareTarget?.action, "/share")
+        answer("/" + String(repeating: "a", count: ShareTarget.maxSaved))
+        await registry.refreshMetadata(for: app.id)
+        XCTAssertNil(registry.apps.first?.shareTarget)
+    }
 }
 
 @MainActor
