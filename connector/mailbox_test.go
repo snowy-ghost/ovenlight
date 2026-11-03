@@ -1267,6 +1267,9 @@ func TestMailboxScenarios(t *testing.T) {
 			})
 			s.write("coach")
 			s.round(mailboxPace)
+			if v := s.d.pilotView(); v.MailboxHeldUntil == nil || !v.MailboxCopiesOnly || v.MailboxRemovalsHeld {
+				t.Errorf("a copy's 429: held until %v, copies only %v, removals held %v", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.MailboxRemovalsHeld)
+			}
 			s.remove(sam)
 			s.round(time.Minute)
 			tablet.want = mailbox.KindRemoved
@@ -1339,6 +1342,9 @@ func TestMailboxScenarios(t *testing.T) {
 			puts := s.putsTo(slot)
 			s.remove(sam)
 			s.round(10 * time.Second)
+			if v := s.d.pilotView(); v.MailboxHeldUntil == nil || v.MailboxCopiesOnly || !v.MailboxRemovalsHeld {
+				t.Errorf("a removal's own 429: held until %v, copies only %v, removals held %v", v.MailboxHeldUntil, v.MailboxCopiesOnly, v.MailboxRemovalsHeld)
+			}
 			indexes := len(s.relay.calls("/v1/box/index"))
 			for range 29 {
 				s.round(10 * time.Second)

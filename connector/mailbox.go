@@ -106,6 +106,7 @@ type mailboxState struct {
 	holdCode string         // the relay's code for the hold (see refusalCode)
 	holdFor  string         // the proof the relay paused or refused (see holdsLocked)
 	copyOnly bool           // the hold keeps back only copies and starters (see failed)
+	revoked  bool           // a revocation's 429 brought it, so revocations wait it out too (see send)
 	seen     time.Time      // the wall clock as last read (see setBack)
 	writes   mailbox.Writes // the relay's last word on the day's writes (see budget), saved with the round
 	shortAt  time.Time      // when a round last held a guest's copy or starter back for the budget
@@ -225,15 +226,16 @@ func (b *mailboxState) setBack(now time.Time) {
 }
 
 // held is until when no round goes under proof, as the relay asked or refused this
-// computer, the relay's code for it, and whether it holds only copies and starters, or
-// nothing while none is held.
-func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code string, copyOnly bool) {
+// computer, the relay's code for it, whether it holds only copies and starters, and
+// whether, as a pause a revocation's 429 brought, it holds revocations too. Nothing while
+// none is held.
+func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code string, copyOnly, revocations bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.holdsLocked(now, proof) {
-		return b.hold, b.holdCode, b.copyOnly
+		return b.hold, b.holdCode, b.copyOnly && !b.revoked, b.copyOnly && b.revoked
 	}
-	return time.Time{}, "", false
+	return time.Time{}, "", false, false
 }
 
 // holdsLocked is whether the hold keeps a round under proof back. It holds back only the
@@ -1362,6 +1364,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			if e := new(push.Error); t.revocation() && rateLimited(err) && errors.As(err, &e) {
 				// The rest share the purchase's pool: none goes before its Retry-After, so no
 				// round comes only to send them and the index again.
+				p.box.mu.Lock()
+				p.box.revoked = true
+				p.box.mu.Unlock()
 				for _, t := range queue[i:] {
 					if t.revocation() {
 						p.box.waits[t.key] = wait{stamp: r.stamp(), wait: max(e.RetryAfter, time.Minute)}
@@ -1797,7 +1802,7 @@ func (r *boxRound) failed(what string, err error) {
 		r.undone = true
 	case e.Status == http.StatusTooManyRequests:
 		box.mu.Lock()
-		box.hold, box.holdCode, box.holdFor, box.copyOnly = r.now.Add(max(e.RetryAfter, time.Minute)), refusalCode(e), r.proof, true
+		box.hold, box.holdCode, box.holdFor, box.copyOnly, box.revoked = r.now.Add(max(e.RetryAfter, time.Minute)), refusalCode(e), r.proof, true, false
 		box.mu.Unlock()
 	default:
 		box.mu.Lock()

@@ -425,11 +425,14 @@ type pilotView struct {
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
-	// for a pause or refused this computer, MailboxHeldFor the relay's code, and
-	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does.
-	MailboxHeldUntil  *time.Time `json:"mailboxHeldUntil,omitempty"`
-	MailboxHeldFor    string     `json:"mailboxHeldFor,omitempty"`
-	MailboxCopiesOnly bool       `json:"mailboxCopiesOnly,omitempty"`
+	// for a pause or refused this computer, MailboxHeldFor the relay's code,
+	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does, and
+	// MailboxRemovalsHeld whether it holds revocations too, as a pause a revocation's own
+	// 429 brought does.
+	MailboxHeldUntil    *time.Time `json:"mailboxHeldUntil,omitempty"`
+	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
+	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
+	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
 	// GuestCopies is guestCopiesThinned while a round of this pace or the last held a
 	// guest's copy back for the budget, and guestCopiesWaiting once the relay said none of
 	// its day's writes are left, so no copy goes until 00:00 UTC (see
@@ -460,8 +463,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code, copyOnly := p.box.held(p.now(), proof); !until.IsZero() {
-		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, code, copyOnly
+	if until, code, copyOnly, revocations := p.box.held(p.now(), proof); !until.IsZero() {
+		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld = &until, code, copyOnly, revocations
 	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {

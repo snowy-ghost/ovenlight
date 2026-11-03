@@ -2792,6 +2792,8 @@ func TestPilotRelayLines(t *testing.T) {
 		{"nil view", nil, nil},
 		{"a pause asked for", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
 			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
+		{"a removal's own pause", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxRemovalsHeld: true},
+			[]string{"Pilot Light's mailbox sends nothing until 3:40 PM, removals included: the relay's daily room for them is spent."}},
 		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeNotSubscribed},
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
 		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
