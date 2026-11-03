@@ -1348,7 +1348,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // it's down is no answer, and can come after the app read the share: the share goes no
         // further, and a page already loaded stays.
         let shareFound = down && pendingShare != nil
-        if down { failShare() } else { pendingShare = nil }
+        if down { failShare() } else if shareStarted { pendingShare = nil }
         if down, !hasLoadedOnce || shareFound {
             cancelledAppDown = true
             decisionHandler(.cancel)
@@ -1395,9 +1395,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// A redirect is the app's answer to a share (303, as `share_target` apps are asked to).
+    /// A redirect is the app's answer to a share (303, as `share_target` apps are asked to), once
+    /// the share went. Before then it's the page's own.
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
-        pendingShare = nil
+        if shareStarted { pendingShare = nil }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

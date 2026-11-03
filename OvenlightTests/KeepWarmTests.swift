@@ -1983,6 +1983,27 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(server.header("ovenlight-share", on: "/thanks"), "1", "the redirect's target didn't carry the mark")
     }
 
+    /// A share waiting for the gate outlasts the loaded page going somewhere of its own, a
+    /// redirect included: only the share's own load gets the app's answer.
+    func testAShareWaitingForTheGateOutlastsThePagesOwnNavigation() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/next": .init(body: "<h1>Next</h1>"),
+                                           "/hop": .init(body: "", redirect: "/next")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.pretend(gate: .probing)
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        XCTAssertNotNil(coordinator.pendingShare)
+        for (path, loads) in [("/next", 1), ("/hop", 2)] {
+            _ = try await webView.evaluateJavaScript("location.href = '\(path)'")
+            let arrived = await within { server.requests(to: "/next") == loads && webView.url?.path == "/next" && !webView.isLoading }
+            XCTAssertTrue(arrived, path)
+            XCTAssertNotNil(coordinator.pendingShare, "\(path) dropped the share")
+        }
+    }
+
     /// The app answering a share with 204 has the words and shows nothing: the share is done, the
     /// page stays, and neither a failure after it nor a share after it is told as nothing sent.
     func testAShareTheAppAnswersWithNoContentIsntCalledFailed() async throws {
