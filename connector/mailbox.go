@@ -1387,7 +1387,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if err == nil {
 			if !t.revocation() {
-				p.box.went(now, asGuest) // only one that goes takes the pace's floor
+				// Only one that goes takes the floor, of the pace its manifest lands in.
+				p.box.went(p.relayTime(p.now()), asGuest)
 			}
 			err = r.put(ctx, conn, t)
 			if relayCode(err) == push.CodeStale && strings.HasPrefix(t.key, push.BoxManifest+"/") {
@@ -1487,7 +1488,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
-	if err := r.store(ctx, conn, kind, name, object, seq, t.expires); err != nil {
+	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation()); err != nil {
 		if !t.revocation() && !errors.As(err, new(*push.Error)) {
 			r.pace(t, false) // no answer: it may have landed
 		}
@@ -1537,7 +1538,7 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 	if err != nil {
 		return err
 	}
-	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, time.Time{})
+	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, time.Time{}, true)
 }
 
 // hold leaves a copy or starter the pace's budget has no room for until release, as
@@ -1553,16 +1554,18 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new pool, a new day's or proof's, starts the pace with what was left before
-// this write (see budget). It's saved at once (see saveWrites), and so is the first that
-// says none are left, which holds copies for the rest of the day.
-func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
+// this write (see budget), and so does the first of a copy's or starter's writes in a pace
+// (copying true), so one that goes as a pace ends is charged where its writes land. The first
+// answer for a pool is saved at once (see saveWrites), and so is the first that says none
+// are left, which holds copies for the rest of the day.
+func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time, copying bool) error {
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		pool := day != p.box.writes.Day || proofSum(r.proof) != p.box.writes.For
-		if pool {
+		if pool || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
 		save := pool || left <= 0 && p.box.writes.Left > 0

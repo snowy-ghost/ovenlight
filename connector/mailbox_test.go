@@ -6554,6 +6554,36 @@ func TestMailboxBudgetFollowsARelayDaysAhead(t *testing.T) {
 	}
 }
 
+// A copy that goes as a pace ends and lands in the next is charged to the next, floor and
+// all: the next owner's copy waits for the pace after, as the pace's share is spent.
+func TestMailboxBudgetChargesACopyWhereItLands(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60)
+	s.addApp("zeta")
+	other := s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(mailboxPace)
+	now := s.clock.now()
+	end := paceOf(now).Add(2 * mailboxPace)
+	s.clock.add(end.Add(-70 * time.Second).Sub(now))
+	s.write("coach")
+	s.write("zeta")
+	crossed := false
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if !crossed && strings.HasPrefix(name, push.BoxBody+"/") {
+			crossed = true
+			s.clock.add(end.Add(time.Second).Sub(s.clock.now())) // a slow upload
+		}
+	}
+	s.relay.mu.Unlock()
+	s.round(68 * time.Second)
+	if !crossed {
+		t.Fatal("no copy went as the pace ended")
+	}
+	if s.current(owner) && s.current(other) {
+		t.Error("both of the owner's copies went in the pace the first one's writes landed in")
+	}
+}
+
 // A manifest the relay refuses stale spent a write all the same, as the relay counts it
 // before its seq check: the pace charges the tries of a seq climbing past one never
 // noted, so the copies after them don't go past the day's writes.
