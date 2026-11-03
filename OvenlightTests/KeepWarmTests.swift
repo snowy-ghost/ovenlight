@@ -3021,6 +3021,21 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNoThrow(try saveCopy(recipeBox, in: .shared, id: app.dataStoreID), "moved back, Sam's copy stayed out")
     }
 
+    /// The look that finds a move drops the copy once, though both its whoami and its pass over
+    /// the copies find the move before the drop runs: the fetch the drop starts is the one that
+    /// runs, with no second drop stopping it to start another.
+    func testAMoveDropsTheOldPersonsCopyOnce() async throws {
+        let (app, _, look) = try samsPhone()
+        look("guest:p-annie")
+        // The drop runs, and a second one queued behind it would be stopping its fetch here.
+        await Task.yield()
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the look left Sam's copy")
+        let fetch = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID], "a second drop stopped the first's fetch")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(fetch.isCancelled, "a second drop stopped the first's fetch")
+        XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], fetch, "a second drop started another fetch")
+    }
+
     /// Sam's phone (`samsPhone`) with his copy in a page the pool keeps, as while the app on
     /// his computer is down, which a look that finds the computer leaves. With a `starter`, the
     /// copy is an invite's, in a store whose person no whoami or copy has named yet.
