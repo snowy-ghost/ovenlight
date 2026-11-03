@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.webkit.JsResult
@@ -214,16 +215,40 @@ class PageLoopTests {
         assertEquals("the person's answer is theirs", 1, opened())
     }
 
-    /** A file input's callback, counting its answers. */
+    /**
+     * A file input's answer from the document picker is another app's document or nothing: a
+     * file URI would have Ovenlight read its own files for the page.
+     */
+    @Test
+    fun testAPickerAnswerThatIsAFileURIGivesThePageNothing() {
+        val own = File(activity.filesDir, "Ovenlight/apps.json")
+        val files = Files()
+        edges.chrome.onShowFileChooser(WebView(activity), files, DocumentInput())
+        val asked = shadowOf(activity).nextStartedActivityForResult
+        shadowOf(activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(own)))
+        assertEquals(1, files.answers)
+        assertNull("nothing of Ovenlight's own", files.value)
+        assertFalse(activity.isAnotherAppsDocument(Uri.parse("content://com.snowyghost.ovenlight.downloads/shelf/a.pdf")))
+        assertTrue(activity.isAnotherAppsDocument(Uri.parse("content://com.android.externalstorage.documents/document/primary%3Aa.pdf")))
+    }
+
+    /** A file input's callback, counting its answers, and the last one. */
     private class Files : ValueCallback<Array<Uri>> {
         var answers = 0
+        var value: Array<Uri>? = null
         override fun onReceiveValue(value: Array<Uri>?) {
             answers += 1
+            this.value = value
         }
     }
 
+    /** A file input for a PDF, which goes to the document picker. */
+    private class DocumentInput : ImageInput() {
+        override fun getAcceptTypes() = arrayOf("application/pdf")
+    }
+
     /** An image input, which asks where its file comes from. */
-    private class ImageInput : WebChromeClient.FileChooserParams() {
+    private open class ImageInput : WebChromeClient.FileChooserParams() {
         override fun getMode() = MODE_OPEN
         override fun getAcceptTypes() = arrayOf("image/*")
         override fun isCaptureEnabled() = false

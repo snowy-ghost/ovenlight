@@ -718,6 +718,7 @@ private object SaveDocument {
         activity.launchOnce(ActivityResultContracts.CreateDocument(type), file.name, failed = model.lifecycle::excursionEnded) { target ->
             model.lifecycle.excursionEnded()
             target ?: return@launchOnce
+            if (!activity.isAnotherAppsDocument(target)) return@launchOnce Toast.makeText(activity.applicationContext, failed, Toast.LENGTH_LONG).show()
             // The picker's grant ends with this activity, which may go before the unlock; a
             // persisted one lasts until the file is written.
             val resolver = activity.applicationContext.contentResolver

@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -567,18 +568,18 @@ class PageEdges(
         }
         val request = PickVisualMediaRequest.Builder().setMediaType(type).build()
         if (multiple) {
-            pick(activity, ActivityResultContracts.PickMultipleVisualMedia(), request, answer) { it.toTypedArray().ifEmpty { null } }
+            pick(activity, ActivityResultContracts.PickMultipleVisualMedia(), request, answer) { activity.othersDocuments(it) }
         } else {
-            pick(activity, ActivityResultContracts.PickVisualMedia(), request, answer) { it?.let { uri -> arrayOf(uri) } }
+            pick(activity, ActivityResultContracts.PickVisualMedia(), request, answer) { activity.othersDocuments(listOfNotNull(it)) }
         }
     }
 
     private fun documents(activity: ComponentActivity, documents: FileChoice.Kind.Documents, multiple: Boolean, answer: DialogAnswer<Array<Uri>?>) {
         val types = documents.types.toTypedArray()
         if (multiple) {
-            pick(activity, ActivityResultContracts.OpenMultipleDocuments(), types, answer) { it.toTypedArray().ifEmpty { null } }
+            pick(activity, ActivityResultContracts.OpenMultipleDocuments(), types, answer) { activity.othersDocuments(it) }
         } else {
-            pick(activity, ActivityResultContracts.OpenDocument(), types, answer) { it?.let { uri -> arrayOf(uri) } }
+            pick(activity, ActivityResultContracts.OpenDocument(), types, answer) { activity.othersDocuments(listOfNotNull(it)) }
         }
     }
 
@@ -784,6 +785,21 @@ internal suspend fun afterReturnAndUnlock(activity: ComponentActivity, isLocked:
     activity.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) || it == Lifecycle.State.DESTROYED }
     isLocked.first { !it }
 }
+
+/**
+ * Whether a picker's answer is a document another app serves: a content URI on an authority
+ * Ovenlight's package doesn't hold. A file URI, or one of Ovenlight's own providers, would have
+ * Ovenlight read or write its own files. The camera's answer is Ovenlight's own URI, which it
+ * made itself, and doesn't come through here.
+ */
+internal fun Context.isAnotherAppsDocument(uri: Uri): Boolean {
+    val authority = uri.authority ?: return false
+    return uri.scheme == ContentResolver.SCHEME_CONTENT && packageManager.resolveContentProvider(authority, 0)?.packageName != packageName
+}
+
+/** What the page may have from a picker's answer: all of it when each is another app's document ([isAnotherAppsDocument]), else nothing. */
+private fun Context.othersDocuments(uris: List<Uri>): Array<Uri>? =
+    uris.takeIf { it.isNotEmpty() && it.all { uri -> isAnotherAppsDocument(uri) } }?.toTypedArray()
 
 /**
  * Launches [contract] once, on the activity's own registry without a lifecycle, so the result
