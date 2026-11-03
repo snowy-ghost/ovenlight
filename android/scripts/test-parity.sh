@@ -39,6 +39,7 @@ testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a pr
 testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android's proxy refuses plain HTTP (405, TestOnlyAConnectIsChallenged)
 testParsesARequestHead                          # iPhone only: WebView hands a copy its requests parsed, and Android has no HTTP parser
 testABindingReadWithoutItsDefaultsIsKeptAndPutsNothing # iPhone only: UserDefaults can read empty at a prewarmed launch, and Android's binding is one sealed file whose read failure is its own result (testARecordThatWontOpenSendsNothing)
+testABindingWhoseDefaultsWereLostIsTrustedAgainInFront # iPhone only: the binding's defaults flag beside its Keychain item, and Android's binding is one sealed file with no flag to lose
 testABindingThatWontReadNowIsKeptAndClaimsNothing # iPhone only: the Keychain's status split, which Android's sealed binding file covers in testARecordThatWontOpenSendsNothing's binding phase
 testAKeychainReadThatFailsLeavesTheRemovalOwed # iPhone only: a Keychain key names no host, so a later sweep finds the connector to tell from the hosts remembered beside the keys, and Android's keys file keeps each key's host with it
 testACertificateForTheHostOnly                  # iPhone only: Android's copy needs no certificate, since shouldInterceptRequest serves it
