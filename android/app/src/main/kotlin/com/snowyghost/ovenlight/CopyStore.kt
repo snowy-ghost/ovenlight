@@ -358,7 +358,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      */
     fun copy(storeID: UUID, now: Instant = Instant.now()): Copy? {
         val opened = opened(storeID) ?: return null
-        val file = runCatching { parseJSON(opened.plain).jsonObject }.getOrNull() ?: return null
+        // One level above the manifest, which commit read to [MAX_JSON_DEPTH].
+        val file = runCatching { parseJSON(opened.plain, MAX_JSON_DEPTH + 1).jsonObject }.getOrNull() ?: return null
         val fetched = file.date("fetched") ?: return null
         val raw = file["manifest"] as? JsonObject ?: return null
         val manifest = CopyManifest.decode(raw) ?: return null
@@ -437,7 +438,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         val opened = opened(storeID) ?: return if (exists(storeID)) null else Known.None
         // What `copy.json`, which [commit] checked whole, says of the dates and the person, read as
         // [CopyManifest.decode] reads them: none of its entries.
-        val file = runCatching { parseJSON(opened.plain).jsonObject }.getOrNull()
+        val file = runCatching { parseJSON(opened.plain, MAX_JSON_DEPTH + 1).jsonObject }.getOrNull()
         val manifest = (file?.get("manifest") as? JsonObject)?.takeIf { it.int("version") == CopyManifest.VERSION.toLong() }
         val made = manifest?.date("made")
         val fetched = file?.date("fetched")

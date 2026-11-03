@@ -44,10 +44,16 @@ enum class JoinError {
 
     /** A group invite's places are all taken, or it ended. */
     GroupFull,
+
+    /** The node's logout to register again is stuck, which only a relaunch ends. The invite is kept for then. */
+    Stuck,
     ;
 
     /** Kept for Try Again: nothing says the invite itself is bad. */
     val isRetryable: Boolean get() = this == Network
+
+    /** Whether the invite waits to be joined again, rather than going with the failure. */
+    val keepsInvite: Boolean get() = isRetryable || this == Stuck
 
     /**
      * As registering with a group link's key fails: the connector deletes the key once its last
@@ -67,6 +73,7 @@ enum class JoinError {
         OwnApp -> "$app is already yours"
         WrongNetwork -> "This invite leads somewhere else"
         GroupFull -> "This group invite is full or has ended"
+        Stuck -> "Can’t finish joining $owner’s $app"
     }
 
     fun message(owner: String, app: String): String = when (this) {
@@ -79,6 +86,7 @@ enum class JoinError {
         OwnApp -> "This invite is for one of your own apps. Open it from your apps instead."
         WrongNetwork -> "It didn’t lead to $owner’s $app, so Ovenlight added nothing. Ask $owner for a new one."
         GroupFull -> "Ask $owner for an invite of your own."
+        Stuck -> ConnectionCopy.stuck
     }
 
     companion object {
@@ -333,7 +341,8 @@ sealed class Preflight {
  * What a failed join leaves: the phase to show, and whether the invite stops waiting
  * (`GuestManager.fail` on iOS). An invite for an app already here still leaves the app, so it
  * reads as joined rather than failed. A retryable failure keeps the invite: for Try Again, or,
- * with the app here, for its claim to go on once the computer wakes ([GuestManager.accessEnded]).
+ * with the app here, for its claim to go on once the computer wakes ([GuestManager.accessEnded]),
+ * and so does a stuck one, for the relaunch.
  */
 data class JoinFailure(val phase: JoinPhase, val dropsInvite: Boolean) {
     companion object {
@@ -346,7 +355,7 @@ data class JoinFailure(val phase: JoinPhase, val dropsInvite: Boolean) {
                 apps.firstOrNull { !it.isStarter && it.membershipID == membershipID && Discovery.normalizedHost(it.host) == host }
             }
             val phase = existing?.let { JoinPhase.Joined(it.id) } ?: JoinPhase.Failed(error)
-            return JoinFailure(phase, dropsInvite = !error.isRetryable)
+            return JoinFailure(phase, dropsInvite = !error.keepsInvite)
         }
     }
 }

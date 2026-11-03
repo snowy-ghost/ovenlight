@@ -1,0 +1,27 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// The privacy pages say what Cloudflare's record of each request holds, and promise none
+// of what that record would make false.
+func TestPrivacyPagesNameCloudflaresRecord(t *testing.T) {
+	for _, page := range []string{"../../site/privacy.html", "../../site/privacy/android.html"} {
+		b, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		if !strings.Contains(text, "Cloudflare keeps a record of each request") {
+			t.Errorf("%s doesn't say Cloudflare keeps a record of each request", page)
+		}
+		for _, claim := range []string{"no analytics, ads or tracking", "We keep no logs of our own", "keep no record of it"} {
+			if strings.Contains(text, claim) {
+				t.Errorf("%s still says %q", page, claim)
+			}
+		}
+	}
+}

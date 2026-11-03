@@ -29,10 +29,12 @@ import (
 )
 
 const (
-	AppTagPrefix     = "tag:ovenlight-app-"
-	GuestTagPrefix   = "tag:ovenlight-guest-"
-	DefaultTagOwner  = "autogroup:admin"
-	DefaultPort      = 443
+	AppTagPrefix    = "tag:ovenlight-app-"
+	GuestTagPrefix  = "tag:ovenlight-guest-"
+	DefaultTagOwner = "autogroup:admin"
+	DefaultPort     = 443 // guests and the owner open apps here
+	// DefaultAdminPort is the owner's admin API on every app node. The policy lets
+	// guests reach only DefaultPort, so they never get there.
 	DefaultAdminPort = 8443
 
 	// member replaces "*" in the allow-all rule, as its source and its destination. It
@@ -62,11 +64,8 @@ func isOvenlightTag(t string) bool {
 	return IsAppTag(t) || IsGuestTag(t)
 }
 
-// Config says what the policy should allow. Zero fields mean the defaults above.
+// Config says what the policy should allow.
 type Config struct {
-	TagOwner  string
-	Port      int // guests and the owner open apps here
-	AdminPort int // the owner's admin API; guests never reach it
 	// Owner is the login of the person who owns the apps, needed with Apps: the plan
 	// lets them reach every shareable app's node on both ports.
 	Owner string
@@ -76,16 +75,8 @@ type Config struct {
 	Remove []string
 }
 
-func (c Config) withDefaults() Config {
-	if c.TagOwner == "" {
-		c.TagOwner = DefaultTagOwner
-	}
-	if c.Port == 0 {
-		c.Port = DefaultPort
-	}
-	if c.AdminPort == 0 {
-		c.AdminPort = DefaultAdminPort
-	}
+// sorted sorts Apps and Remove, without repeats, and drops from Remove what Apps has.
+func (c Config) sorted() Config {
 	c.Apps = slices.Compact(slices.Sorted(slices.Values(c.Apps)))
 	var remove []string
 	for _, s := range slices.Compact(slices.Sorted(slices.Values(c.Remove))) {
@@ -148,7 +139,7 @@ func (r *Refusal) Error() string {
 // for byte, and the report has no changes. A *Refusal error means the policy needs a
 // manual edit first; other errors mean the policy couldn't be read.
 func Plan(current []byte, devices []Device, cfg Config) ([]byte, string, Report, error) {
-	cfg = cfg.withDefaults()
+	cfg = cfg.sorted()
 	if len(cfg.Apps) > 0 && cfg.Owner == "" {
 		return nil, "", Report{}, errors.New("sharing apps needs their owner's login")
 	}
@@ -647,12 +638,12 @@ func onlyPort(r rule, host string, port int) bool {
 // guestRuleSlug recognizes the rule letting an app's guests reach its node: source the
 // app's guest tag, destination the app's tag on the shared port. Earlier versions wrote
 // it into acls on a policy that used acls, and it is recognized there too.
-func guestRuleSlug(r rule, cfg Config) (string, bool) {
+func guestRuleSlug(r rule) (string, bool) {
 	if len(r.src) != 1 || !strings.HasPrefix(r.src[0].value, GuestTagPrefix) {
 		return "", false
 	}
 	slug := strings.TrimPrefix(r.src[0].value, GuestTagPrefix)
-	return slug, onlyPort(r, AppTag(slug), cfg.Port)
+	return slug, onlyPort(r, AppTag(slug), DefaultPort)
 }
 
 // allPorts is host on every port, as a destination in section.
@@ -666,11 +657,11 @@ func allPorts(section, host string) string {
 // isOwnerRule recognizes a rule shaped like the one letting the owner reach the app nodes
 // on both ports, whoever its source: one user as the source, only app tags as
 // destinations, tcp on the two ports, in grants or, as earlier versions wrote it, in acls.
-func isOwnerRule(r rule, cfg Config) bool {
+func isOwnerRule(r rule) bool {
 	if len(r.src) != 1 || !isUser(r.src[0].value) || len(r.dst) == 0 {
 		return false
 	}
-	ports := []string{strconv.Itoa(cfg.Port), strconv.Itoa(cfg.AdminPort)}
+	ports := []string{strconv.Itoa(DefaultPort), strconv.Itoa(DefaultAdminPort)}
 	for _, d := range r.dst {
 		host, p := hostOf(r.section, d)
 		if !IsAppTag(host) || (r.section == "acls" && p != strings.Join(ports, ",")) {
@@ -686,7 +677,7 @@ func isOwnerRule(r rule, cfg Config) bool {
 
 // isOwnRule reports the owner rule of the current owner.
 func isOwnRule(r rule, cfg Config) bool {
-	return isOwnerRule(r, cfg) && EqualFoldASCII(r.src[0].value, cfg.Owner)
+	return isOwnerRule(r) && EqualFoldASCII(r.src[0].value, cfg.Owner)
 }
 
 // ownerRuleAt is the owner rule the additions pass extends, as an index into d.rules, or
@@ -700,9 +691,9 @@ func (d *doc) ownerRuleAt(cfg Config) int {
 }
 
 // ownerDst is an app tag as a destination of the owner rule in section.
-func ownerDst(section, tag string, cfg Config) string {
+func ownerDst(section, tag string) string {
 	if section == "acls" {
-		return fmt.Sprintf("%s:%d,%d", tag, cfg.Port, cfg.AdminPort)
+		return fmt.Sprintf("%s:%d,%d", tag, DefaultPort, DefaultAdminPort)
 	}
 	return tag
 }
@@ -752,7 +743,7 @@ func (d *doc) planRemovals(cfg Config) ([]byte, []string, error) {
 	for _, r := range d.rules {
 		// A rule the owner added a key to, such as srcPosture, is theirs: it doesn't go, and
 		// if it then uses a tag that goes, the plan refuses.
-		if slug, ok := guestRuleSlug(r, cfg); ok && !r.extra && slices.Contains(cfg.Remove, slug) {
+		if slug, ok := guestRuleSlug(r); ok && !r.extra && slices.Contains(cfg.Remove, slug) {
 			del(r)
 			continue
 		}
@@ -821,7 +812,7 @@ func (d *doc) planRemovals(cfg Config) ([]byte, []string, error) {
 		_, g := d.owners[GuestTag(slug)]
 		rule := false
 		for _, r := range d.rules {
-			if s, ok := guestRuleSlug(r, cfg); ok && s == slug {
+			if s, ok := guestRuleSlug(r); ok && s == slug {
 				rule = true
 			}
 		}
@@ -950,7 +941,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 				missingTags = append(missingTags, tag)
 				continue
 			}
-			if !slices.Contains(owners, cfg.TagOwner) && adminOnly(owners, cfg) {
+			if !slices.Contains(owners, DefaultTagOwner) && adminOnly(owners) {
 				report.Notes = append(report.Notes, fmt.Sprintf("%s is already owned by %s; left as is. The account behind the connector's API credential must be allowed to apply it.", tag, strings.Join(owners, ", ")))
 			}
 		}
@@ -959,7 +950,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	// With no app shared, no guest may be on the tailnet, and a plan that removes apps
 	// only takes from guests: what could favor them is a note, not a reason to refuse,
 	// and the rules it didn't add stay as the owner has them.
-	hazards := d.hazards(cfg)
+	hazards := d.hazards()
 	if len(cfg.Apps) == 0 {
 		report.Notes = append(report.Notes, hazards...)
 		hazards = nil
@@ -971,13 +962,13 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	guestRules := map[string]bool{}
 	var narrows []narrowing
 	for _, r := range d.rules {
-		src, isGuestRule, err := d.guestSources(r, cfg)
+		src, isGuestRule, err := d.guestSources(r)
 		switch {
 		case err != nil:
 			unsafe = append(unsafe, err.Error())
 			continue
 		case isGuestRule:
-			if slug, ok := guestRuleSlug(r, cfg); ok {
+			if slug, ok := guestRuleSlug(r); ok {
 				guestRules[slug] = true
 			}
 			continue
@@ -986,7 +977,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		case len(unknown) > 0:
 			unsafe = append(unsafe, fmt.Sprintf("%s has the source %s, and Ovenlight can't tell whether that includes guest devices", r.label(), quoteAll(unknown)))
 		case len(guests) > 0:
-			unsafe = append(unsafe, fmt.Sprintf("%s lets %s reach %s; a guest device may reach only its own app's node, on port %d", r.label(), quoteAll(guests), r.dstSummary(), cfg.Port))
+			unsafe = append(unsafe, fmt.Sprintf("%s lets %s reach %s; a guest device may reach only its own app's node, on port %d", r.label(), quoteAll(guests), r.dstSummary(), DefaultPort))
 		case len(src[srcWildcard]) > 0:
 			n := narrowing{r: r, allowAll: isAllowAll(r)}
 			if !n.allowAll {
@@ -1021,24 +1012,24 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	if len(cfg.Apps) > 0 {
 		if at := d.ownerRuleAt(cfg); at < 0 {
 			newRules = append(newRules, item{
-				comment: fmt.Sprintf("// Ovenlight: you reach your shared app nodes, and their admin port %d (ovenlight setup-sharing).", cfg.AdminPort),
+				comment: fmt.Sprintf("// Ovenlight: you reach your shared app nodes, and their admin port %d (ovenlight setup-sharing).", DefaultAdminPort),
 				text:    ownerRule(cfg),
 			})
-			report.Changes = append(report.Changes, fmt.Sprintf("Add one rule to grants: %s may reach %s on ports %d and %d, as a tagged node is no longer one of your own devices.", cfg.Owner, strings.Join(cfg.appTags(), ", "), cfg.Port, cfg.AdminPort))
+			report.Changes = append(report.Changes, fmt.Sprintf("Add one rule to grants: %s may reach %s on ports %d and %d, as a tagged node is no longer one of your own devices.", cfg.Owner, strings.Join(cfg.appTags(), ", "), DefaultPort, DefaultAdminPort))
 		} else {
 			r := d.rules[at]
-			if dst, added := union(r, cfg.appTags(), cfg); len(added) > 0 {
+			if dst, added := union(r, cfg.appTags()); len(added) > 0 {
 				e, err := d.rewriteDst(r, dst)
 				if err != nil {
 					return nil, report, err
 				}
 				edits = append(edits, e)
-				report.Changes = append(report.Changes, fmt.Sprintf("Let %s reach %s on ports %d and %d through %s.", cfg.Owner, strings.Join(added, " and "), cfg.Port, cfg.AdminPort, r.label()))
+				report.Changes = append(report.Changes, fmt.Sprintf("Let %s reach %s on ports %d and %d through %s.", cfg.Owner, strings.Join(added, " and "), DefaultPort, DefaultAdminPort, r.label()))
 			}
 		}
 		for _, r := range d.rules {
-			if isOwnerRule(r, cfg) && !isOwnRule(r, cfg) {
-				report.Notes = append(report.Notes, fmt.Sprintf("%s lets %s reach app nodes on ports %d and %d, and Ovenlight leaves it as it is (the apps still let in only you and their guests). Remove it in the admin console if they no longer need that.", r.label(), r.src[0].value, cfg.Port, cfg.AdminPort))
+			if isOwnerRule(r) && !isOwnRule(r, cfg) {
+				report.Notes = append(report.Notes, fmt.Sprintf("%s lets %s reach app nodes on ports %d and %d, and Ovenlight leaves it as it is (the apps still let in only you and their guests). Remove it in the admin console if they no longer need that.", r.label(), r.src[0].value, DefaultPort, DefaultAdminPort))
 			}
 		}
 	}
@@ -1048,17 +1039,17 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 			continue
 		}
 		newRules = append(newRules, item{
-			comment: fmt.Sprintf("// Ovenlight: guests invited to %s reach only its node, on port %d.", slug, cfg.Port),
-			text:    guestRule(slug, cfg),
+			comment: fmt.Sprintf("// Ovenlight: guests invited to %s reach only its node, on port %d.", slug, DefaultPort),
+			text:    guestRule(slug),
 		})
-		report.Changes = append(report.Changes, fmt.Sprintf("Add one rule to grants: %s may reach only %s:%d.", GuestTag(slug), AppTag(slug), cfg.Port))
+		report.Changes = append(report.Changes, fmt.Sprintf("Add one rule to grants: %s may reach only %s:%d.", GuestTag(slug), AppTag(slug), DefaultPort))
 	}
 
 	l := newLayout(d.src, d.root)
 	var newMembers []item // root members to add, in order
 	var ownerEntries []item
 	for _, tag := range missingTags {
-		ownerEntries = append(ownerEntries, item{text: tagOwnerEntry(tag, cfg)})
+		ownerEntries = append(ownerEntries, item{text: tagOwnerEntry(tag)})
 	}
 	if len(missingTags) > 0 {
 		if d.tagOwners == nil {
@@ -1066,7 +1057,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		} else {
 			edits = append(edits, l.appendTo(d.tagOwners, ownerEntries)...)
 		}
-		report.Changes = append([]string{fmt.Sprintf("Add tagOwners for %s (owner %s).", strings.Join(missingTags, ", "), cfg.TagOwner)}, report.Changes...)
+		report.Changes = append([]string{fmt.Sprintf("Add tagOwners for %s (owner %s).", strings.Join(missingTags, ", "), DefaultTagOwner)}, report.Changes...)
 	}
 	if len(newRules) > 0 {
 		if sec := d.sections["grants"]; sec != nil {
@@ -1089,7 +1080,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	}
 	var seeing []string
 	for _, r := range d.rules {
-		if _, ok := guestRuleSlug(r, cfg); ok || narrowed[r.label()] {
+		if _, ok := guestRuleSlug(r); ok || narrowed[r.label()] {
 			continue
 		}
 		for _, dst := range r.dst {
@@ -1121,9 +1112,9 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 
 // adminOnly reports whether only admins may apply a tag with these owners. An empty list
 // leaves it to admins alone.
-func adminOnly(owners []string, cfg Config) bool {
+func adminOnly(owners []string) bool {
 	for _, o := range owners {
-		if o != cfg.TagOwner && o != "autogroup:admin" && o != "autogroup:owner" {
+		if o != DefaultTagOwner && o != "autogroup:admin" && o != "autogroup:owner" {
 			return false
 		}
 	}
@@ -1137,7 +1128,7 @@ func (n nodeAttr) mullvad() bool {
 // hazards lists what, outside the access rules, could hand a guest device more than its
 // app: Ovenlight tags someone other than an admin may apply, node attributes that may
 // target guest devices, and route approvals guest devices may get.
-func (d *doc) hazards(cfg Config) []string {
+func (d *doc) hazards() []string {
 	var out []string
 	var tags []string
 	for tag := range d.owners {
@@ -1147,15 +1138,15 @@ func (d *doc) hazards(cfg Config) []string {
 	}
 	sort.Strings(tags)
 	for _, tag := range tags {
-		if owners := d.owners[tag]; !adminOnly(owners, cfg) {
+		if owners := d.owners[tag]; !adminOnly(owners) {
 			role := "a guest of that app"
 			if IsAppTag(tag) {
 				role = "that app's node and receive its guests"
 			}
-			fix := fmt.Sprintf("set its owners to [%q]", cfg.TagOwner)
+			fix := fmt.Sprintf("set its owners to [%q]", DefaultTagOwner)
 			if s := d.spelled[tag]; len(s) > 0 {
 				// Tailscale reads tag names as lowercase.
-				fix = fmt.Sprintf("tagOwners also lists it as %s; list it once, in lowercase, with the owners [%q]", quoteAll(s), cfg.TagOwner)
+				fix = fmt.Sprintf("tagOwners also lists it as %s; list it once, in lowercase, with the owners [%q]", quoteAll(s), DefaultTagOwner)
 			}
 			out = append(out, fmt.Sprintf("tagOwners lets %s apply %s, so they could tag a device as %s; %s", quoteAll(owners), tag, role, fix))
 		}
@@ -1199,11 +1190,11 @@ func (d *doc) hazards(cfg Config) []string {
 // guestSources sorts a rule's sources by whether they may be guest devices. It returns
 // an error for an action this planner doesn't know, and isGuestRule, with no sources, for
 // the rule letting an app's guests reach only its own node.
-func (d *doc) guestSources(r rule, cfg Config) (src map[sourceKind][]string, isGuestRule bool, err error) {
+func (d *doc) guestSources(r rule) (src map[sourceKind][]string, isGuestRule bool, err error) {
 	if r.section == "acls" && r.action != "" && !strings.EqualFold(r.action, "accept") {
 		return nil, false, fmt.Errorf("%s has action %q, which this planner doesn't know", r.label(), r.action)
 	}
-	if _, ok := guestRuleSlug(r, cfg); ok {
+	if _, ok := guestRuleSlug(r); ok {
 		return nil, true, nil
 	}
 	src = map[sourceKind][]string{}
@@ -1243,7 +1234,6 @@ func GuestExposure(body []byte, devices []Device, keyTags []string) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	cfg := Config{}.withDefaults()
 	guests := slices.ContainsFunc(keyTags, IsGuestTag)
 	for _, dev := range devices {
 		guests = guests || slices.ContainsFunc(dev.Tags, IsGuestTag)
@@ -1251,9 +1241,9 @@ func GuestExposure(body []byte, devices []Device, keyTags []string) ([]string, e
 	if !guests {
 		return nil, nil
 	}
-	reasons := d.hazards(cfg)
+	reasons := d.hazards()
 	for _, r := range d.rules {
-		src, _, err := d.guestSources(r, cfg)
+		src, _, err := d.guestSources(r)
 		if err != nil {
 			reasons = append(reasons, err.Error())
 			continue
@@ -1286,12 +1276,12 @@ func GrantedApps(body []byte) ([]string, error) {
 
 // union appends to an owner rule's destinations the tags it lacks, and returns the list
 // and the tags added.
-func union(r rule, tags []string, cfg Config) ([]string, []string) {
+func union(r rule, tags []string) ([]string, []string) {
 	out := slices.Clone(r.dst)
 	var added []string
 	for _, tag := range tags {
 		if !slices.ContainsFunc(r.dst, func(d string) bool { host, _ := hostOf(r.section, d); return EqualFoldASCII(host, tag) }) {
-			out = append(out, ownerDst(r.section, tag, cfg))
+			out = append(out, ownerDst(r.section, tag))
 			added = append(added, tag)
 		}
 	}
@@ -1432,16 +1422,16 @@ func quoteList(ss []string) string { return "[" + quoteAll(ss) + "]" }
 
 // ---------- new policy text ----------
 
-func tagOwnerEntry(tag string, cfg Config) string {
-	return fmt.Sprintf("%s: [%s]", strconv.Quote(tag), strconv.Quote(cfg.TagOwner))
+func tagOwnerEntry(tag string) string {
+	return fmt.Sprintf("%s: [%s]", strconv.Quote(tag), strconv.Quote(DefaultTagOwner))
 }
 
-func guestRule(slug string, cfg Config) string {
-	return fmt.Sprintf(`{"src": [%q], "dst": [%q], "ip": ["tcp:%d"]}`, GuestTag(slug), AppTag(slug), cfg.Port)
+func guestRule(slug string) string {
+	return fmt.Sprintf(`{"src": [%q], "dst": [%q], "ip": ["tcp:%d"]}`, GuestTag(slug), AppTag(slug), DefaultPort)
 }
 
 func ownerRule(cfg Config) string {
-	return fmt.Sprintf(`{"src": [%q], "dst": %s, "ip": ["tcp:%d", "tcp:%d"]}`, cfg.Owner, quoteList(cfg.appTags()), cfg.Port, cfg.AdminPort)
+	return fmt.Sprintf(`{"src": [%q], "dst": %s, "ip": ["tcp:%d", "tcp:%d"]}`, cfg.Owner, quoteList(cfg.appTags()), DefaultPort, DefaultAdminPort)
 }
 
 // EqualFoldASCII compares ignoring the case of A to Z only. strings.EqualFold also

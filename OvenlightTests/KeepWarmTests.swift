@@ -45,6 +45,18 @@ private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(
     return id
 }
 
+/// Runs `body` on a thread with the 512 KB stack of the threads Swift concurrency runs tasks on.
+private func onSmallStack(_ body: @escaping () -> Void) {
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+        body()
+        done.signal()
+    }
+    thread.stackSize = 512 << 10
+    thread.start()
+    done.wait()
+}
+
 private let recipeBox = [
     Answer(path: "/", headers: ["Content-Type": "text/html; charset=utf-8"],
            body: #"<!doctype html><link rel="stylesheet" href="/style.css"><h1>Recipe Box</h1>"#),
@@ -173,6 +185,38 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.stamp(for: id, now: fetched))
     }
 
+    private func deepManifest(nesting depth: Int) -> Data {
+        let deep = String(repeating: #"{"a":"#, count: depth - 2) + "1" + String(repeating: "}", count: depth - 2)
+        return Data(#"{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","x":\#(deep)},"entries":[]}"#.utf8)
+    }
+
+    /// copy.json holds the manifest one level down, so one as deep as a commit takes opens.
+    func testAManifestAsDeepAsTheCapOpens() throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        try store.commit(manifest: deepManifest(nesting: Data.maxJSONDepth), fetched: .now, for: id)
+        XCTAssertNotNil(store.copy(for: id))
+        XCTAssertNotNil(CopyStore(root: store.root).readStamp(for: id))
+    }
+
+    /// A copy nested thousands deep, or the few hundred Foundation's own limit lets through,
+    /// would run the thread that opens it out of stack: it is refused as it comes, and one on
+    /// disk is refused as it opens, tile and all.
+    func testADeepKeepWarmCopyIsNoWholeCopy() throws {
+        let store = temporaryStore(self)
+        for depth in [500, 5_000] {
+            let raw = deepManifest(nesting: depth)
+            let id = try saveCopy(recipeBox, in: store)
+            onSmallStack { XCTAssertNil(try? store.commit(manifest: raw, fetched: .now, for: id), "\(depth) deep") }
+            try (Data(#"{"fetched":"\#(ISO8601DateFormatter().string(from: .now))","manifest":"#.utf8) + raw + Data("}".utf8))
+                .write(to: store.directory(for: id).appendingPathComponent("copy.json"))
+            onSmallStack {
+                XCTAssertNil(store.copy(for: id), "\(depth) deep")
+                XCTAssertNil(CopyStore(root: store.root).readStamp(for: id), "\(depth) deep")
+            }
+        }
+    }
+
     /// Tiles draw from the stamp on the main thread, so it reads none of a copy's entries,
     /// and a copy too old to show goes as warming finds it.
     func testStampReadsOnlyTheDates() throws {
@@ -286,6 +330,8 @@ final class StubProtocol: URLProtocol {
     private static var _dribbled: Set<String> = []
     private static var _onRequest: ((URLRequest) -> Void)?
     private static var _asleep: Set<String> = []
+    private static var _held: [String: String] = [:]
+    private static var _waiting: [String: StubProtocol] = [:]
 
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] {
         get { lock.withLock { _answers } }
@@ -316,6 +362,16 @@ final class StubProtocol: URLProtocol {
         get { lock.withLock { _asleep } }
         set { lock.withLock { _asleep = newValue } }
     }
+    /// Hosts whose next request is answered only once a request reaches the host each names.
+    static var held: [String: String] {
+        get { lock.withLock { _held } }
+        set {
+            lock.withLock {
+                _held = newValue
+                _waiting = [:]
+            }
+        }
+    }
     private var dribble: Timer?
 
     static func session() -> URLSession {
@@ -333,7 +389,19 @@ final class StubProtocol: URLProtocol {
         let url = request.url!
         Self.lock.withLock { Self._seen.append(request) }
         Self.onRequest?(request)
-        if Self.asleep.contains(url.host ?? "") { return }
+        let host = url.host ?? ""
+        let (waits, released) = Self.lock.withLock { (Self._held.removeValue(forKey: host), Self._waiting.removeValue(forKey: host)) }
+        released?.answer()
+        if let other = waits {
+            Self.lock.withLock { Self._waiting[other] = self }
+            return
+        }
+        if Self.asleep.contains(host) { return }
+        answer()
+    }
+
+    private func answer() {
+        let url = request.url!
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)

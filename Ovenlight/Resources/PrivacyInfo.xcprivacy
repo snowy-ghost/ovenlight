@@ -6,8 +6,8 @@
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
-	<!-- What TailscaleKit sends Tailscale's coordination server, and the purchase Pilot Light's relay checks,
-	     as App Store Connect declares them. -->
+	<!-- What TailscaleKit sends Tailscale's coordination server, the purchase Pilot Light's relay checks,
+	     and Cloudflare's record of the relay's requests, which we read for counts, as App Store Connect declares them. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
@@ -32,6 +32,7 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 			</array>
 		</dict>
 		<dict>

@@ -215,7 +215,7 @@ struct TailnetStatus: Decodable, Equatable {
     }
 
     static func decode(_ data: Data) -> TailnetStatus? {
-        try? JSONDecoder().decode(TailnetStatus.self, from: data)
+        try? JSONDecoder().decode(TailnetStatus.self, from: data.shallowJSON())
     }
 
     /// The signed-in account, for Settings.
@@ -411,11 +411,11 @@ final class MembershipNode: ObservableObject {
         }
     }
 
-    /// `untilClosed` waits however long the close takes, for a caller about to delete its state.
-    func stop(untilClosed: Bool = false) async {
+    /// Stops the node, after any start or stop under way, waiting for it for `stepLimit`.
+    func stop() async {
         generation += 1 // a start under way closes the node it opens and returns
         status = nil // so a wait on this node reads the next one's status, not this one's last
-        await inOrder(within: untilClosed ? nil : stepLimit) { [self] in await close() }
+        await inOrder(within: stepLimit) { [self] in await close() }
     }
 
     /// A stop's step: the node closes, however long that takes.
@@ -1082,7 +1082,7 @@ enum GuestProbe {
     /// person's name, cleaned like a claim's, and `userId`, their ID, which a rename keeps and
     /// a move changes.
     static func said(_ body: Data) -> (appName: String?, user: String?, userID: String?) {
-        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body) else { return (nil, nil, nil) }
+        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body.shallowJSON()) else { return (nil, nil, nil) }
         guard answer.role == "guest" else { return (InviteLink.label(answer.appName), nil, nil) }
         return (InviteLink.label(answer.appName), InviteLink.label(answer.user), answer.userId.flatMap { $0.isEmpty ? nil : $0 })
     }
@@ -1272,6 +1272,9 @@ final class NodeManager: ObservableObject {
     func disableOwner() async {
         ownerEnabled = false
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        // The mark goes first: a force quit between the two writes leaves it with owner mode
+        // on, which the launch's `finishSignOut` ends off. Owner mode gone first would leave the
+        // login with neither, which no launch finishes.
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
         await forgetOwner()
@@ -1306,10 +1309,18 @@ final class NodeManager: ObservableObject {
         // The next sign-in, on this tailnet or another, shows up under a new name.
         UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
         await onOwnerForgotten()
-        if UserDefaults.standard.bool(forKey: Self.enableAfterSignOutKey) { ownerEnabled = true }
-        if ownerEnabled { UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey) }
-        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force
+        // quit may have cut short: one cut short before owner mode went (`disableOwner`) ends off.
+        ownerEnabled = UserDefaults.standard.bool(forKey: Self.enableAfterSignOutKey)
+        if ownerEnabled {
+            UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
+        }
+        // The mark goes first. With the tap gone first, a force quit between the two would leave
+        // the mark to a launch that ends off and loses the tap.
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
+        UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
         await owner.startAfresh(starting: ownerEnabled)
     }
 
@@ -1343,7 +1354,9 @@ final class NodeManager: ObservableObject {
     /// reads the copies' stamps.
     func didBecomeActive() async {
         guard !isRunningTests else { return }
-        // A prewarmed launch before the first unlock after a restart reads no defaults.
+        // A prewarmed launch before the first unlock after a restart reads no defaults, so the
+        // Sign Out its `finishSignOut` couldn't see ends before owner mode is read again.
+        if signingOut, signOut == nil { await finishSignOut() }
         if !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
             // Read as the nodes start, for their first look, and again for a copy a launch

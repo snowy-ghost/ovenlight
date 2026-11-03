@@ -69,12 +69,13 @@ data class PilotLightStatus(
     val mailboxHeldFor: String? = null,
     /** When it answered, which an answer with no expiry lapses from: stamped as it arrives. */
     val answered: Instant? = null,
-    /** For a computer remembered from an earlier launch, which keeps no proof: the store its purchase is from, `apple` or `play`. */
+    /**
+     * For a computer remembered from an earlier launch, which keeps no proof: the store its
+     * purchase is from, `apple`, `play` for a Play purchase that may be this phone's own, or
+     * [PilotLightStore.OTHER_PLAY] for another Google account's.
+     */
     val store: String? = null,
 ) {
-    /** The store the purchase it holds is from, by its proof or as remembered. */
-    val purchaseStore: String? get() = proof?.substringBefore(':') ?: store
-
     /** Whether the relay is watching the computer for the sleep alert, through this purchase or another. */
     val watched: Boolean get() = checkedIn != null || watchedElsewhere
 
@@ -520,6 +521,14 @@ class PilotLightStore(
         get() = preferences.getString(TOKEN_KEY)
         set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
 
+    /**
+     * The tokens of every Play purchase of ours this phone's account has shown, whatever its
+     * state: which `play:` proofs on a computer are its own. Until Play shows one, any may be.
+     */
+    private var ownTokens: Set<String>
+        get() = preferences.getString(OWN_TOKENS_KEY).orEmpty().split(' ').filter { it.isNotEmpty() }.toSet()
+        set(value) = preferences.putString(OWN_TOKENS_KEY, value.sorted().joinToString(" "))
+
     /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for its payment: only then does a launch ask Play. */
     private var holdsOne: Boolean
         get() = preferences.getBoolean(BOUGHT_KEY)
@@ -707,6 +716,8 @@ class PilotLightStore(
     internal suspend fun take(purchases: List<PlayPurchase>) {
         buying = false
         val ours = purchases.filter { PRODUCT in it.products }
+        val tokens = ours.map { it.token }
+        if (!ownTokens.containsAll(tokens)) ownTokens += tokens
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
         heldProofs = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { "play:${it.token}" }.toSet()
@@ -969,17 +980,20 @@ class PilotLightStore(
 
     /**
      * Each computer's answers as now known, shown by Sharing's listing (see [computerStates]).
-     * Which have Pilot Light on is kept across launches, with the store its purchase is from but
-     * never the proof, for a computer that doesn't answer in a later one.
+     * Which have Pilot Light on is kept across launches, with the store its purchase is from
+     * ([PilotLightStatus.store]) but never the proof, for a computer that doesn't answer in a
+     * later one.
      */
     private fun setComputers(answers: Map<String, PilotLightComputer>) {
         this.answers = answers
         mutableComputers.value = shown(answers)
         mutableAway.value = mutableAway.value intersect mutableComputers.value.keys
         val now = clock()
+        val own = ownTokens
         val on = mutableComputers.value.filterValues(::isOn).toSortedMap().map { (host, computer) ->
             val status = (computer as PilotLightComputer.Status).status
-            "$host=${(status.expires ?: status.answered ?: now).epochSecond}" + status.purchaseStore?.let { "=$it" }.orEmpty()
+            val store = status.proof?.let { proof -> proof.substringBefore(':').takeIf { it != "play" || own.isEmpty() || proof.removePrefix("play:") in own } ?: OTHER_PLAY } ?: status.store
+            "$host=${(status.expires ?: status.answered ?: now).epochSecond}" + store?.let { "=$it" }.orEmpty()
         }
         if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
     }
@@ -1028,6 +1042,7 @@ class PilotLightStore(
         /** The subscription's product ID in Play Console, which can't be changed or reused. */
         const val PRODUCT = "pilotlight"
         const val TOKEN_KEY = "pilotLight.playToken"
+        const val OWN_TOKENS_KEY = "pilotLight.playOwnTokens"
         const val BOUGHT_KEY = "pilotLight.playBought"
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
@@ -1039,6 +1054,9 @@ class PilotLightStore(
         /** The purchase Android's notification question was asked for. */
         const val ASKED_KEY = "pilotLight.notificationsAsked"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
+
+        /** A remembered computer's store for another Google account's Play purchase (see [PilotLightStatus.store]). */
+        const val OTHER_PLAY = "play-other"
 
         /** How long the relay keeps counting a purchase past its expiry, while the store catches up. */
         private val GRACE = Duration.ofDays(3)
@@ -1068,8 +1086,9 @@ class PilotLightStore(
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
          * that the relay takes, bought through another store. While this account's subscription is
          * on hold or in a pause, a computer showing one of its proofs ([held]) doesn't count, nor
-         * does a remembered Play answer, which may be the held one. Screens read the store's own
-         * [PilotLightStore.coverage], which passes [held] itself.
+         * does one remembered with a purchase of this phone's own, or with no store, either of
+         * which may be the held one. Screens read the store's own [PilotLightStore.coverage],
+         * which passes [held] itself.
          */
         fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Set<String>): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own

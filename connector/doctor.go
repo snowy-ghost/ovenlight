@@ -789,7 +789,7 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 			}
 			c := Check{ID: "admin-api", App: app.Slug, Status: statusOK, Message: "owner admin API at " + st.AdminURL}
 			if st.AdminURL == "" {
-				c.Status, c.Message = statusWarn, fmt.Sprintf("the owner admin API isn't up on port %d yet", adminPort)
+				c.Status, c.Message = statusWarn, fmt.Sprintf("the owner admin API isn't up on port %d yet", policy.DefaultAdminPort)
 			}
 			checks = append(checks, c)
 		}

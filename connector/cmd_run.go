@@ -617,16 +617,16 @@ func readEnd(path string, limit int) ([]byte, error) {
 	return data, nil
 }
 
-// followLog copies what is added to the log to w until stop closes, moving on to the new
+// followLog copies the log to w from offset from until stop closes, moving on to the new
 // file when the log moves to <path>.1, and back to the start when it starts over in place
 // (Windows, where the move is refused).
-func followLog(path string, w io.Writer, every time.Duration, stop <-chan struct{}) error {
+func followLog(path string, from int64, w io.Writer, every time.Duration, stop <-chan struct{}) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer func() { f.Close() }()
-	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
 		return err
 	}
 	for {
@@ -669,6 +669,12 @@ func cmdLogs(args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: ovenlight logs <slug> [-n <lines>] [-f]")
 	}
+	// -f follows from the log's size before the tail is read, so it skips no line written
+	// between the two.
+	var from int64
+	if info, err := os.Stat(appLogPath(p.state, pos[0])); err == nil {
+		from = info.Size()
+	}
 	out, err := appOutput(p, pos[0], max(*lines, 0), false)
 	if err != nil {
 		return err
@@ -688,7 +694,7 @@ func cmdLogs(args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, f.notice+" With -f the fence stays open until the stream ends.")
 	fmt.Print(f.open() + "\n" + out)
-	return followLog(appLogPath(p.state, pos[0]), &controlStripper{w: os.Stdout}, logsEvery, logsDone)
+	return followLog(appLogPath(p.state, pos[0]), from, &controlStripper{w: os.Stdout}, logsEvery, logsDone)
 }
 
 // controlStripper writes to w what is written to it without control characters, as

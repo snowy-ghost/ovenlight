@@ -58,7 +58,7 @@ enum PushSeal {
 
     static func open(_ sealed: String, with key: Curve25519.KeyAgreement.PrivateKey) throws -> PushMessage {
         guard let raw = Data(base64Encoded: sealed) else { throw CryptoKitError.incorrectParameterSize }
-        return try JSONDecoder().decode(PushMessage.self, from: open(raw, with: key, info: info))
+        return try JSONDecoder().decode(PushMessage.self, from: open(raw, with: key, info: info).shallowJSON())
     }
 
     /// What a connector sealed in this suite for `info`: the encapsulated key, then the
@@ -131,8 +131,8 @@ struct PushPresentation: Equatable {
     }
 }
 
-/// The IDs of messages shown in the last day, in the notification extension's own
-/// defaults, so each shows once.
+/// The IDs of messages shown while each could still be news, in the notification extension's
+/// own defaults, so each shows once.
 struct PushSeen {
     var defaults: UserDefaults
     static let key = "pilotLight.seen"
@@ -141,13 +141,18 @@ struct PushSeen {
     /// (the app's own defaults are another container's).
     private static let writing = OSAllocatedUnfairLock()
 
-    /// Notes the ID, reporting whether it was shown already.
-    private func noteLocked(_ id: String, now: Date) -> Bool {
+    /// Notes the ID, reporting whether it was shown already. It's kept until the message can't
+    /// be news, a day past the latest of now, its time and the end of its quiet hours, so a
+    /// replay of one sent ahead still finds it. Two days at most, so no time far ahead keeps
+    /// it for good, and never less than it was kept already.
+    private func noteLocked(_ id: String, at: Date, until: Date?, now: Date) -> Bool {
         var seen = (defaults.dictionary(forKey: Self.key) as? [String: Double]) ?? [:]
-        let since = now.timeIntervalSince1970 - PushPresentation.appNews
-        seen = seen.filter { $0.value > since }
+        let time = now.timeIntervalSince1970, news = PushPresentation.appNews
+        seen = seen.filter { $0.value > time }
         let before = seen[id] != nil
-        seen[id] = now.timeIntervalSince1970
+        let latest = max(time, at.timeIntervalSince1970, (until ?? at).timeIntervalSince1970)
+        let new = min(latest + news, time + 2 * news)
+        seen[id] = max(new, seen[id] ?? new)
         defaults.set(seen, forKey: Self.key)
         return before
     }
@@ -195,7 +200,7 @@ extension PushSeen {
             if let key, let newer = superseder(of: key, at: message.at, allClear: message.kind == "up", now: now) {
                 return .newer(key: key, newer)
             }
-            let shown = PushPresentation.of(message, now: now, seenBefore: noteLocked(message.id, now: now))
+            let shown = PushPresentation.of(message, now: now, seenBefore: noteLocked(message.id, at: message.at, until: message.until, now: now))
             if let key, let shown { shownLocked(key, at: message.at, title: shown.title, body: shown.body, now: now) }
             return .shown(shown)
         }

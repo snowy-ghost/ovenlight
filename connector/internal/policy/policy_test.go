@@ -261,7 +261,7 @@ func TestProposedPolicySemantics(t *testing.T) {
 			var ownerRules []string
 			d, _ := parseDoc(proposed)
 			for _, r := range d.rules {
-				if isOwnRule(r, cfg.withDefaults()) {
+				if isOwnRule(r, cfg.sorted()) {
 					var hosts []string
 					for _, dst := range r.dst {
 						host, _ := hostOf(r.section, dst)
@@ -270,7 +270,7 @@ func TestProposedPolicySemantics(t *testing.T) {
 					ownerRules = append(ownerRules, fmt.Sprintf("%s %v", r.src[0].value, hosts))
 				}
 			}
-			want := fmt.Sprintf("%s %v", owner, cfg.withDefaults().appTags())
+			want := fmt.Sprintf("%s %v", owner, cfg.sorted().appTags())
 			if len(ownerRules) != 1 || ownerRules[0] != want {
 				t.Errorf("%s: owner rules %q, want [%q]", c.name, ownerRules, want)
 			}
@@ -553,7 +553,7 @@ func TestOtherUsersOwnerShapedRulesStay(t *testing.T) {
 			}
 		}
 		added := slices.ContainsFunc(report.Changes, func(ch string) bool { return strings.HasPrefix(ch, "Add one rule to grants: "+c.cfg.Owner) })
-		if want := ownerRule(c.cfg.withDefaults()); added != c.added || (added && !strings.Contains(string(proposed), want)) {
+		if want := ownerRule(c.cfg.sorted()); added != c.added || (added && !strings.Contains(string(proposed), want)) {
 			t.Errorf("%s: changes %q, want an owner rule added: %v:\n%s", c.name, report.Changes, c.added, proposed)
 		}
 	}
@@ -599,6 +599,34 @@ func TestDiff(t *testing.T) {
 	want := "--- current policy\n+++ proposed policy\n@@ -2,6 +2,7 @@\n 2\n 3\n 4\n+new\n 5\n 6\n 7\n"
 	if got != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Past maxDiffD the diff is one hunk that deletes the whole current text and adds the
+// proposed one, so its trace stays bounded.
+func TestDiffPastItsBoundIsOneHunk(t *testing.T) {
+	var a, b, want strings.Builder
+	want.WriteString("--- current policy\n+++ proposed policy\n@@ -1,1200 +1,1200 @@\n")
+	for i := range 1200 {
+		fmt.Fprintf(&a, "%d\n", i)
+		if i%2 == 1 {
+			fmt.Fprintf(&b, "changed %d\n", i)
+		} else {
+			fmt.Fprintf(&b, "%d\n", i)
+		}
+	}
+	for _, line := range strings.SplitAfter(a.String(), "\n") {
+		if line != "" {
+			want.WriteString("-" + line)
+		}
+	}
+	for _, line := range strings.SplitAfter(b.String(), "\n") {
+		if line != "" {
+			want.WriteString("+" + line)
+		}
+	}
+	if got := Diff(a.String(), b.String()); got != want.String() {
+		t.Errorf("diff starts:\n%.300s", got)
 	}
 }
 

@@ -10,6 +10,7 @@
 		01F8491F26AECC91A887FCEF /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7370F0801FE71A968F43D74 /* DesignSystem.swift */; };
 		031B254CC415B7A81A0F14F3 /* TailscaleKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = CCD003021F3B905D5E0E8FA2 /* TailscaleKit.xcframework */; };
 		03D38C5BECD88E8C42146F30 /* HomeScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD7C9DAEC2D3E694FC41EF6 /* HomeScreenTests.swift */; };
+		04BC52890E7251DC583680AB /* JSONDepth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F1D01BCF3AEECE0CE6083A4 /* JSONDepth.swift */; };
 		1488D83D33AE3F0F6A540207 /* AdminAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13DB469F540832BB8687E61 /* AdminAPI.swift */; };
 		154AB463A3516C2B582C63AE /* KeepWarmNet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72D2290E3538636CF9A36FB6 /* KeepWarmNet.swift */; };
 		16D235E864D735E9049F0A06 /* PushMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEE8BF26A45B6AA3B7D45D3F /* PushMessage.swift */; };
@@ -70,6 +71,7 @@
 		E792F45F6D5E5CDDABEF1AEC /* FrontProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 670692F19B09F5AE54FDB54F /* FrontProxy.swift */; };
 		EAAEA87BE62B691FB774B749 /* LaunchTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90DFE2F0AD8470152DE248ED /* LaunchTransition.swift */; };
 		ECA52BAC19299453737A7237 /* HomeScreenGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A2054FAACA91FA0D082F5D /* HomeScreenGrid.swift */; };
+		F7B256A451D96065324978D6 /* JSONDepth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F1D01BCF3AEECE0CE6083A4 /* JSONDepth.swift */; };
 		F92C973590DC06B2B7D0F80B /* PilotLightStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF77A8E827B316CAC31C77AD /* PilotLightStore.swift */; };
 		FE1523ABE88BE877F23D699A /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA10F7C225EDDDA1CEE8F914 /* ShareViewController.swift */; };
 /* End PBXBuildFile section */
@@ -144,6 +146,7 @@
 		3A37E8A2D201C0C745C52ED1 /* LockManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockManager.swift; sourceTree = "<group>"; };
 		3FE88A85B94696DC1403483B /* Discovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Discovery.swift; sourceTree = "<group>"; };
 		41B14E7EA194A78C6DF47707 /* Feedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feedback.swift; sourceTree = "<group>"; };
+		4F1D01BCF3AEECE0CE6083A4 /* JSONDepth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONDepth.swift; sourceTree = "<group>"; };
 		51212A5A116057694741D83E /* WebApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebApp.swift; sourceTree = "<group>"; };
 		546C2AAEBA4034D2D5191E1B /* AppSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSharing.swift; sourceTree = "<group>"; };
 		568DD7F86A1FA35B4AA1FDC8 /* Ovenlight.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Ovenlight.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -260,6 +263,7 @@
 				D3A2054FAACA91FA0D082F5D /* HomeScreenGrid.swift */,
 				25A4A76D4DAFC3DCBB3AFC6E /* InviteLink.swift */,
 				8A8A8A6A1207B1BB7E6EA7B3 /* JoinViews.swift */,
+				4F1D01BCF3AEECE0CE6083A4 /* JSONDepth.swift */,
 				7FE71F91D759335704BC7F4D /* LauncherView.swift */,
 				90DFE2F0AD8470152DE248ED /* LaunchTransition.swift */,
 				3A37E8A2D201C0C745C52ED1 /* LockManager.swift */,
@@ -528,6 +532,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				04BC52890E7251DC583680AB /* JSONDepth.swift in Sources */,
 				377503ED203C32A1BC922BFD /* NotificationService.swift in Sources */,
 				B83CE6102EE13A49A1E6B870 /* PushKeys.swift in Sources */,
 				37EC2C0BECE62C6E8DD193D8 /* PushMessage.swift in Sources */,
@@ -581,6 +586,7 @@
 				21B0D5A05648555D00F15592 /* HomeScreenChrome.swift in Sources */,
 				ECA52BAC19299453737A7237 /* HomeScreenGrid.swift in Sources */,
 				D11785D8FF1F60DE2D8519C4 /* InviteLink.swift in Sources */,
+				F7B256A451D96065324978D6 /* JSONDepth.swift in Sources */,
 				A1EB749823834CB3B7AFDF0A /* JoinViews.swift in Sources */,
 				E33B7D9E19F5FAD857D36241 /* KeepWarm.swift in Sources */,
 				154AB463A3516C2B582C63AE /* KeepWarmNet.swift in Sources */,

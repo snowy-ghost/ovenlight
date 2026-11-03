@@ -718,7 +718,7 @@ final class MembershipTests: XCTestCase {
     /// A Create that failed says why under the name until the name changes: then the footer is
     /// the name's again, with any namesake warning that says why Create waits. Editing back to
     /// the name doesn't bring the error back, and a group's failed Create says why on its own
-    /// form only.
+    /// form only, whatever the name's edits.
     @MainActor
     func testAFailedCreatesErrorGoesWithTheNameItWasFor() async throws {
         let owner = NodeManager.shared.owner.state
@@ -801,6 +801,12 @@ final class MembershipTests: XCTestCase {
         let main = try await shows("Sam sees this name")
         XCTAssertTrue(main, "back on the name's form")
         XCTAssertFalse(labels(window).contains { $0.contains(ConnectionCopy.notConnected) }, "the group's error stays on its form")
+        typed.becomeFirstResponder()
+        typed.insertText("my")
+        typed.resignFirstResponder()
+        XCTAssertTrue(try XCTUnwrap(find(SharingCopy.inviteGroup, in: window)).accessibilityActivate())
+        let kept = try await shows(ConnectionCopy.notConnected)
+        XCTAssertTrue(kept, "editing the name leaves the group's error")
     }
 
     /// The invite counts as sent when the share sheet says a way to send it was used, not when it
@@ -1835,19 +1841,37 @@ final class FeedbackTests: XCTestCase {
         XCTAssertLessThan(limited.count, full.count)
     }
 
-    /// Sent closes the sheet after VoiceOver has said it, not on a timer that cuts it off.
+    /// The wait for Sent ends once VoiceOver has said Sent's words, not another announcement's,
+    /// and a while after it was cut off saying them. The sheet's choice to wait is not covered.
     @MainActor
-    func testTheSentSheetWaitsForVoiceOverToFinishSpeaking() async throws {
-        let wait = FeedbackSheet.announcementEnds()
+    func testTheWaitForSentEndsOnlyOnceVoiceOverHasSaidIt() async throws {
+        func finished(_ text: String, _ said: Bool) {
+            NotificationCenter.default.post(name: UIAccessibility.announcementDidFinishNotification, object: nil, userInfo: [
+                UIAccessibility.announcementStringValueUserInfoKey: text, UIAccessibility.announcementWasSuccessfulUserInfoKey: said,
+            ])
+        }
+        let sent = "Sent. Riley sees it."
+        let wait = FeedbackSheet.announcementEnds(of: sent)
         var closed = false
         Task { await wait.value; closed = true }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertFalse(closed, "still being said")
-        NotificationCenter.default.post(name: UIAccessibility.announcementDidFinishNotification, object: nil)
+        finished("Something else", true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(closed, "another announcement ended")
+        finished(sent, true)
         await wait.value
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertTrue(closed)
-        let capped = FeedbackSheet.announcementEnds(cap: .milliseconds(100))
+
+        let cut = FeedbackSheet.announcementEnds(of: sent)
+        var cutClosed = false
+        Task { await cut.value; cutClosed = true }
+        finished(sent, false)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(cutClosed, "cut off, it shows as long as without VoiceOver")
+        await cut.value
+        let capped = FeedbackSheet.announcementEnds(of: sent, cap: .milliseconds(100))
         await capped.value
     }
 
@@ -1895,6 +1919,8 @@ final class FeedbackTests: XCTestCase {
         }
         XCTAssertEqual(FeedbackInbox.who(item("you", "guest")), "you (guest)")
         XCTAssertEqual(FeedbackInbox.who(item("YOU", "guest")), "YOU (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("You\u{200B}", "guest")), "You\u{200B} (guest)")
+        XCTAssertEqual(FeedbackInbox.who(item("Y\u{FE0F}ou\n", "guest")), "Y\u{FE0F}ou\n (guest)")
         XCTAssertEqual(FeedbackInbox.who(item("Dimitri", "owner")), "You")
         XCTAssertEqual(FeedbackInbox.who(item("Sam", "guest")), "Sam")
     }
@@ -2911,9 +2937,11 @@ final class AppMenuPlanTests: XCTestCase {
         var review = AdminInvite(id: "r", to: "App Review", person: "p", app: "coach", state: AdminInvite.sent, expires: expires)
         review.review = true
         let list = AdminGuestList(invites: [review])
-        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "coach"), SharingCopy.invitesCanceled(review: true))
+        // From one app, the line names it: their invites to other apps stay.
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "coach", appName: "Coach"),
+                       " Their unused invites to Coach are canceled too. " + SharingCopy.cancelReview)
         XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p"), SharingCopy.invitesCanceled(review: true))
-        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "notes"), "", "no invite for Notes")
+        XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "p", app: "notes", appName: "Notes"), "", "no invite for Notes")
         XCTAssertEqual(SharingCopy.invitesCanceled(list, person: "q"), "")
         // While choosing people to remove, the one that invite protects says why it can't be chosen.
         XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: false, reviewed: true), "2 devices")

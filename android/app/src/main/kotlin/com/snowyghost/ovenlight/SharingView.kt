@@ -184,12 +184,13 @@ object SharingCopy {
 
     const val cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
 
-    /** What a removal adds when the person has unused invites; a review invite is said so, as canceling it alone is. */
-    fun invitesCanceled(review: Boolean) = " Their unused invites are canceled too." + if (review) " $cancelReview" else ""
+    /** What a removal adds when the person has unused invites, [to] that app alone when it names one; a review invite is said so, as canceling it alone is. */
+    fun invitesCanceled(review: Boolean, to: String? = null) =
+        " Their unused invites${to?.let { " to $it" } ?: ""} are canceled too." + if (review) " $cancelReview" else ""
 
-    /** The same, when removing the person from [app], or from every app, cancels an open invite. */
-    fun invitesCanceled(guests: AdminGuestList?, person: String, app: String? = null) =
-        if (guests?.hasOpenInvites(person, app) == true) invitesCanceled(review = guests.hasOpenInvites(person, app, review = true)) else ""
+    /** The same, when removing the person from [app] (named [appName]), or from every app, cancels an open invite. */
+    fun invitesCanceled(guests: AdminGuestList?, person: String, app: String? = null, appName: String? = null) =
+        if (guests?.hasOpenInvites(person, app) == true) invitesCanceled(review = guests.hasOpenInvites(person, app, review = true), to = appName) else ""
 
     const val thisIsSomeoneElse = "This is someone else…"
     const val someoneYouShareWith = "Someone you share with"
@@ -815,10 +816,12 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     val person = removing
     if (person != null && machine != null) {
         val offered = openGroups(person)
+        // As the iPhone says it: an app missing from the list isn't named by its slug, which people don't know.
+        val appName = app?.name ?: "the app"
         RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
-            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug) +
-                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug),
+            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, appName) +
+                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug, appName),
             offered.size, onDismiss = { removing = null },
         ) { stopping ->
             scope.launch {
@@ -918,6 +921,9 @@ class InviteComposer(
             error = AdminError.Unreachable.message
             return
         }
+        // The form and the words it's asked for: a failure for others, which a change already let go, says nothing.
+        fun form() = grouping to (if (group) groupName else name).text.toString()
+        val askedFor = form()
         working = true
         val made = try {
             when {
@@ -926,7 +932,7 @@ class InviteComposer(
                 else -> client.createInvite(to = trimmed, app = app.slug)
             }
         } catch (failure: AdminError) {
-            error = failure.message
+            if (form() == askedFor) error = failure.message
             null
         } finally {
             working = false
@@ -1333,7 +1339,7 @@ private fun feedbackMeta(machine: OwnerSharing.Machine, item: AdminFeedback): St
     // A group joiner types their own name: one that reads as the owner's is marked as a guest's.
     val who = when {
         !item.isFromGuest -> you
-        item.from.trim().equals(you, ignoreCase = true) -> stringResource(R.string.feedback_inbox_guest_named_you, item.from)
+        GuestPerson.sameName(item.from, you) -> stringResource(R.string.feedback_inbox_guest_named_you, item.from)
         else -> item.from
     }
     return "$who · $app · ${RelativePhrase.relative(item.at, Instant.now(), ZoneId.systemDefault(), RelativePhrase.allUnits)}"

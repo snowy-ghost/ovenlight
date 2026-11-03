@@ -156,7 +156,7 @@ enum ManifestParser {
     /// Reads name, theme color and the best raster icon from a web manifest, counting only
     /// icons on its own host.
     static func metadata(fromManifest data: Data, manifestURL: URL) -> Metadata {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let json = try? JSONSerialization.jsonObject(with: data.shallowJSON()) as? [String: Any] else {
             return Metadata()
         }
         let name = (json["name"] as? String) ?? (json["short_name"] as? String)

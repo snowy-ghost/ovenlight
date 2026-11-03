@@ -125,16 +125,17 @@ enum SharingCopy {
     }
 
     static let cancelReviewTitle = "Cancel the Review Invite?"
-    /// What a removal adds when the person has unused invites; a review invite is said so, as
-    /// canceling it alone is.
-    static func invitesCanceled(review: Bool) -> String {
-        " Their unused invites are canceled too." + (review ? " " + cancelReview : "")
+    /// What a removal adds when the person has unused invites, to `app` alone when it names one;
+    /// a review invite is said so, as canceling it alone is.
+    static func invitesCanceled(review: Bool, to app: String? = nil) -> String {
+        " Their unused invites\(app.map { " to \($0)" } ?? "") are canceled too." + (review ? " " + cancelReview : "")
     }
 
-    /// The same, when removing the person from `app`, or from every app, cancels an open invite.
-    static func invitesCanceled(_ guests: AdminGuestList?, person: String, app: String? = nil) -> String {
+    /// The same, when removing the person from `app` (named `appName`), or from every app,
+    /// cancels an open invite.
+    static func invitesCanceled(_ guests: AdminGuestList?, person: String, app: String? = nil, appName: String? = nil) -> String {
         guard let guests, guests.hasOpenInvites(person, app: app) else { return "" }
-        return invitesCanceled(review: guests.hasOpenInvites(person, app: app, review: true))
+        return invitesCanceled(review: guests.hasOpenInvites(person, app: app, review: true), to: appName)
     }
     static let cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
     static let thisIsSomeoneElse = "This Is Someone Else…"
@@ -570,7 +571,7 @@ struct SharingAppView: View {
             }
         } message: { person in
             Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
-                 + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug))
+                 + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug, appName: app?.name ?? "the app"))
         }
         .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil }, set: { if !$0 { cancelingReview = nil } }),
                presenting: cancelingReview) { invite in
@@ -641,9 +642,9 @@ struct InviteComposer: View {
     @State private var result: AdminShareResult?
     @FocusState private var focused: Bool
 
-    /// Why Create failed, with the form and the words it was for. An edit clears it, so editing
-    /// back doesn't bring it back, and one that answers after an edit or from the other form
-    /// never shows.
+    /// Why Create failed, with the form and the words it was for. An edit on its form clears it,
+    /// so editing back doesn't bring it back, and one that answers after an edit or from the
+    /// other form never shows.
     private struct Failure {
         let message: String
         let group: Bool
@@ -751,7 +752,7 @@ struct InviteComposer: View {
                 .textContentType(.name)
                 .submitLabel(.done)
                 .focused($focused)
-                .onChange(of: name) { failure = nil }
+                .onChange(of: name) { if failure?.group == false { failure = nil } }
                 .onSubmit { Task { await create() } }
         } header: {
             FormHeader { Text("Someone New") }
@@ -774,7 +775,7 @@ struct InviteComposer: View {
                     // A field with a prompt passes neither its title nor a name to VoiceOver.
                     .accessibilityLabel(SharingCopy.groupName)
                     .submitLabel(.done)
-                    .onChange(of: groupName) { failure = nil }
+                    .onChange(of: groupName) { if failure?.group == true { failure = nil } }
                     .onSubmit { Task { await create(group: true) } }
             } footer: {
                 FormFooter {
@@ -1094,7 +1095,7 @@ struct FeedbackInbox: View {
     /// name, so one that reads as "You" is marked as a guest's.
     nonisolated static func who(_ item: AdminFeedback) -> String {
         guard item.isFromGuest else { return "You" }
-        return item.from.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("You") == .orderedSame ? "\(item.from) (guest)" : item.from
+        return GuestPerson.sameName(item.from, "You") ? "\(item.from) (guest)" : item.from
     }
 
     private func meta(_ item: AdminFeedback, on machine: OwnerSharing.Machine) -> String {

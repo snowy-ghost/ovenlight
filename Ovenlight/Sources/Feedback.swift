@@ -204,11 +204,13 @@ struct FeedbackSheet: View {
 
     private var announcement: String? {
         switch result {
-        case .sent: "\(ConnectionCopy.feedbackSent). \(ConnectionCopy.feedbackSentDetail(to: app.sharedBy))"
+        case .sent: sentAnnouncement
         case .failed(let message): message
         case nil: nil
         }
     }
+
+    private var sentAnnouncement: String { "\(ConnectionCopy.feedbackSent). \(ConnectionCopy.feedbackSentDetail(to: app.sharedBy))" }
 
     private func send() async {
         let png = includeScreenshot ? screenshot.flatMap { FeedbackPayload.png(from: $0) } : nil
@@ -227,24 +229,37 @@ struct FeedbackSheet: View {
         let outcome = await FeedbackSender.send(payload, about: app)
         sending = false
         // Listening starts before the result lands, so the announcement it triggers can't be missed.
-        let spoken = outcome == .sent && UIAccessibility.isVoiceOverRunning ? Self.announcementEnds() : nil
+        let spoken = outcome == .sent && UIAccessibility.isVoiceOverRunning ? Self.announcementEnds(of: sentAnnouncement) : nil
         withAnimation { result = outcome }
         if outcome == .sent {
-            if let spoken { await spoken.value } else { try? await Task.sleep(for: .seconds(1.4)) }
+            if let spoken { await spoken.value } else { try? await Task.sleep(for: Self.sentShows) }
             dismiss()
         }
     }
 
-    /// Done once VoiceOver finishes an announcement, or after `cap`. It listens from the call,
-    /// so the sheet doesn't close on the words it's saying.
-    static func announcementEnds(cap: Duration = .seconds(10)) -> Task<Void, Never> {
-        let (ended, end) = AsyncStream<Void>.makeStream()
+    /// How long Sent shows without VoiceOver, or after VoiceOver was cut off saying it.
+    static let sentShows: Duration = .seconds(1.4)
+
+    /// Done once VoiceOver finishes saying `text`, `sentShows` after it was cut off saying it,
+    /// or after `cap`. It listens from the call, so the sheet doesn't close on the words it's
+    /// saying, and another announcement's end isn't this one's.
+    static func announcementEnds(of text: String, cap: Duration = .seconds(10)) -> Task<Void, Never> {
+        let (ended, end) = AsyncStream<Bool>.makeStream()
         let observer = NotificationCenter.default.addObserver(
-            forName: UIAccessibility.announcementDidFinishNotification, object: nil, queue: .main) { _ in end.yield() }
+            forName: UIAccessibility.announcementDidFinishNotification, object: nil, queue: .main) { note in
+            guard note.userInfo?[UIAccessibility.announcementStringValueUserInfoKey] as? String == text else { return }
+            end.yield(note.userInfo?[UIAccessibility.announcementWasSuccessfulUserInfoKey] as? Bool ?? false)
+        }
+        let shows = sentShows
         return Task {
             defer { NotificationCenter.default.removeObserver(observer) }
             await withTaskGroup(of: Void.self) { group in
-                group.addTask { for await _ in ended { return } }
+                group.addTask {
+                    for await said in ended {
+                        if !said { try? await Task.sleep(for: shows) }
+                        return
+                    }
+                }
                 group.addTask { try? await Task.sleep(for: cap) }
                 await group.next()
                 group.cancelAll()

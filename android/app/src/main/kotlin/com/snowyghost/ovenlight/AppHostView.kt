@@ -91,10 +91,11 @@ object NodeActionOverlay {
 
     /**
      * [overCopy]: the app shows its copy, which already says the computer is away, and whose Try
-     * again restarts a failed node, so a failure shows nothing over it.
+     * again restarts a failed node, so a failure shows nothing over it. A stuck node, which no Try
+     * again restarts, still shows its words and Back to Apps.
      */
     fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overCopy: Boolean = false): Action? {
-        if (overCopy && state is NodeState.Failed) return null
+        if (overCopy && state is NodeState.Failed && !state.isStuck) return null
         if (app.isShared) {
             // A lost login means the share ended; Ovenlight removes the app.
             return if (state is NodeState.Failed) Action.Failed(state.message) else null

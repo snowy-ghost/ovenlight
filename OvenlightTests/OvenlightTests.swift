@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import LocalAuthentication
 import SafariServices
 import SwiftUI
@@ -1811,6 +1812,41 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.ownerEnabled)
     }
 
+    /// A Sign Out a force quit cut short between its mark and owner mode going (`disableOwner`):
+    /// the launch that finishes it leaves owner mode off.
+    func testASignOutMarkedWithOwnerModeOnFinishesWithOwnerModeOff() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var forgotten = 0
+        nodes.onOwnerForgotten = { forgotten += 1 }
+
+        // The saved login, and owner mode as the launch read it.
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        defaults.set(true, forKey: "ownTailnetEnabled")
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        defaults.removeObject(forKey: NodeManager.enableAfterSignOutKey)
+        nodes.pretend(ownerEnabled: true)
+        await nodes.finishSignOut()
+        XCTAssertEqual(forgotten, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "the saved login didn't log out")
+        XCTAssertFalse(nodes.owner.isRunning, "a node started for a tap nobody made")
+        XCTAssertFalse(nodes.ownerEnabled)
+        XCTAssertFalse(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+    }
+
     /// Use My Own Computers tapped while a Sign Out still tells the computers to forget this
     /// iPhone, before its node logs out: a force quit then leaves the Sign Out's mark and the
     /// tap (`testATapDuringASignOutAForceQuitCutShortIsKept` relaunches from there). A tap at a
@@ -1866,6 +1902,55 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.ownerEnabled)
     }
 
+    /// Use My Own Computers tapped during a Sign Out survives a force quit between the end's
+    /// writes: the launch after it keeps owner mode on.
+    func testATapDuringASignOutIsKeptThroughAForceQuitAtItsEnd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        var ending = false
+        nodes.onOwnerForgotten = {
+            nodes.enableOwner()
+            ending = true
+        }
+        // What a force quit would leave once the first of the mark and the tap is gone.
+        var cut: [Any?]?
+        let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard ending, cut == nil else { return }
+                if !defaults.bool(forKey: NodeManager.signOutPendingKey) || !defaults.bool(forKey: NodeManager.enableAfterSignOutKey) {
+                    cut = keys.map { defaults.object(forKey: $0) }
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        await nodes.disableOwner()
+        let left = try XCTUnwrap(cut)
+
+        // The launch after that force quit.
+        nodes.onOwnerForgotten = {}
+        ending = false
+        for (key, value) in zip(keys, left) { defaults.set(value, forKey: key) }
+        nodes.pretend(ownerEnabled: defaults.bool(forKey: "ownTailnetEnabled"))
+        await nodes.finishSignOut()
+        XCTAssertTrue(nodes.ownerEnabled, "the tap is lost")
+        XCTAssertTrue(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+        await nodes.disableOwner()
+        XCTAssertFalse(nodes.ownerEnabled)
+    }
+
     /// Use My Own Computers tapped during a Sign Out ends with the owner's node started: one
     /// tapped while the computers are told, and one tapped with a Sign Out left unfinished
     /// (Ovenlight launched before the first unlock), which the tap finishes first.
@@ -1903,7 +1988,7 @@ final class AppRegistryTests: XCTestCase {
             return []
         }
         nodes.pretend(ownerEnabled: false)
-        await nodes.owner.stop(untilClosed: true)
+        await nodes.owner.stop()
         defaults.removeObject(forKey: "ownTailnetEnabled")
         defaults.set(true, forKey: NodeManager.signOutPendingKey)
         forgotten = 0
@@ -2751,6 +2836,72 @@ private final class StatusProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+final class JSONDepthTests: XCTestCase {
+    /// JSON from outside the app nests 64 deep at most. Brackets in a string don't count, and
+    /// a NUL, as UTF-16 JSON holds, is malformed.
+    func testJSONNestedPast64IsMalformed() throws {
+        for (open, close) in [("[", "]"), (#"{"a":"#, "}")] {
+            let nested = { (depth: Int) in Data((String(repeating: open, count: depth) + "1" + String(repeating: close, count: depth)).utf8) }
+            XCTAssertNoThrow(try nested(64).shallowJSON(), open)
+            XCTAssertThrowsError(try nested(65).shallowJSON(), open)
+        }
+        XCTAssertNoThrow(try Data(#"{"a":"\"\#(String(repeating: "[", count: 100))"}"#.utf8).shallowJSON())
+        XCTAssertThrowsError(try XCTUnwrap(#"{"a":1}"#.data(using: .utf16LittleEndian)).shallowJSON())
+        XCTAssertThrowsError(try Data(#"{"a":[["#.utf8).shallowJSON(), "left open")
+    }
+
+    /// Each decode of bytes from outside the app goes through the check: JSON 100 deep, which
+    /// Foundation would take, reads as malformed there, as each reads the same JSON with a
+    /// plain value in its place.
+    @MainActor
+    func testEachReaderTakesJSON100DeepAsMalformed() async throws {
+        let host = "recipes.tailabc123.ts.net"
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        struct Answer: Decodable { var a: Int }
+        let reads: [(String, (String) async throws -> Bool)] = [
+            ("web manifest", { x in
+                ManifestParser.metadata(fromManifest: Data(#"{"name":"Recipes","x":\#(x)}"#.utf8),
+                                        manifestURL: URL(string: "https://\(host)/manifest.json")!).name != nil
+            }),
+            ("ovenlight.json", { x in OvenlightManifest.parse(Data(#"{"version":1,"name":"Recipes","x":\#(x)}"#.utf8)) != nil }),
+            ("admin answer", { x in
+                StubProtocol.answers = ["/v1/x": (200, [:], Data(#"{"a":1,"x":\#(x)}"#.utf8))]
+                return (try? await AdminClient(host: host, session: StubProtocol.session()).send("GET", "/v1/x", as: Answer.self)) != nil
+            }),
+            ("admin error", { x in AdminAPI.errorMessage(Data(#"{"error":"no","x":\#(x)}"#.utf8)) != nil }),
+            ("connector error", { x in ConnectorError(header: nil, body: Data(#"{"code":"not_found","x":\#(x)}"#.utf8)) != nil }),
+            ("claim", { x in Claim.interpret(status: 200, body: Data(#"{"app":"recipes","x":\#(x)}"#.utf8)) != .retry }),
+            ("whoami", { x in GuestProbe.said(Data(#"{"role":"guest","user":"Sam","userId":"guest:p-sam","x":\#(x)}"#.utf8)).userID != nil }),
+            ("mailbox", { x in
+                MailboxManifest.decode(Data(#"{"version":1,"kind":"off","host":"\#(host)","seq":1,"made":"2026-10-11T14:02:07Z","entries":[],"x":\#(x)}"#.utf8)) != nil
+            }),
+            ("purchase proof", { x in
+                let payload = Data(#"{"originalTransactionId":"7","x":\#(x)}"#.utf8).base64EncodedString()
+                    .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+                return PilotLightStore.originalTransaction(of: "e30.\(payload).c2ln") != nil
+            }),
+            ("relay test", { x in PilotLightTest.reached(Data(#"{"result":{"status":"sent"},"x":\#(x)}"#.utf8), status: 200) }),
+            ("push registration", { x in
+                StubProtocol.answers = ["/__ovenlight/push": (200, [:], Data(#"{"notifies":true,"x":\#(x)}"#.utf8))]
+                return await PushRegistration.post(Data("{}".utf8), to: host, session: StubProtocol.session()) == .registered(notifies: true)
+            }),
+            ("push", { x in
+                var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushSeal.suite, info: PushSeal.info)
+                let sealed = sender.encapsulatedKey + (try sender.seal(Data(#"{"v":1,"kind":"app","id":"1","at":1,"x":\#(x)}"#.utf8)))
+                return (try? PushSeal.open(sealed.base64EncodedString(), with: key)) != nil
+            }),
+            ("tailnet status", { x in TailnetStatus.decode(Data(#"{"BackendState":"Running","x":\#(x)}"#.utf8)) != nil }),
+        ]
+        let deep = String(repeating: "[", count: 100) + String(repeating: "]", count: 100)
+        for (name, read) in reads {
+            let plain = try await read("1")
+            XCTAssertTrue(plain, name)
+            let nested = try await read(deep)
+            XCTAssertFalse(nested, name)
+        }
+    }
 }
 
 /// A public Funnel name added before the owner ever signed in routes to the owner's node;

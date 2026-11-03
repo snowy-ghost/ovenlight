@@ -409,8 +409,9 @@ class MembershipNode(
      * steps keep their place behind it, running if it ever ends. Past [stuckAfterMillis] the state
      * says to reopen Ovenlight until the step ends, and past [withinMillis] the caller goes on (null
      * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main.
+     * True if the step ended before its caller went on.
      */
-    private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit) {
+    private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit): Boolean {
         val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycle.withLock {
                 val watch = scope.launch {
@@ -426,6 +427,7 @@ class MembershipNode(
             }
         }
         if (withinMillis == null) step.join() else withTimeoutOrNull(withinMillis) { step.join() }
+        return step.isCompleted
     }
 
     /** [stop]'s work, in its turn. */
@@ -520,15 +522,18 @@ class MembershipNode(
      * Logs the node out of its network, closes it and deletes its state. A node that isn't
      * running, but has a saved login, starts from it first, so the device doesn't stay listed
      * on the network. A logout that can't finish within its 5 s, as offline, still forgets the state.
+     * [untilStuck] waits only until the state says it's stuck, and is false if that came first:
+     * the logout goes on.
      */
-    suspend fun logOutAndForget() = withContext(NonCancellable) {
+    suspend fun logOutAndForget(untilStuck: Boolean = false): Boolean = withContext(NonCancellable) {
         // Its next start must not route them again, into whatever network it signs in to.
         loggingOut(this@MembershipNode)
         // After any start under way, so the node it makes is logged out, not closed with its
         // state deleted, and all in one step, so a start that comes meanwhile makes a node of its
         // own once the state is gone. However long a close before it takes: the state stays till then.
         // A start and a close, each given a step's time, and the logout its 5 seconds.
-        inOrder(withinMillis = null, stuckAfterMillis = STEP_LIMIT_MILLIS * 2 + 5_000) {
+        val stuckAfter = STEP_LIMIT_MILLIS * 2 + 5_000
+        inOrder(withinMillis = stuckAfter.takeIf { untilStuck }, stuckAfterMillis = stuckAfter) {
             if (node == null) {
                 settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
                     generation += 1
@@ -539,12 +544,12 @@ class MembershipNode(
             generation += 1
             mutableStatus.value = null
             close(forget = true)
+            registeredWith = null
+            preferences.remove(onlineReportedKey)
+            mutableAnswers.value = null
+            mutableDiscovered.value = emptyList()
+            seenHosts = emptySet()
         }
-        registeredWith = null
-        preferences.remove(onlineReportedKey)
-        mutableAnswers.value = null
-        mutableDiscovered.value = emptyList()
-        seenHosts = emptySet()
     }
 
     /** Logs out and forgets for good, as its membership goes: no start, even one waiting on the logout, runs after. */
@@ -897,8 +902,10 @@ class NodeManager(
         mutableOwnerEnabled.value = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
         // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
-        preferences.putBoolean(if (preferences.getBoolean(SIGN_OUT_PENDING_KEY)) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
-        scope.launch { owner.start() }
+        val signingOut = ownerSignOutPending
+        preferences.putBoolean(if (signingOut) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
+        // During a Sign Out the node starts when it ends ([forgetOwner]), under a name made after the old one went.
+        if (!signingOut) scope.launch { owner.start() }
     }
 
     /**
@@ -910,8 +917,9 @@ class NodeManager(
     suspend fun disableOwner() = withContext(NonCancellable) {
         mutableOwnerEnabled.value = false
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
-        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
+        // Owner mode goes first: a force quit between the two writes leaves the node's login with neither key, which a launch finishes (finishSignOut).
         preferences.remove(OWNER_ENABLED_KEY)
+        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         onOwnerSigningOut()
         forgetOwner()
     }
@@ -925,12 +933,14 @@ class NodeManager(
         // The next sign-in, on this tailnet or another, shows up under a new name.
         preferences.remove(HOST_NAME_KEY)
         onOwnerForgotten()
-        // Tapped during a Sign Out, which a force quit may have cut short.
-        if (preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)) mutableOwnerEnabled.value = true
-        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true)
-        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
+        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force quit may have cut short.
+        mutableOwnerEnabled.value = preferences.getBoolean(ENABLE_AFTER_SIGN_OUT_KEY)
+        if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
+        // The mark before the wish: a force quit between them leaves a wish no launch reads,
+        // not a mark whose end finds no wish and turns owner mode off.
         preferences.remove(SIGN_OUT_PENDING_KEY)
-        // A tap meanwhile found the node up and started nothing: the node starts afresh.
+        preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
+        // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
         if (mutableOwnerEnabled.value) owner.start()
     }
 
@@ -944,7 +954,7 @@ class NodeManager(
      */
     suspend fun finishSignOut() = withContext(NonCancellable) {
         // Whatever owner mode says: a tap that came with the mark waits for the Sign Out's end ([ENABLE_AFTER_SIGN_OUT_KEY]).
-        val marked = preferences.getBoolean(SIGN_OUT_PENDING_KEY)
+        val marked = ownerSignOutPending
         if (!marked && (mutableOwnerEnabled.value || !stateDirectory(Membership.ownerID).exists())) return@withContext
         // As a Sign Out marks itself, so a force quit before the end finishes it again at the next launch.
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)

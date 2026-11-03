@@ -165,8 +165,7 @@ class AppPage(
         freeBytes = { DownloadShelf.freeBytes(this.context.applicationContext) },
         busy = { busy ->
             isDownloading = busy
-            // A screen that times out mid-download would end it as leaving Ovenlight does.
-            view.keepScreenOn = busy
+            pool.downloading.busy(this, busy)
             if (!busy && rendererGone) pool.replace(this, copyWhenGone)
         },
         failed = { name ->
@@ -444,13 +443,14 @@ class AppPage(
     /**
      * Opens the share's request in the live app, or tells the person why it didn't get there.
      * Every way a copy could open, or a failed load be tried again, drops it first ([failShare]).
-     * The pool hands it only to a page that [canTakeShare].
+     * A page that can't take one ([canTakeShare]) drops it, whoever hands it over, as on iPhone,
+     * so a view on a copy never holds a share for its gate's next load.
      */
     fun share(request: ShareRequest) {
         pendingShare = request
         shareStarted = false
         shareCommitted = false
-        if (pool.rendererEnds.exhausted(app.id)) return failShare()
+        if (!canTakeShare || pool.rendererEnds.exhausted(app.id)) return failShare()
         if (mutableGate.value != AppLoadGate.Ready) return
         if (!routeIsCurrent() || !nodeMayCarry) return failShare()
         // A first page found the app down and waits to try again, which would load over the share.
@@ -1288,8 +1288,9 @@ class AppPage(
             // The copy's own 404 and 503 are its answers, not the computer's.
             if (!request.isForMainFrame || copyMade.value != null) return
             val header = response.responseHeaders?.entries?.firstOrNull { it.key.equals(ConnectorError.header, ignoreCase = true) }?.value
-            if (AppLoadGate.appIsDown(response.statusCode, header)) shareLoadFailed()
-            if (!loaded.value && AppLoadGate.appIsDown(response.statusCode, header)) {
+            val down = AppLoadGate.appIsDown(response.statusCode, header)
+            if (down) shareLoadFailed()
+            if (!loaded.value && down) {
                 // The page's script found it first.
                 if (navigationFailed) return
                 navigationFailed = true

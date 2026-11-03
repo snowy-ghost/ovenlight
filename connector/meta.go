@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"golang.org/x/net/html"
 )
@@ -25,6 +26,21 @@ type SiteManifest struct {
 	ThemeColor  *string      `json:"themeColor"`  // CSS color, or null
 	ShareTarget *ShareTarget `json:"shareTarget"` // where a phone's share goes, or null
 	Version     int          `json:"version"`
+	// targetUnread is a read that failed before it reached a share target. The answer
+	// leaves shareTarget out then, so a phone keeps the one it saved, as it keeps an icon
+	// and color for a null: a null target says the app has none.
+	targetUnread bool
+}
+
+func (m SiteManifest) MarshalJSON() ([]byte, error) {
+	type fields SiteManifest
+	if !m.targetUnread {
+		return json.Marshal(fields(m))
+	}
+	return json.Marshal(struct {
+		fields
+		ShareTarget *ShareTarget `json:"shareTarget,omitempty"`
+	}{fields: fields(m)})
 }
 
 // ShareTarget is the web manifest's share_target, in the form a phone can use.
@@ -193,7 +209,46 @@ func sameOriginPath(base *url.URL, ref string) (string, bool) {
 	if u.RawQuery != "" {
 		p += "?" + u.RawQuery
 	}
-	return p, true
+	return strictURI(p), true
+}
+
+// strictURI percent-encodes each byte RFC 3986 doesn't allow in a path or query, and a %
+// that starts no escape. Go's parser keeps them as written, and Android's java.net.URI
+// refuses them (a space or a brace), so the phone couldn't use the path.
+func strictURI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '%' && i+2 < len(s) && ishex(s[i+1]) && ishex(s[i+2]),
+			'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9',
+			strings.IndexByte("-._~!$&'()*+,;=:@/?", c) >= 0:
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func ishex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+// maxShareTarget is the longest share target the phones keep from the connector's answer,
+// counted as both phones' ShareTarget.size counts it: its action, method, enctype and params
+// together, in UTF-16 units. They drop a longer one.
+const maxShareTarget = 2048
+
+// size is the share target's length as the phones count it, for maxShareTarget.
+func (s ShareTarget) size() int {
+	n := 0
+	for _, field := range []string{s.Action, s.Method, s.Enctype, s.Params.Title, s.Params.Text, s.Params.URL} {
+		for _, r := range field {
+			n += utf16.RuneLen(r)
+		}
+	}
+	return n
 }
 
 // shareTarget turns the manifest's share_target into what a phone can use. Without one
@@ -245,9 +300,10 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	default:
 		enctype = lower
 	}
+	// The phones send a title only beside a text or url.
 	named := ShareParams{Title: title, Text: text, URL: link}
-	if named == (ShareParams{}) {
-		return nil, "its params name no title, text or url"
+	if named.Text == "" && named.URL == "" {
+		return nil, "its params name no text or url"
 	}
 	declaredAction := strings.TrimSpace(action)
 	if declaredAction == "" {
@@ -257,7 +313,12 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	if !ok {
 		return nil, "its action, " + declaredAction + ", isn't a path on the app's own origin"
 	}
-	return &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}, ""
+	// Measured as resolved and encoded, which is what the phones get.
+	target := &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}
+	if n := target.size(); n > maxShareTarget {
+		return nil, fmt.Sprintf("its action, method, enctype and param names come to %d UTF-16 units, and the phones keep at most %d", n, maxShareTarget)
+	}
+	return target, ""
 }
 
 // stringMember reads obj[key] as a string, or as or when it's missing or null. It isn't ok
@@ -307,10 +368,11 @@ const maxMetaBody = 1 << 20
 func fetchSiteManifest(ctx context.Context, client *http.Client, upstream *url.URL, app App) (SiteManifest, error) {
 	d, err := discover(ctx, client, upstream)
 	if err != nil {
-		return SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1}, err
+		return SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1, targetUnread: true}, err
 	}
 	site := buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest)
 	if d.manifestFailed {
+		site.targetUnread = true
 		return site, d.manifestErr
 	}
 	return site, nil

@@ -22,7 +22,8 @@ class ShareItem(title: String = "", text: String = "", url: String = "") {
         this.url = if (moves) cleanText else cleanURL
     }
 
-    val isEmpty: Boolean get() = title.isEmpty() && text.isEmpty() && url.isEmpty()
+    /** Whether there's anything to send: a title alone only labels text or a link. */
+    val hasContent: Boolean get() = text.isNotEmpty() || url.isNotEmpty()
 
     override fun equals(other: Any?) = other is ShareItem && title == other.title && text == other.text && url == other.url
 

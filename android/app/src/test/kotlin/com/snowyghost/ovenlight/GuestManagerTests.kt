@@ -6,7 +6,9 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -93,13 +95,13 @@ class GuestManagerTests {
     private fun TestScope.setup(
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
-        deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(),
+        deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(), io: CoroutineDispatcher? = null,
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
         val nodes = NodeManager(
             clients, preferences, MembershipStore(ovenlight), File(folder, "tailscale"),
-            backgroundScope, dispatcher, { testScheduler.currentTime }, {},
+            backgroundScope, io ?: dispatcher, { testScheduler.currentTime }, {},
         )
         val registry = offlineRegistry(ovenlight, forgetPush)
         val router = Router()
@@ -503,6 +505,100 @@ class GuestManagerTests {
         assertEquals("Kim", s.guests.knownName(group))
     }
 
+    /**
+     * A group claim behind one whose name was taken waits for that one's rename, which carries
+     * it on, rather than failing as if the network were down.
+     */
+    @Test
+    fun testAClaimBehindATakenNameWaitsForTheRename() = runTest {
+        val s = setup()
+        val notesPeer = """"k3":{"HostName":"notes","DNSName":"notes.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        s.clients.anyStatus = status("Running", peers = "$echoPeer,$notesPeer", suffix = "taildef456.ts.net")
+        val notesClaimURL = "https://notes.taildef456.ts.net/__ovenlight/claim"
+        s.clients.respond = { request ->
+            val url = request.url.toString()
+            val name = if (url == claimURL || url == notesClaimURL) bodyOf(request)["name"]?.jsonPrimitive?.content else null
+            when {
+                url == notesClaimURL -> answer(200, """{"name":"$name"}""")
+                url != claimURL -> null
+                name == "Annie" -> answer(409, """{"error":"someone here is already called \"annie\"; join under another name","code":"name_taken"}""")
+                else -> answer(200, """{"name":"$name","app":"echo-board","appName":"Echo Board","owner":"Riley"}""")
+            }
+        }
+        val notes = groupInvite.copy(invite = "8b9c0d1e2f", app = "notes", host = "notes.taildef456.ts.net", name = "Notes")
+        s.guests.accept(groupInvite, name = "Annie")
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
+
+        s.guests.accept(notes, name = "Annie")
+        advanceTimeBy(60_000)
+        assertEquals("one network, one membership", s.guests.membershipID(groupInvite.invite), s.guests.membershipID(notes.invite))
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
+        assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
+
+        s.guests.rename(groupInvite.invite, "Annie B")
+        advanceTimeBy(60_000)
+        val added = s.registry.apps.single { Discovery.normalizedHost(it.host) == notes.host }
+        assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phases.value[notes.invite])
+    }
+
+    /**
+     * A group join whose logout to register again won't end says Ovenlight is stuck, rather
+     * than joining for good, and keeps the invite for the relaunch that ends it.
+     */
+    @Test
+    fun testAGroupJoinWhoseLogoutIsStuckSaysSo() = runTest {
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val s = setup(io = io)
+        s.clients.anyStatus = guestRunning
+        val membership = Membership(groupInvite).copy(joined = true)
+        s.nodes.memberships.upsert(membership)
+        s.nodes.guestNode(membership.id)!!.start()
+        s.clients.onLogout = { io.holding = true }
+
+        val accepting = backgroundScope.launch { s.guests.accept(groupInvite, name = "Annie") }
+        advanceTimeBy(46_000)
+        assertTrue("the join waited on the logout for good", accepting.isCompleted)
+        assertEquals(JoinPhase.Failed(JoinError.Stuck), s.guests.phases.value[groupInvite.invite])
+        assertEquals("Can’t finish joining Riley’s Echo Board", JoinError.Stuck.title("Riley", "Echo Board"))
+        assertEquals(ConnectionCopy.stuck, JoinError.Stuck.message("Riley", "Echo Board"))
+        assertEquals("the invite waits for the relaunch", membership.id, s.guests.membershipID(groupInvite.invite))
+        io.release()
+        advanceTimeBy(1_000)
+    }
+
+    /**
+     * A claim whose app couldn't be saved stays, as one the network stopped, rather than ending
+     * as joined with nothing on disk: the connector answers this device's claim again.
+     */
+    @Test
+    fun testAJoinWhoseSaveFailsKeepsItsClaim() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val ovenlight = File(folder, "Ovenlight")
+        s.clients.respond = { request ->
+            if (request.url.toString() == claimURL) {
+                ovenlight.setWritable(false)
+                answer(200, "{}")
+            } else {
+                null
+            }
+        }
+        try {
+            s.guests.accept(echoInvite)
+            assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+            assertEquals("kept", listOf(echoInvite.invite), s.nodes.memberships.memberships.single().pendingClaims.map { it.invite.invite })
+            assertTrue(s.registry.apps.isEmpty())
+        } finally {
+            ovenlight.setWritable(true)
+        }
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.guests.resumePending()
+        advanceTimeBy(5_000)
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[echoInvite.invite])
+        assertEquals(listOf("Echo Board"), offlineRegistry(ovenlight).apps.map { it.name })
+    }
+
     /** A look takes the name whoami gives this phone's person, so a move's rename reaches "You joined as" and the next group link's name field. */
     @Test
     fun testALookTakesThePersonsNameNow() = runTest {
@@ -591,6 +687,25 @@ class GuestManagerTests {
         val fresh = posted.receive()
         assertNotEquals(first, fresh)
         assertEquals(fresh, keys.key(app.host, owner = false, create = false)?.let(keys::publicKey))
+    }
+
+    /** The same invite accepted while a leave logs the node out joins again: the leave's end takes only the membership it left. */
+    @Test
+    fun testAnInviteAcceptedWhileALeaveEndsKeepsItsMembership() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.guests.accept(echoInvite)
+        runCurrent()
+        val left = s.nodes.memberships.memberships.single().id
+        var again: Job? = null
+        s.clients.onLogout = { if (again == null) again = backgroundScope.launch { s.guests.accept(echoInvite) } }
+        s.guests.leave(left)
+        again!!.join()
+        runCurrent()
+        val joined = s.nodes.memberships.all.single()
+        assertNotEquals(left, joined.id)
+        assertEquals(listOf(joined.id), s.registry.apps.map { it.membershipID })
     }
 
     /**
@@ -824,6 +939,8 @@ class GuestManagerTests {
         // The new app removed in turn, with the computer asleep: both removals are owed.
         asleep = true
         s.registry.remove(again.id)
+        // Removing an app sends its own removal, and the next look the one still owed.
+        push.retryPending()
         val removals = listOf(posted.receive(), posted.receive()).toMap()
         assertEquals(setOf("node-$old", "node-$new"), removals.keys)
         assertTrue(removals.values.all { it["remove"] == JsonPrimitive(true) })

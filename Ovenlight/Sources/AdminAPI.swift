@@ -528,7 +528,7 @@ enum AdminAPI {
     /// connector writes, which a sharer's could send to stall the phone drawing it, is left
     /// for the caller's own words.
     static func errorMessage(_ data: Data) -> String? {
-        (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error.flatMap { $0.utf8.count <= 1000 ? shown($0) : nil }
+        (try? JSONDecoder().decode(ErrorBody.self, from: data.shallowJSON()))?.error.flatMap { $0.utf8.count <= 1000 ? shown($0) : nil }
     }
 
     /// A connector's message as the phone shows it, read through here: a connector marks
@@ -562,7 +562,7 @@ enum ConnectorError: String {
     static let header = "Ovenlight-Error"
 
     init?(header: String?, body: Data) {
-        let code = (try? JSONDecoder().decode(AdminAPI.ErrorBody.self, from: body))?.code ?? header
+        let code = (try? JSONDecoder().decode(AdminAPI.ErrorBody.self, from: body.shallowJSON()))?.code ?? header
         guard let known = code.flatMap({ Self(rawValue: $0.trimmingCharacters(in: .whitespaces)) }) else { return nil }
         self = known
     }
@@ -607,7 +607,7 @@ struct AdminClient {
     func send<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil, json: Data? = nil, as type: T.Type) async throws -> T {
         let data = try await raw(method, path, json: json ?? body.flatMap { try? JSONEncoder().encode($0) })
         do {
-            return try AdminAPI.decoder.decode(T.self, from: data)
+            return try AdminAPI.decoder.decode(T.self, from: data.shallowJSON())
         } catch {
             throw AdminError.failed("The Ovenlight connector on this computer sent a reply this version of the app doesn’t understand. Update both to the latest version.")
         }

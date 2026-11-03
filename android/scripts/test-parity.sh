@@ -57,6 +57,7 @@ testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a pur
 testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
 testTheTrialRemindersTapWaitsForAHold          # StoreKit only, as above
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
+testAPurchaseTheScreenNeverHearsEndGoesWithIt  # iPhone only: StoreKit's store view holds its plans up until the purchase it began ends. Play's sheet is its own, and a purchase it took is found at the next return (PilotLight.cameToFront)
 testThePrivacyManifestDeclaresWhatLeavesThePhone  # iPhone only: Apple's privacy manifest. Play's Data safety answers live in Play Console
 testRememberedComputersOutlastALaunchBeforeTheFirstUnlock  # iPhone only: iOS prewarms Ovenlight before the first unlock, when UserDefaults reads nothing; Android starts no app that isn't direct-boot aware
 testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
@@ -117,7 +118,7 @@ testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordin
 testARestartDuringTheLogoutStartsNoNode  # iPhone only: its forget hold. Android's restart during a logout waits its turn behind it, so its node starts once the old login is gone (testARestartDuringTheLogoutStartsItsNodeOnlyOnceTheOldLoginIsGone)
 testAChangeAnsweredAfterASignOutShowsNothing  # iPhone only by name: Android's late answer after ownerForgotten shows nothing in testForgettingTheOwnerForgetsTheirSleepAlerts
 testWaitsForUpOnANodeThatStaysOpenShareOneUp  # iPhone only: TailscaleKit's up() holds a thread until the node runs. Android's core hands tsnet's Up the wait's own deadline (Node.WaitUp), so no wait outlives its timeout
-testTheSentSheetWaitsForVoiceOverToFinishSpeaking  # iPhone only: VoiceOver posts when an announcement ends. TalkBack posts nothing Ovenlight can wait for, so Android's Sent closes on its timer (FeedbackSheet)
+testTheWaitForSentEndsOnlyOnceVoiceOverHasSaidIt   # iPhone only: VoiceOver posts when an announcement ends. TalkBack posts nothing Ovenlight can wait for, so Android's Sent closes on its timer (FeedbackSheet)
 testTheSignInPageWaitsForAClearUnderWay  # iPhone only, since SFSafariViewController shares one data store that a page's closing clears, while Android's page tabs are ephemeral Custom Tabs with nothing to clear (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testTheSignInSheetCountsItselfAndForgetsTheSignInAsItCloses  # iPhone only, as above: Android's sign-in is a Custom Tab in the browser's own session, which Ovenlight can't clear, and its return closes the sheet (MainActivity.returnedFromTab)
 testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight

@@ -204,7 +204,7 @@ class GuestManager(
 
     /**
      * Runs the join, or, for a group invite's claim waiting for those before it ([Claim.waits]),
-     * starts those: it follows them (see [run]).
+     * starts those: it follows them (see [run]), and one waiting for another name follows its rename.
      */
     private suspend fun start(inviteID: String, membershipID: String) {
         val membership = store[membershipID]
@@ -212,7 +212,7 @@ class GuestManager(
         if (ahead.isNotEmpty()) {
             setPhase(inviteID, JoinPhase.Joining)
             val started = ahead.filter { resume(it.invite.invite, membershipID) }
-            if (started.isNotEmpty() || ahead.any { it.invite.invite in inFlight }) return
+            if (started.isNotEmpty() || ahead.any { it.invite.invite in inFlight || it.nameTaken == true }) return
         }
         run(inviteID, membershipID)
     }
@@ -313,7 +313,9 @@ class GuestManager(
         store[membershipID]?.takeIf { Claim.registersAgain(inviteID, it, registry.apps) }?.let {
             // Registered again with the group's key, its node is a new device.
             log("$membershipID: no app and no other claim, registering again for group invite $inviteID")
-            nodes.guestNode(membershipID)?.logOutAndForget()
+            nodes.guestNode(membershipID)?.let { node ->
+                if (!node.logOutAndForget(untilStuck = true)) return fail(inviteID, membershipID, JoinError.Stuck, node)
+            }
             store.update(membershipID) { it.copy(joined = false) }
         }
         val invite = pendingInvite(inviteID, membershipID)
@@ -387,9 +389,11 @@ class GuestManager(
             is Claim.Step.Claimed -> {
                 val names = outcome.response.names(invite)
                 val here = registry.apps.any { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == invite.host && !it.isStarter }
-                // A starter app for the host, whichever invite opened it, is the one returned.
+                if (AppRegistry.isShared(registry.apps, invite.host, outside = membershipID)) return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
+                // A starter app for the host, whichever invite opened it, is the one returned. One
+                // that couldn't be saved keeps the claim, which the connector answers again.
                 val app = registry.addShared(names.appName, invite.host, names.app, membershipID, names.owner)
-                    ?: return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
+                    ?: return fail(inviteID, membershipID, JoinError.Network, node)
                 // A `removed` sealed to its old key before this claim, as a deferred wake or the
                 // relay can still bring, would otherwise end access just given again.
                 if (here) renewPushKey(app)
@@ -563,7 +567,9 @@ class GuestManager(
         mutablePhases.value -= invites
         store.update(membershipID) { it.copy(pendingClaims = emptyList()) }
         for (app in registry.apps.filter { it.membershipID == membershipID }) registry.remove(app.id)
-        if (owesRemoval(membershipID)) store.update(membershipID) { it.copy(leaving = true) } else nodes.removeGuest(membershipID)
+        // Leaving at once too, so the same invite accepted before its node is gone makes a membership of its own.
+        store.update(membershipID) { it.copy(leaving = true) }
+        if (!owesRemoval(membershipID)) nodes.removeGuest(membershipID)
     }
 
     /**

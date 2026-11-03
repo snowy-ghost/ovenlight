@@ -45,10 +45,6 @@ type devOptions struct {
 	HeadscaleConfig string
 }
 
-// adminPort is the tailnet port of the owner's admin API on every app node. The policy
-// that setup-sharing writes lets guests reach only :443, so they never get here.
-const adminPort = 8443
-
 // appNode is one published app: its own tsnet node, named after the slug, serving
 // HTTPS on :443 (proxying to the app on 127.0.0.1) and the admin API on :8443.
 type appNode struct {
@@ -87,8 +83,8 @@ type appNode struct {
 	cert      string // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
 	certErr   string // why the last try to get it failed
 	meta      *SiteManifest
-	metaAt    time.Time
 	metaErr   error
+	reread    chan struct{} // closed when siteManifest's reread of the app ends; nil while none runs
 	loggedURL string
 	noLinkAt  time.Time  // when the node began waiting for login without a link; zero when it isn't
 	loginErr  string     // tsnet's last login error, from its health warnings
@@ -297,7 +293,7 @@ func (n *appNode) start() error {
 	n.lc, n.whoIs = lc, lc.WhoIs
 	go n.watch()
 	go n.serve(443, n, func(up bool, errText string) { n.setServing(up, errText) })
-	go n.serve(adminPort, n.adminHandler(), func(up bool, _ string) {
+	go n.serve(policy.DefaultAdminPort, n.adminHandler(), func(up bool, _ string) {
 		n.mu.Lock()
 		n.adminUp = up
 		n.mu.Unlock()
@@ -739,22 +735,37 @@ func (n *appNode) refreshMeta() {
 	app := n.App()
 	meta, err := fetchSiteManifest(ctx, metaClient, n.upstream(), app)
 	n.mu.Lock()
-	n.meta, n.metaAt, n.metaErr = &meta, time.Now(), err
+	n.meta, n.metaErr = &meta, err
 	n.mu.Unlock()
 	if err != nil {
 		n.logf("couldn't read the app's page or web manifest for ovenlight.json (will retry): %v", err)
 	}
 }
 
-// siteManifest answers ovenlight.json, reading the app again first when the last read
-// failed 30 s ago (the app may have started after the connector): a phone saves what it
-// answers. Page loads ask lastManifest, which never waits on a reread.
+// siteManifest answers ovenlight.json. When the last read failed, as it does when an app the
+// connector runs isn't listening yet, it reads the app again, one read at a time, and waits
+// for that read up to 2 s, half a phone's 4 s probe: a phone saves what it answers. Page
+// loads ask lastManifest, which never waits on a reread.
 func (n *appNode) siteManifest() SiteManifest {
 	n.mu.Lock()
-	stale := n.meta != nil && n.metaErr != nil && time.Since(n.metaAt) > 30*time.Second
+	if n.meta != nil && n.metaErr != nil && n.reread == nil {
+		done := make(chan struct{})
+		n.reread = done
+		go func() {
+			n.refreshMeta()
+			n.mu.Lock()
+			n.reread = nil
+			n.mu.Unlock()
+			close(done)
+		}()
+	}
+	reread := n.reread
 	n.mu.Unlock()
-	if stale {
-		n.refreshMeta()
+	if reread != nil {
+		select {
+		case <-reread:
+		case <-time.After(2 * time.Second):
+		}
 	}
 	return n.lastManifest()
 }
@@ -841,7 +852,7 @@ func (n *appNode) status() NodeStatus {
 		s.URL = "https://" + n.dnsName + "/"
 	}
 	if n.dnsName != "" && n.adminUp {
-		s.AdminURL = fmt.Sprintf("https://%s:%d/", n.dnsName, adminPort)
+		s.AdminURL = fmt.Sprintf("https://%s:%d/", n.dnsName, policy.DefaultAdminPort)
 	}
 	return s
 }

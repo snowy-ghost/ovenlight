@@ -120,7 +120,7 @@ struct MailboxManifest: Decodable {
     }
 
     static func decode(_ data: Data) -> MailboxManifest? {
-        guard let manifest = try? AdminAPI.decoder.decode(MailboxManifest.self, from: data), manifest.version == CopyManifest.version else { return nil }
+        guard let manifest = try? AdminAPI.decoder.decode(MailboxManifest.self, from: data.shallowJSON()), manifest.version == CopyManifest.version else { return nil }
         return manifest
     }
 

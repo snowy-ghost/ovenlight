@@ -1,8 +1,10 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Looper
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Proxy
 import java.net.URI
@@ -44,6 +47,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.shadows.ShadowToast
 
 /** A page that asks in a loop, through its capture questions, download sheets or trips to another site, can't trap the person. */
 @RunWith(AndroidJUnit4::class)
@@ -214,16 +218,78 @@ class PageLoopTests {
         assertEquals("the person's answer is theirs", 1, opened())
     }
 
-    /** A file input's callback, counting its answers. */
-    private class Files : ValueCallback<Array<Uri>> {
-        var answers = 0
-        override fun onReceiveValue(value: Array<Uri>?) {
-            answers += 1
+    /** Ovenlight's own apps.json, with bytes a picker's answer could reach. */
+    private fun ownFile() = File(activity.filesDir, "Ovenlight/apps.json").apply {
+        parentFile!!.mkdirs()
+        writeText("""{"apps":[]}""")
+    }
+
+    /** Waits, for up to four seconds, until [done]: an answer let through goes to the page off the main thread. */
+    private fun waitFor(done: () -> Boolean) {
+        var waits = 0
+        while (!done() && waits++ < 400) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
         }
     }
 
+    /**
+     * A file input's answer from the document picker is another app's document or nothing: a
+     * file URI would have Ovenlight read its own files for the page.
+     */
+    @Test
+    fun testAPickerAnswerThatIsAFileURIGivesThePageNothing() {
+        val own = ownFile()
+        val files = Files()
+        edges.chrome.onShowFileChooser(WebView(activity), files, DocumentInput())
+        val asked = shadowOf(activity).nextStartedActivityForResult
+        shadowOf(activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(own)))
+        waitFor { files.answers > 0 }
+        assertNull("nothing of Ovenlight's own", files.value)
+        assertEquals(1, files.answers)
+        assertFalse(activity.isAnotherAppsDocument(Uri.parse("content://com.snowyghost.ovenlight.downloads/shelf/a.pdf")))
+        assertTrue(activity.isAnotherAppsDocument(Uri.parse("content://com.android.externalstorage.documents/document/primary%3Aa.pdf")))
+    }
+
+    /** A user id before Ovenlight's own authority, which the resolver drops, still names Ovenlight's provider. */
+    @Test
+    fun testAUserIDBeforeOvenlightsAuthorityIsStillOvenlights() {
+        assertFalse(activity.isAnotherAppsDocument(Uri.parse("content://0@com.snowyghost.ovenlight.downloads/shelf/a.pdf")))
+        assertTrue(activity.isAnotherAppsDocument(Uri.parse("content://10@com.android.externalstorage.documents/document/primary%3Aa.pdf")))
+    }
+
+    /** A save whose picker answers with a file URI writes nothing there and says it couldn't save. */
+    @Test
+    fun testASaveTargetThatIsAFileURIIsNotWritten() {
+        val own = ownFile()
+        val written = ByteArrayOutputStream()
+        shadowOf(activity.applicationContext.contentResolver).registerOutputStream(Uri.fromFile(own), written)
+        val download = File(activity.cacheDir, "report.csv").apply { writeText("a,b\n") }
+        SaveDocument.launch(activity, download, lifecycle, scope, locked)
+        val asked = shadowOf(activity).nextStartedActivityForResult
+        shadowOf(activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(own)))
+        waitFor { ShadowToast.getTextOfLatestToast() != null || written.size() > 0 }
+        assertEquals("nothing written to Ovenlight's own file", 0, written.size())
+        assertEquals(activity.getString(R.string.download_save_failed, "report.csv"), ShadowToast.getTextOfLatestToast())
+    }
+
+    /** A file input's callback, counting its answers, and the last one. */
+    private class Files : ValueCallback<Array<Uri>> {
+        @Volatile var answers = 0
+        @Volatile var value: Array<Uri>? = null
+        override fun onReceiveValue(value: Array<Uri>?) {
+            answers += 1
+            this.value = value
+        }
+    }
+
+    /** A file input for a PDF, which goes to the document picker. */
+    private class DocumentInput : ImageInput() {
+        override fun getAcceptTypes() = arrayOf("application/pdf")
+    }
+
     /** An image input, which asks where its file comes from. */
-    private class ImageInput : WebChromeClient.FileChooserParams() {
+    private open class ImageInput : WebChromeClient.FileChooserParams() {
         override fun getMode() = MODE_OPEN
         override fun getAcceptTypes() = arrayOf("image/*")
         override fun isCaptureEnabled() = false

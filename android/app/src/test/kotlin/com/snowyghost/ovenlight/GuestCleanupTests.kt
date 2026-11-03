@@ -352,7 +352,7 @@ class GuestCleanupTests {
         assertEquals(NodeActionOverlay.Action.OwnerApproval, NodeActionOverlay.action(NodeState.AwaitingApproval, own, ownerEnabled = true))
     }
 
-    /** Over a copy, sign-in and approval still show; a failure doesn't, since the copy says the computer is away and its Try again restarts the node. */
+    /** Over a copy, sign-in, approval and a stuck node still show; another failure doesn't, since the copy says the computer is away and its Try again restarts the node. */
     @Test
     fun testSignInAndApprovalShowOverACopy() {
         val own = app("coach.tailabc123.ts.net", null)
@@ -360,6 +360,10 @@ class GuestCleanupTests {
         assertEquals(NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(login, own, ownerEnabled = true, overCopy = true))
         assertEquals(NodeActionOverlay.Action.OwnerApproval, NodeActionOverlay.action(NodeState.AwaitingApproval, own, ownerEnabled = true, overCopy = true))
         assertNull(NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stopped), own, ownerEnabled = true, overCopy = true))
+        assertEquals(
+            "a stuck node, which no Try again restarts", NodeActionOverlay.Action.Failed(ConnectionCopy.stuck),
+            NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stuck), own, ownerEnabled = true, overCopy = true),
+        )
         assertEquals(NodeActionOverlay.Action.Failed(ConnectionCopy.stopped), NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stopped), own, ownerEnabled = true))
     }
 }

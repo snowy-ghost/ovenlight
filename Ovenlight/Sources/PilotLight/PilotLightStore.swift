@@ -76,9 +76,6 @@ final class PilotLightStore: ObservableObject {
     /// The Pilot Light screen's read is under way (`look`).
     @Published private(set) var looking = false
     private var looks = 0
-    /// A purchase begun on the Pilot Light screen hasn't completed: the plans stay up through
-    /// a covering answer meanwhile, so the purchase's completion still runs.
-    @Published var purchasing = false
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
     /// holds that the relay takes, bought through another store.
@@ -109,7 +106,9 @@ final class PilotLightStore: ObservableObject {
     /// iPhone's own, so Manage Subscription stays and no offer shows over it.
     var shownCoverage: Coverage { isLapsing ? .own : coverage }
 
-    var offer: Offer {
+    /// `purchasing` while a purchase the screen began hasn't completed: the plans stay up through
+    /// a covering answer meanwhile, so the purchase's completion still runs.
+    func offer(purchasing: Bool = false) -> Offer {
         Self.offer(shownCoverage, looking: looking,
                    anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now),
                    purchasing: purchasing)
@@ -140,7 +139,7 @@ final class PilotLightStore: ObservableObject {
         let parts = jws.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { return nil }
         guard let payload = MailboxSeal.decodeBase64URL(String(parts[1])),
-              let fields = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
+              let fields = try? JSONSerialization.jsonObject(with: payload.shallowJSON()) as? [String: Any] else { return nil }
         return fields["originalTransactionId"] as? String
     }
 
@@ -531,7 +530,7 @@ enum PilotLightTest {
     /// Whether the relay's answer says the test reached the phone. It answers 200 whatever
     /// the push service said, with `{"result": {"status": ...}}`, and only `sent` means it went.
     static func reached(_ data: Data, status: Int?) -> Bool {
-        guard status == 200, let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard status == 200, let answer = try? JSONSerialization.jsonObject(with: data.shallowJSON()) as? [String: Any],
               let result = answer["result"] as? [String: Any] else { return false }
         return result["status"] as? String == "sent"
     }
@@ -784,6 +783,8 @@ struct PilotLightView: View {
     @State private var managing = false
     /// The Terms or Privacy Policy, opened in a sheet.
     @State private var policy: URL?
+    /// A purchase begun here hasn't completed. The view's own, so one it never hears end goes with it.
+    @State private var purchasing = false
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
@@ -792,7 +793,7 @@ struct PilotLightView: View {
 
     var body: some View {
         Group {
-            if store.offer == .status {
+            if store.offer(purchasing: purchasing) == .status {
                 ScrollView {
                     VStack(spacing: 16) {
                         PilotLightPitch()
@@ -852,7 +853,7 @@ struct PilotLightView: View {
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
-                switch store.offer {
+                switch store.offer(purchasing: purchasing) {
                 case .own(anotherSubscription: true):
                     ProblemLabel(PilotLightCopy.anotherSubscription)
                         .font(.subheadline)
@@ -895,9 +896,9 @@ struct PilotLightView: View {
         .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
         .storeButton(.hidden, for: .cancellation)
-        .onInAppPurchaseStart { _ in store.purchasing = true }
+        .onInAppPurchaseStart { _ in purchasing = true }
         .onInAppPurchaseCompletion { _, result in
-            defer { store.purchasing = false }
+            defer { purchasing = false }
             switch result {
             case .success(.success(.verified(let transaction))):
                 await transaction.finish()

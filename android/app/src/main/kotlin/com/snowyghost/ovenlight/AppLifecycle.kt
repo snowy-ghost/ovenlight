@@ -24,7 +24,7 @@ class AppLifecycle(
     private val now: () -> Long,
     /** Ovenlight left (true) or came back (false): nodes stop polling and pages' timers pause. */
     private val setAway: (Boolean) -> Unit,
-    /** Ovenlight left: every page's microphone and camera streams end, since none may run while the person is elsewhere. */
+    /** Ovenlight left: every page's microphone and camera streams end. An excursion (a file pick, the sign-in tab) keeps them for up to five minutes. */
     private val stopCapture: () -> Unit,
     private val closeNodes: suspend () -> Unit,
     /** Back in front: start closed nodes, look for apps and icons. */

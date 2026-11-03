@@ -140,9 +140,10 @@ class AppMenuPlanTests {
         assertTrue(SharingCopy.invitesCanceled(review = true).endsWith(" " + SharingCopy.cancelReview))
         // Removing someone from one app cancels their open invites for it, as from every app.
         val list = AdminGuestList(invites = listOf(invite("p").copy(person = "p", review = true)))
-        assertEquals(SharingCopy.invitesCanceled(review = true), SharingCopy.invitesCanceled(list, person = "p", app = "coach"))
+        // From one app, the line names it: their invites to other apps stay.
+        assertEquals(" Their unused invites to Coach are canceled too. " + SharingCopy.cancelReview, SharingCopy.invitesCanceled(list, person = "p", app = "coach", appName = "Coach"))
         assertEquals(SharingCopy.invitesCanceled(review = true), SharingCopy.invitesCanceled(list, person = "p"))
-        assertEquals("no invite for Notes", "", SharingCopy.invitesCanceled(list, person = "p", app = "notes"))
+        assertEquals("no invite for Notes", "", SharingCopy.invitesCanceled(list, person = "p", app = "notes", appName = "Notes"))
         assertEquals("", SharingCopy.invitesCanceled(list, person = "q"))
     }
 

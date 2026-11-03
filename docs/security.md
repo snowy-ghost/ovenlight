@@ -237,16 +237,17 @@ a node's key expires within 30 days.
   or a message forwarded from it, can join until it's full, expires or you cancel it.
   A phone that already belongs to someone joins as that person, and any other as whoever
   types their name on it. The connector refuses a name that reads the same as one a
-  current guest goes by, as your Tailscale display name (or login, without one) or the
-  name invites show for you, or as a device, invite or person ID here. It compares the
-  names composed (Unicode NFC), without case, without invisible characters (format
-  characters, variation selectors and the other default-ignorable ones, such as the
-  Hangul fillers), with every run of spaces as one (U+2800, the blank Braille pattern,
-  counts as a space) and trimmed, and never changes the name it keeps. Any name, yours
-  included, is refused with a line or paragraph separator, with no visible character,
-  with any Unicode direction mark (U+200E, U+200F and U+061C included) or with `=?`,
-  which apps would read as an encoded name. A name that merely looks like another isn't
-  refused, so apps tell you apart from guests by role, never by name. The refusal tells whoever holds the link that a name is taken here, so
+  current guest goes by or an open invite was made out to, as your Tailscale display name
+  (or login, without one) or the name invites show for you, or as a device, invite or
+  person ID here. It compares the names composed (Unicode NFC), without case, without
+  invisible characters (format characters, variation selectors and the other
+  default-ignorable ones, such as the Hangul fillers), with every run of spaces as one
+  (U+2800, the blank Braille pattern, counts as a space) and trimmed, and never changes
+  the name it keeps. Any name, yours included, is refused with a line or paragraph
+  separator, with no visible character, with any Unicode direction mark (U+200E, U+200F
+  and U+061C included) or with `=?`, which apps would read as an encoded name. A name that
+  merely looks like another isn't refused, so apps tell you apart from guests by role,
+  never by name. The refusal tells whoever holds the link that a name is taken here, so
   each phone learns that at most 3 times per link, and is then refused it. The link as a
   whole tells that at most 30 times, 3 for each of its places, and then takes no one new,
   whatever name they type: only a phone that already belongs to someone you share with
@@ -418,17 +419,20 @@ kept as carefully as the app's own:
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends, when the connector says
   there's none, and after 30 days without a new one. On iPhone it's readable only while
-  the phone is unlocked. On Android, each of its files is sealed (AES-GCM, under its own
-  name) with a key in Android Keystore. From Android 15 that key works only while the
-  phone is unlocked. Android advises against such a key on earlier versions, so on
-  Android 10 to 14 a copy is protected like its app's data: encrypted, and readable from
-  the first unlock after a restart. After an update to Android 15, Ovenlight's first
-  launch deletes the copies made before it and makes the new key. If that key stops
-  working, the next fetch deletes every copy and makes a new key. Until a copy from the
-  mailbox is kept, whether it's waiting on the relay or staged while the phone is locked,
-  it opens with the phone's push key for the app, which works from the first unlock after
-  a restart, on both phones. A guest keeps their copy until Ovenlight on their phone next
-  goes online and learns of it, 30 days at most.
+  the phone is unlocked. A plain note beside it says when it was made, which the phone can
+  read from the first unlock after a restart. On Android, the copy and each of its bodies
+  are sealed (AES-GCM, each under its own name) with a key in Android Keystore, and a
+  plain note beside them says when it was made, which the phone can read from the first
+  unlock after a restart. From Android 15 that key works only while the phone is unlocked.
+  Android advises against such a key on earlier versions, so on Android 10 to 14 a copy is
+  protected like its app's data: encrypted, and readable from the first unlock after a
+  restart. After an update to Android 15, Ovenlight's first launch deletes the copies made
+  before it and makes the new key. If that key stops working, the next fetch deletes every
+  copy and makes a new key. Until a copy from the mailbox is kept, whether it's waiting on
+  the relay or staged while the phone is locked, it opens with the phone's push key for
+  the app, which works from the first unlock after a restart, on both phones. A guest
+  keeps their copy until Ovenlight on their phone next goes online and learns of it, 30
+  days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
@@ -655,8 +659,8 @@ its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
 
 - a note of up to 4000 characters, with control characters other than newlines and
   tabs stripped;
-- a whole PNG screenshot up to 5 MB, at most 8192 pixels a side, its long side at most 8
-  times its short one, and as many pixels as 4096 by 4096 (half that for a 16-bit PNG);
+- a whole PNG screenshot up to 5 MB, at most 8192 pixels a side, at most 32 times as tall
+  as it is wide, and as many pixels as 4096 by 4096 (half that for a 16-bit PNG);
 - 30 an hour and one at a time per person. An upload that fails or is rejected still
   counts toward the 30; one refused because the person's last upload is still running
   doesn't.

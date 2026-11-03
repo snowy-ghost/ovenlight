@@ -5,6 +5,9 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
 import java.net.URI
 import java.text.BreakIterator
 import java.util.Locale
@@ -12,6 +15,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Keeps a live web view per recently used app, so switching apps doesn't reload them. Each
@@ -35,6 +39,9 @@ class WebViewPool(
 
     /** Each app's renderer ends, and whether the person stopped its dialogs ([RendererEnds]). */
     internal val rendererEnds = RendererEnds()
+
+    /** Its pages with a download running, which keep the screen on. */
+    val downloading = DownloadingPages()
 
     /** Goes up when a page is replaced, so its app's screen fetches the new one. */
     val revision = MutableStateFlow(0)
@@ -221,6 +228,32 @@ class WebViewPool(
             if (activity.isLowRamDevice) return 1
             val memory = ActivityManager.MemoryInfo().also(activity::getMemoryInfo)
             return if (memory.totalMem <= 4L * 1024 * 1024 * 1024) 2 else 4
+        }
+    }
+}
+
+/**
+ * Pages with a download running, on screen or not: while any is, Ovenlight's window keeps the
+ * screen on, since a screen that times out ends them as leaving Ovenlight does. Not the page's
+ * view, which counts only while attached: the person may go back to the apps meanwhile. Main
+ * thread only.
+ */
+class DownloadingPages {
+    private val pages = mutableSetOf<Any>()
+    private val any = MutableStateFlow(false)
+
+    fun busy(page: Any, busy: Boolean) {
+        if (busy) pages += page else pages -= page
+        any.value = pages.isNotEmpty()
+    }
+
+    /** [activity]'s window keeps the screen on while any page downloads, for as long as it lives. */
+    fun keepOn(activity: ComponentActivity) {
+        activity.lifecycleScope.launch {
+            any.collect { on ->
+                val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                if (on) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+            }
         }
     }
 }

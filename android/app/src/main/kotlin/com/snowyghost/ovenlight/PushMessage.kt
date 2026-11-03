@@ -117,14 +117,19 @@ data class PushPresentation(
     }
 }
 
-/** The IDs of messages shown in the last day, so each shows once. */
+/** The IDs of messages shown, each kept while it could still be news, so each shows once. */
 class PushSeen(private val preferences: KeyValueStore) {
-    /** Notes the ID, reporting whether it was shown already. */
-    fun note(id: String, now: Instant): Boolean = synchronized(PushSeen) {
-        val since = now.epochSecond - PushPresentation.appNews.inWholeSeconds
+    /**
+     * Notes the ID, reporting whether it was shown already. It's kept a day past the latest of
+     * now, [at] and [until], which a relay's clock may put up to a day ahead, though never more
+     * than two days from now.
+     */
+    fun note(id: String, at: Long, until: Long?, now: Instant): Boolean = synchronized(PushSeen) {
+        val day = PushPresentation.appNews.inWholeSeconds
         val seen = preferences.getString(KEY)?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
-            .filterValues { it > since }
-        preferences.putString(KEY, json.encodeToString(seen + (id to now.epochSecond)))
+            .filterValues { it > now.epochSecond }
+        val kept = minOf(maxOf(now.epochSecond, at, until ?: at) + day, now.epochSecond + 2 * day)
+        preferences.putString(KEY, json.encodeToString(seen + (id to maxOf(kept, seen[id] ?: kept))))
         id in seen
     }
 
@@ -323,7 +328,7 @@ class PushDelivery(
         val key = message.key?.takeIf { it.isNotEmpty() && (message.kind == "down" || message.kind == "up") }
         // FCM may hand them over out of order: the older one shows nothing.
         if (key != null && seen.superseded(key, message.at, now, allClear = message.kind == "up")) return
-        val shown = PushPresentation.of(message, now, seen.note(message.id, now)) ?: return
+        val shown = PushPresentation.of(message, now, seen.note(message.id, message.at, message.until, now)) ?: return
         notices.post(channel, key ?: message.id, shown, sealed.takeIf { message.kind == "app" })
         key?.let { seen.shown(it, message.at, now) }
     }

@@ -95,11 +95,12 @@ type guestView struct {
 	DeviceGone bool       `json:"deviceGone,omitempty"`
 	// LastOpened is the day (2006-01-02) the device last used the app, if it has since openedSince.
 	LastOpened string `json:"lastOpened,omitempty"`
+	Review     bool   `json:"review,omitempty"` // joined through a review invite, so it can't be moved
 }
 
 func (g Guest) view() guestView {
 	return guestView{DeviceID: g.DeviceID, Person: g.Person, Name: g.Name, App: g.App, DeviceName: g.DeviceName, InviteID: g.InviteID,
-		ClaimedAt: g.ClaimedAt, RemovedAt: g.RemovedAt, RemovedWhy: g.RemovedWhy, DeviceGone: g.DeviceGone, LastOpened: g.LastOpened}
+		ClaimedAt: g.ClaimedAt, RemovedAt: g.RemovedAt, RemovedWhy: g.RemovedWhy, DeviceGone: g.DeviceGone, LastOpened: g.LastOpened, Review: g.Review}
 }
 
 // deviceView is a guest device in the tailnet that claimed no invite.
@@ -190,7 +191,7 @@ type feedbackView struct {
 
 func (f Feedback) view() feedbackView {
 	return feedbackView{ID: f.ID, At: f.At, App: f.App, From: f.From, Role: f.Role, UserID: f.UserID, Device: f.Device,
-		PageURL: f.PageURL, Note: f.Note, Screenshot: f.Screenshot, ScreenshotBytes: f.ScreenshotBytes}
+		PageURL: pageAddress(f.PageURL), Note: f.Note, Screenshot: f.Screenshot, ScreenshotBytes: f.ScreenshotBytes}
 }
 
 // feedbackSentView answers feedback sent to feedbackPath.
@@ -240,7 +241,7 @@ func (l guestList) view() guestListView {
 }
 
 // fence fences what others chose in the list: each guest's name and device's, who an
-// invite to one person is for, and the names of the tailnet's unclaimed devices.
+// invite to one person is for, and the names and OS of the tailnet's unclaimed devices.
 func (v *guestListView) fence(f *fence) {
 	for i := range v.Invites {
 		v.Invites[i].To = f.wrap(v.Invites[i].To)
@@ -251,7 +252,7 @@ func (v *guestListView) fence(f *fence) {
 	}
 	for i := range v.Unclaimed {
 		d := &v.Unclaimed[i]
-		d.Name, d.Hostname = f.wrap(d.Name), f.wrap(d.Hostname)
+		d.Name, d.Hostname, d.OS = f.wrap(d.Name), f.wrap(d.Hostname), f.wrap(d.OS)
 	}
 }
 
