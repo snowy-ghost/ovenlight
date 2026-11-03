@@ -70,6 +70,13 @@ inject scripts into the pages browsers get. Nothing should print:
       curl -fsSL -H 'Accept: text/html' "https://ovenlight.app/$f" | cmp -s - "$f" || echo "differs: $f"
     done
 
+Then check the second host, open.ovenlight.app, whose association file Apple fetches for
+iPhones that install or update Ovenlight. The first line should print
+`200 application/json` (Apple follows no redirect), and the second nothing:
+
+    curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://open.ovenlight.app/.well-known/apple-app-site-association
+    curl -fsS https://open.ovenlight.app/.well-known/apple-app-site-association | cmp -s - .well-known/apple-app-site-association || echo "differs: open.ovenlight.app"
+
 A page that differs only by an added script means a Cloudflare feature, such as Web
 Analytics, is injecting it: turn that off for the zone. Then, back in your own
 checkout, run `git worktree remove /tmp/ovenlight-site`. `scripts/publish-connector.sh`
