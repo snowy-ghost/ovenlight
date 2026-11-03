@@ -1105,7 +1105,8 @@ func (m *sim) paced() {
 }
 
 // gate is the relay's refuseFor in mode: a cut breaks every request, and an index the
-// relay would apply must keep every body a manifest it keeps names (the index invariant).
+// relay would apply must keep every body a manifest it keeps names and, while the ledger
+// rebuilds, every live slot that landed since (the index invariant).
 // It runs under the relay's lock, with the request last in its log.
 func (m *sim) gate(mode string) func(string) *push.Error {
 	return func(path string) *push.Error {
@@ -1139,6 +1140,15 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			for _, e := range man.Entries {
 				if name := push.BoxBody + "/" + e.Chunk; f.box[name] != nil && !listed[name] {
 					m.fail("an index drops body %s, which the copy kept in slot %s names for %s (index invariant)", e.Chunk, slot, e.Path)
+					return nil
+				}
+			}
+		}
+		if m.d.pilot.box.ledger.Read().Rebuilding != nil {
+			for _, p := range m.phones {
+				slot := slotOf(m.t, p.device)
+				if s := m.slots[slot]; p.gone < 0 && s != nil && !s.landed.IsZero() && f.box[slot] != nil && !listed[slot] {
+					m.fail("an index drops slot %s, whose copy landed since the ledger started over (index invariant)", slot)
 					return nil
 				}
 			}
