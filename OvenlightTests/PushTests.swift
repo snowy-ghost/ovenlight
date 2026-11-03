@@ -1707,8 +1707,8 @@ final class PushGrantTests: XCTestCase {
     }
 
     /// A removal while the keys can't be read is owed at once: its computer drops out of the
-    /// set and gets nothing more. Once the keys read, the next return to the front puts the
-    /// smaller set and queues its connector's removal by the key the app had, and the key goes.
+    /// set and gets nothing more. Once the keys read, the next look puts the smaller set and
+    /// queues its connector's removal by the key the app had, and the key goes.
     func testARemovalDuringAKeyReadFailureGoesOnceReadsRecover() async throws {
         let registration = try registration()
         try await bind(registration)
@@ -1727,7 +1727,7 @@ final class PushGrantTests: XCTestCase {
         XCTAssertNotNil(PushKeys.key(for: Self.chores.host, owner: true, create: false), "the key went before its removal")
 
         PushKeys.readsFail = false
-        registration.cameToFront()
+        registration.retryPending()
         await settle(registration)
         XCTAssertEqual(puts.last?.body["grants"] as? [String], [guide])
         XCTAssertEqual(try owed()[Self.chores.host]?.body, PushRegistration.removal(key: PushKeys.publicKey(of: key)))

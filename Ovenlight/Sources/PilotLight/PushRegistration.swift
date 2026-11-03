@@ -343,10 +343,11 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// Gives each removal owed while the keys couldn't be read the key its app had, then lets
     /// the key go: one whose key is gone has nothing left to forget. At each return to the
-    /// front and each look, so at the first once the keys read again.
-    private func takeOwedKeys(_ read: [PushKeys.AppKey]? = nil) {
+    /// front and each look, so at the first once the keys read again. Whether any was.
+    @discardableResult
+    private func takeOwedKeys(_ read: [PushKeys.AppKey]? = nil) -> Bool {
         let unread = pending.filter { $0.value.body == nil }
-        guard !unread.isEmpty, let keys = read ?? PushKeys.all() else { return }
+        guard !unread.isEmpty, let keys = read ?? PushKeys.all() else { return false }
         for (slot, _) in unread {
             let host = String(slot.prefix { $0 != " " })
             guard let key = keys.first(where: { $0.account == PushKeys.account(host) })?.key else {
@@ -358,6 +359,7 @@ final class PushRegistration: NSObject, ObservableObject {
             pending = all
         }
         for host in Set(unread.keys.map { String($0.prefix { $0 != " " }) }) { PushKeys.delete(host: host) }
+        return true
     }
 
     /// Where a removal waits: its host and the guest membership whose node it goes through,
@@ -379,7 +381,8 @@ final class PushRegistration: NSObject, ObservableObject {
     func retryPending() -> [Task<Void, Never>] {
         // A Sign Out gives the owner's node's removals their one try itself (`forgetOwnersApps`).
         let signingOut = NodeManager.shared.signingOut
-        takeOwedKeys()
+        // The keys read again, so the relay can take the smaller set too.
+        if takeOwedKeys() { syncRelay() }
         return pending.compactMap { slot, owed in signingOut && owed.membershipID == nil ? nil : sendRemoval(at: slot) }
     }
 
@@ -505,7 +508,10 @@ final class PushRegistration: NSObject, ObservableObject {
     /// connector's.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
+        // A removal still waiting for its key holds back every slot at the host, which a guest
+        // app added again through another membership would otherwise register under.
         guard sending[slot] == nil, pending[slot] == nil, !untrusted,
+              !pending.contains(where: { $0.value.body == nil && $0.key.prefix { $0 != " " } == host }),
               let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
         let to = notifies.contains(host) ? address(for: key) : nil
         if notifies.contains(host), to == nil, binding?.secret != nil { syncRelay(atLook: true) }
