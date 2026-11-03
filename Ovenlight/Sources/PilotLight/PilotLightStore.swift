@@ -441,7 +441,7 @@ final class PilotLightStore: ObservableObject {
             computers[host] = newer(computer, on: host, asked: asked)
         }
         guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
-        PushRegistration.shared.cameToFront()
+        PushRegistration.shared.registerAgain()
         NodeManager.shared.registerForNotifications()
     }
 
