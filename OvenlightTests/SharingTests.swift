@@ -1247,6 +1247,32 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A group claim accepted while the one before it was in flight, which then ended name-taken,
+    /// still waits for that one's rename as the end carries it on.
+    @MainActor
+    func testAClaimBehindAnInFlightClaimThatEndsNameTakenWaits() async throws {
+        func group(_ app: String, _ host: String) -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: app,
+                       invite: UUID().uuidString, host: host, name: app, to: "", group: true)
+        }
+        let first = group("echo-board", echo), second = group("recipes", "recipes.taildef456.ts.net")
+        let guests = GuestManager.shared, store = NodeManager.shared.memberships
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(first, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite), "kept for Try Again")
+        store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
+        await guests.accept(second, name: "Annie")
+        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID, "one network, one membership")
+        // As the first's end, name-taken, carries on the claims behind it (`run`).
+        guests.resumeClaims(in: membershipID, answered: [Discovery.normalizedHost(second.host)])
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(guests.phases[second.invite], .joining, "it waits for the rename")
+        await guests.cancel(second.invite)
+        await guests.cancel(first.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
     /// A group join whose logout to register again won't end says Ovenlight is stuck, rather
     /// than joining for good, and keeps the invite for the relaunch that ends it.
     @MainActor

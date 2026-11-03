@@ -599,6 +599,9 @@ final class GuestManager: ObservableObject {
 
     private func join(_ inviteID: String, in membershipID: String) async {
         if Claim.waits(inviteID, in: store[membershipID]), let node = nodes.guestNode(membershipID) {
+            // One ahead that ended name-taken carries this one on after its rename (see `start`).
+            let ahead = store[membershipID]?.pendingClaims.prefix { $0.invite.invite != inviteID } ?? []
+            if ahead.contains(where: { $0.nameTaken == true }) { return }
             log.notice("invite \(inviteID, privacy: .private(mask: .hash)) waits for the claims before it")
             return await fail(inviteID, in: membershipID, .network, node: node)
         }
