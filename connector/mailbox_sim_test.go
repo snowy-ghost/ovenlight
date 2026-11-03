@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,6 +62,9 @@ type sim struct {
 	wakes   map[string][]time.Time // the wakes each token took since the last restart
 	held    map[string]time.Time   // each signed invite's starter name the relay held, until its hold
 	failed  bool
+	// mu is held by put, which runs on the relay's goroutine and may outlive its request,
+	// and by the steps where they change phones, copies or back.
+	mu sync.Mutex
 }
 
 // simPhone is a registered phone, its person, and whether it still reaches the app.
@@ -107,7 +111,9 @@ func (m *sim) step() {
 		} else {
 			m.note("clock set back")
 			back := time.Duration(1+m.rng.IntN(10)) * time.Minute
+			m.mu.Lock()
 			m.back += back
+			m.mu.Unlock()
 			m.clock.add(-back)
 		}
 		m.live(time.Minute)
@@ -177,7 +183,9 @@ func (m *sim) register(dev Identity, name, person string) {
 		return
 	}
 	m.send("coach", dev, http.MethodGet, "/", "")
+	m.mu.Lock()
 	m.phones = append(m.phones, &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1})
+	m.mu.Unlock()
 }
 
 // pick is a phone that still reaches the app, a guest's or the owner's, or nil.
@@ -332,7 +340,9 @@ func (m *sim) setRelay(mode string) {
 func (m *sim) restart() {
 	m.note("restart")
 	m.scan()
+	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
+	m.mu.Unlock()
 	for name, saved := range m.failing {
 		m.restore(filepath.Join(m.d.stateDir, name), saved)
 	}
@@ -378,6 +388,8 @@ func (m *sim) live(d time.Duration) {
 }
 
 func (m *sim) put(name string, object []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, p := range m.phones {
 		if name == slotOf(m.t, p.device) {
 			if man, ok := m.openAs(p, object); ok && man.Kind == mailbox.KindCopy {
@@ -425,6 +437,7 @@ func (m *sim) scan() {
 			}
 		}
 	}
+	m.mu.Lock()
 	for key, at := range m.copies {
 		for i := 2; i < len(at); i++ {
 			if at[i].Sub(at[i-2]) < mailboxPace {
@@ -432,6 +445,7 @@ func (m *sim) scan() {
 			}
 		}
 	}
+	m.mu.Unlock()
 	// Once the relay held a signed invite's starter name, it holds it until 30 days past the
 	// invite's end, whatever closed it: an index never drops it.
 	host := m.d.node("coach").DNSName()
