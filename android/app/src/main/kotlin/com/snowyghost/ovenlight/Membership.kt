@@ -390,9 +390,9 @@ internal const val MAX_JSON_DEPTH = 64
 
 /**
  * Decodes JSON from outside the app (a computer, a relay, a push or a page) with [ovenlightJSON].
- * Nested deeper than [MAX_JSON_DEPTH] it is malformed, and throws a [SerializationException].
+ * Nested deeper than [maxDepth] it is malformed, and throws a [SerializationException].
  */
-internal fun <T> decodeJSON(decoder: DeserializationStrategy<T>, text: String): T {
+internal fun <T> decodeJSON(decoder: DeserializationStrategy<T>, text: String, maxDepth: Int = MAX_JSON_DEPTH): T {
     var depth = 0
     var inString = false
     var escaped = false
@@ -402,7 +402,7 @@ internal fun <T> decodeJSON(decoder: DeserializationStrategy<T>, text: String): 
             inString && c == '\\' -> escaped = true
             c == '"' -> inString = !inString
             inString -> {}
-            c == '[' || c == '{' -> if (++depth > MAX_JSON_DEPTH) throw SerializationException("nested deeper than $MAX_JSON_DEPTH")
+            c == '[' || c == '{' -> if (++depth > maxDepth) throw SerializationException("nested deeper than $maxDepth")
             c == ']' || c == '}' -> depth--
         }
     }
@@ -416,7 +416,7 @@ internal fun <T> decodeJSON(decoder: DeserializationStrategy<T>, data: ByteArray
 internal fun parseJSON(text: String): JsonElement = decodeJSON(JsonElement.serializer(), text)
 
 /** [decodeJSON] of bytes to a tree. */
-internal fun parseJSON(data: ByteArray): JsonElement = decodeJSON(JsonElement.serializer(), data)
+internal fun parseJSON(data: ByteArray, maxDepth: Int = MAX_JSON_DEPTH): JsonElement = decodeJSON(JsonElement.serializer(), strictUTF8(data), maxDepth)
 
 /**
  * A date as iOS saves one: seconds since 2001-01-01 UTC, as a double. A double carries today's
