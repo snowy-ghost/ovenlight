@@ -493,13 +493,13 @@ final class GuestManager: ObservableObject {
     }
 
     /// Runs the join, or, for a group invite's claim waiting for those before it, starts
-    /// those: it follows them (see `run`).
+    /// those: it follows them (see `run`), and one waiting for another name follows its rename.
     private func start(_ inviteID: String, in membershipID: String) async {
         if let membership = store[membershipID], Claim.waits(inviteID, in: membership) {
             phases[inviteID] = .joining
             let ahead = membership.pendingClaims.prefix { $0.invite.invite != inviteID }
             let started = ahead.filter { resume($0.invite.invite, in: membershipID) }
-            if !started.isEmpty || ahead.contains(where: { inFlight.contains($0.invite.invite) }) { return }
+            if !started.isEmpty || ahead.contains(where: { inFlight.contains($0.invite.invite) || $0.nameTaken == true }) { return }
         }
         await run(inviteID, in: membershipID)
     }

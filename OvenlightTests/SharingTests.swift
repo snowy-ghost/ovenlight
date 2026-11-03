@@ -1184,6 +1184,30 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A group claim behind one whose name was taken waits for that one's rename, which carries
+    /// it on, rather than failing as if the network were down.
+    @MainActor
+    func testAClaimBehindATakenNameWaitsForTheRename() async throws {
+        func group(_ app: String, _ host: String) -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: app,
+                       invite: UUID().uuidString, host: host, name: app, to: "", group: true)
+        }
+        let first = group("echo-board", echo), second = group("recipes", "recipes.taildef456.ts.net")
+        let guests = GuestManager.shared, store = NodeManager.shared.memberships
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(first, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite), "kept for Try Again")
+        store.update(membershipID) { $0.pendingClaims[0].nameTaken = true }
+        await guests.accept(second, name: "Annie")
+        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID, "one network, one membership")
+        XCTAssertEqual(guests.phases[first.invite], .nameTaken("Annie"))
+        XCTAssertEqual(guests.phases[second.invite], .joining, "it waits for the rename")
+        await guests.cancel(second.invite)
+        await guests.cancel(first.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
     func testAFullGroupSaysSo() {
         let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
