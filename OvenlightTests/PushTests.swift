@@ -929,6 +929,15 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(out.owed[Self.coach], "the removal is still owed")
     }
 
+    /// A removal owed from before the tap, to a computer whose app is already gone, goes once
+    /// before the owner's node logs out too.
+    func testSigningOutSendsEveryOwnerRemovalOwed() async throws {
+        let gym = "gym.tailabc123.ts.net"
+        let out = try await signOut(answering: 200, owing: [gym])
+        XCTAssertEqual(out.order.filter { $0 == gym }.count, 1, "the owed removal wasn't sent once")
+        XCTAssertNil(out.owed[gym], "the owed removal is still owed")
+    }
+
     /// A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in.
     func testSigningOutTriesAFailingRemovalOnce() async throws {
         // Held to the cap by an asleep computer, with a look meanwhile.
@@ -1044,13 +1053,15 @@ final class PushRegistrationTests: XCTestCase {
 
     /// Signs out with an app found on the owner's computer at each of `hosts`, whose connectors
     /// answer with `status`, but never for `asleep`, with a registration on its way to each of
-    /// `registering` and a removal to each of `removing`, and the removals given `cap`, with a look every 50 ms if `looking`.
+    /// `registering` and a removal to each of `removing`, one owed from before to each of `owing`, and the removals given
+    /// `cap`, with a look every 50 ms if `looking`.
     /// `meanwhile` runs once the node is forgotten.
     /// What was posted to each host, its removal, what's still owed, how long it took, and the
     /// host of each request in the order they went.
     @MainActor
     private func signOut(answering status: Int, hosts: [String] = [PushRegistrationTests.coach], registering: Set<String> = [],
-                         removing: Set<String> = [], asleep: Set<String> = [], cap: Duration = .seconds(20), looking: Bool = false,
+                         removing: Set<String> = [], owing: Set<String> = [], asleep: Set<String> = [], cap: Duration = .seconds(20),
+                         looking: Bool = false,
                          meanwhile: @escaping @MainActor (AppRegistry) async -> Void = { _ in })
         async throws -> (posted: [String: [Data?]], removals: [String: Data], owed: [String: PushRegistration.Pending], took: Duration,
                          order: [String]) {
@@ -1065,6 +1076,10 @@ final class PushRegistrationTests: XCTestCase {
         let saved = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
         defaults.removeObject(forKey: PushRegistration.pendingKey)
+        if !owing.isEmpty {
+            let owed = owing.map { ($0, PushRegistration.Pending(body: Data(#"{"remove":true}"#.utf8), membershipID: nil, since: .now)) }
+            defaults.set(try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: owed)), forKey: PushRegistration.pendingKey)
+        }
         let wait = registration.removalsWait
         registration.removalsWait = cap
         defer { registration.removalsWait = wait }
