@@ -6430,6 +6430,39 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 	}
 }
 
+// An index sent while the clock ran days ahead outlasts a restart once the clock is right:
+// the seqs after it go on above it, so copies don't wait a round for each day it ran ahead.
+func TestMailboxIndexSeqOutlastsAClockAhead(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	s.clock.step(3 * 24 * time.Hour)
+	s.refuseFor(func(path string) *push.Error {
+		if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+		}
+		return nil
+	})
+	indexes := len(s.relay.calls("/v1/box/index"))
+	s.round(10 * time.Second) // the backstop's index goes, and the refresh doesn't land
+	if len(s.relay.calls("/v1/box/index")) == indexes {
+		t.Fatal("no index went while the clock ran ahead")
+	}
+	s.refuseFor(nil)
+	s.clock.step(-3 * 24 * time.Hour)
+	box, err := openMailbox(s.d.stateDir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.clock.add(time.Second) // a restart takes at least that
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy in the first round after the restart: %q", s.start(owner))
+	}
+}
+
 // An index the relay sees through after the connector gave up on it, once later rounds
 // put new bodies up, takes away nothing a live copy names.
 func TestMailboxLateIndex(t *testing.T) {

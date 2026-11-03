@@ -38,6 +38,9 @@ type Record struct {
 	// Writes is the relay's last word on the day's writes, kept so a restart needn't ask
 	// again.
 	Writes Writes `json:"writes,omitzero"`
+	// Seq is the highest seq the connector sent under, an index's too, which a restart's
+	// seqs go on above: an index names no slot, so its seq is kept nowhere else.
+	Seq int64 `json:"seq,omitempty"`
 	// Rebuilding is set while a ledger that started over, missing or damaged, may know less
 	// than the relay holds: its copies name bodies an index would delete, so none goes
 	// until each slot that should hold a copy has landed one since.

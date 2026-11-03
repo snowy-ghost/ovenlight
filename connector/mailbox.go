@@ -153,6 +153,7 @@ func openMailbox(stateDir string, paid bool) (*mailboxState, error) {
 	b := &mailboxState{ledger: l, poke: make(chan struct{}, 1), built: map[string]stamp{}, waits: map[string]wait{}, paced: map[string]pace{},
 		tooLarge: map[string]bool{}, wrote: map[string]stamp{}, asked: map[string][]time.Time{}}
 	rec := l.Read()
+	b.seq = rec.Seq
 	for _, slot := range rec.Slots {
 		b.seq = max(b.seq, slot.Seq)
 	}
@@ -1650,10 +1651,10 @@ func (b *mailboxState) copies(now time.Time, proof string) string {
 func (r *boxRound) settle(lost map[string]bool) {
 	box := r.d.pilot.box
 	box.mu.Lock()
-	writes := box.writes
+	writes, seq := box.writes, box.seq
 	box.mu.Unlock()
 	err := box.ledger.Edit(func(f *mailbox.Record) {
-		f.Writes = writes
+		f.Writes, f.Seq = writes, max(f.Seq, seq)
 		if rb := f.Rebuilding; rb != nil && !r.rebuilding {
 			f.Rebuilding = nil
 		} else if rb != nil {
