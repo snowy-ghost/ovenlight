@@ -193,6 +193,30 @@ class Mailbox(
         return apply(record, null, target, records[target.slot], unlocked = false, now, fetch = null)
     }
 
+    /**
+     * Whether a wake's record is a `removed` or `off` that [revoke] would take, wiping the copy
+     * here: checked before closing a copy on screen for it.
+     */
+    fun ends(record: ByteArray, target: Target): Boolean {
+        val manifest = runCatching { sealing.openManifest(target.key, record) }.getOrNull()?.let(MailboxManifest::decode) ?: return false
+        if (Discovery.normalizedHost(manifest.host) != Discovery.normalizedHost(target.host) || manifest.kind != "removed" && manifest.kind != "off") return false
+        val records = ledger.read() ?: return false
+        return untaken(manifest, records[target.slot], target) == null
+    }
+
+    /** What a `removed` or `off` comes to when it isn't taken, or null when it wipes the copy. */
+    private fun untaken(manifest: MailboxManifest, record: MailboxLedger.Record?, target: Target): Outcome? {
+        val last = record?.seq ?: 0
+        if (manifest.seq < last) return Outcome.Refused
+        // A `removed` already taken answers again while the app is still shared here, as when
+        // Ovenlight was killed before ending access: ending it twice is harmless.
+        if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
+        // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
+        // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
+        if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+        return null
+    }
+
     fun hasStaged(storeID: UUID): Boolean = File(stagingFolder(storeID), MANIFEST).exists()
 
     /** The store is going, or its copy was revoked: what was staged for it goes too. */
@@ -238,12 +262,7 @@ class Mailbox(
         val storeID = target.storeID.toString()
         when (manifest.kind) {
             "removed", "off" -> {
-                // A `removed` already taken answers again while the app is still shared here, as when
-                // Ovenlight was killed before ending access: ending it twice is harmless.
-                if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
-                // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-                // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
-                if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+                untaken(manifest, record, target)?.let { return it }
                 store.remove(target.storeID)
                 removeStaged(target.storeID)
                 // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
@@ -532,16 +551,17 @@ class MailboxRefresh(
     /**
      * A wake's record, opened with the key of each app that keeps copies: nothing in the wake says
      * which app it's for. A copy on screen or kept by the pool closes first ([closePages]), as when
-     * access ends, since the wake may be the only word of it while the phone is offline. Null when
-     * no key opens it, or while another fetch holds its store (KeepWarmSession.fetch): the record
-     * is already its manifest object, for that fetch.
+     * access ends, since the wake may be the only word of it while the phone is offline, unless
+     * the record is too old to apply ([Mailbox.ends]). Null when no key opens it, or while another
+     * fetch holds its store (KeepWarmSession.fetch): the record is already its manifest object,
+     * for that fetch.
      */
     suspend fun revoke(record: ByteArray): Mailbox.Outcome? {
         val apps = apps()
         val (app, target) = withContext(Dispatchers.IO) {
             apps.firstNotNullOfOrNull { app -> target(app)?.takeIf { runCatching { sealing.openManifest(it.key, record) }.isSuccess }?.let { app to it } }
         } ?: return null
-        if (KeepWarmSession.isShowing(app.dataStoreID)) {
+        if (KeepWarmSession.isShowing(app.dataStoreID) && withContext(Dispatchers.IO) { mailbox.ends(record, target) }) {
             closePages(app)
             // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
             KeepWarmSession.untilClosed(app.dataStoreID)
