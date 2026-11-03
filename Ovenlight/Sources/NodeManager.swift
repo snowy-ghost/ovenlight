@@ -399,7 +399,7 @@ final class MembershipNode: ObservableObject {
     /// and logout go through the node it has.
     func restart() async {
         guard !state.isStuck, !restarting, !forgetting,
-              !(isOwner && UserDefaults.standard.bool(forKey: NodeManager.signOutPendingKey)) else { return }
+              !(isOwner && NodeManager.signingOut) else { return }
         restarting = true
         defer { restarting = false }
         await stop()
@@ -1352,7 +1352,8 @@ final class NodeManager: ObservableObject {
 
     /// From a Sign Out's start, before the computers are told to forget this iPhone, until it
     /// starts the node again, or for one left unfinished.
-    var signingOut: Bool { UserDefaults.standard.bool(forKey: Self.signOutPendingKey) }
+    static var signingOut: Bool { UserDefaults.standard.bool(forKey: signOutPendingKey) }
+    var signingOut: Bool { Self.signingOut }
 
     /// Set from the start of a Sign Out to its end. Apps found before an earlier version's
     /// Sign Out, which kept them, have no such mark and stay.
