@@ -719,6 +719,9 @@ func (m *sim) put(name string, object []byte) {
 	}
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
+	if w.kind == "body" && w.refused {
+		w.cost, m.bodies = m.bodies, 0 // a copy the cap cut short spent the bodies it sent
+	}
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
@@ -1054,7 +1057,7 @@ func (m *sim) watch() {
 			s.since, s.behind = now, 0
 		}
 		// Bounded wait (invariant 2): G+2 paces for a guest, and for an owner's phone 1 more
-		// than the owner's phones stale, as the pace that's short goes one at a time.
+		// than the owner's phones stale, since a spent budget's floor is one owner copy a pace.
 		n := owners + 1
 		if s.guest {
 			s.behind = max(s.behind, guests)
@@ -1111,7 +1114,7 @@ func (m *sim) paced() {
 			continue
 		}
 		s.writes++
-		if w.slot != "" {
+		if w.slot != "" || w.refused {
 			s.most, s.who = max(s.most, w.cost), append(s.who, fmt.Sprintf("%s (%d)", w.who, w.cost))
 			if w.guest {
 				s.guest = max(s.guest, w.cost)
@@ -1125,8 +1128,8 @@ func (m *sim) paced() {
 	}
 	for _, at := range order {
 		if s := stats[at]; !s.skip && s.writes > share(at, s.left)+s.most+s.guest {
-			m.fail("pace %s, slot %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and its largest guest copy %d (invariant 4); its copies: %s",
-				paceName(at), s.who[len(s.who)-1], s.writes, share(at, s.left), s.left, s.most, s.guest, strings.Join(s.who, ", "))
+			m.fail("pace %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and its largest guest copy %d (invariant 4); its copies: %s",
+				paceName(at), s.writes, share(at, s.left), s.left, s.most, s.guest, strings.Join(s.who, ", "))
 		}
 	}
 }
