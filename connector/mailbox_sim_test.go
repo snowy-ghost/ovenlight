@@ -1022,7 +1022,14 @@ func (m *sim) watch() {
 	box, wall := m.d.pilot.box, m.clock.now()
 	box.mu.Lock()
 	clean = clean && !box.hold.After(wall)
+	// An index the relay holds more than a day past the connector's seqs is refused stale
+	// round after round, each a day nearer (see boxRound.jump), and no copy goes until one
+	// reaches it.
+	reach := max(box.seq, wall.UnixMilli()) + (24 * time.Hour).Milliseconds()
 	box.mu.Unlock()
+	m.relay.mu.Lock()
+	clean = clean && m.relay.indexed <= reach
+	m.relay.mu.Unlock()
 	regs := m.d.pilot.reg.All()
 	var stale []*simSlot
 	for _, p := range m.phones {
