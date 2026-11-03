@@ -560,6 +560,11 @@ final class PushMessageTests: XCTestCase {
 
 @MainActor
 final class PushRegistrationTests: XCTestCase {
+    /// No test starts with the requests of the tests before it.
+    override func setUp() {
+        StubProtocol.seen = []
+    }
+
     /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
     /// which manages the subscription. A remote push with its marker opens nothing.
     func testTheTrialRemindersTapOpensPilotLight() {
@@ -948,7 +953,6 @@ final class PushRegistrationTests: XCTestCase {
         defer {
             StubProtocol.answers = [:]
             StubProtocol.delay = 0
-            StubProtocol.seen = []
         }
         nodes.owner.pretend(sessionsThrough: [StubProtocol.self])
         defer { nodes.owner.pretend(sessionsThrough: nil) }
@@ -1041,13 +1045,11 @@ final class PushRegistrationTests: XCTestCase {
             nodes.onOwnerForgotten = hook
             nodes.owner.launcherApps = apps
         }
-        StubProtocol.seen = []
         StubProtocol.answers = ["/__ovenlight/push": (status, [:], Data("{}".utf8))]
         StubProtocol.asleep = asleep
         StubProtocol.delay = registering.isEmpty ? 0 : 0.3
         defer {
             StubProtocol.answers = [:]
-            StubProtocol.seen = []
             StubProtocol.asleep = []
             StubProtocol.delay = 0
         }
