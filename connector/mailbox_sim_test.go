@@ -318,14 +318,7 @@ func (m *sim) burst() {
 		if p == nil {
 			break
 		}
-		m.note("remove %s", p.person)
-		from := m.requests()
-		m.scene.remove(p.person)
-		for _, q := range m.phones {
-			if q.person == p.person && q.gone < 0 {
-				q.gone, q.want = from, mailbox.KindRemoved
-			}
-		}
+		m.drop(p)
 	}
 	m.live(time.Duration(2+m.rng.IntN(15)) * time.Minute)
 }
@@ -385,11 +378,9 @@ func (m *sim) pick(guest bool) *simPhone {
 	return out[m.rng.IntN(len(out))]
 }
 
-func (m *sim) remove() {
-	p := m.pick(true)
-	if p == nil {
-		return
-	}
+// drop has the app remove p's person: each of their phones that still reaches it is owed
+// a removal from the relay's next request.
+func (m *sim) drop(p *simPhone) {
 	m.note("remove %s", p.person)
 	from := m.requests()
 	m.scene.remove(p.person)
@@ -398,6 +389,14 @@ func (m *sim) remove() {
 			q.gone, q.want = from, mailbox.KindRemoved
 		}
 	}
+}
+
+func (m *sim) remove() {
+	p := m.pick(true)
+	if p == nil {
+		return
+	}
+	m.drop(p)
 	// Revocations never wait (invariant 6): with the day's pools spent but for the room kept
 	// for revocations, or the day's writes or the pace's spent, the removal's record lands
 	// and its wake goes within a round, as the hour allows.
