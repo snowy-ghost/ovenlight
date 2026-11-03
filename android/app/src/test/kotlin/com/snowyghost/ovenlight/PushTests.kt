@@ -56,6 +56,7 @@ internal class FakeNotices : Notices {
     val blocked = mutableSetOf<String>()
     val made = mutableMapOf<String, String>()
     val posted = mutableListOf<Posted>()
+    var onRemoveChannel: (String) -> Unit = {}
 
     data class Posted(val channel: String, val id: String, val shown: PushPresentation, val tap: String?)
 
@@ -69,6 +70,7 @@ internal class FakeNotices : Notices {
 
     override fun removeChannel(id: String) {
         made.remove(id)
+        onRemoveChannel(id)
     }
 
     override fun post(channel: String, id: String, shown: PushPresentation, tap: String?) {
@@ -563,10 +565,9 @@ class PushTests {
         }
         rig.push.registerIfDue(coach, rig.nodes.owner)
         registering.await()
-        val signOut = launch { rig.nodes.disableOwner() }
-        until("marked") { rig.nodes.ownerSignOutPending }
-        answer.complete(Unit)
-        signOut.join()
+        // Forgetting notes follows coach's: the registration ends there.
+        notices.onRemoveChannel = { if (it == PushChannels.app(notes.host)) answer.complete(Unit) }
+        rig.nodes.disableOwner()
         assertEquals("coach's registration and its removal", 2, posts[coach.host])
         assertEquals("notes' removal", 1, posts[notes.host])
         assertNull("nothing left owed", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[coach.host] })
