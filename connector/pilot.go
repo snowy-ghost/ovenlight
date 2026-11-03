@@ -427,8 +427,8 @@ type pilotView struct {
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
 	// for a pause or refused this computer, MailboxHeldFor the relay's code,
 	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does, and
-	// MailboxRemovalsHeld whether it holds revocations too, as a pause a revocation's own
-	// 429 brought does.
+	// MailboxRemovalsHeld whether it's a pause a revocation's own 429 brought, which holds
+	// everything, revocations and wakes too.
 	MailboxHeldUntil    *time.Time `json:"mailboxHeldUntil,omitempty"`
 	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
