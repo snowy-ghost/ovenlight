@@ -1250,6 +1250,9 @@ final class NodeManager: ObservableObject {
     func disableOwner() async {
         ownerEnabled = false
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
+        // The mark goes first: a force quit between the two writes leaves it with owner mode
+        // on, which the launch's `finishSignOut` ends off. Owner mode gone first would leave the
+        // login with neither, which no launch finishes.
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
         await forgetOwner()
@@ -1284,8 +1287,14 @@ final class NodeManager: ObservableObject {
         // The next sign-in, on this tailnet or another, shows up under a new name.
         UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
         await onOwnerForgotten()
-        if UserDefaults.standard.bool(forKey: Self.enableAfterSignOutKey) { ownerEnabled = true }
-        if ownerEnabled { UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey) }
+        // Owner mode is on after a Sign Out only if it was tapped on during it, which a force
+        // quit may have cut short: one cut short before owner mode went (`disableOwner`) ends off.
+        ownerEnabled = UserDefaults.standard.bool(forKey: Self.enableAfterSignOutKey)
+        if ownerEnabled {
+            UserDefaults.standard.set(true, forKey: Self.ownerEnabledKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
+        }
         UserDefaults.standard.removeObject(forKey: Self.enableAfterSignOutKey)
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         await owner.startAfresh(starting: ownerEnabled)
