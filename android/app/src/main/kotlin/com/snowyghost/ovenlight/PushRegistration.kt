@@ -60,6 +60,9 @@ class PushRegistration(
     /** Registrations and removals on their way, by [slot]: through one node to one host, one at a time. */
     private val sending = mutableMapOf<String, Job>()
 
+    /** The slots whose job in [sending] is a removal. */
+    private val removing = mutableSetOf<String>()
+
     /** Registrations on their way, by [slot], that say something out of date: each is sent again once it's done. */
     private val stale = mutableSetOf<String>()
     private val misses = CopyMisses(preferences)
@@ -380,9 +383,10 @@ class PushRegistration(
      * An app removed from Ovenlight, [apps] those left. Its key goes, unless another app at its
      * host keeps it, so nothing its connector still seals opens here, and its connector is told
      * to forget this phone for it, now or each time Ovenlight looks until it can be: a computer
-     * asleep when the app goes would otherwise go on sealing copies for a key that's gone.
+     * asleep when the app goes would otherwise go on sealing copies for a key that's gone. With
+     * [send] false it only owes the removal, as a Sign Out does ([ownerSigningOut]).
      */
-    suspend fun forget(app: WebApp, apps: List<WebApp>): List<Job> {
+    suspend fun forget(app: WebApp, apps: List<WebApp>, send: Boolean = true): List<Job> {
         val host = Discovery.normalizedHost(app.host)
         if (apps.any { Discovery.normalizedHost(it.host) == host }) return emptyList()
         val through = app.membershipID
@@ -390,7 +394,7 @@ class PushRegistration(
         through?.let { forgetting = forgetting + it }
         val sends = try {
             val key = withContext(Dispatchers.IO) { keys.all().firstOrNull { it.host == host }?.key }
-            forget(host, key, telling = app.hasConnector, through = through)
+            forget(host, key, telling = app.hasConnector, through = through, send = send)
         } finally {
             through?.let { forgetting = forgetting - it }
         }
@@ -399,25 +403,27 @@ class PushRegistration(
     }
 
     /**
-     * Sign Out, before the owner's node logs out: the removals of [gone], the apps found on the
-     * owner's computers, go through it now, all at once and each once, with a registration
-     * under way ended first, and the whole wait capped at [removalsWaitMillis], since nothing sends them
-     * once it has. One that doesn't land stays owed, for a later sign-in to the same tailnet.
+     * Sign Out, before the owner's node logs out: [gone], the apps found on the owner's
+     * computers, are forgotten, and each removal owed through that node gets one try, after the
+     * registration on its way at its slot if there is one, or is the removal on its way there,
+     * all at once and all within [removalsWaitMillis], since nothing sends them once the node
+     * has logged out. One still owed then stays owed, for a later sign-in to the same tailnet.
      */
     suspend fun ownerSigningOut(gone: List<WebApp>) {
-        // The owner's registrations: a registration never starts on an owed slot, so a removal under way isn't one.
-        val registering = sending.filterKeys { slot -> ' ' !in slot && slot !in pending }
         val left = apps() - gone.toSet()
-        val sends = gone.flatMap { forget(it, left) }
-        // A registration still under way kept [forget] from sending its slot's removal. One ended meanwhile had it sent.
-        val underWay = registering.filterValues { it.isActive }
+        for (app in gone) forget(app, left, send = false)
+        val owed = pending.filterValues { it.membershipID == null }.keys
         withTimeoutOrNull(removalsWaitMillis) {
-            for ((slot, registration) in underWay) launch {
-                registration.join()
-                // The removal a retry started meanwhile is waited for too.
-                pending[slot]?.let { sendOwed(slot, it) ?: sending[slot] }?.join()
+            for (slot in owed) {
+                // A removal already on its way is the slot's one try.
+                val tried = slot in removing
+                launch {
+                    sending[slot]?.join()
+                    if (tried) return@launch
+                    // Or the one a retry started first.
+                    pending[slot]?.let { sendOwed(slot, it) ?: sending[slot] }?.join()
+                }
             }
-            sends.joinAll()
         }
     }
 
@@ -465,7 +471,7 @@ class PushRegistration(
      * registration, which goes through the membership's node, or the owner's for null. The keys'
      * file is read and written off the main thread, as Keystore opens each key.
      */
-    private suspend fun forget(host: String, key: ByteArray?, telling: Boolean, through: String?): List<Job> {
+    private suspend fun forget(host: String, key: ByteArray?, telling: Boolean, through: String?, send: Boolean = true): List<Job> {
         sent.remove(host)
         // An app added at the host later starts with none of these.
         misses.forget { it == host }
@@ -481,7 +487,7 @@ class PushRegistration(
         if (host in registered) registered = registered - host
         withContext(Dispatchers.IO) { keys.delete(host) }
         // Only its own removal: one try each, the others' are theirs.
-        val sends = listOfNotNull(entry?.let { sendOwed(slot(host, through), it) })
+        val sends = if (send) listOfNotNull(entry?.let { sendOwed(slot(host, through), it) }) else emptyList()
         if (host in wanted) {
             wanted = wanted - host
             followWanted()
@@ -516,10 +522,12 @@ class PushRegistration(
                 post(owed.body, hostOf(slot), session)
             } finally {
                 sending.remove(slot)
+                removing.remove(slot)
             }
             if (removalAnswered(outcome, owed)) settle(slot)
         }
         sending[slot] = removal
+        removing += slot
         removal.start()
         return removal
     }

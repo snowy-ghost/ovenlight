@@ -524,6 +524,85 @@ class PushTests {
         assertEquals("only the asleep computer's removal stays owed", setOf(notes.host), owed.keys)
     }
 
+    /** A removal owed from before the tap, for an app no longer in the list, gets its try too. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutSendsEveryOwnerRemovalOwed() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net")
+        val earlier = "gym.tailabc123.ts.net"
+        rig.preferences.putString(PushRegistration.PENDING_KEY, """{"$earlier":{"body":"{\"remove\":true}","since":${System.currentTimeMillis()}}}""")
+        val order = mutableListOf<String>()
+        rig.clients.answering = { request ->
+            order += request.url.host
+            FetchResponse(200, "{}".toByteArray())
+        }
+        rig.clients.onLogout = { order += "logout" }
+        rig.nodes.disableOwner()
+        assertEquals(1, order.count { it == earlier })
+        assertEquals("logout", order.last())
+        assertNull("nothing left owed", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[earlier] })
+    }
+
+    /** A registration that ends while a later app is forgotten is followed by its removal all the same. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutSendsTheRemovalAfterARegistrationEndedDuringALaterForget() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net", "notes.tailabc123.ts.net")
+        val (coach, notes) = rig.apps
+        val posts = mutableMapOf<String, Int>()
+        val registering = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            val host = request.url.host
+            posts[host] = (posts[host] ?: 0) + 1
+            if (host == coach.host && posts[host] == 1) {
+                registering.complete(Unit)
+                answer.await()
+            }
+            FetchResponse(200, "{}".toByteArray())
+        }
+        rig.push.registerIfDue(coach, rig.nodes.owner)
+        registering.await()
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("marked") { rig.nodes.ownerSignOutPending }
+        answer.complete(Unit)
+        signOut.join()
+        assertEquals("coach's registration and its removal", 2, posts[coach.host])
+        assertEquals("notes' removal", 1, posts[notes.host])
+        assertNull("nothing left owed", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[coach.host] })
+    }
+
+    /** A removal on its way as Sign Out starts is its one try: Sign Out waits for it, and one its computer failed isn't sent again. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSigningOutCountsARemovalUnderWayAsItsTry() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net")
+        val coach = rig.apps.single()
+        var posts = 0
+        val onItsWay = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = {
+            posts++
+            onItsWay.complete(Unit)
+            answer.await()
+            FetchResponse(503, "{}".toByteArray())
+        }
+        launch { rig.push.forget(coach, emptyList()) }
+        until("the removal is on its way") { onItsWay.isCompleted }
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("marked") { rig.nodes.ownerSignOutPending }
+        // The Sign Out's own forget reads and deletes the key's file off the main thread before it waits: give it rounds to get there.
+        repeat(20) {
+            runCurrent()
+            Thread.sleep(25)
+        }
+        assertTrue("Sign Out didn't wait for the removal on its way", signOut.isActive)
+        answer.complete(Unit)
+        signOut.join()
+        assertEquals("the removal was sent again", 1, posts)
+        assertEquals("the removal isn't owed", setOf(coach.host), json(rig.preferences.getString(PushRegistration.PENDING_KEY)!!).keys)
+    }
+
     /**
      * A registration answered after Sign Out forgot its app isn't taken: its host stays out of
      * what's wanted and what notifies, and Firebase doesn't start for it.
