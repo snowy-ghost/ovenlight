@@ -571,13 +571,22 @@ class PilotLightTests {
         assertEquals("a remembered Play one", Coverage.None, play.coverage())
     }
 
-    /** Held here, another Google account's Play purchase on a computer that doesn't answer this launch still covers; one of this phone's own, the held one say, doesn't. */
+    /**
+     * Held here, another Google account's Play purchase on a computer that doesn't answer this
+     * launch still covers; one of this phone's own, the held one say, doesn't, nor does one saved
+     * before Play first showed this phone's own, which it may be.
+     */
     @Test
     fun testAHeldSubscriptionCountsARememberedPurchaseOfAnotherGoogleAccount() = runTest {
         val expires = wall.plus(Duration.ofDays(30))
-        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t9", expires = expires))).computersAnswered(emptyList())
-        assertEquals("a.ts.net=${expires.epochSecond}=${PilotLightStore.OTHER_PLAY}", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = expires))).computersAnswered(emptyList())
+        assertEquals("before Play is asked", "a.ts.net=${expires.epochSecond}=play", preferences.getString(PilotLightStore.ACTIVE_KEY))
+
         owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
+        val other = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t9", expires = expires)))
+        other.restore(asking = false)
+        other.computersAnswered(emptyList())
+        assertEquals("a.ts.net=${expires.epochSecond}=${PilotLightStore.OTHER_PLAY}", preferences.getString(PilotLightStore.ACTIVE_KEY))
         val store = store(FakeComputers())
         store.opened(emptyList())
         assertTrue(store.onHold.value)

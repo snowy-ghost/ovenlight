@@ -66,7 +66,7 @@ data class PilotLightStatus(
     val answered: Instant? = null,
     /**
      * For a computer remembered from an earlier launch, which keeps no proof: the store its
-     * purchase is from, `apple`, `play` for one of this phone's own Play purchases, or
+     * purchase is from, `apple`, `play` for a Play purchase that may be this phone's own, or
      * [PilotLightStore.OTHER_PLAY] for another Google account's.
      */
     val store: String? = null,
@@ -510,7 +510,10 @@ class PilotLightStore(
         get() = preferences.getString(TOKEN_KEY)
         set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
 
-    /** The tokens of every Play purchase of ours this phone's account has shown, whatever its state: which `play:` proofs on a computer are its own. */
+    /**
+     * The tokens of every Play purchase of ours this phone's account has shown, whatever its
+     * state: which `play:` proofs on a computer are its own. Until Play shows one, any may be.
+     */
     private var ownTokens: Set<String>
         get() = preferences.getString(OWN_TOKENS_KEY).orEmpty().split(' ').filter { it.isNotEmpty() }.toSet()
         set(value) = preferences.putString(OWN_TOKENS_KEY, value.sorted().joinToString(" "))
@@ -974,7 +977,7 @@ class PilotLightStore(
         val own = ownTokens
         val on = mutableComputers.value.filterValues(::isOn).toSortedMap().map { (host, computer) ->
             val status = (computer as PilotLightComputer.Status).status
-            val store = status.proof?.let { proof -> proof.substringBefore(':').takeIf { it != "play" || proof.removePrefix("play:") in own } ?: OTHER_PLAY } ?: status.store
+            val store = status.proof?.let { proof -> proof.substringBefore(':').takeIf { it != "play" || own.isEmpty() || proof.removePrefix("play:") in own } ?: OTHER_PLAY } ?: status.store
             "$host=${(status.expires ?: status.answered ?: now).epochSecond}" + store?.let { "=$it" }.orEmpty()
         }
         if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
