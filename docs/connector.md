@@ -763,7 +763,7 @@ to use an app list and state directory other than the installed connector's
 - `ovenlight restart <slug>`: stops an app the connector runs and starts it again.
 - `ovenlight unpublish <slug>`: stops serving an app ([Unpublish](#unpublish)).
 - `ovenlight status [--json]`: whether the connector runs, each app's address and
-  whether it answers, any login link, sharing and updates.
+  whether it answers, any login link, sharing, updates, Keep Warm and Pilot Light.
 - `ovenlight doctor [--json]`: checks the whole setup, with a fix for each problem.
 - `ovenlight check <slug> [--json]`: checks how one app will look and work on the phone,
   with a fix for each problem.
