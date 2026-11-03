@@ -210,7 +210,7 @@ func TestMailboxRound(t *testing.T) {
 		*r = mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}
 	})
 	var err error
-	if d.pilot.box, err = openMailbox(d.stateDir); err != nil {
+	if d.pilot.box, err = openMailbox(d.stateDir, true); err != nil {
 		t.Fatal(err)
 	}
 	clock.add(time.Minute)
@@ -4248,7 +4248,7 @@ func TestMailboxScenarios(t *testing.T) {
 		tablet.want = mailbox.KindRemoved
 		s.live(10 * time.Minute)
 		saves()
-		box, err := openMailbox(s.d.stateDir)
+		box, err := openMailbox(s.d.stateDir, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4589,7 +4589,7 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("a quiet hour while the ledger can't be saved brought %d indexes, %d requests for copies and %d PUTs", n, b, s.relay.puts()-puts)
 		}
 		saves()
-		box, err := openMailbox(s.d.stateDir)
+		box, err := openMailbox(s.d.stateDir, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4631,7 +4631,7 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Fatal("the write's copy didn't go")
 		}
 		saves()
-		box, err := openMailbox(s.d.stateDir)
+		box, err := openMailbox(s.d.stateDir, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4658,7 +4658,7 @@ func TestMailboxScenarios(t *testing.T) {
 		s.refuseFor(nil)
 		(<-broke)()
 		s.live(mailboxRetry)
-		if box, err = openMailbox(s.d.stateDir); err != nil {
+		if box, err = openMailbox(s.d.stateDir, true); err != nil {
 			t.Fatal(err)
 		}
 		s.d.pilot.box = box
@@ -5141,6 +5141,113 @@ func TestMailboxOwedAcrossInviteBack(t *testing.T) {
 
 // A removal's wake still owed when the guest is invited back goes no more, though the off
 // that takes its place hasn't landed: the phone has the app again.
+// A ledger lost while the relay holds copies knows none of the bodies they name, so no
+// index goes, which would delete them, until every slot that should hold a copy has
+// landed one since: then the first deletes only what no copy names. A slot whose node is
+// down holds none off.
+func TestMailboxRebuildsBeforeItIndexes(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.addApp("zeta")
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.phone("zeta", ownerID, "Alex", "c1", true)
+	s.live(time.Hour)
+	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+		t.Fatal(err)
+	}
+	box, err := openMailbox(s.d.stateDir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	nodeDown(s.d.nodes["zeta"])
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from, slot := indexes(), slotOf(t, sam.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.clock.add(time.Second)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) || s.current(sam) {
+		t.Fatalf("after the loss: the owner's copy current %v, Sam's %v", s.current(owner), s.current(sam))
+	}
+	for range 3 {
+		s.round(10 * time.Second)
+	}
+	if got := indexes() - from; got != 0 {
+		t.Fatalf("%d indexes with Sam's copy yet to land", got)
+	}
+	s.refusePut(nil)
+	for i := 0; !s.current(sam); i++ {
+		if i == 60 {
+			t.Fatal("Sam's copy never landed")
+		}
+		if got := indexes() - from; got != 0 {
+			t.Fatalf("%d indexes with Sam's copy yet to land", got)
+		}
+		s.round(10 * time.Second)
+	}
+	s.round(10 * time.Second)
+	if got := indexes() - from; got != 1 {
+		t.Fatalf("%d indexes once every live copy landed", got)
+	}
+	if !s.current(owner) || !s.current(sam) {
+		t.Errorf("after the first index: the owner's copy current %v, Sam's %v", s.current(owner), s.current(sam))
+	}
+	names := s.relay.calls("/v1/box/index")[from].Body["names"].([]any)
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if len(s.relay.box) != len(names) {
+		t.Errorf("the relay holds %d objects, the index named %d", len(s.relay.box), len(names))
+	}
+}
+
+// A wake counts against the hour from when it goes, not from when its round began, so a
+// slow round doesn't let a third in under the hour.
+func TestMailboxWakeCountsFromWhenItGoes(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	s.clock.add(2 * time.Hour)
+	var woke []time.Time
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/wake" {
+			woke = append(woke, s.clock.now())
+		}
+		return nil
+	})
+	slot := slotOf(t, owner.device)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if name == slot {
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			s.relay.mu.Unlock()
+			s.clock.add(5 * time.Minute) // a slow round: the copy lands, and wakes, 5 minutes in
+		}
+	}
+	s.relay.mu.Unlock()
+	start := s.clock.now()
+	for _, at := range []time.Duration{0, 25 * time.Minute, 61 * time.Minute} {
+		s.clock.add(start.Add(at).Sub(s.clock.now()))
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+	}
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if len(woke) < 2 {
+		t.Fatalf("wakes at %v, want at least the first two", woke)
+	}
+	if len(woke) > 2 && woke[2].Sub(woke[0]) < time.Hour {
+		t.Errorf("a third wake %v after the first (wakes at %v)", woke[2].Sub(woke[0]), woke)
+	}
+}
+
 func TestMailboxRemovedWakeAfterInviteBack(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	s.addApp("zeta")
@@ -5975,7 +6082,7 @@ func TestMailboxBudgetKeepsTheDaysWordAcrossARestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			box, err := openMailbox(s.d.stateDir)
+			box, err := openMailbox(s.d.stateDir, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -6014,7 +6121,7 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	if err := os.WriteFile(path, died, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	box, err := openMailbox(s.d.stateDir)
+	box, err := openMailbox(s.d.stateDir, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6160,7 +6267,8 @@ func TestMailboxIndexStaleTwiceStillSendsRemovals(t *testing.T) {
 }
 
 // The index's seq keeps rising across a restart, with the ledger kept or lost, so the
-// relay applies the first index after it without a stale refusal.
+// relay applies the first index after it without a stale refusal: with the ledger lost,
+// once the owner's copy landed again (see TestMailboxRebuildsBeforeItIndexes).
 func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ledger lost %v", lost), func(t *testing.T) {
@@ -6174,7 +6282,7 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			box, err := openMailbox(s.d.stateDir)
+			box, err := openMailbox(s.d.stateDir, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -6183,6 +6291,9 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 			indexes := len(s.relay.calls("/v1/box/index"))
 			s.write("coach")
 			s.round(mailboxAfterWrite)
+			if lost {
+				s.round(10 * time.Second)
+			}
 			if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 1 || !s.current(owner) {
 				t.Errorf("after the restart: %d indexes, the owner's copy %q", got, s.start(owner))
 			}

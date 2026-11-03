@@ -143,8 +143,10 @@ type pace struct {
 	early  bool
 }
 
-func openMailbox(stateDir string) (*mailboxState, error) {
-	l, err := mailbox.OpenLedger(filepath.Join(stateDir, "mailbox.json"))
+// openMailbox opens the mailbox's state, its ledger Rebuilding if it starts over while
+// the relay may hold copies under the stored purchase, paid (see mailbox.OpenLedger).
+func openMailbox(stateDir string, paid bool) (*mailboxState, error) {
+	l, err := mailbox.OpenLedger(filepath.Join(stateDir, "mailbox.json"), paid)
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +399,11 @@ type boxRound struct {
 	outcome map[string]int
 	undone  bool // whether the round left something undone (see mailboxRetry)
 	jumped  bool // whether a stale manifest or index moved the seqs ahead this round (see jump)
+	// wanted are the slots the plan has hold a copy or starter, of nodes that are up, and
+	// rebuilding whether one of them hasn't landed since the ledger started over, so no
+	// index goes (see mailbox.Record.Rebuilding).
+	wanted     []string
+	rebuilding bool
 }
 
 // How a job fared, each outranking those before it (see fare), so a slot that failed goes
@@ -447,8 +454,17 @@ func (d *daemon) mailboxRound() bool {
 	// leave the index to the backstop: a page that posts without changing what anyone's
 	// copy holds would otherwise bring one every round.
 	var missing []string
-	// While a rate limit pauses copies, only a revocation brings one.
-	if slices.ContainsFunc(r.targets, r.goes) || !r.paused && (!slices.Equal(names, box.indexed) || now.Sub(box.last) >= mailboxBackstop) {
+	// While a rate limit pauses copies, only a revocation brings one. While the ledger
+	// rebuilds none goes, and every body not landed since it started over goes up.
+	if rb := r.rec.Rebuilding; r.rebuilding {
+		for _, slot := range r.rec.Slots {
+			for _, h := range slot.Bodies {
+				if c, ok := r.rec.Bodies[h]; ok && !rb.Bodies[h] {
+					missing = append(missing, push.BoxBody+"/"+c.Name)
+				}
+			}
+		}
+	} else if slices.ContainsFunc(r.targets, r.goes) || !r.paused && (!slices.Equal(names, box.indexed) || now.Sub(box.last) >= mailboxBackstop) {
 		var err error
 		missing, err = p.relay.Index(ctx, r.proof, conn, names, box.nextSeq(0, now))
 		if relayCode(err) == push.CodeStale {
@@ -506,6 +522,9 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
+	if rb := r.rec.Rebuilding; rb != nil {
+		r.rebuilding = slices.ContainsFunc(r.wanted, func(key string) bool { return !rb.Slots[key] })
+	}
 	if r.paused = held; held {
 		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
 	}
@@ -695,6 +714,9 @@ func (r *boxRound) consider(j *job) {
 			}
 		}
 	}
+	if !owed && !box.waits[j.key].lasting && !r.tooLarge[app] {
+		r.wanted = append(r.wanted, j.slots()...) // what the relay won't take holds no index off
+	}
 	if owed || box.waiting(j.key, app, r.now) {
 		return
 	}
@@ -759,7 +781,7 @@ func (r *boxRound) due() bool {
 	})
 	jobs := slices.ContainsFunc(slices.Concat(slices.Collect(maps.Values(r.jobs))...), func(j *job) bool { return !j.refresh })
 	indexed := len(r.drop) == 0 && slices.Equal(r.names(), box.indexed) && r.now.Sub(box.last) < mailboxBackstop
-	if len(r.targets) == 0 && len(r.fresh) == 0 && !jobs && !owed && (r.paused || indexed) {
+	if len(r.targets) == 0 && len(r.fresh) == 0 && !jobs && !owed && (r.paused || r.rebuilding || indexed) {
 		return false
 	}
 	return r.now.Sub(box.undone.at) >= mailboxRetry || box.poked > box.undone.gen
@@ -1625,7 +1647,8 @@ func (b *mailboxState) copies(now time.Time, proof string) string {
 
 // settle records, after an index the relay answered, what landed, the slots dropped, the
 // slots the relay lost, which aren't current any more, the recipients registered anew, the
-// body names another connector took, and the relay's word on the day's writes. The bodies
+// body names another connector took, the relay's word on the day's writes, and what landed
+// while the ledger rebuilds, or that it's done (see mailbox.Record.Rebuilding). The bodies
 // no slot names go.
 func (r *boxRound) settle(lost map[string]bool) {
 	box := r.d.pilot.box
@@ -1634,6 +1657,18 @@ func (r *boxRound) settle(lost map[string]bool) {
 	box.mu.Unlock()
 	err := box.ledger.Edit(func(f *mailbox.Record) {
 		f.Writes = writes
+		if rb := f.Rebuilding; rb != nil && !r.rebuilding {
+			f.Rebuilding = nil
+		} else if rb != nil {
+			for _, t := range r.targets {
+				if t.landed && !t.revocation() {
+					rb.Slots[t.key] = true
+					for _, h := range t.bodies() {
+						rb.Bodies[h] = true
+					}
+				}
+			}
+		}
 		for key := range r.drop {
 			delete(f.Slots, key)
 		}
@@ -1716,7 +1751,8 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		}
 	}
 	var devices []push.Device
-	var owed []string // the slot each device's wake is owed for, "" for a copy's
+	var owed []string      // the slot each device's wake is owed for, "" for a copy's
+	at := p.now().Round(0) // when the wakes go, which may be well into the round
 	ask := func(to push.Address, record, slot, phone string) {
 		id := to.ID()
 		if phone != "" {
@@ -1726,16 +1762,16 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 			return
 		}
 		devices, owed = append(devices, push.Device{To: to, Record: record}), append(owed, slot)
-		box.asked[id] = append(box.asked[id], r.now)
+		box.asked[id] = append(box.asked[id], at)
 		if phone != "" {
-			box.asked[phone] = append(box.asked[phone], r.now)
+			box.asked[phone] = append(box.asked[phone], at)
 		}
 	}
 	rec := box.ledger.Read()
 	box.mu.Lock()
-	for id, at := range box.asked {
-		if at = slices.DeleteFunc(at, func(t time.Time) bool { return r.now.Sub(t) >= time.Hour }); len(at) > 0 {
-			box.asked[id] = at
+	for id, asked := range box.asked {
+		if asked = slices.DeleteFunc(asked, func(t time.Time) bool { return at.Sub(t) >= time.Hour }); len(asked) > 0 {
+			box.asked[id] = asked
 		} else {
 			delete(box.asked, id)
 		}
@@ -1773,7 +1809,7 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		case res.Status == push.StatusPaced:
 			// Held back for the hour: the next try waits it out.
 			box.mu.Lock()
-			box.asked[devices[i].To.ID()] = []time.Time{r.now, r.now}
+			box.asked[devices[i].To.ID()] = []time.Time{at, at}
 			box.mu.Unlock()
 		case res.Status == push.StatusFailed && res.Passing:
 			r.undone = true
