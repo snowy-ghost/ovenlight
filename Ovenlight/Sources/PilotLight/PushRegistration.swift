@@ -24,6 +24,12 @@ final class PushRegistration: NSObject, ObservableObject {
     /// (`MailboxRefresh`), and only theirs gets the token (`due`). Kept across launches, and
     /// read each time, since a launch prewarmed before the first unlock reads no defaults.
     var notifies: Set<String> { Set(defaults.stringArray(forKey: Self.notifiesKey) ?? []) }
+    /// The hosts whose connector took this iPhone's registration at least once, so it holds
+    /// one until it's told to forget it.
+    private var registered: Set<String> {
+        get { Set(defaults.stringArray(forKey: Self.registeredKey) ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: Self.registeredKey) }
+    }
     /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
     /// so connectors send nothing that would only be dropped, and the Pilot Light screen and
     /// each app's menu say so.
@@ -63,6 +69,7 @@ final class PushRegistration: NSObject, ObservableObject {
     #endif
     static let offKey = "pilotLight.off"
     static let notifiesKey = "pilotLight.notifies"
+    static let registeredKey = "pilotLight.registered"
     static let pendingKey = "pilotLight.pendingOff"
     /// How long a removal waits for its computer before giving up on it.
     static let pendingFor: TimeInterval = 30 * 24 * 3600
@@ -268,6 +275,8 @@ final class PushRegistration: NSObject, ObservableObject {
         CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
         remember(notifies: notifies.subtracting([host]))
+        let took = registered.contains(host)
+        if took { registered.remove(host) }
         Task {
             let center = UNUserNotificationCenter.current()
             let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
@@ -278,7 +287,7 @@ final class PushRegistration: NSObject, ObservableObject {
         guard telling, let key else { return }
         var all = pending
         all[Self.slot(host, through: membershipID)] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)),
-                                                              membershipID: membershipID, since: .now)
+                                                              membershipID: membershipID, since: .now, registered: took)
         pending = all
         if now { retryPending() }
     }
@@ -297,10 +306,12 @@ final class PushRegistration: NSObject, ObservableObject {
     /// waits past (`removalAnswered`), and given up on after 30 days, or once its guest node
     /// is gone. A guest's node stays until then, even after Leave (see
     /// `GuestManager.collectOrphans`), but not once the owner removed this iPhone (`settle`).
-    func retryPending() {
+    /// The sends it started.
+    @discardableResult
+    func retryPending() -> [Task<Void, Never>] {
         // A Sign Out gives the owner's node's removals their one try itself (`forgetOwnersApps`).
         let signingOut = NodeManager.shared.signingOut
-        for (slot, owed) in pending where !(signingOut && owed.membershipID == nil) { sendRemoval(at: slot) }
+        return pending.compactMap { slot, owed in signingOut && owed.membershipID == nil ? nil : sendRemoval(at: slot) }
     }
 
     /// Sends the removal owed at `slot`, unless a send is on its way there or its node isn't up.
@@ -327,14 +338,15 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// Takes a removal's answer: any but the connector's own failure (5xx) is the last. Through
-    /// the owner's node an answer without Pilot Light isn't either: it may come from a computer
-    /// rolled back to 1.1.3, which its next update brings back with this iPhone's registration.
-    /// A guest's node, which stays while one is owed, isn't kept for that.
+    /// the owner's node an answer without Pilot Light from a computer that took this iPhone's
+    /// registration isn't either: it may have been rolled back to 1.1.3, which its next update
+    /// brings back with the registration. A guest's node, which stays while one is owed, isn't
+    /// kept for that.
     func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
         case nil, .refused(500...):
             break
-        case .unsupported where pending[slot]?.membershipID == nil:
+        case .unsupported where pending[slot].map { $0.membershipID == nil && $0.registered } == true:
             break
         default:
             drop(slot)
@@ -389,6 +401,7 @@ final class PushRegistration: NSObject, ObservableObject {
         switch outcome {
         case .registered(let on):
             sent[host] = body
+            if !registered.contains(host) { registered.insert(host) }
             if let misses { CopyMisses(defaults: defaults).clear(misses, for: host) }
             remember(notifies: on ? notifies.union([host]) : notifies.subtracting([host]))
         case .unsupported:
@@ -477,10 +490,12 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// A removal owed to a removed app's connector, the guest membership whose node reaches
     /// it (nil for the owner's own), and when the app was removed.
+    /// `registered`: its connector took this iPhone's registration (`registered`).
     struct Pending: Codable, Equatable {
         var body: Data
         var membershipID: String?
         var since: Date
+        var registered = false
     }
 
     /// By `slot`.
