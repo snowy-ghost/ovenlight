@@ -1553,7 +1553,8 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new pool, a new day's or proof's, starts the pace with what was left before
-// this write (see budget), and is saved at once (see saveWrites).
+// this write (see budget). It's saved at once (see saveWrites), and so is the first that
+// says none are left, which holds copies for the rest of the day.
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
@@ -1564,9 +1565,10 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		if pool {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
+		save := pool || left <= 0 && p.box.writes.Left > 0
 		p.box.writes.Left, p.box.writes.Day, p.box.writes.For = left, day, proofSum(r.proof)
 		p.box.mu.Unlock()
-		if pool {
+		if save {
 			p.box.saveWrites()
 		}
 	}

@@ -6492,6 +6492,52 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	}
 }
 
+// The relay's word that none of its day's writes are left is saved as it comes, as the
+// day's first word is, though the pace's floor was saved already: a restart before the
+// round's settle would otherwise send one more copy on the room the relay keeps for
+// revocations.
+func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
+	s, _, _, _ := shortDay(t, 2000)
+	s.addApp("zeta")
+	s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(mailboxPace)
+	now := s.clock.now()
+	s.clock.add(paceOf(now).Add(mailboxPace + time.Second).Sub(now))
+	s.write("coach") // the owner's copy that takes the pace's floor
+	s.live(3 * time.Minute)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	var zero, saved bool
+	var disk mailbox.Writes
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		switch {
+		case !zero && strings.HasPrefix(name, push.BoxBody+"/"):
+			s.relay.mu.Lock()
+			s.relay.writes, zero = s.relay.wrote[day]+1, true // another computer spent the rest
+			s.relay.mu.Unlock()
+		case zero && !saved && strings.HasPrefix(name, push.BoxManifest+"/"):
+			raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
+			var rec mailbox.Record
+			if err == nil {
+				err = json.Unmarshal(raw, &rec)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			disk, saved = rec.Writes, true
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("zeta")
+	s.live(3 * time.Minute)
+	if !saved {
+		t.Fatal("no manifest went after the body that spent the day")
+	}
+	if disk.Left != 0 || disk.Day != day.Unix()/86_400 {
+		t.Errorf("the ledger on disk once the relay said none are left: %d left on day %d", disk.Left, disk.Day)
+	}
+}
+
 // A manifest the relay refuses stale spent a write all the same, as the relay counts it
 // before its seq check: the pace charges the tries of a seq climbing past one never
 // noted, so the copies after them don't go past the day's writes.
