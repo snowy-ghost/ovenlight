@@ -470,8 +470,8 @@ func cmdRevoke(args []string) error {
 	}
 	for _, inv := range reply.Revoke.Canceled {
 		fmt.Printf("Canceled invite %s for %s to %s%s.\n", inv.ID, fence.invitee(inv), inv.App, keyFate(inv))
-		if inv.CanceledWhy != "" { // a group link closed as someone who joined with it went
-			fmt.Printf("Anyone who hasn't joined yet needs a new link: ovenlight share %s --group %s (send it only where the person you removed isn't).\n",
+		if inv.CanceledWhy != "" { // a group link canceled as someone who joined with it went
+			fmt.Printf("Anyone who hasn't joined yet needs a new link, sent where the person you removed won't see it: ovenlight share %s --group %s\n",
 				inv.App, shellQuote(inv.To))
 		}
 	}

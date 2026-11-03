@@ -76,7 +76,7 @@ type Invite struct {
 	// group, it has no Person, and its reusable key admits up to groupInviteDevices
 	// devices for groupInviteTTL, each as its own person (see claimInvite). Joined counts
 	// them on a copy as it is shown (see counted), never in the files, where it could lag
-	// the guests. CanceledWhy says why the sync canceled it (see reconcile).
+	// the guests. CanceledWhy says why the connector canceled it itself (see reconcile and revoke).
 	Group       bool   `json:"group,omitempty"`
 	Joined      int    `json:"joined,omitempty"`
 	CanceledWhy string `json:"canceledWhy,omitempty"`

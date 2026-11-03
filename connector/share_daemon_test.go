@@ -2426,7 +2426,7 @@ func TestRevokeSaysGroupLinkClosed(t *testing.T) {
 		return cmdRevoke([]string{"--config", d.configPath, "--state", state, "nSam"})
 	})
 	want := "Canceled invite g1 for Family chat to coach; its key no longer works.\n" +
-		`Anyone who hasn't joined yet needs a new link: ovenlight share coach --group "Family chat" (send it only where the person you removed isn't).` + "\n"
+		`Anyone who hasn't joined yet needs a new link, sent where the person you removed won't see it: ovenlight share coach --group "Family chat"` + "\n"
 	if err != nil || !strings.Contains(out, want) {
 		t.Errorf("revoke: %q, %v", out, err)
 	}
@@ -3319,7 +3319,7 @@ func TestGroupInvite(t *testing.T) {
 	}
 }
 
-// Removing someone who joined with a group link closes it: from a reset phone or any
+// Removing someone who joined with a group link cancels it: from a reset phone or any
 // other, they could join with it again as someone new, and nothing tells them apart.
 // Those who joined keep the app, and the phones list the link as canceled, with why.
 func TestRevokeClosesGroupLink(t *testing.T) {
