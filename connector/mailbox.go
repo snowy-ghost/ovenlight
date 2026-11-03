@@ -1386,10 +1386,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		case !object:
 			// The relay's own failure, or its refusal of this computer.
 			r.failed("uploading to the mailbox", err)
-			if t.revocation() && rateLimited(err) {
+			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
 				// The purchase's room for revocations is spent until its Retry-After, and wakes
 				// draw on it too: no round goes before then, so none spends a request on the
-				// same 429.
+				// same 429. The relay's per-IP limit answers a minute at most, and that one
+				// stays an ordinary pause.
 				p.box.mu.Lock()
 				p.box.revoked = true
 				p.box.mu.Unlock()

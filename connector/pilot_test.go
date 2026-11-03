@@ -67,14 +67,15 @@ type fakeRelay struct {
 	lose bool
 	// spent, when set, is whether the daily pool a request's path spends is spent but for
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
-	// keptFor).
+	// keptFor), and a box PUT kept for one is past the day's writes.
 	spent func(path string) bool
 	// writes is the purchase's writes a day, by the UTC day of date, or 100,000 unset: each
-	// box PUT spends one, those past it are 429 until the day ends but for the room kept
+	// box PUT spends one, those past it are 429 until the day ends but for the 1,000 kept
 	// for revocations, and each answers how many are left and the day, as the relay does.
-	// wrote is what each day spent.
+	// wrote is what each day spent, and kept what it spent past its writes.
 	writes int
 	wrote  map[time.Time]int
+	kept   map[time.Time]int
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
 	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
 	issued map[string]bool
@@ -147,13 +148,20 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			}
 			day, writes := clock().UTC().Truncate(24*time.Hour), cmp.Or(f.writes, 100_000)
 			if f.wrote == nil {
-				f.wrote = map[time.Time]int{}
+				f.wrote, f.kept = map[time.Time]int{}, map[time.Time]int{}
 			}
-			if f.wrote[day] >= writes && !keptFor(r, raw, body) {
+			past := f.wrote[day] >= writes || f.spent != nil && f.spent(r.URL.Path)
+			if past && (!keptFor(r, raw, body) || f.kept[day] >= 1_000) {
 				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(clock())}
 			} else {
 				f.wrote[day]++
+				if past {
+					f.kept[day]++
+				}
 				left, relayDay = max(writes-f.wrote[day], 0), day.Unix()/86_400
+				if past {
+					left = 0
+				}
 			}
 		}
 		if e == errCut {
