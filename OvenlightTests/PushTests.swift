@@ -958,12 +958,16 @@ final class PushRegistrationTests: XCTestCase {
     /// A computer that never answers holds Sign Out only until the cap, and holds no other
     /// back: the awake one's removal goes after its registration, and the asleep one's stays owed.
     func testSigningOutGivesUpOnAnAsleepComputerAtTheCap() async throws {
+        // The awake computer answers its registration only once the asleep one's removal reached
+        // it, so its removal can't go first, however long Sign Out takes to start.
+        StubProtocol.held = [Self.coach: Self.recipes]
+        defer { StubProtocol.held = [:] }
         let out = try await signOut(answering: 200, hosts: [Self.coach, Self.recipes], registering: [Self.coach],
                                     asleep: [Self.recipes], cap: .seconds(5))
         XCTAssertEqual(out.posted[Self.coach]?.last ?? nil, out.removals[Self.coach])
         XCTAssertNil(out.owed[Self.coach], "the awake computer's removal is still owed")
         XCTAssertNotNil(out.owed[Self.recipes], "the asleep computer's removal isn't owed")
-        // All at once: the asleep computer's goes while the awake one's waits for its registration.
+        // All at once: the asleep computer's went while the awake one's waited for its registration.
         XCTAssertEqual(out.order, [Self.coach, Self.recipes, Self.coach], "the removals went one at a time")
         XCTAssertLessThan(out.took, .seconds(15), "Sign Out waited past the cap")
     }
