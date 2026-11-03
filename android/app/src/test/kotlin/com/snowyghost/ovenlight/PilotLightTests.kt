@@ -571,6 +571,30 @@ class PilotLightTests {
         assertEquals("a remembered Play one", Coverage.None, play.coverage())
     }
 
+    /** Held here, another Google account's Play purchase on a computer that doesn't answer this launch still covers; one of this phone's own, the held one say, doesn't. */
+    @Test
+    fun testAHeldSubscriptionCountsARememberedPurchaseOfAnotherGoogleAccount() = runTest {
+        val expires = wall.plus(Duration.ofDays(30))
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t9", expires = expires))).computersAnswered(emptyList())
+        assertEquals("a.ts.net=${expires.epochSecond}=${PilotLightStore.OTHER_PLAY}", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
+        val store = store(FakeComputers())
+        store.opened(emptyList())
+        assertTrue(store.onHold.value)
+        assertEquals(Coverage.Elsewhere, store.coverage())
+
+        owned = listOf(purchase("t1", acknowledged = true))
+        val bought = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = expires)))
+        bought.restore(asking = false)
+        bought.computersAnswered(emptyList())
+        assertEquals("this phone's own", "a.ts.net=${expires.epochSecond}=play", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
+        val held = store(FakeComputers())
+        held.opened(emptyList())
+        assertTrue(held.onHold.value)
+        assertEquals("this phone's own, held", Coverage.None, held.coverage())
+    }
+
     /** A hold or pause lifted in Google Play while Ovenlight was away is found on the next return, so Settings and the launcher read Pilot Light as on. */
     @Test
     fun testAHoldLiftedOutsideOvenlightIsFoundOnReturn() = runTest {
