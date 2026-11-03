@@ -247,7 +247,8 @@ final class PilotLightStore: ObservableObject {
         }
         Task {
             await refresh()
-            sweepTestKey()
+            // Not in the test host, whose sweep would take the self key the tests make.
+            if !NodeManager.isRunningTests { sweepTestKey() }
         }
     }
 
