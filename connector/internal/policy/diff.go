@@ -77,10 +77,15 @@ type diffOp struct {
 	ai, bi int // line index in a and b where this op sits
 }
 
-// diffLines is Myers' O(ND) algorithm: policy edits are small, so D stays small.
+// maxDiffD bounds diffLines' edit distance, and with it the trace it keeps (about
+// 2*maxDiffD² ints), past which the whole text is one hunk.
+const maxDiffD = 1000
+
+// diffLines is Myers' O(ND) algorithm: policy edits are small, so D stays small. Past
+// maxDiffD it deletes all of a and adds all of b.
 func diffLines(a, b []string) []diffOp {
 	n, m := len(a), len(b)
-	maxD := n + m
+	maxD := min(n+m, maxDiffD)
 	offset := maxD
 	v := make([]int, 2*maxD+2)
 	var trace [][]int
@@ -104,7 +109,14 @@ func diffLines(a, b []string) []diffOp {
 			}
 		}
 	}
-	return nil
+	ops := make([]diffOp, 0, n+m)
+	for i, line := range a {
+		ops = append(ops, diffOp{kind: '-', text: line, ai: i})
+	}
+	for i, line := range b {
+		ops = append(ops, diffOp{kind: '+', text: line, ai: n, bi: i})
+	}
+	return ops
 }
 
 func backtrack(a, b []string, trace [][]int, d, offset int) []diffOp {

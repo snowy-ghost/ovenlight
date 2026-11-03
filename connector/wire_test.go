@@ -98,6 +98,8 @@ func wireFixture(t *testing.T) *daemon {
 				RemovedAt: &removed, RemovedWhy: "removed by the owner", DeviceGone: true},
 			{DeviceID: "nAnniePhone", Person: "8e9f0a1b2c", Name: "Annie", App: "coach", DeviceName: "annie-pixel", InviteID: group.ID,
 				ClaimedAt: wireT0.Add(3*day + time.Hour)},
+			{DeviceID: "nReviewPhone", Person: review.Person, Name: "App Review", App: "coach", DeviceName: "review-iphone", InviteID: review.ID,
+				ClaimedAt: wireT0.Add(3*day + 2*time.Hour)},
 		},
 		Feedback: []Feedback{
 			{ID: "e1f2a3b4c5", At: wireT0, App: "coach", From: "Alex", Role: "owner", UserID: "alex@example.com", Device: "alex-iphone",

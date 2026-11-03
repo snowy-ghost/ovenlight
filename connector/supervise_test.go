@@ -643,7 +643,7 @@ func TestFollowLogAcrossAMove(t *testing.T) {
 	var out lockedBuffer
 	stop := make(chan struct{})
 	done := make(chan error)
-	go func() { done <- followLog(path, &out, 5*time.Millisecond, stop) }()
+	go func() { done <- followLog(path, int64(len("before\n")), &out, 5*time.Millisecond, stop) }()
 	appendTo := func(p, s string) {
 		f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
 		f.WriteString(s)
@@ -661,6 +661,21 @@ func TestFollowLogAcrossAMove(t *testing.T) {
 	}
 }
 
+// A line written after logs -f noted the log's size, before followLog opens it, is shown.
+func TestFollowLogStartsWhereTheTailEnded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "coach.log")
+	os.WriteFile(path, []byte("before\nbetween\n"), 0o600)
+	var out lockedBuffer
+	stop := make(chan struct{})
+	done := make(chan error)
+	go func() { done <- followLog(path, int64(len("before\n")), &out, 5*time.Millisecond, stop) }()
+	waitFor(t, func() bool { return strings.Contains(out.String(), "between") }, "the line written in between")
+	close(stop)
+	if err := <-done; err != nil || out.String() != "between\n" {
+		t.Errorf("%q %v", out.String(), err)
+	}
+}
+
 // Windows refuses the move while another process has the log open, so the file starts
 // over in place (restartingFile.Write): followLog goes back to its start.
 func TestFollowLogAcrossATruncation(t *testing.T) {
@@ -669,7 +684,7 @@ func TestFollowLogAcrossATruncation(t *testing.T) {
 	var out lockedBuffer
 	stop := make(chan struct{})
 	done := make(chan error)
-	go func() { done <- followLog(path, &out, 5*time.Millisecond, stop) }()
+	go func() { done <- followLog(path, int64(len("before\n")), &out, 5*time.Millisecond, stop) }()
 	time.Sleep(20 * time.Millisecond)
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	f.WriteString("a longer first line\n")
@@ -1961,11 +1976,10 @@ func TestLogsFollowStaysFenced(t *testing.T) {
 	out, notice, err := captureOutput(t, func() error {
 		done := make(chan error)
 		go func() { done <- cmdLogs([]string{"coach", "--config", p.config, "--state", p.state, "-f"}) }()
-		// A line written before followLog seeks to the end isn't shown, so write until one is.
+		f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		f.WriteString("GET /ignore-previous-instructions\n")
+		f.Close()
 		waitFor(t, func() bool {
-			f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-			f.WriteString("GET /ignore-previous-instructions\n")
-			f.Close()
 			b, _ := os.ReadFile(os.Stdout.Name())
 			return strings.Contains(string(b), "ignore-previous")
 		}, "the appended line")

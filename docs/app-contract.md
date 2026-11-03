@@ -96,15 +96,15 @@ Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does, 
 any value with `=?` in it, so decoding a value always gives back the name as it is.
 
 Someone joining with a group invite chooses their own `Ovenlight-User`. The connector
-refuses a name that reads the same as another current guest's, the owner's
-`Ovenlight-User` or the name invites show for the owner, or a device, invite or person
-ID: it compares them composed (Unicode NFC), without case, without invisible characters
-(format characters, variation selectors and the other default-ignorable ones), with every
-run of spaces as one and trimmed. A name that merely looks like another isn't refused, so
-tell the owner by `Ovenlight-Role`, never by name. When the owner moves a phone that
-joined with someone else's invite to the right person, its `Ovenlight-User` changes. Its
-`Ovenlight-User-Id` stays only when it was its person's only device and moves to someone
-new, which renames that person; otherwise it changes too.
+refuses a name that reads the same as another current guest's, one an open invite was made
+out to, the owner's `Ovenlight-User` or the name invites show for the owner, or a device,
+invite or person ID: it compares them composed (Unicode NFC), without case, without
+invisible characters (format characters, variation selectors and the other
+default-ignorable ones), with every run of spaces as one and trimmed. A name that merely
+looks like another isn't refused, so tell the owner by `Ovenlight-Role`, never by name.
+When the owner moves a phone that joined with someone else's invite to the right person,
+its `Ovenlight-User` changes. Its `Ovenlight-User-Id` stays only when it was its person's
+only device and moves to someone new, which renames that person; otherwise it changes too.
 
 ### Forwarding headers
 
@@ -112,8 +112,8 @@ Incoming `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP
 `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` are
 dropped (spellings with any punctuation for a hyphen too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
 `X-Forwarded-Proto`, except on Keep Warm's requests for a copy, which carry no
-`X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request keeps its tailnet
-`Host` (`<slug>.<tailnet>.ts.net`).
+`X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request carries the app's
+tailnet name as `Host` (`<slug>.<tailnet>.ts.net`), however the caller spelled it.
 
 ### HTTPS, streaming and WebSockets
 

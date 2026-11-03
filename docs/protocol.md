@@ -106,9 +106,13 @@ describes the app for the launcher:
  "version": 1}
 ```
 
-`icon` (a path on the app's own origin), `themeColor` and `shareTarget` may be `null`. In
-`shareTarget`, `action` is a path on the app's own origin, `method` is `GET` or `POST`, and
-`params` holds at least one of `title`, `text` and `url`. The phone sends a share with
+`icon` (a path on the app's own origin), `themeColor` and `shareTarget` may be `null`.
+When the connector's read of the app fails, the answer leaves `shareTarget` out, and the
+phone keeps the target it saved. In `shareTarget`, `action` is a path on the app's own
+origin, `method` is `GET` or `POST`, and `params` holds `text`, `url` or both, and may
+hold `title`. Phones drop a target whose `action`, `method`, `enctype` and `params` names
+come to more than 2,048 UTF-16 units together, counted as this answer gives them. The phone
+sends a share with
 `Ovenlight-Share: 1` where it can (Android's POST takes no headers), which keeps the request
 out of the sender's copy and doesn't reach the app. The phone ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
 in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
@@ -338,7 +342,7 @@ CORS preflight the API never grants.
 | `GET /v1/apps` | this connector's apps: `slug`, `name`, `url`, `state`, `online`, `shareable`, `guests`, `keepWarm` (`owner`, `everyone` or `off`) |
 | `POST /v1/invites` | `{"to": "Sam", "app": "<slug>"}` for someone new; for someone already shared with, `{"person": "<ID>", "app": "<slug>"}`, or `{"to": "Sam", "existing": true, "app": "<slug>"}` by name; `{"group": "Family chat", "app": "<slug>"}` for a group invite, labeled as the owner calls the group (1 to 64 characters, no control characters), with none of the others |
 | `DELETE /v1/invites/{id}` | cancel an open invite: an unused one, or a review or group invite with places left (devices that claimed it keep the app) |
-| `GET /v1/guests` | `can` (what this connector does beyond the first release's sharing, which the phone offers only when listed: `group` invites and `move`), `guests` (removed ones too, with `removedAt`; `lastOpened`, the day the device last opened the app, as `2026-10-13` on the computer's calendar, from `openedSince` on), `invites` (open invites to one person each), `unclaimed`, `openedSince`, `taggedDevices` (`apps`, `guests` and every tagged device in the tailnet, `tailnet`, as of `lastSync`), `lastSync`, `syncError`, `policyWarning` (one sentence while the tailnet policy lets guest devices reach more than their apps), `groupInvites` (below); `ovenlight guests --json` prints the same view, but fences in `<untrusted-...>` tags each guest's `name` and `deviceName`, each unclaimed device's `name` and `hostname`, and the `to` of each invite in `invites`. This API sends them unfenced |
+| `GET /v1/guests` | `can` (what this connector does beyond the first release's sharing, which the phone offers only when listed: `group` invites and `move`), `guests` (removed ones too, with `removedAt`; `lastOpened`, the day the device last opened the app, as `2026-10-13` on the computer's calendar, from `openedSince` on. `review` marks a device that joined through a review invite: it can't be moved), `invites` (open invites to one person each), `unclaimed`, `openedSince`, `taggedDevices` (`apps`, `guests` and every tagged device in the tailnet, `tailnet`, as of `lastSync`), `lastSync`, `syncError`, `policyWarning` (one sentence while the tailnet policy lets guest devices reach more than their apps), `groupInvites` (below); `ovenlight guests --json` prints the same view, but fences in `<untrusted-...>` tags each guest's `name` and `deviceName`, each unclaimed device's `name`, `hostname` and `os`, and the `to` of each invite in `invites`. This API sends them unfenced |
 | `POST /v1/guests/{deviceId}/move` | puts a guest device, with every app it holds, under another person: someone new, `{"to": "Annie"}`, whose name must be free, or someone already shared with, `{"to": "Annie", "existing": true}` or `{"person": "<ID>"}`. Answers `{"from", "to", "person", "guests"}`: the old and new names, the person ID the device now has and its records, with `errors` too when the move was made but something after it failed (saving it, or the device's tags in the tailnet), each a sentence to show. See [Moving a phone](#moving-a-phone). 404 `not_found` for a device with no current app, 400 `bad_request` for a move to the device's own person, a name taken or unknown, someone the owner took off an app the device holds (naming the apps), or a device that joined through a review invite |
 | `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review or group invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID. The answer's `openGroups`, present when any, lists as `{"id", "label"}` each group invite still open that a removed device joined through: the person can't come back with it on a phone still in the tailnet, but on any other phone, as anyone else holding the link, they still can, so the phone offers to cancel it too (`ovenlight revoke` prints `ovenlight share --cancel <id>`) |
 | `GET /v1/feedback` | the inbox, newest first; `?app=<slug>`, `?limit=<n>`. `ovenlight feedback --json`, the MCP server's `feedback_list`, and `status` (MCP and `--json`, `sharing.latestFeedback`) use the same view, but fence what guests wrote and every `pageUrl` in `<untrusted-...>` tags. This API sends them unfenced |
@@ -571,7 +575,11 @@ one someone shared, when its host is a `ts.net` name:
 
 - **Asking:** at launch Ovenlight takes provisional authorization, which asks nothing, so
   the first notifications arrive quietly in Notification Center, with Keep and Turn Off.
-  The owner is asked for full authorization after buying Pilot Light.
+  The owner is asked for full authorization once Pilot Light first covers the phone,
+  whether from a purchase or restore on it or from a computer that holds one. A guest is
+  asked once, the first time Ovenlight comes to the front while a quiet notification from
+  a shared app waits in Notification Center, after a line that names the app and who
+  shared it.
 - **The keys:** one for each app, made on first use and kept in the Keychain in a group
   the notification extension shares, readable after the first unlock, on this device only.
   Each key's Keychain account is the SHA-256 of its app's host, in hex, so the keys left

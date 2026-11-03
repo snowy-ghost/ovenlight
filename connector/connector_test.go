@@ -158,9 +158,10 @@ func TestDecideRole(t *testing.T) {
 	}
 }
 
-func TestProxyRewriteSetsIdentityAndKeepsHost(t *testing.T) {
+func TestProxyRewriteSetsIdentityAndTheTailnetHost(t *testing.T) {
 	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{}, nil)
-	in := httptest.NewRequest("GET", "https://coach.tail1.ts.net/cards?x=1", nil)
+	n.dnsName = "coach.tail1.ts.net"
+	in := httptest.NewRequest("GET", "https://Coach.Tail1.ts.net.:443/cards?x=1", nil) // a spelling sameHost lets in
 	in.Header.Set("Ovenlight-Role", "owner")
 	in.Header.Set("X-Real-Ip", "10.0.0.1")
 	in.Header.Set("Forwarded", "for=10.0.0.1")
@@ -176,8 +177,8 @@ func TestProxyRewriteSetsIdentityAndKeepsHost(t *testing.T) {
 	if out.URL.String() != "http://127.0.0.1:4317/cards?x=1" {
 		t.Errorf("upstream URL = %s", out.URL)
 	}
-	if out.Host != "coach.tail1.ts.net" {
-		t.Errorf("Host = %q, want the tailnet host", out.Host)
+	if out.Host != "coach.tail1.ts.net" || out.Header.Get("X-Forwarded-Host") != "coach.tail1.ts.net" {
+		t.Errorf("Host = %q, X-Forwarded-Host = %q, want the tailnet name", out.Host, out.Header.Get("X-Forwarded-Host"))
 	}
 	if out.Header.Get("Ovenlight-Role") != "owner" || out.Header.Get("Tailscale-User-Login") != "d@example.com" {
 		t.Errorf("identity headers = %v", out.Header)
@@ -193,6 +194,21 @@ func TestProxyRewriteSetsIdentityAndKeepsHost(t *testing.T) {
 	}
 	if out.Header.Get("X-Forwarded-Proto") != "https" {
 		t.Errorf("X-Forwarded-Proto = %q", out.Header.Get("X-Forwarded-Proto"))
+	}
+}
+
+// The access log shows a response's final code, not an informational one before it.
+func TestStatusRecorderSkipsInformationalCodes(t *testing.T) {
+	rec := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	rec.WriteHeader(http.StatusEarlyHints)
+	rec.WriteHeader(http.StatusNotFound)
+	if rec.code() != http.StatusNotFound {
+		t.Errorf("code = %d", rec.code())
+	}
+	rec = &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	rec.WriteHeader(http.StatusSwitchingProtocols)
+	if rec.code() != http.StatusSwitchingProtocols {
+		t.Errorf("upgrade code = %d", rec.code())
 	}
 }
 
@@ -375,8 +391,9 @@ func TestShareTarget(t *testing.T) {
 		{"no action", `{"params": {"url": "url"}}`, nil, "it names no action"},
 		{"empty action", `{"action": " ", "params": {"url": "url"}}`, nil, "it names no action"},
 		{"another method", `{"action": "/share", "method": "PUT", "params": {"url": "url"}}`, nil, "only GET and POST"},
-		{"no params", `{"action": "/share", "params": {}}`, nil, "no title, text or url"},
-		{"only files", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"files": []}}`, nil, "no title, text or url"},
+		{"no params", `{"action": "/share", "params": {}}`, nil, "no text or url"},
+		{"only a title", `{"action": "/share", "params": {"title": "title"}}`, nil, "no text or url"},
+		{"only files", `{"action": "/share", "method": "POST", "enctype": "multipart/form-data", "params": {"files": []}}`, nil, "no text or url"},
 		{"wrong shape", `"share"`, nil, "isn't an object"},
 		// The phones read these the same way (testAShareTargetReadsAsTheConnectorReadsIt).
 		{"empty method", `{"action": "/share", "method": "", "params": {"text": "t"}}`, nil, "method"},
@@ -384,8 +401,16 @@ func TestShareTarget(t *testing.T) {
 		{"numeric method", `{"action": "/share", "method": 5, "params": {"text": "t"}}`, nil, "its method isn't a string"},
 		{"empty enctype", `{"action": "/share", "method": "POST", "enctype": "", "params": {"text": "t"}}`, nil, "enctype"},
 		{"numeric param", `{"action": "/share", "params": {"url": 1, "text": "t"}}`, nil, "its params' url isn't a string"},
-		{"upper-case keys", `{"ACTION": "/share", "Method": "POST", "Params": {"URL": "u"}}`, nil, "no title, text or url"},
+		{"upper-case keys", `{"ACTION": "/share", "Method": "POST", "Params": {"URL": "u"}}`, nil, "no text or url"},
 		{"padded action", `{"action": " /share ", "params": {"text": "t"}}`, &ShareTarget{"/share", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
+		// The phones drop a target whose six fields come to more than 2048 UTF-16 units.
+		{"past the bound together", `{"action": "/` + strings.Repeat("a", 1499) + `", "params": {"text": "` + strings.Repeat("t", 600) + `"}}`,
+			nil, "come to 2136 UTF-16 units"},
+		{"at the bound", `{"action": "/` + strings.Repeat("a", 1499) + `", "params": {"text": "` + "\U0001F600" + strings.Repeat("t", 510) + `"}}`,
+			&ShareTarget{"/" + strings.Repeat("a", 1499), "GET", urlencoded, ShareParams{Text: "\U0001F600" + strings.Repeat("t", 510)}}, ""},
+		// Encoded as RFC 3986 asks, so Android's java.net.URI parses it.
+		{"loose query", `{"action": "/share?tag=a b&x={y}&p=100%&e=%41&é=[1]", "params": {"text": "t"}}`,
+			&ShareTarget{"/share?tag=a%20b&x=%7By%7D&p=100%25&e=%41&%C3%A9=%5B1%5D", "GET", urlencoded, ShareParams{Text: "t"}}, ""},
 	}
 	for _, c := range cases {
 		var m webManifest
@@ -526,6 +551,42 @@ func TestIsGETShareReadsTheLastManifest(t *testing.T) {
 	n.isGETShare(&url.URL{Path: "/notes", RawQuery: "x=1"})
 	if got := pages.Load(); got != 1 {
 		t.Errorf("the app's page was read %d times, want 1", got)
+	}
+}
+
+// After a read that failed before reaching the manifest's share target, ovenlight.json
+// leaves shareTarget out, so a phone keeps the one it saved. A manifest with none says null.
+func TestAFailedReadLeavesTheShareTargetOut(t *testing.T) {
+	for _, tc := range []struct {
+		name, page, manifest string
+		code                 int
+		has                  bool
+	}{
+		{"page fails", "", "", http.StatusServiceUnavailable, false},
+		{"manifest fails", `<link rel="manifest" href="/m.json">`, "", http.StatusServiceUnavailable, false},
+		{"manifest has none", `<link rel="manifest" href="/m.json">`, `{"theme_color": "#fff"}`, http.StatusOK, true},
+	} {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if (r.URL.Path == "/" && tc.page == "") || (r.URL.Path != "/" && tc.manifest == "") {
+				http.Error(w, "starting", tc.code)
+			} else if r.URL.Path == "/" {
+				fmt.Fprint(w, tc.page)
+			} else {
+				fmt.Fprint(w, tc.manifest)
+			}
+		})
+		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+		t.Cleanup(n.cancel)
+		n.refreshMeta()
+		data, err := json.Marshal(n.lastManifest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var answer map[string]json.RawMessage
+		json.Unmarshal(data, &answer)
+		if target, has := answer["shareTarget"]; has != tc.has || (has && string(target) != "null") {
+			t.Errorf("%s: ovenlight.json is %s", tc.name, data)
+		}
 	}
 }
 

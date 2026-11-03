@@ -237,7 +237,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 	s.printf("\n%s\n", diff)
 	s.printf("Safety report:\n")
 	s.printf("  - Each shareable app has its own tags: guests invited to an app (%s) reach only that app's node (%s),\n    on port %d: not your devices, not your other apps, not the admin port %d.\n",
-		policy.GuestTag("<app>"), policy.AppTag("<app>"), policy.DefaultPort, adminPort)
+		policy.GuestTag("<app>"), policy.AppTag("<app>"), policy.DefaultPort, policy.DefaultAdminPort)
 	if len(report.Exposed) == 0 {
 		s.printf("  - Guests see only the app nodes they may reach, never your devices.\n")
 	} else {
