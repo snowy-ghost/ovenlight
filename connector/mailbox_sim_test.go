@@ -37,7 +37,7 @@ func TestMailboxSimulator(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
+				holds: map[string]time.Time{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
 			// 40 minutes either way. The day's writes run short enough that pacing decides.
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -97,6 +97,8 @@ type sim struct {
 	heard      bool                 // whether one of its writes was answered
 	probeDay   time.Time            // its relay day
 	crash      int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
+	cutAt      time.Time            // when it did
+	unsettled  map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	atProbe    simReading           // the day's writes left as the probe's answer said
 	holds      map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
 	ahead      bool                 // whether the relay holds an index seq more than a day ahead
@@ -619,6 +621,11 @@ func (m *sim) restart(lost bool) {
 func (m *sim) cut() {
 	m.crash = 0
 	m.note("the connector stops between the probe's answer and the round's settle")
+	for key, s := range m.slots {
+		if !s.landed.Before(m.cutAt) {
+			m.unsettled[key] = true
+		}
+	}
 	m.restore(filepath.Join(m.d.stateDir, "mailbox.json"), m.failing["mailbox.json"])
 	delete(m.failing, "mailbox.json")
 	reading := m.atProbe
@@ -672,7 +679,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	if m.crash == 1 && m.probing && m.heard {
 		path := filepath.Join(m.d.stateDir, "mailbox.json")
 		saved, _ := os.ReadFile(path)
-		m.crash, m.failing["mailbox.json"] = 2, saved
+		m.crash, m.cutAt, m.failing["mailbox.json"] = 2, m.relayNow(), saved
 		m.unsave(path)
 	}
 	at := m.relayNow()
@@ -1010,6 +1017,7 @@ func (m *sim) watch() {
 			}
 		}
 		s.landed, s.since = w.at, time.Time{}
+		delete(m.unsettled, w.slot)
 	}
 	m.watched = len(m.puts)
 	if !m.short.IsZero() && m.short.Before(day) {
@@ -1224,7 +1232,9 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		if m.d.pilot.box.ledger.Read().Rebuilding != nil {
 			for _, p := range m.phones {
 				slot := slotOf(m.t, p.device)
-				if s := m.slots[slot]; p.gone < 0 && s != nil && !s.landed.IsZero() && f.box[slot] != nil && !listed[slot] {
+				// A copy that landed in a round whose settle was lost isn't known to have landed,
+				// and goes again after the index that ends the rebuild drops it.
+				if s := m.slots[slot]; p.gone < 0 && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && f.box[slot] != nil && !listed[slot] {
 					m.fail("an index drops slot %s, whose copy landed since the ledger started over (index invariant)", slot)
 					return nil
 				}
