@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.math.pow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -964,25 +966,23 @@ class NodeManager(
     /**
      * The end of a Sign Out: the owner's node logs out and goes, then what it found. A call
      * while one runs waits for it, and goes again if it marked a Sign Out after that one
-     * cleared its mark.
+     * cleared its mark. A pass that fails throws in each call waiting on it.
      */
     private suspend fun forgetOwner() {
         do {
-            val pass = signOut ?: scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    forgetOwnerSteps()
-                } finally {
+            val pass = signOut ?: CompletableDeferred<Unit>().also { pass ->
+                signOut = pass
+                scope.launch {
+                    val ended = runCatching { forgetOwnerSteps() }
                     signOut = null
+                    pass.completeWith(ended)
                 }
-            }.also {
-                signOut = it
-                it.start()
             }
-            pass.join()
+            pass.await()
         } while (ownerSignOutPending)
     }
 
-    private var signOut: Job? = null
+    private var signOut: CompletableDeferred<Unit>? = null
 
     private suspend fun forgetOwnerSteps() {
         // Held forgotten till its end, so a start from a return to the front or Reconnect can't bring the old login or name back.
