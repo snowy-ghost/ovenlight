@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -5311,6 +5310,81 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 	}
 }
 
+// An off that lands during a lost ledger's rebuild stays named by the index that ends it,
+// though a copy written ahead over it hasn't landed: the relay holds the record there, not
+// a copy from before.
+func TestMailboxRebuildKeepsAnOffItLanded(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	ipad := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", false)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from, slot, held := indexes(), slotOf(t, sam.device), slotOf(t, ipad.device) // the iPad's, refused throughout, so the rebuild lasts
+	refuse := func(slots ...string) {
+		s.refusePut(func(name string, _ []byte) *push.Error {
+			if slices.Contains(slots, name) {
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+			}
+			return nil
+		})
+	}
+	refuse(slot, held)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	refuse(held)
+	s.keepWarm("coach", keepWarmOwner)
+	s.live(10 * time.Minute)
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("Sam's slot with Keep Warm for the owner: %s", got)
+	}
+	refuse(slot, held)
+	s.keepWarm("coach", keepWarmEveryone)
+	s.write("coach")
+	for i := 0; indexes() == from; i++ {
+		if i == 60 {
+			t.Fatal("no index in the 30 hours after the loss")
+		}
+		s.round(30 * time.Minute)
+	}
+	if s.relay.object(slot) == nil {
+		t.Fatal("the index that ended the rebuild deleted Sam's off")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot after the index: %s", got)
+	}
+}
+
+// A lost ledger's rebuild whose first round ran with the clock a week ahead still ends a
+// day after the clock is right.
+func TestMailboxRebuildDayFollowsTheClockBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from, slot := indexes(), slotOf(t, sam.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.clock.step(7 * 24 * time.Hour)
+	s.round(0)
+	s.clock.step(-7 * 24 * time.Hour)
+	for i := 0; indexes() == from; i++ {
+		if i == 50 {
+			t.Fatal("no index in the 25 hours after the clock was right")
+		}
+		s.round(30 * time.Minute)
+	}
+}
+
 // A lost ledger's rebuild into a box its old objects fill, every new body refused
 // over_quota, ends at its day: the index frees the room and the copies land after it. So
 // does one with an app whose server stopped, once the server answers again.
@@ -6367,6 +6441,136 @@ func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// A spent day still builds once a pace for a person whose slot holds a copy, so an app
+// that now refuses them their start page has their copy wiped on the room the relay keeps
+// for revocations, not on its next day.
+func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
+	s, owner, phones, people := shortDay(t, 60, "Sam", "Kim")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.remove(people[1]) // which hears none left
+	s.round(0)
+	s.round(10 * time.Second)
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("copies %q after the day's writes were spent", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace + 10*time.Minute)
+	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot once the app refused Sam on a spent day: %s", got)
+	}
+	if s.current(owner) {
+		t.Error("the owner's changed copy went on a spent day")
+	}
+	a.mu.Lock()
+	asked := len(a.asked)
+	a.mu.Unlock()
+	s.live(mailboxPace)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.asked) > asked+1 {
+		t.Errorf("built more than once a pace on a spent day: %q", a.asked[asked:])
+	}
+}
+
+// The relay's word that none of its day's writes are left is saved as it comes, as the
+// day's first word is, though the pace's floor was saved already: a restart before the
+// round's settle would otherwise send one more copy on the room the relay keeps for
+// revocations.
+func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
+	s, _, _, _ := shortDay(t, 2000)
+	s.addApp("zeta")
+	s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(mailboxPace)
+	now := s.clock.now()
+	s.clock.add(paceOf(now).Add(mailboxPace + time.Second).Sub(now))
+	s.write("coach") // the owner's copy that takes the pace's floor
+	s.live(3 * time.Minute)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	var zero, saved bool
+	var disk mailbox.Writes
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		switch {
+		case !zero && strings.HasPrefix(name, push.BoxBody+"/"):
+			s.relay.mu.Lock()
+			s.relay.writes, zero = s.relay.wrote[day]+1, true // another computer spent the rest
+			s.relay.mu.Unlock()
+		case zero && !saved && strings.HasPrefix(name, push.BoxManifest+"/"):
+			raw, err := os.ReadFile(filepath.Join(s.d.stateDir, "mailbox.json"))
+			var rec mailbox.Record
+			if err == nil {
+				err = json.Unmarshal(raw, &rec)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			disk, saved = rec.Writes, true
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("zeta")
+	s.live(3 * time.Minute)
+	if !saved {
+		t.Fatal("no manifest went after the body that spent the day")
+	}
+	if disk.Left != 0 || disk.Day != day.Unix()/86_400 {
+		t.Errorf("the ledger on disk once the relay said none are left: %d left on day %d", disk.Left, disk.Day)
+	}
+}
+
+// A computer more than relayAhead behind the relay still paces by the relay's day: once
+// the relay said none of its writes are left, copies wait for its next, as only the stamps
+// of the sleep alert take the relay's time cut to relayAhead.
+func TestMailboxBudgetFollowsARelayDaysAhead(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60)
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(48 * time.Hour) }
+	s.relay.writes = 1 // the relay's day two ahead has one write left
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace) // the day's first copy, which hears that none are left
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Errorf("copies %q once the relay two days ahead said none of its writes are left", got)
+	}
+}
+
+// A copy that goes as a pace ends and lands in the next is charged to the next, floor and
+// all: the next owner's copy waits for the pace after, as the pace's share is spent.
+func TestMailboxBudgetChargesACopyWhereItLands(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60)
+	s.addApp("zeta")
+	other := s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(mailboxPace)
+	now := s.clock.now()
+	end := paceOf(now).Add(2 * mailboxPace)
+	s.clock.add(end.Add(-70 * time.Second).Sub(now))
+	s.write("coach")
+	s.write("zeta")
+	crossed := false
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if !crossed && strings.HasPrefix(name, push.BoxBody+"/") {
+			crossed = true
+			s.clock.add(end.Add(time.Second).Sub(s.clock.now())) // a slow upload
+		}
+	}
+	s.relay.mu.Unlock()
+	s.round(68 * time.Second)
+	if !crossed {
+		t.Fatal("no copy went as the pace ended")
+	}
+	if s.current(owner) && s.current(other) {
+		t.Error("both of the owner's copies went in the pace the first one's writes landed in")
+	}
+}
+
 // A manifest the relay refuses stale spent a write all the same, as the relay counts it
 // before its seq check: the pace charges the tries of a seq climbing past one never
 // noted, so the copies after them don't go past the day's writes.
@@ -6618,8 +6822,7 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 			}
 			s.d.pilot.box = box
 			s.clock.add(time.Second) // a restart takes at least that
-			restart := s.clock.now().UnixMilli()
-			indexes := len(s.relay.calls("/v1/box/index"))
+			indexes, puts := len(s.relay.calls("/v1/box/index")), len(s.relay.calls("/v1/box/"+slotOf(t, owner.device)))
 			s.write("coach")
 			s.round(mailboxAfterWrite)
 			if lost {
@@ -6628,9 +6831,9 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 			if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 1 || !s.current(owner) {
 				t.Fatalf("after the restart: %d indexes, the owner's copy %q", got, s.start(owner))
 			}
-			// From the clock, not from a stale refusal's jump.
-			if seq, _ := strconv.ParseInt(s.relay.calls("/v1/box/index")[indexes].Seq, 10, 64); seq < restart {
-				t.Errorf("the index after the restart went at seq %d, below the clock's %d", seq, restart)
+			// Its seq from the clock, with no stale try first.
+			if got := len(s.relay.calls("/v1/box/"+slotOf(t, owner.device))) - puts; got != 1 {
+				t.Errorf("after the restart: %d PUTs of the owner's copy", got)
 			}
 		})
 	}

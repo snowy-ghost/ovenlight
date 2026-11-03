@@ -530,7 +530,8 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
-		if rb.Until.IsZero() {
+		// A day from the first round, or from now if the clock ran ahead at it.
+		if rb.Until.IsZero() || rb.Until.Sub(now) > 24*time.Hour {
 			rb.Until = now.Add(24 * time.Hour)
 			if err := box.ledger.Edit(func(f *mailbox.Record) {
 				if f.Rebuilding != nil {
@@ -734,8 +735,14 @@ func (r *boxRound) consider(j *job) {
 	if w := box.waits[j.key]; !owed && (!w.lasting || w.cut) && !r.tooLarge[app] {
 		r.wanted = append(r.wanted, j.slots()...) // what the relay won't take holds no index off
 	}
-	if owed || box.waiting(j.key, app, r.now) || box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting {
-		return // a spent day's copies and starters wait for the relay's next, with no build each pace
+	// A spent day's copies and starters wait for the relay's next, with no build each pace,
+	// but for a person whose slot holds a copy: built at the pace all the same, to find an
+	// off, which goes on the room kept for revocations.
+	j.spent = box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting
+	if owed || box.waiting(j.key, app, r.now) || j.spent && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
+		return r.rec.Slots[key].Kind == mailbox.KindCopy
+	})) {
+		return
 	}
 	_, reason := box.waits[j.key]
 	box.mu.Lock()
@@ -827,13 +834,15 @@ func (r *boxRound) finish() {
 			}
 			o, ended := r.outcome[j.key]
 			for _, key := range j.to {
-				box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
+				if !j.spent { // a spent day's copy didn't go (see consider)
+					box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
+				}
 				// One that sent nothing leaves a copy this round sent, and an early copy within
 				// its pace, as they are.
 				paced := j.paced(key)
 				last := box.paced[paced]
 				kept := last.copied.Equal(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
-				if ended && o <= jobNoCopy && !kept {
+				if (ended && o <= jobNoCopy || j.spent && !ended) && !kept {
 					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied}
 				}
 			}
@@ -888,6 +897,7 @@ type job struct {
 	owner   *copies.Manifest // a starter's: the owner's copy, which it holds only what matches of
 	err     error
 	tried   bool
+	spent   bool // built on a spent day only to find an off (see consider)
 }
 
 func (j *job) kind() string {
@@ -992,6 +1002,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 					r.revoke(key, slot, mailbox.KindOff)
 				}
 			}
+		case j.spent: // its copy waits for the relay's next day, and so does its wait
 		default:
 			for _, key := range j.to {
 				reg := j.reg(key)
@@ -1202,8 +1213,9 @@ func (r *boxRound) names() []string {
 }
 
 // named is whether the index lists the slot: it holds something the relay should keep.
-// While the ledger rebuilds, a copy or starter is named only once it landed since: the
-// relay may hold one from before there, whose bodies the ledger doesn't know.
+// While the ledger rebuilds, a copy or starter is named only once its slot landed
+// something since: the relay may hold one from before there, whose bodies the ledger
+// doesn't know.
 func (r *boxRound) named(key string) bool {
 	slot, ok := r.rec.Slots[key]
 	rb := r.rec.Rebuilding
@@ -1375,7 +1387,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if err == nil {
 			if !t.revocation() {
-				p.box.went(now, asGuest) // only one that goes takes the pace's floor
+				// Only one that goes takes the floor, of the pace its manifest lands in.
+				p.box.went(p.relayTime(p.now()), asGuest)
 			}
 			err = r.put(ctx, conn, t)
 			if relayCode(err) == push.CodeStale && strings.HasPrefix(t.key, push.BoxManifest+"/") {
@@ -1475,7 +1488,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
-	if err := r.store(ctx, conn, kind, name, object, seq, t.expires); err != nil {
+	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation()); err != nil {
 		if !t.revocation() && !errors.As(err, new(*push.Error)) {
 			r.pace(t, false) // no answer: it may have landed
 		}
@@ -1525,7 +1538,7 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 	if err != nil {
 		return err
 	}
-	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, time.Time{})
+	return r.store(ctx, conn, push.BoxBody, chunk.Name, object, 0, time.Time{}, true)
 }
 
 // hold leaves a copy or starter the pace's budget has no room for until release, as
@@ -1541,20 +1554,24 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new pool, a new day's or proof's, starts the pace with what was left before
-// this write (see budget), and is saved at once (see saveWrites).
-func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
+// this write (see budget), and so does the first of a copy's or starter's writes in a pace
+// (copying true), so one that goes as a pace ends is charged where its writes land. The first
+// answer for a pool is saved at once (see saveWrites), and so is the first that says none
+// are left, which holds copies for the rest of the day.
+func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time, copying bool) error {
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		pool := day != p.box.writes.Day || proofSum(r.proof) != p.box.writes.For
-		if pool {
+		if pool || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
+		save := pool || left <= 0 && p.box.writes.Left > 0
 		p.box.writes.Left, p.box.writes.Day, p.box.writes.For = left, day, proofSum(r.proof)
 		p.box.mu.Unlock()
-		if pool {
+		if save {
 			p.box.saveWrites()
 		}
 	}
@@ -1691,8 +1708,10 @@ func (r *boxRound) settle(lost map[string]bool) {
 		if rb := f.Rebuilding; rb != nil && r.cleared {
 			f.Rebuilding = nil
 		} else if rb != nil {
+			// A revocation landed holds the slot from before too: the index may name whatever
+			// is written ahead there after it.
 			for _, t := range r.targets {
-				if t.landed && !t.revocation() {
+				if t.landed {
 					rb.Slots[t.key] = true
 					for _, h := range t.bodies() {
 						rb.Bodies[r.rec.Bodies[h].Name] = true
