@@ -852,19 +852,23 @@ func TestValidateFeedbackDecodesTheWholeScreenshot(t *testing.T) {
 	}
 	valid := encode(40, 30)
 	cases := map[string][]byte{
-		"too wide":         encode(maxScreenshotSide+1, maxScreenshotSide/8+1),
-		"too many pixels":  encode(4200, 4200),
-		"header then junk": append(slices.Clone(valid[:33]), bytes.Repeat([]byte{0xAB}, 4096)...),
-		"trailing data":    append(slices.Clone(valid), 0),
-		"cut short":        valid[:len(valid)-20],
+		"too wide":                      encode(maxScreenshotSide+1, maxScreenshotSide/8+1),
+		"too many pixels":               encode(4200, 4200),
+		"over 32 times as tall as wide": encode(100, 3201),
+		"header then junk":              append(slices.Clone(valid[:33]), bytes.Repeat([]byte{0xAB}, 4096)...),
+		"trailing data":                 append(slices.Clone(valid), 0),
+		"cut short":                     valid[:len(valid)-20],
 	}
 	for name, img := range cases {
 		if _, _, err := validateFeedback(feedbackRequest{Screenshot: base64.StdEncoding.EncodeToString(img)}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, img, err := validateFeedback(feedbackRequest{Screenshot: base64.StdEncoding.EncodeToString(valid)}); err != nil || !bytes.Equal(img, valid) {
-		t.Errorf("valid screenshot: %v", err)
+	// A wide one lays out shorter than its column, whatever its shape.
+	for name, img := range map[string][]byte{"valid": valid, "32 times as wide as tall": encode(maxScreenshotSide, maxScreenshotSide/32)} {
+		if _, got, err := validateFeedback(feedbackRequest{Screenshot: base64.StdEncoding.EncodeToString(img)}); err != nil || !bytes.Equal(got, img) {
+			t.Errorf("%s screenshot: %v", name, err)
+		}
 	}
 }
 
