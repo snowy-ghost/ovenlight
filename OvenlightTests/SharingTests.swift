@@ -183,6 +183,13 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(marked?.unicodeScalars.count, InviteLink.maxLabel * 16, "a character's marks are read only so far")
     }
 
+    /// A line or paragraph separator would break a name across lines, so it reads as a space.
+    func testAnInviteLabelTurnsLineAndParagraphSeparatorsIntoSpaces() {
+        XCTAssertEqual(InviteLink.label("Sam\u{2028}Lee"), "Sam Lee")
+        XCTAssertEqual(InviteLink.label("Book\u{2029}Club"), "Book Club")
+        XCTAssertEqual(InviteLink.label("\u{2028}Sam\u{2029}"), "Sam", "trimmed at the ends")
+    }
+
     func testControlServerAndNetwork() throws {
         let link = try parse(connectorLink)
         XCTAssertTrue(link.usesTailscaleControl)
