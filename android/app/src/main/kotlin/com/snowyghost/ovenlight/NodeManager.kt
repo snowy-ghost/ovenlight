@@ -897,8 +897,10 @@ class NodeManager(
         mutableOwnerEnabled.value = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
         // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
-        preferences.putBoolean(if (preferences.getBoolean(SIGN_OUT_PENDING_KEY)) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
-        scope.launch { owner.start() }
+        val signingOut = preferences.getBoolean(SIGN_OUT_PENDING_KEY)
+        preferences.putBoolean(if (signingOut) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
+        // During a Sign Out the node starts when it ends ([forgetOwner]), under a name made after the old one went.
+        if (!signingOut) scope.launch { owner.start() }
     }
 
     /**

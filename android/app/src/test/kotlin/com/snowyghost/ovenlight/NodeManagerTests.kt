@@ -488,6 +488,26 @@ class NodeManagerTests {
         assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
     }
 
+    /** Use My Own Computers tapped while the node logs out starts nothing then: the node starts at the Sign Out's end, under a name made after the old one went. */
+    @Test
+    fun testATapDuringTheLogoutStartsTheNodeAfterTheOldNameGoes() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        val old = preferences.getString(NodeManager.HOST_NAME_KEY)
+        assertNotNull(old)
+        clients.onLogout = { nodes.enableOwner() }
+        nodes.disableOwner()
+        advanceTimeBy(2_500)
+        val new = preferences.getString(NodeManager.HOST_NAME_KEY)
+        assertNotNull("the node didn't start afresh", new)
+        assertNotEquals("the node started under the old name", old, new)
+        assertTrue(nodes.ownerEnabled.value)
+    }
+
     /**
      * Android only: 1.0.0 never wrote the mark, so owner mode off with the node's saved login
      * still on disk is a Sign Out it died during, which the update finishes as 1.0.0's next launch would have.
