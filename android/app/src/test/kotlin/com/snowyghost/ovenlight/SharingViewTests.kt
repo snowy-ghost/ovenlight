@@ -210,11 +210,13 @@ class SharingViewTests {
             AdminFeedback("f2", now.minusSeconds(7_200), "book-club", "Dimitri", "owner", note = "The cover is blurry."),
             // As the connector reads names: a hidden character doesn't tell it apart.
             AdminFeedback("f3", now.minusSeconds(10_800), "book-club", "You\u200B", "guest", note = "The search misses authors."),
+            AdminFeedback("f4", now.minusSeconds(14_400), "book-club", "Y\uFE0Fou\n", "guest", note = "The list forgets my place."),
         )
         show(state(listOf(machine.copy(feedback = feedback))))
         composeRule.onNodeWithText("Feedback").performClick()
         text("you (guest) · Book Club · 30 minutes ago").assertIsDisplayed()
         text("You\u200B (guest) · Book Club · 3 hours ago").assertIsDisplayed()
+        text("Y\uFE0Fou\n (guest) · Book Club · 4 hours ago").assertIsDisplayed()
         text("You · Book Club · 2 hours ago").assertIsDisplayed()
     }
 
