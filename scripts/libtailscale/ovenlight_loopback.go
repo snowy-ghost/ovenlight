@@ -82,7 +82,7 @@ func guardedLoopback(s *tsnet.Server) (addr, proxyCred, localAPICred string, err
 	return ln.Addr().String(), g.cred, localAPICred, nil
 }
 
-// waits holds what ends each node's upServer calls.
+// waits holds what ends each node's upServer calls, while any is waiting.
 var waits struct {
 	sync.Mutex
 	m map[*tsnet.Server]*upWait
@@ -91,10 +91,13 @@ var waits struct {
 type upWait struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	n      int // the upServer calls waiting on it
 }
 
 // upServer stands in for s.Up, which libtailscale runs on a context nothing ends, so a wait
-// for a login outlives the node, holding its caller's thread for good.
+// for a login outlives the node, holding its caller's thread for good. The last call to
+// return takes its entry out, so one that comes after closeServer, whose Up ends at once on
+// the closed node, keeps nothing.
 func upServer(s *tsnet.Server) (*ipnstate.Status, error) {
 	waits.Lock()
 	w := waits.m[s]
@@ -106,7 +109,16 @@ func upServer(s *tsnet.Server) (*ipnstate.Status, error) {
 		}
 		waits.m[s] = w
 	}
+	w.n++
 	waits.Unlock()
+	defer func() {
+		waits.Lock()
+		defer waits.Unlock()
+		if w.n--; w.n == 0 && waits.m[s] == w {
+			delete(waits.m, s)
+			w.cancel()
+		}
+	}()
 	return s.Up(w.ctx)
 }
 

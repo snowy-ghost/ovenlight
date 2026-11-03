@@ -366,6 +366,48 @@ func TestOvenlightCloseEndsTheWaitsForUp(t *testing.T) {
 	}
 }
 
+// A wait for Up that starts as the node closes ends, and neither it nor one that ended on
+// its own keeps the node's entry.
+func TestOvenlightAnUpAfterCloseEndsAndKeepsNothing(t *testing.T) {
+	held := func(s *tsnet.Server) bool {
+		waits.Lock()
+		defer waits.Unlock()
+		return waits.m[s] != nil
+	}
+	s := &tsnet.Server{Dir: t.TempDir(), ControlURL: "http://127.0.0.1:1", Ephemeral: true, Logf: logger.Discard}
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := upServer(s)
+		ended <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	if !held(s) {
+		t.Fatal("no entry for a wait under way")
+	}
+	if err := closeServer(s); err != nil {
+		t.Fatal(err)
+	}
+	<-ended
+	go func() {
+		_, err := upServer(s)
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("Up on a closed node succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a wait for Up after the close never ended")
+	}
+	if held(s) {
+		t.Error("a closed node's entry outlived its waits")
+	}
+}
+
 // The stacks of a close end up in a sysdiagnose, so nothing personal may reach them,
 // and a real runtime.Stack has to still read as function names.
 func TestOvenlightStackLinesKeepOnlyFunctionsAndFiles(t *testing.T) {
