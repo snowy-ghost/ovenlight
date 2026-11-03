@@ -1014,6 +1014,14 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = MainActor.assumeIsolated { PushRegistration.shared }
+        #if DEBUG
+        // Simulator testing: `-pushClaim <c>` brings the relay's challenge to a claim here, as
+        // its push would, since `simctl push` never reaches this delegate.
+        if let challenge = UserDefaults.standard.string(forKey: "pushClaim") {
+            self.application(application, didReceiveRemoteNotification: ["aps": ["content-available": 1], PushRegistration.claimField: challenge],
+                             fetchCompletionHandler: { _ in })
+        }
+        #endif
         return true
     }
 
