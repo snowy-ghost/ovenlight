@@ -2024,6 +2024,23 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(server.requests(to: "/share"), 0)
     }
 
+    /// The loaded page's own navigation cancelled, as when it goes somewhere else first, while a
+    /// share waits for the gate: the share still waits, with nothing said.
+    func testAShareWaitingForTheGateOutlastsThePagesCancelledNavigation() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.pretend(gate: .probing)
+        let share = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup")))
+        coordinator.share(share)
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+        XCTAssertEqual(coordinator.pendingShare?.url, share.url, "the share was dropped")
+        XCTAssertNil(coordinator.shareFailureOwed)
+    }
+
     /// The app answering a share with 204 has the words and shows nothing: the share is done, the
     /// page stays, and neither a failure after it nor a share after it is told as nothing sent.
     func testAShareTheAppAnswersWithNoContentIsntCalledFailed() async throws {
