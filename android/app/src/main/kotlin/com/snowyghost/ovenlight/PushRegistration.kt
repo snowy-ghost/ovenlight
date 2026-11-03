@@ -449,14 +449,16 @@ class PushRegistration(
             val retiring = binding.to?.let { to -> binding.secret?.let { PushKeys.Retired(to, it) } }
             binding = PushKeys.Binding(address, retired = binding.retired + listOfNotNull(retiring))
             if (!withContext(io) { keys.bind(binding) }) return@withLock false
+            // Its row goes now, and a grant that comes back claims at once, as a purchase in the same front.
             deleteDue = true
+            claimDue = true
         }
         if (deleteDue && binding.retired.isNotEmpty()) {
             deleteDue = false
-            // The relay answers 204 to every DELETE it takes, whether or not the secret matched.
+            // The relay answers 204 to every DELETE it takes, whether or not the secret matched, and a 4xx but a 429 to one it never will.
             val left = binding.retired.filter { retired ->
                 val status = relayCall("DELETE", JsonObject(mapOf("to" to PushRegistration.to(retired.to), "secret" to JsonPrimitive(retired.secret))))?.status
-                status == null || status == 429 || status !in 200 until 500
+                status != 204 && (status !in 400 until 500 || status == 429)
             }
             if (left != binding.retired) binding = binding.copy(retired = left).also { withContext(io) { keys.bind(it) } }
         }
@@ -678,13 +680,14 @@ class PushRegistration(
     }
 
     /**
-     * A claim landed for [app], already here: its key goes, and its next registration, due at
-     * once, makes and sends a new one, which takes the old one's place at its connector. What
-     * was sealed to the old key opens nowhere, and its slot in the mailbox is never asked again.
+     * A claim landed for [app], already here: a new key takes its key's place, and its next
+     * registration, due at once, sends it to its connector. What was sealed to the old key opens
+     * nowhere, and its slot in the mailbox is never asked again. The set with the new grant is
+     * put, so the relay's row stays. While no new key can be kept, the old one still goes.
      */
     suspend fun renew(app: WebApp) {
         val host = Discovery.normalizedHost(app.host)
-        withContext(io) { keys.delete(host) }
+        withContext(io) { if (keys.replace(host, owner = !app.isShared) == null) keys.delete(host) }
         // The key the removed device registered is gone, and the new one is owed its removal.
         devicesRemoved.removeAll { hostOf(it) == host }
         sent.remove(host)
