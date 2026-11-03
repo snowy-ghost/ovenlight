@@ -5888,6 +5888,37 @@ func TestMailboxBudgetCountsTheCopyThatHeardTheDay(t *testing.T) {
 	}
 }
 
+// A copy the budget holds back waits for the next pace by the relay's clock, however long
+// the round took to reach it.
+func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	s.clock.add(5 * time.Minute)
+	end := nextPace(s.clock.now())
+	slow := true
+	s.refusePut(func(string, []byte) *push.Error {
+		if slow {
+			slow = false
+			s.clock.add(2 * time.Minute) // the round's first upload
+		}
+		return nil
+	})
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	held := 0
+	for _, g := range guests {
+		key := "coach " + map[string]string{"Sam": "nG0", "Kim": "nG1"}[g.name]
+		if p := s.d.pilot.box.paced[key]; p.early {
+			held++
+			if release := p.at.Add(mailboxPace); release.Before(end) {
+				t.Errorf("%s's copy held until %v, before the pace ends at %v", g.name, release, end)
+			}
+		}
+	}
+	if held == 0 {
+		t.Fatal("no guest's copy was held back")
+	}
+}
+
 // A connector whose clock runs ahead of the relay's takes the writes left in the relay's
 // day before its midnight for the old day's, not the new one's.
 func TestMailboxBudgetKeepsTheRelaysDay(t *testing.T) {

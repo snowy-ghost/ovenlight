@@ -1275,7 +1275,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	probed := false
 	for i, t := range queue {
 		if !t.revocation() {
-			now := p.relayTime(r.now)
+			at := p.now() // this copy's turn, which may come well into the round
+			now := p.relayTime(at)
 			// A copy may spend past the pace's budget, which the paces after it take up, but
 			// not past the day's writes left, since the relay lets a small manifest into the
 			// room it keeps for revocations. Once the budget is spent, revocations' writes
@@ -1295,7 +1296,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				if guest {
 					p.box.short(now)
 				}
-				r.hold(t, r.now.Add(nextPace(now).Sub(now)))
+				r.hold(t, at.Add(nextPace(now).Sub(now)))
 				continue
 			}
 			p.box.went(now, guest)
@@ -1497,7 +1498,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
-		now := p.relayTime(r.now)
+		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		if day != p.box.leftDay || r.proof != p.box.leftFor {
 			p.box.paceAt, p.box.paceLeft = paceOf(now), left+1
