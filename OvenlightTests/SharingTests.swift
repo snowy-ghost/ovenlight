@@ -956,6 +956,22 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(registry.isShared("echo-board.taildef456.ts.net", outside: "m1"))
         XCTAssertNotNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m2", sharedBy: "Kim"))
     }
+
+    /// An app whose list couldn't be saved isn't added as far as its claim knows, and the same
+    /// add again saves the app it left listed.
+    func testAFailedRegistrySaveFailsTheAdd() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path) }
+        XCTAssertNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley"))
+        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.name), ["Echo Board"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        XCTAssertNotNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley"))
+        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.name), ["Echo Board", "Notes"])
+    }
 }
 
 final class GuestCleanupTests: XCTestCase {
@@ -1331,6 +1347,33 @@ final class GuestCleanupTests: XCTestCase {
         node.onGuestName("Annie")
         XCTAssertEqual(guests.knownName(for: invite), "Annie")
         XCTAssertEqual(MembershipStore()[membershipID]?.guestName, "Annie")
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// A claim the connector took whose app couldn't be saved stays for Try Again, so a
+    /// relaunch claims it again rather than losing the app.
+    @MainActor
+    func testAJoinWhoseSaveFailsKeepsItsClaim() async throws {
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let launcher = guests.registry, registry = AppRegistry(directory: dir, session: { _ in nil })
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path) }
+        guests.registry = registry
+        defer { guests.registry = launcher }
+        let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
+        await guests.claimed(invite.invite, in: membershipID, ClaimResponse(app: "echo-board", appName: "Echo Board", owner: "Riley"), node: node)
+        XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [invite.invite])
+        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.count, 0)
+        guests.registry = launcher
         await guests.cancel(invite.invite)
         await NodeManager.shared.removeGuest(membershipID)
     }

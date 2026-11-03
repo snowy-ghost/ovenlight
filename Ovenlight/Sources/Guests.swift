@@ -692,19 +692,7 @@ final class GuestManager: ObservableObject {
         }
         switch outcome {
         case .claimed(let response):
-            let (owner, appName, slug) = response.names(for: invite)
-            // A starter app for the host, whichever invite opened it, is the one returned.
-            guard let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner) else {
-                return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
-            }
-            store.update(membershipID) {
-                $0.pendingClaims.removeAll { $0.invite.invite == inviteID }
-                $0.ownerName = owner
-                if let name = InviteLink.label(response.name) { $0.guestName = name }
-            }
-            log.notice("claimed \(invite.host, privacy: .private(mask: .hash))")
-            phases[inviteID] = .joined(app.id)
-            await node.rediscover()
+            await claimed(inviteID, in: membershipID, response, node: node)
         case .failed(let error):
             await fail(inviteID, in: membershipID, error, node: node)
         case .nameTaken:
@@ -725,6 +713,28 @@ final class GuestManager: ObservableObject {
         }
     }
 
+    /// The connector took the claim: its app is added, and the claim goes once the app is saved.
+    /// Until then it stays for Try Again, which the connector takes again from this device.
+    func claimed(_ inviteID: String, in membershipID: String, _ response: ClaimResponse, node: MembershipNode) async {
+        guard let invite = pendingInvite(inviteID, in: membershipID) else { return }
+        let (owner, appName, slug) = response.names(for: invite)
+        guard let registry, !registry.isShared(invite.host, outside: membershipID) else {
+            return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
+        }
+        // A starter app for the host, whichever invite opened it, is the one returned.
+        guard let app = registry.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner) else {
+            return await fail(inviteID, in: membershipID, .network, node: node)
+        }
+        store.update(membershipID) {
+            $0.pendingClaims.removeAll { $0.invite.invite == inviteID }
+            $0.ownerName = owner
+            if let name = InviteLink.label(response.name) { $0.guestName = name }
+        }
+        log.notice("claimed \(invite.host, privacy: .private(mask: .hash))")
+        phases[inviteID] = .joined(app.id)
+        await node.rediscover()
+    }
+
     /// Adds the app from the invite's starter copy, when its connector left one in the
     /// mailbox and the link's signing key signed it, so it opens while the claim waits for
     /// the computer. Not for an app already here, which keeps its own storage.
@@ -740,9 +750,11 @@ final class GuestManager: ObservableObject {
         // The membership's owner name stays until a claim gives one, and the claim's names
         // replace the link's on this app.
         let invite = claim.invite
+        // One listed though its save failed keeps its copy.
         if registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
                                sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
-                               starterExpires: starter.expires, starterInvite: inviteID) == nil {
+                               starterExpires: starter.expires, starterInvite: inviteID) == nil,
+           registry?.apps.contains(where: { $0.dataStoreID == starter.storeID }) != true {
             CopyStore.shared.remove(starter.storeID)
         }
     }
