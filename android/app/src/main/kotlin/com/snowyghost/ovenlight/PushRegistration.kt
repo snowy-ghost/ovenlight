@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,10 +56,7 @@ class PushRegistration(
     private val sent = ConcurrentHashMap<String, String>()
 
     /** Registrations and removals on their way, by [slot]: through one node to one host, one at a time. */
-    private val sending = mutableSetOf<String>()
-
-    /** The send each slot last started, which Sign Out waits for (see [ownerSigningOut]). */
-    private val inFlight = mutableMapOf<String, Job>()
+    private val sending = mutableMapOf<String, Job>()
 
     /** Registrations on their way, by [slot], that say something out of date: each is sent again once it's done. */
     private val stale = mutableSetOf<String>()
@@ -164,7 +162,7 @@ class PushRegistration(
     fun registerAgain() {
         enabled.value = notices.enabled
         sent.clear()
-        stale += sending
+        stale += sending.keys
         registerAll()
     }
 
@@ -173,7 +171,7 @@ class PushRegistration(
      * out (see [ownerSigningOut]), the owner's computers are only told to forget this phone.
      */
     fun registerIfDue(app: WebApp, node: MembershipNode) {
-        if (node === nodes.owner && !nodes.ownerEnabled.value) return
+        if (node === nodes.owner && (!nodes.ownerEnabled.value || nodes.ownerSignOutPending)) return
         registerIfDue(app) { node.makeSession(TIMEOUT) }
     }
 
@@ -186,13 +184,13 @@ class PushRegistration(
         // whatever that device registered for the app.
         if ((sent.containsKey(host) && misses.counts(host) == null) || slot in sending || slot in pending) return
         val send = session() ?: return
-        sending += slot
-        inFlight[slot] = scope.launch {
+        val registration = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
                 val (body, missed) = withContext(Dispatchers.IO) { due(app) } ?: return@launch
                 when (val outcome = post(missed?.let { body(body, it) } ?: body, host, send)) {
-                    is Outcome.Registered -> {
+                    // Not taken once its removal is owed (a Sign Out came meanwhile): its host stays out of what's wanted.
+                    is Outcome.Registered -> if (slot !in pending) {
                         sent[host] = body
                         if (host !in registered) registered = registered + host
                         missed?.let { misses.clear(it, host) }
@@ -205,7 +203,7 @@ class PushRegistration(
                     null -> {}
                 }
             } finally {
-                sending -= slot
+                sending.remove(slot)
             }
             // What it said changed on its way: the registration as it is now goes after it.
             if (stale.remove(slot)) {
@@ -213,6 +211,8 @@ class PushRegistration(
                 registerIfDue(app, session)
             }
         }
+        sending[slot] = registration
+        registration.start()
     }
 
     /**
@@ -396,21 +396,22 @@ class PushRegistration(
 
     /**
      * Sign Out, before the owner's node logs out: the removals of [gone], the apps found on the
-     * owner's computers, go through it now, waited for up to [TIMEOUT] (a registration under way
-     * included), since nothing sends them once it has. One that doesn't land stays owed, for a
-     * later sign-in to the same tailnet.
+     * owner's computers, go through it now, all at once and each once, with a registration
+     * under way ended first, and the whole wait capped at [TIMEOUT], since nothing sends them
+     * once it has. One that doesn't land stays owed, for a later sign-in to the same tailnet.
      */
     suspend fun ownerSigningOut(gone: List<WebApp>) {
+        val registering = sending.filterKeys { slot -> ' ' !in slot }
         val left = apps() - gone.toSet()
         val sends = gone.flatMap { forget(it, left) }
+        // A registration still under way kept [forget] from sending its slot's removal. One ended meanwhile had it sent.
+        val underWay = registering.filterValues { it.isActive }
         withTimeoutOrNull(TIMEOUT) {
-            sends.joinAll()
-            // A send under way on an owed slot kept [retryPending] from sending its removal: once it's done, that goes.
-            val under = pending.filterValues { it.membershipID == null }.keys.mapNotNull { inFlight[it]?.takeIf(Job::isActive) }
-            if (under.isNotEmpty()) {
-                under.joinAll()
-                retryPending().joinAll()
+            for ((slot, registration) in underWay) launch {
+                registration.join()
+                pending[slot]?.let { sendOwed(slot, it)?.join() }
             }
+            sends.joinAll()
         }
     }
 
@@ -430,7 +431,7 @@ class PushRegistration(
 
     /** What's on its way to [host] says something out of date: it goes again once it's done. */
     private fun outOfDate(host: String) {
-        stale += sending.filter { hostOf(it) == host }
+        stale += sending.keys.filter { hostOf(it) == host }
     }
 
     /**
@@ -487,28 +488,29 @@ class PushRegistration(
      * (GuestManager.collectOrphans), but one whose device the owner removed owes nothing
      * ([deviceRemoved]). Returns the sends it started.
      */
-    fun retryPending(): List<Job> {
-        val sends = mutableListOf<Job>()
-        for ((slot, owed) in pending) {
-            if (slot in sending) continue
-            val node = if (owed.membershipID == null) nodes.owner else nodes.guestNode(owed.membershipID)
-            if (node == null || now().toEpochMilli() - owed.since >= PENDING_FOR.inWholeMilliseconds) {
-                settle(slot)
-                continue
-            }
-            if (node.state.value != NodeState.Ready) continue
-            val session = node.makeSession(TIMEOUT) ?: continue
-            sending += slot
-            sends += scope.launch {
-                val outcome = try {
-                    post(owed.body, hostOf(slot), session)
-                } finally {
-                    sending -= slot
-                }
-                if (removalAnswered(outcome, owed)) settle(slot)
-            }.also { inFlight[slot] = it }
+    fun retryPending(): List<Job> = pending.mapNotNull { (slot, owed) -> sendOwed(slot, owed) }
+
+    /** [retryPending] for one slot: its send, or null when none started. */
+    private fun sendOwed(slot: String, owed: Pending): Job? {
+        if (slot in sending) return null
+        val node = if (owed.membershipID == null) nodes.owner else nodes.guestNode(owed.membershipID)
+        if (node == null || now().toEpochMilli() - owed.since >= PENDING_FOR.inWholeMilliseconds) {
+            settle(slot)
+            return null
         }
-        return sends
+        if (node.state.value != NodeState.Ready) return null
+        val session = node.makeSession(TIMEOUT) ?: return null
+        val removal = scope.launch(start = CoroutineStart.LAZY) {
+            val outcome = try {
+                post(owed.body, hostOf(slot), session)
+            } finally {
+                sending.remove(slot)
+            }
+            if (removalAnswered(outcome, owed)) settle(slot)
+        }
+        sending[slot] = removal
+        removal.start()
+        return removal
     }
 
     /**

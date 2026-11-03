@@ -14,6 +14,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -340,6 +341,78 @@ class NodeManagerTests {
     }
 
     /**
+     * As on the iPhone: Use My Own Computers tapped while a Sign Out tells the computers to forget
+     * this phone waits for the Sign Out's end, a force quit then still finishes it, and the launch
+     * that does turns the tap on. Android reads the mark as it launches, before anything can be
+     * tapped (OvenlightApp), so the iPhone's tap ahead of that launch's Sign Out has no twin here.
+     */
+    @Test
+    fun testATapWhileASignOutTellsTheComputersWaitsForItsEnd() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        val keys = listOf(NodeManager.OWNER_ENABLED_KEY, NodeManager.SIGN_OUT_PENDING_KEY, NodeManager.ENABLE_AFTER_SIGN_OUT_KEY)
+        var atTap: List<Boolean>? = null
+        nodes.onOwnerSigningOut = {
+            nodes.enableOwner()
+            atTap = keys.map(preferences::getBoolean)
+        }
+        nodes.disableOwner()
+        assertEquals("a force quit now would bring back the old login, lose the Sign Out or lose the tap", listOf(false, true, true), atTap)
+        advanceTimeBy(2_500)
+        assertTrue(nodes.ownerEnabled.value)
+        assertTrue("the end of the Sign Out saves the tap", preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+        assertTrue("the node the tap asked for runs", nodes.owner.isRunning)
+        nodes.onOwnerSigningOut = {}
+        nodes.disableOwner()
+
+        // The force quit, and the launch after it.
+        keys.zip(atTap!!).forEach { (key, value) -> if (value) preferences.putBoolean(key, true) else preferences.remove(key) }
+        var forgotten = 0
+        nodes.onOwnerForgotten = { forgotten += 1 }
+        nodes.finishSignOut()
+        advanceTimeBy(2_500)
+        assertEquals("the launch didn't finish the Sign Out", 1, forgotten)
+        assertTrue("the tap was lost", nodes.ownerEnabled.value)
+        assertTrue(preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+        nodes.onOwnerForgotten = {}
+        nodes.disableOwner()
+        assertFalse(nodes.ownerEnabled.value)
+    }
+
+    /**
+     * Use My Own Computers tapped while a Sign Out waits on the owner's computers finds the
+     * node up, so it starts nothing: the Sign Out's end starts the node afresh, as the iPhone's does.
+     */
+    @Test
+    fun testATapDuringASignOutEndsWithTheOwnersNodeStarted() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        nodes.onOwnerSigningOut = {
+            nodes.enableOwner()
+            // The tap's start runs now, with the node still up.
+            yield()
+        }
+        nodes.disableOwner()
+        advanceTimeBy(2_500)
+        assertTrue(nodes.ownerEnabled.value)
+        assertEquals("the node that logged out, and a new one", 2, clients.nodes.size)
+        assertTrue(clients.nodes.first().loggedOut)
+        assertFalse(clients.nodes.last().closed)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+    }
+
+    /**
      * As on the iPhone: a Sign Out marks itself pending until its end, and the next launch
      * finishes one the process died during, logging out the saved login first so the device
      * doesn't stay listed on the owner's tailnet. Without the mark or a saved login, a launch leaves everything.
@@ -377,10 +450,41 @@ class NodeManagerTests {
         registry.mergeDiscovered(found)
         assertEquals("signing in again finds them all", listOf("Recipe Box", "Notes"), registry.apps.map { it.name })
 
+        // Owner mode on without the mark is no Sign Out, though the node's state is there.
         nodes.enableOwner()
-        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        state.mkdirs()
         nodes.finishSignOut()
-        assertEquals("with owner mode on, nothing goes", 2, registry.apps.size)
+        assertEquals("with owner mode on and no mark, nothing goes", 2, registry.apps.size)
+        assertTrue(state.exists())
+    }
+
+    /**
+     * A force quit between the two writes of a tap during a Sign Out leaves the mark and owner
+     * mode on disk together: the launch finishes the Sign Out whatever owner mode says, then
+     * the owner's node starts afresh.
+     */
+    @Test
+    fun testASignOutMarkedWithOwnerModeOnFinishesAtLaunch() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        preferences.putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        val nodes = manager(clients, preferences)
+        assertTrue(nodes.ownerEnabled.value)
+        val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
+        File(state, "tailscaled.state").writeText(savedLogin)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        var forgotten = 0
+        nodes.onOwnerForgotten = { forgotten += 1 }
+
+        nodes.finishSignOut()
+        advanceTimeBy(2_500)
+        assertEquals("the Sign Out wasn't finished", 1, forgotten)
+        assertTrue("the saved login logs out", clients.nodes.first().loggedOut)
+        assertTrue("then the tap's node runs", nodes.owner.isRunning)
+        assertTrue(nodes.ownerEnabled.value)
+        assertTrue(preferences.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
     }
 
     /**

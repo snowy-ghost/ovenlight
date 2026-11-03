@@ -262,13 +262,20 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         }
     }
 
-    /** Counts a fetch under way for the store, or with [under] false ends one, as for a copy on screen (KeepWarmSession.showing). */
+    /**
+     * Counts a fetch under way for the store, off the main thread: the store's lock may be held across
+     * file work. With [under] false it ends one, as for a copy on screen (KeepWarmSession.showing), and takes
+     * no lock, since a count that falls late only delays a deletion.
+     */
     fun fetching(storeID: UUID, under: Boolean) {
-        locked(storeID) { if (under) fetches.merge(storeID, 1, Int::plus) else fetches.computeIfPresent(storeID) { _, count -> (count - 1).takeIf { it > 0 } } }
+        if (under) locked(storeID) { fetches.merge(storeID, 1, Int::plus) } else fetches.computeIfPresent(storeID) { _, count -> (count - 1).takeIf { it > 0 } }
     }
 
-    /** Deletes a copy too old to show, as [discard] does, unless a fetch under way leaves the store to it. */
-    private fun expire(storeID: UUID, sealed: ByteArray) = locked(storeID) { if (fetches[storeID] == null) discard(storeID, sealed) }
+    /**
+     * Deletes a copy too old to show, as [discard] does. A fetch under way keeps the store's bodies,
+     * which it may be about to save a copy of, but not the old copy: it counted before it read it.
+     */
+    private fun expire(storeID: UUID, sealed: ByteArray) = locked(storeID) { discard(storeID, sealed, bodiesToo = fetches[storeID] == null) }
 
     /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]), and by [warm] as it replaces an old key. Taken before any store's lock. */
     private val rekeying = Any()
@@ -333,9 +340,16 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         }
     }
 
-    /** Deletes the store's copy if [sealed] is still its copy file, not one a commit put in place since. */
-    private fun discard(storeID: UUID, sealed: ByteArray) = locked(storeID) {
-        if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) == true) remove(storeID)
+    /** Deletes the store's copy, and with [bodiesToo] its bodies, if [sealed] is still its copy file, not one a commit put in place since. */
+    private fun discard(storeID: UUID, sealed: ByteArray, bodiesToo: Boolean = true) = locked(storeID) {
+        if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) != true) return@locked
+        if (bodiesToo) {
+            remove(storeID)
+        } else {
+            copyFile(storeID).delete()
+            File(directory(storeID), MADE_FILE).delete()
+            know(storeID, Known.None)
+        }
     }
 
     /**
