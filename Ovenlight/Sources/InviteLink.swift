@@ -87,9 +87,6 @@ struct InviteLink: Codable, Equatable, Hashable {
         return String(host[host.index(after: dot)...])
     }
 
-    /// The page universal links open. With Ovenlight installed iOS hands them to it
-    /// (Associated Domains); otherwise the page offers Ovenlight.
-    static let joinPage = URL(string: "https://ovenlight.app/join")!
     /// The join page's hosts. iOS opens the app for a tapped link only to another domain than
     /// the page's own, so the page's Open in Ovenlight on iPhone links to `open`.
     private static let universalHosts: Set<String> = ["ovenlight.app", "open.ovenlight.app"]
