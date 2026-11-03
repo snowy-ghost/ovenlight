@@ -1630,7 +1630,7 @@ class PilotLightTests {
         val keys = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
         val posted = mutableListOf<String>()
         var shows = false
-        suspend fun send() = PilotLightTest.sendIfDue("play:t1", FakeAddress.fid(1), keys, sealing, preferences, shows = { shows }) { posted += it; true }
+        suspend fun send() = PilotLightTest.sendIfDue("play:t1", FakeAddress.fid(1), keys, sealing, preferences, shows = { shows }, confirmed = ::bound) { posted += it; true }
         assertFalse("nothing shows it", send())
         assertTrue(posted.isEmpty())
         shows = true
@@ -1650,7 +1650,7 @@ class PilotLightTests {
         // As the app wires it: what OvenlightApp passes as `shows`.
         suspend fun send() = PilotLightTest.sendIfDue(
             "play:t1", FakeAddress.fid(1), keys, sealing, preferences,
-            shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) },
+            shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) }, confirmed = ::bound,
         ) { posted += it; true }
         notices.enabled = false
         assertFalse("denied for the app: kept for later", send())
@@ -1665,7 +1665,7 @@ class PilotLightTests {
         assertTrue("counted once it reached the phone", send())
         assertEquals(1, posted.size)
         assertEquals("another purchase's own", false, PilotLightTest.sendIfDue(
-            "play:t2", FakeAddress.fid(1), keys, sealing, preferences, shows = { false },
+            "play:t2", FakeAddress.fid(1), keys, sealing, preferences, shows = { false }, confirmed = ::bound,
         ) { posted += it; true })
     }
 
@@ -1684,9 +1684,11 @@ class PilotLightTests {
         val app = keys.key("chores.example.ts.net", owner = true, create = true)!!
         val byApp = sealing.sealPush(sealing.publicKey(app), PilotLightTest.message(now = now))
         assertNull("a test sealed to an app's key", PushRendering.open(byApp, keys.all(), sealing))
-        val body = Json.parseToJsonElement(PilotLightTest.body("play:t1", FakeAddress.fid(1), sealed)).jsonObject
+        val body = Json.parseToJsonElement(PilotLightTest.body("play:t1", FakeAddress.fid(1) to "g", sealed)).jsonObject
         assertEquals(
-            JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)), "sealed" to JsonPrimitive(sealed), "proof" to JsonPrimitive("play:t1"))),
+            JsonObject(
+                mapOf("to" to PushRegistration.to(FakeAddress.fid(1)), "grant" to JsonPrimitive("g"), "sealed" to JsonPrimitive(sealed), "proof" to JsonPrimitive("play:t1")),
+            ),
             body,
         )
         // It shows on Pilot Light's own channel, and goes once a purchase.
@@ -1694,14 +1696,21 @@ class PilotLightTests {
         PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) {}.receive(mapOf("s" to sealed), now)
         assertEquals(listOf(PushChannels.PILOT_LIGHT), notices.posted.map { it.channel })
         val posted = mutableListOf<String>()
-        suspend fun send(address: String?) = PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences, shows = { true }) { posted += it; true }
+        suspend fun send(address: String?, confirmed: suspend (ByteArray) -> Pair<String, String>? = ::bound) =
+            PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences, shows = { true }, confirmed = confirmed) { posted += it; true }
         assertFalse("no address yet", send(null))
+        assertFalse("the relay doesn't hold its grant yet", send(FakeAddress.fid(1)) { null })
+        assertTrue(posted.isEmpty())
         assertTrue(send(FakeAddress.fid(1)))
         assertTrue("sent before", send(FakeAddress.fid(1)))
         assertEquals(1, posted.size)
         val sent = Json.parseToJsonElement(posted[0]).jsonObject
         assertEquals("test", PushRendering.open((sent["sealed"] as JsonPrimitive).content, keys.all(), sealing)?.kind)
+        assertEquals("the self key's grant", JsonPrimitive(PushRegistration.grant(own)), sent["grant"])
     }
+
+    /** The relay as one that holds the grant: this phone's address and the key's grant. */
+    private fun bound(key: ByteArray): Pair<String, String> = FakeAddress.fid(1) to PushRegistration.grant(key)
 
     /**
      * The test's key goes once Ovenlight comes to the front with no Pilot Light purchase on this
