@@ -6425,10 +6425,17 @@ func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 }
 
 // Once the relay says none of its day's writes are left, copies wait for its next day:
-// no round builds them or indexes for them every pace until then.
+// no round builds them or indexes for them every pace until then. A copy changed meanwhile
+// goes on the next day with no write then, though its last went within mailboxRefresh.
 func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	s, owner, _, people := shortDay(t, 60, "Sam")
 	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.clock.add(day.Add(22 * time.Hour).Sub(s.clock.now()))
+	s.write("coach")
+	s.live(mailboxPace) // the owner's last copy before the day is spent
+	if !s.current(owner) {
+		t.Fatalf("the owner's copy before the day was spent: %q", s.start(owner))
+	}
 	s.relay.mu.Lock()
 	s.relay.writes = s.relay.wrote[day]
 	s.relay.mu.Unlock()
@@ -6446,8 +6453,10 @@ func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 {
 		t.Errorf("%d indexes in four paces of a spent day", got)
 	}
+	if s.current(owner) {
+		t.Fatal("the owner's changed copy went on a spent day")
+	}
 	s.clock.add(day.Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
-	s.write("coach")
 	s.live(mailboxPace)
 	if !s.current(owner) {
 		t.Errorf("the owner's copy on the relay's next day: %q", s.start(owner))
