@@ -37,7 +37,7 @@ func TestMailboxSimulator(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, probes: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
+				holds: map[string]time.Time{}, probes: map[time.Time]int{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
 			// 40 minutes either way. The day's writes run short enough that pacing decides.
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -45,6 +45,7 @@ func TestMailboxSimulator(t *testing.T) {
 			m.relay.putHook, m.relay.date, m.relay.writes = m.put, m.relayNow, 30+m.rng.IntN(300)
 			m.relay.refuseFor = m.gate("")
 			m.relay.mu.Unlock()
+			m.proof = m.proofNow()
 			for range 40 {
 				m.step()
 			}
@@ -82,6 +83,10 @@ type sim struct {
 	restarts []time.Time        // when the connector started again without its ledger
 	wiped    map[time.Time]int  // the restarts each relay day without the ledger
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
+	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
+	proof    string             // the proof the connector holds, as put last saw it
+	older    string             // the one before, which the round running when it changed still sends under
+	renewals int                // the proofs the relay handed on
 	// unanswered counts the probes each relay day whose answer the connector never had.
 	unanswered map[time.Time]int
 	probing    bool                 // whether the round now running sent a probe
@@ -211,6 +216,8 @@ func (m *sim) step() {
 		m.ahead = false
 	case k == 21:
 		m.burst()
+	case k == 22:
+		m.renew()
 	default:
 		m.live(time.Duration(1+m.rng.IntN(20)) * time.Minute)
 	}
@@ -458,6 +465,26 @@ func (m *sim) move() {
 	}
 }
 
+// renew has the purchase renew under a new proof, which the relay's next answer under the
+// stored one hands on.
+func (m *sim) renew() {
+	m.renewals++
+	newer := signedTransaction(monthly, wireT0.Add(time.Duration(30*(m.renewals+1))*24*time.Hour))
+	m.note("the purchase renews under a new proof")
+	proof := m.proofNow()
+	m.relay.mu.Lock()
+	m.relay.replaced[proof] = newer
+	m.relay.mu.Unlock()
+	m.live(time.Minute)
+}
+
+// proofNow is the proof the connector holds.
+func (m *sim) proofNow() string {
+	m.d.pilot.mu.Lock()
+	defer m.d.pilot.mu.Unlock()
+	return m.d.pilot.st.Proof
+}
+
 // lose has the guest sync find an owner's phone deleted from the tailnet.
 func (m *sim) lose() {
 	p := m.pick(false)
@@ -635,6 +662,11 @@ func (m *sim) put(name string, object []byte) {
 	}
 	at := m.relayNow()
 	day := at.UTC().Truncate(24 * time.Hour)
+	// A new proof starts the day's word over: the connector probes under it once more.
+	if proof := m.proofNow(); proof != m.proof {
+		m.older, m.proof, m.reading, m.probed = m.proof, proof, simReading{}, map[time.Time]bool{}
+		m.renewed[day]++
+	}
 	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), slow: m.slow > 0}
 	switch kind, _, _ := strings.Cut(name, "/"); kind {
 	case push.BoxManifest, push.BoxStarter:
@@ -694,18 +726,17 @@ func (m *sim) put(name string, object []byte) {
 	}
 	// One probe a relay day while the ledger lasts (the probe invariant): a copy or starter
 	// that goes with no word of the day's writes left, beyond one for each restart without
-	// the ledger and each probe whose answer never came.
+	// the ledger, each probe whose answer never came and each new proof.
 	box := m.d.pilot.box
 	box.mu.Lock()
-	// The sim keeps one proof, so a reading under any proof is under this one.
-	knows := box.writes.For != "" && box.writes.Day == day.Unix()/86_400
+	knows := box.writes.Day == day.Unix()/86_400 && (box.writes.For == proofSum(m.proof) || m.older != "" && box.writes.For == proofSum(m.older))
 	box.mu.Unlock()
 	if !revoking(w.kind) && !knows && !m.probing {
 		m.probing, m.heard, m.probeDay = true, false, day
 		m.probes[day]++
-		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day] {
-			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger and %d probes unanswered (probe invariant)",
-				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day])
+		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day] {
+			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered and %d new proofs (probe invariant)",
+				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day])
 		}
 		if _, failing := m.failing["mailbox.json"]; !failing && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
@@ -896,7 +927,7 @@ func (m *sim) watch() {
 	if m.probing && !m.heard {
 		m.unanswered[m.probeDay]++
 	}
-	m.probing = false
+	m.probing, m.older = false, ""
 	if m.crash == 1 {
 		m.crash = 0 // nothing came after the answer
 	}
