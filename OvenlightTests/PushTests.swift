@@ -125,6 +125,22 @@ final class PushMessageTests: XCTestCase {
         }
     }
 
+    /// An alert stamped a day ahead, as a relay lying about its time can have it, that the relay
+    /// sends again a day later still comes quietly: it was shown already.
+    func testAnAlertReplayedWithItsTimeADayAheadComesQuietly() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defaults.removePersistentDomain(forName: #function)
+        let seen = PushSeen(defaults: defaults)
+        let t0 = 1_760_300_000
+        let down = Self.message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "k", "id": "x", "at": \#(t0 + 86400)}"#)
+        guard case .shown(let first?) = seen.present(down, key: "k", now: Date(timeIntervalSince1970: TimeInterval(t0))) else { return XCTFail("shown") }
+        XCTAssertFalse(first.quiet)
+        guard case .shown(let replay?) = seen.present(down, key: "k", now: Date(timeIntervalSince1970: TimeInterval(t0 + 86400 + 60))) else {
+            return XCTFail("shown")
+        }
+        XCTAssertTrue(replay.quiet)
+    }
+
     private static func message(_ json: String) -> PushMessage {
         // A message the tests spell out is well formed.
         try! JSONDecoder().decode(PushMessage.self, from: Data(json.utf8))
