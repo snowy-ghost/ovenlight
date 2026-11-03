@@ -17,6 +17,7 @@
 		1C3B83A2D8CC86E9AEDF05A7 /* SharingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D9B92F98F696FF2AFC664F /* SharingView.swift */; };
 		1D68D2F4570154B986CF10AB /* AppHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0630702A6BF3B684036B15C7 /* AppHostView.swift */; };
 		21B0D5A05648555D00F15592 /* HomeScreenChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F3811CCBCDC2AB3FC6C2B7 /* HomeScreenChrome.swift */; };
+		265DFDA32C12FE83CD299B13 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA10F7C225EDDDA1CEE8F914 /* ShareViewController.swift */; };
 		26AC40360FE0264BD71B9CFD /* PilotLight.storekit in Resources */ = {isa = PBXBuildFile; fileRef = D1778D2FB048D5CA37DA9642 /* PilotLight.storekit */; };
 		26E60AEE0292D609341FF747 /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B14E7EA194A78C6DF47707 /* Feedback.swift */; };
 		29483E3018C38371C9EF32B9 /* WebViewPool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15ED7BC60E9BCC2FD1E6A60C /* WebViewPool.swift */; };
@@ -543,6 +544,7 @@
 				9CF1FD9B873DEB4AC3B1F674 /* OvenlightTests.swift in Sources */,
 				2A14C5CA3075AA65E75C0DF5 /* PushTests.swift in Sources */,
 				2AC0C11FF0B061FD33896661 /* ShareTests.swift in Sources */,
+				265DFDA32C12FE83CD299B13 /* ShareViewController.swift in Sources */,
 				45F52B5F93F56B5B46C92E3E /* SharingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -656,6 +658,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.snowyghost.ovenlight.tests;
 				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) OVENLIGHT_TESTS";
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ovenlight.app/Ovenlight";
 			};
@@ -673,6 +676,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.snowyghost.ovenlight.tests;
 				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) OVENLIGHT_TESTS";
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ovenlight.app/Ovenlight";
 			};

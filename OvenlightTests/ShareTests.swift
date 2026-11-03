@@ -157,6 +157,20 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(item.text, "a")
     }
 
+    /// Done waits for the outcome, since ending the extension sooner could end it before the
+    /// share is saved.
+    func testTheExtensionsDoneWaitsForTheOutcome() async throws {
+        let controller = ShareViewController()
+        controller.loadViewIfNeeded()
+        let stack = try XCTUnwrap(controller.view.subviews.first as? UIStackView)
+        let message = try XCTUnwrap(stack.arrangedSubviews.first as? UILabel)
+        let done = try XCTUnwrap(stack.arrangedSubviews.last as? UIButton)
+        XCTAssertFalse(done.isEnabled)
+        for _ in 0..<200 where message.text == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(message.text, "Ovenlight takes links and text, not files.", "with no extension context, nothing came")
+        XCTAssertTrue(done.isEnabled)
+    }
+
     func testOnlyDeclaredParamsAreSent() {
         let item = ShareItem(title: "Soup", text: "Good soup", url: "https://example.com/soup")
         let fields = target(params: .init(title: "name", url: "link")).fields(for: item)

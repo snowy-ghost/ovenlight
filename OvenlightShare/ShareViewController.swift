@@ -1,5 +1,9 @@
 import UIKit
 import UserNotifications
+#if OVENLIGHT_TESTS
+// The tests build this file beside the app's, where the share item and hand-off are.
+@testable import Ovenlight
+#endif
 
 /// Ovenlight's row in the share sheet. It saves what it's given for the picker, which shows past
 /// the lock when the person next opens Ovenlight, and names no app, so the lock holds with

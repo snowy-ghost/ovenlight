@@ -121,6 +121,7 @@ testTheSignInPageWaitsForAClearUnderWay  # iPhone only, since SFSafariViewContro
 testTheSignInSheetCountsItselfAndForgetsTheSignInAsItCloses  # iPhone only, as above: Android's sign-in is a Custom Tab in the browser's own session, which Ovenlight can't clear, and its return closes the sheet (MainActivity.returnedFromTab)
 testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
 testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's NSItemProvider reading. Android reads its share Intent's one EXTRA_TEXT
+testTheExtensionsDoneWaitsForTheOutcome  # iPhone only: the share extension's Done waits for its NSItemProvider loads. Android's ShareActivity reads its Intent at once and has no button
 testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 EOF
 }
