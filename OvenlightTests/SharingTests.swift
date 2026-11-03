@@ -1273,6 +1273,36 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A group join's logout that ends after Ovenlight was away past its limit, with the phone
+    /// awake, isn't stuck: the time away counts once, as in a step's watch.
+    @MainActor
+    func testAJoinAwayPastTheLogoutLimitIsntStuck() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared, nodes = NodeManager.shared
+        var membership = Membership(invite: invite)
+        membership.joined = true
+        nodes.memberships.upsert(membership)
+        let node = try XCTUnwrap(nodes.guestNode(membership.id))
+        await node.start()
+        let closing = FirstResult<Void>(), released = FirstResult<Void>()
+        node.closeNode = { closing.offer(()); await released.value; try await $0.close() }
+        node.stepLimit = .milliseconds(100)
+        defer { node.stepLimit = .seconds(20) }
+        let ended = FirstResult<Void>()
+        Task { await guests.accept(invite, name: "Annie"); ended.offer(()) }
+        await closing.value
+        try await Task.sleep(for: .milliseconds(100))
+        // Away past the logout's 5.2 seconds: nothing on the main actor runs, as while iOS
+        // suspends Ovenlight.
+        Thread.sleep(forTimeInterval: 5.5)
+        released.offer(())
+        await ended.value
+        XCTAssertNotEqual(guests.phases[invite.invite], .failed(.stuck), "the time away made it stuck")
+        await guests.cancel(invite.invite)
+        await nodes.removeGuest(membership.id)
+    }
+
     /// A group join whose logout to register again won't end says Ovenlight is stuck, rather
     /// than joining for good, and keeps the invite for the relaunch that ends it.
     @MainActor

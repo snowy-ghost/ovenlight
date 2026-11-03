@@ -453,14 +453,7 @@ final class MembershipNode: ObservableObject {
         let task = Task { @MainActor in
             await previous?.value
             let watch = Task {
-                // In short sleeps, so a suspension with the phone awake counts as one of them.
-                let stuck = stuckAfter ?? stepLimit
-                let tick = min(stuck, .milliseconds(500))
-                var waited = Duration.zero
-                while waited < stuck {
-                    try await Task.sleep(for: tick, clock: .suspending)
-                    waited += tick
-                }
+                try await Self.wait(stuckAfter ?? stepLimit)
                 // A step that ended as the last sleep did has cancelled this one.
                 guard !Task.isCancelled else { return }
                 send(.error(ConnectionCopy.stuck))
@@ -625,10 +618,20 @@ final class MembershipNode: ObservableObject {
         let ended = FirstResult<Bool>()
         Task { await task.value; ended.offer(true) }
         Task {
-            try? await Task.sleep(for: logoutStuckAfter, clock: .suspending)
+            try? await Self.wait(logoutStuckAfter)
             ended.offer(false)
         }
         return await ended.value
+    }
+
+    /// Sleeps for `limit` in short sleeps, so a suspension with the phone awake counts as one of them.
+    private static func wait(_ limit: Duration) async throws {
+        let tick = min(limit, .milliseconds(500))
+        var waited = Duration.zero
+        while waited < limit {
+            try await Task.sleep(for: tick, clock: .suspending)
+            waited += tick
+        }
     }
 
     /// A start and a close, each given a step's time, and the logout its 5 seconds.
