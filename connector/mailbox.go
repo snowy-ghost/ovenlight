@@ -1490,17 +1490,20 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 	t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 }
 
-// store puts one object, noting what the relay says is left of the day's writes.
+// store puts one object, noting what the relay says is left of the day's writes. The first
+// answer for a new pool, a new day's or proof's, starts the pace running with what was left
+// before this write, so the writes that heard it count in the pace (see budget).
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
-	left, day, err := r.d.pilot.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
+	p := r.d.pilot
+	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
-		box := r.d.pilot.box
-		box.mu.Lock()
-		if day != box.leftDay || r.proof != box.leftFor {
-			box.paceAt = time.Time{} // a new pool, whose pace starts over
+		now := p.relayTime(r.now)
+		p.box.mu.Lock()
+		if day != p.box.leftDay || r.proof != p.box.leftFor {
+			p.box.paceAt, p.box.paceLeft = paceOf(now), left+1
 		}
-		box.left, box.leftDay, box.leftFor = left, day, r.proof
-		box.mu.Unlock()
+		p.box.left, p.box.leftDay, p.box.leftFor = left, day, r.proof
+		p.box.mu.Unlock()
 	}
 	return err
 }

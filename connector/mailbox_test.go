@@ -5863,6 +5863,31 @@ func TestMailboxBudgetHearsANewDayFromOneCopy(t *testing.T) {
 	}
 }
 
+// The copy that goes alone to hear a new day counts in its pace: the rest of the pace
+// spends its share less the copy's writes, not a share on top of them.
+func TestMailboxBudgetCountsTheCopyThatHeardTheDay(t *testing.T) {
+	s, owner, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(day.Add(time.Minute).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.writes = 4 * 96 // a share of four a pace: the owner's two, then one guest's two
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy, the day's first: %q", s.start(owner))
+	}
+	went := 0
+	for _, g := range guests {
+		if s.current(g) {
+			went++
+		}
+	}
+	if went != 1 {
+		t.Errorf("%d guests' copies went beside the owner's, want 1", went)
+	}
+}
+
 // A connector whose clock runs ahead of the relay's takes the writes left in the relay's
 // day before its midnight for the old day's, not the new one's.
 func TestMailboxBudgetKeepsTheRelaysDay(t *testing.T) {
