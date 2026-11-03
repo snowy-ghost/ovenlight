@@ -6125,6 +6125,36 @@ func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 	}
 }
 
+// Once the relay says none of its day's writes are left, copies wait for its next day:
+// no round builds them or indexes for them every pace until then.
+func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
+	s, owner, _, people := shortDay(t, 60, "Sam")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.remove(people[0]) // which hears none left
+	s.round(0)
+	s.round(10 * time.Second) // the index that takes Sam's bodies off
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("copies %q after the day's writes were spent", got)
+	}
+	indexes := len(s.relay.calls("/v1/box/index"))
+	for range 4 {
+		s.write("coach")
+		s.live(mailboxPace)
+	}
+	if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 {
+		t.Errorf("%d indexes in four paces of a spent day", got)
+	}
+	s.clock.add(day.Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy on the relay's next day: %q", s.start(owner))
+	}
+}
+
 // The relay's word on the day's writes outlasts a restart with the ledger, so no copy goes
 // alone to hear it again: one does only once the ledger is lost.
 func TestMailboxBudgetKeepsTheDaysWordAcrossARestart(t *testing.T) {

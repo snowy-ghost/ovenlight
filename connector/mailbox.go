@@ -717,8 +717,8 @@ func (r *boxRound) consider(j *job) {
 	if !owed && !box.waits[j.key].lasting && !r.tooLarge[app] {
 		r.wanted = append(r.wanted, j.slots()...) // what the relay won't take holds no index off
 	}
-	if owed || box.waiting(j.key, app, r.now) {
-		return
+	if owed || box.waiting(j.key, app, r.now) || box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting {
+		return // a spent day's copies and starters wait for the relay's next, with no build each pace
 	}
 	_, reason := box.waits[j.key]
 	box.mu.Lock()
