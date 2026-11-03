@@ -732,6 +732,28 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
+    /// A removal its connector answers `unknown_caller`, not knowing this iPhone's node yet,
+    /// stays owed, as one the connector failed does: that code is worth another try.
+    @MainActor
+    func testAnUnknownCallerRemovalStaysOwed() async throws {
+        let defaults = UserDefaults.standard, saved = defaults.data(forKey: PushRegistration.pendingKey)
+        defer { defaults.set(saved, forKey: PushRegistration.pendingKey) }
+        let host = "chores.tailabc123.ts.net", membershipID = UUID().uuidString
+        let slot = PushRegistration.slot(host, through: membershipID)
+        let owed = PushRegistration.Pending(body: Data("{}".utf8), membershipID: membershipID, since: .now)
+        defaults.set(try JSONEncoder().encode([slot: owed]), forKey: PushRegistration.pendingKey)
+        let unknown = try JSONSerialization.data(withJSONObject: ["error": "unknown caller", "code": "unknown_caller"])
+        StubProtocol.answers = ["/__ovenlight/push": (403, ["Content-Type": "application/json"], unknown)]
+        defer { StubProtocol.answers = [:] }
+        let outcome = await PushRegistration.post(Data("{}".utf8), to: host, session: StubProtocol.session())
+        XCTAssertEqual(outcome, .refused(403, .unknownCaller))
+        let registration = PushRegistration.shared
+        registration.removalAnswered(outcome, at: slot)
+        XCTAssertTrue(registration.owes(through: membershipID), "the removal was dropped")
+        registration.removalAnswered(.refused(403, .notInvited), at: slot)
+        XCTAssertFalse(registration.owes(through: membershipID), "a refusal for good is the last")
+    }
+
     /// The relay's mailbox is asked for an app only while its connector's last answer to a
     /// registration said its computer has Pilot Light, remembered across launches: else the
     /// relay would see, for every app, when its computer is down. Removing the app forgets it.

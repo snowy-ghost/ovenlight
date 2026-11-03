@@ -555,6 +555,7 @@ enum ConnectorError: String {
     case notFound = "not_found"
     case badRequest = "bad_request"
     case nameTaken = "name_taken"
+    case unknownCaller = "unknown_caller"
     case rateLimited = "rate_limited"
     case tooLarge = "too_large"
     case unavailable
