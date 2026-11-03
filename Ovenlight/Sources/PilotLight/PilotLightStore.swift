@@ -136,7 +136,7 @@ final class PilotLightStore: ObservableObject {
         let parts = jws.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { return nil }
         guard let payload = MailboxSeal.decodeBase64URL(String(parts[1])),
-              let fields = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return nil }
+              let fields = try? JSONSerialization.jsonObject(with: payload.shallowJSON()) as? [String: Any] else { return nil }
         return fields["originalTransactionId"] as? String
     }
 
@@ -522,7 +522,7 @@ enum PilotLightTest {
     /// Whether the relay's answer says the test reached the phone. It answers 200 whatever
     /// the push service said, with `{"result": {"status": ...}}`, and only `sent` means it went.
     static func reached(_ data: Data, status: Int?) -> Bool {
-        guard status == 200, let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard status == 200, let answer = try? JSONSerialization.jsonObject(with: data.shallowJSON()) as? [String: Any],
               let result = answer["result"] as? [String: Any] else { return false }
         return result["status"] as? String == "sent"
     }

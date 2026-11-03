@@ -58,7 +58,7 @@ enum PushSeal {
 
     static func open(_ sealed: String, with key: Curve25519.KeyAgreement.PrivateKey) throws -> PushMessage {
         guard let raw = Data(base64Encoded: sealed) else { throw CryptoKitError.incorrectParameterSize }
-        return try JSONDecoder().decode(PushMessage.self, from: open(raw, with: key, info: info))
+        return try JSONDecoder().decode(PushMessage.self, from: open(raw, with: key, info: info).shallowJSON())
     }
 
     /// What a connector sealed in this suite for `info`: the encapsulated key, then the
