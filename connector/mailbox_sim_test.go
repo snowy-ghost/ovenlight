@@ -1030,7 +1030,7 @@ func (m *sim) current(p *simPhone) bool {
 }
 
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
-// its share, the largest copy in it and one guest copy, where the connector heard every
+// its share and two single copies, the largest in it and the largest guest's, where the connector heard every
 // answer, kept its ledger, and uploaded at speed.
 func (m *sim) paced() {
 	type stat struct {
@@ -1067,7 +1067,7 @@ func (m *sim) paced() {
 	}
 	for _, at := range order {
 		if s := stats[at]; !s.skip && s.writes > share(at, s.left)+s.most+s.guest {
-			m.fail("pace %s, slot %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and a guest copy %d (invariant 4); its copies: %s",
+			m.fail("pace %s, slot %s: the pace spent %d writes on copies, past its share %d of %d left, its largest copy %d and its largest guest copy %d (invariant 4); its copies: %s",
 				paceName(at), s.who[len(s.who)-1], s.writes, share(at, s.left), s.left, s.most, s.guest, strings.Join(s.who, ", "))
 		}
 	}
