@@ -134,8 +134,8 @@ type simReading struct {
 }
 
 // simSlot is a phone's slot as watch follows it: since when it has been stale while free
-// to take a copy (zero while it isn't), its last copy, and the most stale guest slots it
-// waited behind.
+// to take a copy (zero while it isn't), its last copy, and the most stale slots of its
+// kind, owners' or guests', it waited behind.
 type simSlot struct {
 	who           string
 	guest         bool
@@ -1077,12 +1077,14 @@ func (m *sim) watch() {
 			s.since, s.behind = now, 0
 		}
 		// Bounded wait (invariant 2): G+2 paces for a guest, and for an owner's phone 1 more
-		// than the owner's phones stale, since a spent budget's floor is one owner copy a pace.
-		n := owners + 1
+		// than the owner's phones stale, since a spent budget's floor is one owner copy a pace,
+		// each the most stale at once while it waited.
+		ahead, n := owners, 1
 		if s.guest {
-			s.behind = max(s.behind, guests)
-			n = s.behind + 2
+			ahead, n = guests, 2
 		}
+		s.behind = max(s.behind, ahead)
+		n += s.behind
 		if !now.Before(s.since.Truncate(mailboxPace).Add(time.Duration(n+1) * mailboxPace)) {
 			m.fail("pace %s, slot %s: stale since %s, past its %d paces (invariant 2)", paceName(now), s.who, s.since.UTC().Format("15:04:05"), n)
 			s.since = now
