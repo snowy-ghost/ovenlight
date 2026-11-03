@@ -436,7 +436,7 @@ final class MembershipNode: ObservableObject {
         self.node = nil
         // close(), not down(): TailscaleKit's down() calls tailscale_up.
         log.notice("\(self.id, privacy: .private(mask: .hash)): closing the node")
-        do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
+        do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .private(mask: .hash))") }
         log.notice("\(self.id, privacy: .private(mask: .hash)): node closed")
     }
 
@@ -517,7 +517,8 @@ final class MembershipNode: ObservableObject {
         } catch {
             // One that started is closed here, as the guards close theirs, never by its deinit on the main actor.
             try? await started?.close()
-            log.error("\(self.id, privacy: .private(mask: .hash)): node start failed: \(String(describing: error), privacy: .public)")
+            // Its words can name the control server.
+            log.error("\(self.id, privacy: .private(mask: .hash)): node start failed: \(String(describing: error), privacy: .private(mask: .hash))")
             send(.error(ConnectionCopy.couldNotStart))
         }
     }
