@@ -190,7 +190,7 @@ type feedbackView struct {
 
 func (f Feedback) view() feedbackView {
 	return feedbackView{ID: f.ID, At: f.At, App: f.App, From: f.From, Role: f.Role, UserID: f.UserID, Device: f.Device,
-		PageURL: f.PageURL, Note: f.Note, Screenshot: f.Screenshot, ScreenshotBytes: f.ScreenshotBytes}
+		PageURL: pageAddress(f.PageURL), Note: f.Note, Screenshot: f.Screenshot, ScreenshotBytes: f.ScreenshotBytes}
 }
 
 // feedbackSentView answers feedback sent to feedbackPath.

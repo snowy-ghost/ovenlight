@@ -103,7 +103,7 @@ func wireFixture(t *testing.T) *daemon {
 			{ID: "e1f2a3b4c5", At: wireT0, App: "coach", From: "Alex", Role: "owner", UserID: "alex@example.com", Device: "alex-iphone",
 				Note: "The timer skips a second on the last question."},
 			{ID: "f2a3b4c5d6", At: wireT0.Add(day), App: "coach", From: "Sam", Role: "guest", UserID: "guest:7c2e91a4d0", Device: "sam-iphone",
-				PageURL: "https://coach.tail1.ts.net/practice?round=2", Note: "The Next button hides behind the keyboard.",
+				PageURL: "https://coach.tail1.ts.net/practice", Note: "The Next button hides behind the keyboard.",
 				Screenshot: "f2a3b4c5d6.png", ScreenshotBytes: 48213},
 		},
 		OpenedSince: wireT0.Add(-30 * day),
