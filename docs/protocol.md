@@ -106,9 +106,11 @@ describes the app for the launcher:
  "version": 1}
 ```
 
-`icon` (a path on the app's own origin), `themeColor` and `shareTarget` may be `null`. In
-`shareTarget`, `action` is a path on the app's own origin, `method` is `GET` or `POST`, and
-`params` holds at least one of `title`, `text` and `url`. The phone sends a share with
+`icon` (a path on the app's own origin), `themeColor` and `shareTarget` may be `null`.
+When the connector's read of the app fails, the answer leaves `shareTarget` out, and the
+phone keeps the target it saved. In `shareTarget`, `action` is a path on the app's own
+origin, `method` is `GET` or `POST`, and `params` holds `text`, `url` or both, and may
+hold `title`. The phone sends a share with
 `Ovenlight-Share: 1` where it can (Android's POST takes no headers), which keeps the request
 out of the sender's copy and doesn't reach the app. The phone ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
 in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).

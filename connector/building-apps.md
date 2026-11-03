@@ -488,10 +488,10 @@ To let people share links and text from other apps on their phone into your app,
 
 - `action` is a relative URL on the app's own address. `method` is `GET` (the default) or
   `POST`, which comes as `application/x-www-form-urlencoded`: leave `enctype` out or give
-  exactly that, with no charset. Name at least one of `title`, `text` and `url` in
-  `params`, with whatever names your app reads. `ovenlight check` warns about a target
-  Ovenlight can't use. Files don't come through yet, so a
-  `multipart/form-data` target isn't offered.
+  exactly that, with no charset. Name `text`, `url` or both in `params` (a `title` alone
+  isn't sent), with whatever names your app reads. `ovenlight check` warns about a target
+  Ovenlight can't use. Files don't come through yet, so a `multipart/form-data` target
+  isn't offered.
 - Only the fields you name are sent, and only those with something in them. With no `url`
   param, a link goes at the end of `text`. Treat every field as optional, and don't count
   on a link being in `url`: a phone's apps share as they like.

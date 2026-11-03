@@ -234,6 +234,10 @@ func ishex(c byte) bool {
 	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
+// maxShareRef bounds a share target's action and param names at 2 KB, as the phones bound
+// an action they read from a manifest themselves.
+const maxShareRef = 2048
+
 // shareTarget turns the manifest's share_target into what a phone can use. Without one
 // it returns nil and no reason; with one it can't use, nil and why, for ovenlight check.
 // Members are read by their exact names, as phones and the spec read them: a missing or
@@ -283,13 +287,22 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	default:
 		enctype = lower
 	}
+	// The phones send a title only beside a text or url.
 	named := ShareParams{Title: title, Text: text, URL: link}
-	if named == (ShareParams{}) {
-		return nil, "its params name no title, text or url"
+	if named.Text == "" && named.URL == "" {
+		return nil, "its params name no text or url"
+	}
+	for _, p := range []struct{ name, value string }{{"title", title}, {"text", text}, {"url", link}} {
+		if len(p.value) > maxShareRef {
+			return nil, "its param name for " + p.name + " is over 2 KB"
+		}
 	}
 	declaredAction := strings.TrimSpace(action)
-	if declaredAction == "" {
+	switch {
+	case declaredAction == "":
 		return nil, "it names no action"
+	case len(declaredAction) > maxShareRef:
+		return nil, "its action is over 2 KB"
 	}
 	action, ok := sameOriginPath(manifestURL, declaredAction)
 	if !ok {
