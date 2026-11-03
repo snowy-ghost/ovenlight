@@ -633,7 +633,7 @@ func (m *sim) put(name string, object []byte) {
 	// the ledger and each probe whose answer never came.
 	box := m.d.pilot.box
 	box.mu.Lock()
-	knows := box.knowsLocked(at, box.leftFor)
+	knows := box.knowsLocked(at, box.writes.For)
 	box.mu.Unlock()
 	if w.kind != mailbox.KindRemoved && !knows && !m.probing {
 		m.probing, m.heard, m.probeDay = true, false, day
