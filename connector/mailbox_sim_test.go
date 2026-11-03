@@ -37,7 +37,7 @@ func TestMailboxSimulator(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, probes: map[time.Time]int{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
+				holds: map[string]time.Time{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
 			// 40 minutes either way. The day's writes run short enough that pacing decides.
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -79,6 +79,7 @@ type sim struct {
 	bodies   int                // the bodies put since the last manifest or starter
 	copyID   int                // the copy those bodies are of, counting each manifest or starter put
 	retry    string             // the slot whose manifest the relay just refused stale, which goes again a day ahead
+	probeIDs map[int]bool       // the copies that went as probes
 	most     int                // the most writes a copy took
 	reading  simReading         // the day's writes left, as the connector last heard
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
@@ -764,7 +765,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	knows := box.writes.Day == day.Unix()/86_400 && box.writes.For == proofSum(proof)
 	box.mu.Unlock()
 	if !revoking(w.kind) && !knows && !m.probing {
-		m.probing, m.probeCopy, m.heard, m.probeDay = true, true, false, day
+		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy] = true, true, false, day, true
 		m.probes[day]++
 		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day] {
 			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered and %d new proofs (probe invariant)",
@@ -1112,13 +1113,15 @@ func (m *sim) current(p *simPhone) bool {
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
 // its share and two single copies, the largest in it and the largest guest's, where the connector heard every
 // answer and kept its ledger. A copy in flight across a pace's end is charged, in each
-// pace, the writes of it that land there.
+// pace, the writes of it that land there. A new proof's probe goes alone, as the day's
+// first copy does, so each probe copy in a pace after its first is charged none.
 func (m *sim) paced() {
 	type stat struct {
 		left, writes, most, guest int
 		who                       []string
 		skip                      bool
 		of                        map[int]int // each copy's writes in the pace
+		probe                     int         // the pace's first probe copy, or -1
 	}
 	guests := map[int]bool{}
 	for _, w := range m.puts {
@@ -1132,12 +1135,19 @@ func (m *sim) paced() {
 		at := w.at.Truncate(mailboxPace)
 		s := stats[at]
 		if s == nil {
-			s = &stat{left: w.left, of: map[int]int{}}
+			s = &stat{left: w.left, of: map[int]int{}, probe: -1}
 			stats[at], order = s, append(order, at)
 		}
 		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
 		if !w.counts || revoking(w.kind) {
 			continue
+		}
+		if m.probeIDs[w.copy] {
+			if s.probe < 0 {
+				s.probe = w.copy
+			} else if s.probe != w.copy {
+				continue
+			}
 		}
 		s.writes++
 		s.of[w.copy]++
