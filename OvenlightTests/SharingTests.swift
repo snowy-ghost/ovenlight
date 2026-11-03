@@ -1776,7 +1776,8 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertTrue(list.offersGroupInvites && list.offersMove)
                 XCTAssertEqual(list.groupInvites.map { $0.canceledWhy != nil }, [false, true])
                 XCTAssertEqual(list.openGroups(of: list.guests).map(\.label), ["Family chat"], "Annie joined through the open link")
-                XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false, false])
+                XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false, false, false])
+                XCTAssertEqual(list.guests.map { $0.review == true }, [false, false, false, false, true], "App Review's phone")
                 XCTAssertNotNil(list.openedSince)
                 XCTAssertEqual(list.taggedDevices, AdminTaggedDevices(apps: 1, guests: 3, tailnet: 5))
             case "invite-created-group":
