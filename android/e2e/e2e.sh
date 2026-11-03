@@ -2150,11 +2150,12 @@ assert q["v"] == ["2"] and q["group"] == ["1"] and "to" not in q and "sign" not 
   say "groups: guests --move puts the phone under someone new, Annie"
   script -q /dev/null env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight guests --move $device --to Annie \
     --config $D/config.json --state $D/st < /dev/null > $D/move.txt 2>&1 || fail "guests --move: $(cat $D/move.txt)"
-  grep -E "from Ann to Annie: Recipes" $D/move.txt >/dev/null || fail "guests --move said: $(cat $D/move.txt)"
+  moved=$(tr -d '\r' < $D/move.txt | sed -E 's/^\^D//; s#</?untrusted-[^>]*>##g' | grep '^Moved ')
+  [[ $moved == *"from Ann to Annie: Recipes" ]] || fail "guests --move said: $(cat $D/move.txt)"
   read name2 person2 device2 <<<"$(guest_record $device)"
   [[ $name2 == Annie && $person2 == $person ]] || fail "after the move the device is $name2 ($person2), not Annie ($person)"
   # Ann's only phone: a rename, which keeps the person and so the app's user ID.
-  note "$(tr -d '\r' < $D/move.txt | sed 's/^\^D//')"
+  note "$moved"
   until_ok 60 saw Annie || fail "after the move Recipes shows $(whoami), not Annie as guest:$person"
   note "the open page's next request is Annie's, with the same user ID: $(whoami)"
   shot groups-moved
