@@ -293,8 +293,11 @@ connector forgot its registrations with it, and logs out at once. The connector 
 app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
 two, with or without an address. It forgets one once the device no longer reaches the app
 (as once its sync with the tailnet finds the device deleted) or the push service no
-longer takes its address. How messages are sealed:
-[security.md](security.md#pilot-light).
+longer takes its address. For the owner's devices it also reads the network maps of the
+running app nodes, and forgets a device's registration once the maps have shown it gone
+for 90 seconds or more. A device is gone when the maps lack it or hold it only with its
+key expired, as a phone's Sign Out leaves it. An offline device stays in the maps and is
+kept. How messages are sealed: [security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
 
