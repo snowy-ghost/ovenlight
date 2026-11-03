@@ -73,15 +73,27 @@ enum PushKeys {
         return find(account)?.key
     }
 
-    /// Every app's key, for the extension to try.
-    static func all() -> [AppKey] {
+    #if DEBUG
+    /// For tests: each read of every key fails, as the Keychain's may for something other
+    /// than the lock.
+    nonisolated(unsafe) static var readsFail = false
+    #endif
+
+    /// Every app's key, for the extension to try, or nil when the Keychain couldn't be read, as
+    /// before the first unlock. A read that failed is never taken for no keys: what's kept for
+    /// each key would go with it.
+    static func all() -> [AppKey]? {
+        #if DEBUG
+        if readsFail { return nil }
+        #endif
         var lookup: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                      kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true,
                                      kSecReturnData as String: true]
         if let accessGroup { lookup[kSecAttrAccessGroup as String] = accessGroup }
         var items: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &items) == errSecSuccess, let found = items as? [[String: Any]] else { return [] }
-        return found.compactMap(appKey)
+        let status = SecItemCopyMatching(lookup as CFDictionary, &items)
+        guard status == errSecSuccess else { return status == errSecItemNotFound ? [] : nil }
+        return (items as? [[String: Any]])?.compactMap(appKey)
     }
 
     /// One app's key, by its account, read alone.
@@ -113,6 +125,54 @@ enum PushKeys {
     /// A key by its account, as the launch's sweep finds one whose app is gone.
     static func delete(account: String) { SecItemDelete(query(account) as CFDictionary) }
 
+    /// The item that holds this iPhone's binding at the relay (`PushRegistration.Binding`): in
+    /// the keys' group, readable after the first unlock, as a background push needs it, and
+    /// on this device only, so no backup brings its secret to another iPhone.
+    private static let bindingService = service + ".binding"
+
+    /// What the Keychain holds of the binding: the item, none, or nothing it could read now.
+    enum Stored: Equatable {
+        case item(Data)
+        case missing
+        case unreadable
+    }
+
+    static func binding() -> Stored {
+        #if DEBUG
+        if bindingUnreadable { return .unreadable }
+        #endif
+        var lookup = query("binding", service: bindingService)
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        lookup[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        switch SecItemCopyMatching(lookup as CFDictionary, &item) {
+        case errSecSuccess: return (item as? Data).map(Stored.item) ?? .unreadable
+        case errSecItemNotFound: return .missing
+        default: return .unreadable
+        }
+    }
+
+    #if DEBUG
+    /// Tests: the binding's read fails, as at a background launch the Keychain turns away.
+    nonisolated(unsafe) static var bindingUnreadable = false
+    #endif
+
+    /// Nil deletes it. Whether the Keychain took it.
+    @discardableResult
+    static func setBinding(_ data: Data?) -> Bool {
+        let item = query("binding", service: bindingService)
+        guard let data else {
+            let deleted = SecItemDelete(item as CFDictionary)
+            return deleted == errSecSuccess || deleted == errSecItemNotFound
+        }
+        let updated = SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated == errSecSuccess }
+        var added = item
+        added[kSecValueData as String] = data
+        added[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(added as CFDictionary, nil) == errSecSuccess
+    }
+
     #if DEBUG
     /// Tests start without keys.
     static func deleteAll() {
@@ -127,7 +187,7 @@ enum PushKeys {
                                                        kSecAttrComment as String: muted ? mutedComment : ""] as CFDictionary)
     }
 
-    private static func query(_ account: String) -> [String: Any] {
+    private static func query(_ account: String, service: String = service) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }

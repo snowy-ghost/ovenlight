@@ -1,3 +1,4 @@
+import CryptoKit
 import os
 import UIKit
 import UserNotifications
@@ -86,8 +87,12 @@ final class PushRegistration: NSObject, ObservableObject {
     private var removing: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
-    init(defaults: UserDefaults = .standard) {
+    /// Where the binding's mark is kept (`binding`).
+    private let directory: URL
+
+    init(defaults: UserDefaults = .standard, directory: URL = SavedJSON.directory) {
         self.defaults = defaults
+        self.directory = directory
         off = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         super.init()
     }
@@ -136,7 +141,8 @@ final class PushRegistration: NSObject, ObservableObject {
     func guestPrompt(apps: [WebApp]) async -> String? {
         guard !defaults.bool(forKey: Self.guestAskedKey),
               await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .provisional else { return nil }
-        let keys = PushKeys.all()
+        // Keys that can't be read yet name no app, and the line waits for a later look.
+        let keys = PushKeys.all() ?? []
         for delivered in await UNUserNotificationCenter.current().deliveredNotifications() {
             guard let host = PushRendering.target(of: delivered.request.content.userInfo, keys: keys)?.host,
                   let app = apps.first(where: { $0.isShared && PushKeys.normalized($0.host) == PushKeys.normalized(host) }) else { continue }
@@ -162,6 +168,7 @@ final class PushRegistration: NSObject, ObservableObject {
         if UserDefaults.standard.string(forKey: "pushToken") != nil { return }
         #endif
         token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        syncRelay()
         NodeManager.shared.registerForNotifications()
     }
 
@@ -170,12 +177,40 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Whether the app's computer has Pilot Light, as its connector last answered.
     func hasPilotLight(_ host: String) -> Bool { notifies.contains(PushKeys.normalized(host)) }
 
-    /// Ovenlight came to the front: each registration goes again at the next look, with the
-    /// apps muted as saved, which a launch prewarmed before the first unlock couldn't read.
+    /// Ovenlight came to the front, so past the first unlock, where defaults read what they
+    /// hold: a binding the Keychain and this install's folder both have, with no mark in
+    /// defaults, lost only that write (`binding`), and is trusted again. Then each
+    /// registration goes again (`registerAgain`).
     func cameToFront() {
+        if case .item = PushKeys.binding(), FileManager.default.fileExists(atPath: bindingMark.path),
+           !defaults.bool(forKey: Self.bindingKey) {
+            defaults.set(true, forKey: Self.bindingKey)
+        }
+        registerAgain()
+    }
+
+    /// Each registration goes again at the next look, with the apps muted as saved, which a
+    /// launch prewarmed before the first unlock couldn't read. The relay catches up on what it
+    /// missed (`syncRelay`).
+    func registerAgain() {
+        takeOwedKeys()
         sent = [:]
         let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         if saved != off { off = saved }
+        refused = nil
+        syncRelay()
+    }
+
+    /// A fresh invite to an app already listed (`AppRegistry.addShared`): its key is made
+    /// anew in one step, so the relay's set trades the old grant for the new one in one PUT,
+    /// never passing through an empty set, and the registration after the claim takes the new
+    /// key to the connector.
+    func renewKey(of app: WebApp) {
+        let host = PushKeys.normalized(app.host)
+        guard PushKeys.key(for: host, owner: !app.isShared, create: false) != nil else { return }
+        PushKeys.delete(host: host)
+        _ = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true)
+        syncRelay()
     }
 
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its
@@ -196,14 +231,14 @@ final class PushRegistration: NSObject, ObservableObject {
     /// sleep alert for the key that's gone.
     /// `now`: its removal goes now, and else only once something sends what's owed.
     func forget(_ app: WebApp, now: Bool = true) {
-        let registered = app.hasConnector && PushKeys.key(for: app.host, owner: !app.isShared, create: false) != nil
-        forget(host: app.host, telling: registered, through: app.membershipID, now: now)
+        forget(host: app.host, telling: app.hasConnector, through: app.membershipID, now: now)
     }
 
-    /// Sign Out: tells the computers of the apps found on them to forget this iPhone while the
-    /// owner's node still reaches them, since a logged-out node sends nothing. Each removal
-    /// owed through that node gets one try, after the registration on its way at its slot if
-    /// there is one, or is the removal on its way there, all at once and all within `removalsWait`. One still owed then stays owed for a
+    /// Sign Out: tells the relay to drop those apps' grants, and the computers of the apps
+    /// found on them to forget this iPhone while the owner's node still reaches them, since a
+    /// logged-out node sends nothing. Each removal owed through that node gets one try, after
+    /// the registration on its way at its slot if there is one, or is the removal on its way
+    /// there, all at once and all within `removalsWait`. One still owed then stays owed for a
     /// later sign-in to the same tailnet.
     func forgetOwnersApps(in apps: [WebApp]) async {
         // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).
@@ -221,8 +256,10 @@ final class PushRegistration: NSObject, ObservableObject {
                 await sendRemoval(at: slot)?.value
             }
         }
+        let grants = syncRelay()
         let ended = FirstResult<Void>()
         Task {
+            await grants.value
             for attempt in tries { await attempt.value }
             ended.offer(())
         }
@@ -248,10 +285,14 @@ final class PushRegistration: NSObject, ObservableObject {
     /// remembered as having Pilot Light (`notifies`), the only kind with this iPhone's token
     /// or copies in the mailbox. A guest's key is told through the membership of its
     /// network, if one is left.
-    func sweep(keeping apps: [WebApp], memberships: [Membership]) {
+    func sweep(keeping apps: [WebApp], memberships: [Membership], ledger: MailboxLedger = Mailbox.shared.ledger) {
         let hosts = Set(apps.map { PushKeys.normalized($0.host) })
         let kept = Set(hosts.union([PushKeys.selfHost]).map(PushKeys.account))
-        for key in PushKeys.all() where !kept.contains(key.account) {
+        // A read that failed is no word of which keys are gone: what's kept of each host
+        // stays, so the next sweep can still tell its connector.
+        guard let keys = PushKeys.all() else { return }
+        takeOwedKeys(keys)
+        for key in keys where !kept.contains(key.account) {
             guard let host = notifies.first(where: { PushKeys.account($0) == key.account }) else {
                 PushKeys.delete(account: key.account)
                 continue
@@ -259,7 +300,8 @@ final class PushRegistration: NSObject, ObservableObject {
             let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: host) }
             forget(host: host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
         }
-        Mailbox.shared.ledger.keep(slots: Set(PushKeys.all().map { MailboxSeal.slot(for: $0.key.publicKey) }))
+        // Only keys read say which slots are gone: a read that failed would drop every record.
+        if let left = PushKeys.all() { ledger.keep(slots: Set(left.map { MailboxSeal.slot(for: $0.key.publicKey) })) }
         // A host can have misses and no key left.
         CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
         remember(notifies: notifies.intersection(hosts))
@@ -273,24 +315,51 @@ final class PushRegistration: NSObject, ObservableObject {
         // An app added at the host later starts with none of these.
         CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
-        remember(notifies: notifies.subtracting([host]))
-        let took = registered.contains(host)
-        if took { registered.remove(host) }
         Task {
             let center = UNUserNotificationCenter.current()
             let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
             center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
         }
-        let key = PushKeys.all().first { $0.account == PushKeys.account(host) }?.key
-        defer { PushKeys.delete(host: host) }
-        guard telling, let key else { return }
-        var all = pending
+        // Nothing more goes to its connector, and the relay's next set leaves it out.
+        remember(notifies: notifies.subtracting([host]))
+        let took = registered.contains(host)
+        if took { registered.remove(host) }
         let slot = Self.slot(host, through: membershipID)
-        all[slot] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)), membershipID: membershipID, since: .now, registered: took)
-        pending = all
+        // Owed before the key is read, which can fail: a removal already owed there stands,
+        // and else this one takes the key once the keys read (`takeOwedKeys`).
+        if telling, pending[slot] == nil {
+            var all = pending
+            all[slot] = Pending(body: nil, membershipID: membershipID, since: .now, registered: took)
+            pending = all
+        }
+        // Until they read, the relay still allows the removed computer.
+        guard let keys = PushKeys.all() else { return }
+        takeOwedKeys(keys)
+        PushKeys.delete(host: host)
         // Its own, even during a Sign Out, whose one try for each removal it found came before
         // this one. What else is owed goes at the next look.
         if now { sendRemoval(at: slot) }
+    }
+
+    /// Gives each removal owed while the keys couldn't be read the key its app had, then lets
+    /// the key go: one whose key is gone has nothing left to forget. At each return to the
+    /// front and each look, so at the first once the keys read again. Whether any was.
+    @discardableResult
+    private func takeOwedKeys(_ read: [PushKeys.AppKey]? = nil) -> Bool {
+        let unread = pending.filter { $0.value.body == nil }
+        guard !unread.isEmpty, let keys = read ?? PushKeys.all() else { return false }
+        for (slot, _) in unread {
+            let host = String(slot.prefix { $0 != " " })
+            guard let key = keys.first(where: { $0.account == PushKeys.account(host) })?.key else {
+                drop(slot)
+                continue
+            }
+            var all = pending
+            all[slot]?.body = Self.removal(key: PushKeys.publicKey(of: key))
+            pending = all
+        }
+        for host in Set(unread.keys.map { String($0.prefix { $0 != " " }) }) { PushKeys.delete(host: host) }
+        return true
     }
 
     /// Where a removal waits: its host and the guest membership whose node it goes through,
@@ -312,13 +381,15 @@ final class PushRegistration: NSObject, ObservableObject {
     func retryPending() -> [Task<Void, Never>] {
         // A Sign Out gives the owner's node's removals their one try itself (`forgetOwnersApps`).
         let signingOut = NodeManager.shared.signingOut
+        // The keys read again, so the relay can take the smaller set too.
+        if takeOwedKeys() { syncRelay() }
         return pending.compactMap { slot, owed in signingOut && owed.membershipID == nil ? nil : sendRemoval(at: slot) }
     }
 
     /// Sends the removal owed at `slot`, unless a send is on its way there or its node isn't up.
     @discardableResult
     private func sendRemoval(at slot: String) -> Task<Void, Never>? {
-        guard sending[slot] == nil, let owed = pending[slot] else { return nil }
+        guard sending[slot] == nil, let owed = pending[slot], let body = owed.body else { return nil }
         let nodes = NodeManager.shared
         let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
         guard let node, Date.now.timeIntervalSince(owed.since) < Self.pendingFor else {
@@ -327,7 +398,7 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         guard node.state == .ready, let session = node.makeSession(timeout: 20) else { return nil }
         let task = Task {
-            let outcome = await Self.post(owed.body, to: String(slot.prefix { $0 != " " }), session: session)
+            let outcome = await Self.post(body, to: String(slot.prefix { $0 != " " }), session: session)
             session.finishTasksAndInvalidate()
             sending[slot] = nil
             removing.remove(slot)
@@ -418,23 +489,356 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// `hosts` is what's saved, as just read, with a change.
+    /// The relay's grants follow, as only these computers' apps have the address.
     private func remember(notifies hosts: Set<String>) {
-        if hosts != notifies { defaults.set(hosts.sorted(), forKey: Self.notifiesKey) }
+        guard hosts != notifies else { return }
+        defaults.set(hosts.sorted(), forKey: Self.notifiesKey)
+        syncRelay()
     }
 
     /// The registration the app's connector is owed, and the copies missed since the last
     /// one, which ride along and are counted once. The token goes only to a computer whose last
     /// answer said it has Pilot Light: it's one for the whole iPhone, so owners comparing what
-    /// their computers keep could otherwise tie its apps together. Due each time Ovenlight comes
-    /// to the front and again whenever it changes, as when iOS gives a token. Nil while none is due.
+    /// their computers keep could otherwise tie its apps together. It goes with the app's grant,
+    /// once the relay holds that (`address(for:)`), which it's sent if it doesn't, as for a key
+    /// made anew under a host already known (`AppRegistry.addShared`). Due each time Ovenlight
+    /// comes to the front and again whenever it changes, as when the relay takes the grant.
+    /// Nil while none is due.
+    /// None while the binding can't be trusted, as one without its address would clear the
+    /// connector's.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
-        guard sending[slot] == nil, pending[slot] == nil,
+        // A removal still waiting for its key holds back every slot at the host, which a guest
+        // app added again through another membership would otherwise register under.
+        guard sending[slot] == nil, pending[slot] == nil, !untrusted,
+              !pending.contains(where: { $0.value.body == nil && $0.key.prefix { $0 != " " } == host }),
               let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
-        let body = Self.body(key: PushKeys.publicKey(of: key), token: notifies.contains(host) ? token : nil,
-                             alerts: !denied && !off.contains(host), sleep: !denied)
+        let to = notifies.contains(host) ? address(for: key) : nil
+        if notifies.contains(host), to == nil, binding?.secret != nil { syncRelay(atLook: true) }
+        let body = Self.body(key: PushKeys.publicKey(of: key), to: to, alerts: !denied && !off.contains(host), sleep: !denied)
         let misses = CopyMisses(defaults: defaults).counts(for: host)
         return sent[host] != body || misses != nil ? (body, misses) : nil
+    }
+
+    // MARK: The relay's binding
+
+    /// What the relay holds for this iPhone's address: the secret this iPhone made when it
+    /// answered the relay's challenge to its claim, the last seq the relay took, and the
+    /// grants (`grantHash`) of the apps it sends for. The relay sends to this iPhone only for
+    /// those, so an owner who removed this iPhone from an app can no longer reach it. A
+    /// binding with no secret is a claim sent and not yet answered.
+    struct Binding: Codable, Equatable {
+        var token: String
+        var secret: String?
+        var seq = 0
+        var grants: [String] = []
+        /// When the relay last took `grants`.
+        var confirmed: Date?
+        /// While unbound, the last challenge to the claim, and when it came.
+        var challenge: String?
+        var challenged: Date?
+        /// Earlier addresses whose DELETE hasn't got through.
+        var retired: [Retired] = []
+    }
+
+    /// An earlier address and the secret that unbinds it.
+    struct Retired: Codable, Equatable {
+        var token: String
+        var secret: String
+    }
+
+    static let bindingKey = "pilotLight.binding"
+    /// The relay's challenge, in the background push that answers a claim.
+    static let claimField = "ovenlight-claim"
+    /// The relay takes a challenge in its own 10-minute window and the next, so it lives 10 to
+    /// 20 minutes from when it came. An answer the relay finds too late gets a 401, and the
+    /// claim goes again.
+    static let challengeFor: TimeInterval = 20 * 60
+    /// The relay drops an address with no PUT in 400 days.
+    static let putAgainAfter: TimeInterval = 300 * 24 * 3600
+    /// The most grants the relay holds for an address.
+    static let grantsLimit = 64
+
+    /// Marks this install's folder once it has a binding (`binding`). Not backed up, as the
+    /// binding isn't.
+    private var bindingMark: URL { directory.appendingPathComponent("push-binding") }
+
+    /// Kept in the Keychain (PushKeys), whose items outlive Ovenlight, and marked in this
+    /// install's folder and its defaults, which don't. One in a folder with no mark is an
+    /// earlier install's, and goes, so this one claims afresh. Defaults that read empty, as at
+    /// a launch prewarmed before the first unlock, are no such sign, and nor is a Keychain
+    /// read that fails now (`untrusted`). Defaults that say there's one the Keychain doesn't
+    /// have, as after a move to a new iPhone, which carries defaults but never the item, mean
+    /// there's none: both read only after the first unlock.
+    var binding: Binding? {
+        get {
+            let data: Data
+            switch PushKeys.binding() {
+            case .item(let item):
+                data = item
+            case .missing:
+                if defaults.bool(forKey: Self.bindingKey) { defaults.set(false, forKey: Self.bindingKey) }
+                return nil
+            case .unreadable:
+                return nil
+            }
+            guard FileManager.default.fileExists(atPath: bindingMark.path) else {
+                PushKeys.setBinding(nil)
+                return nil
+            }
+            guard defaults.bool(forKey: Self.bindingKey) else { return nil }
+            return try? JSONDecoder().decode(Binding.self, from: data)
+        }
+        set {
+            // Marked in defaults first, so a write lost there can't leave it untrusted, and
+            // cleared only once the Keychain let it go. Marked in the folder once it took it.
+            let data = newValue.flatMap { try? JSONEncoder().encode($0) }
+            if data != nil { defaults.set(true, forKey: Self.bindingKey) }
+            guard PushKeys.setBinding(data) else { return }
+            if newValue != nil, !FileManager.default.fileExists(atPath: bindingMark.path) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: bindingMark.path, contents: Data())
+                var mark = bindingMark
+                mark.excludeFromBackup()
+            }
+            if data == nil { defaults.set(false, forKey: Self.bindingKey) }
+        }
+    }
+
+    /// The Keychain can't read the binding now, or this install's binding is in it while
+    /// defaults read without its mark: they can't be read yet, and with them the hosts the
+    /// grants come from. No step reaches the relay or writes the binding, which would take a
+    /// smaller set or a claim afresh, until both can.
+    private var untrusted: Bool {
+        switch PushKeys.binding() {
+        case .item: FileManager.default.fileExists(atPath: bindingMark.path) && !defaults.bool(forKey: Self.bindingKey)
+        case .missing: false
+        case .unreadable: true
+        }
+    }
+
+    /// Nil while tests run, so the test host never reaches the relay, and tests set their own.
+    /// Each relay step asks for it before it reads the binding, whose read can delete it.
+    var relaySession: () -> URLSession? = { NodeManager.isRunningTests ? nil : PilotLightRelay.session() }
+    /// The relay's work, one step after another, so each starts from what the last one saved.
+    private(set) var relayWork: Task<Void, Never>?
+    /// A `syncRelay` not yet started, which any other asked for meanwhile joins.
+    private var queuedSync: Task<Void, Never>?
+    /// Whether the queued sync was asked for only by looks (`due`).
+    private var queuedAtLook = false
+    /// The grants of the last PUT the relay refused, which a look doesn't send again.
+    private var refused: [String]?
+    /// Called once a claim binds: the test after a purchase waits for that (`PilotLightTest`).
+    var onBound: () -> Void = { if !NodeManager.isRunningTests { Task { await PilotLightTest.sendIfDue() } } }
+
+    @discardableResult
+    private func onRelay(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let before = relayWork
+        let task = Task {
+            await before?.value
+            await work()
+        }
+        relayWork = task
+        return task
+    }
+
+    /// The grant for an app's key, which its connector sends with each push: HKDF-SHA256 of
+    /// the key's raw bytes, in unpadded base64url.
+    nonisolated static func grant(of key: Curve25519.KeyAgreement.PrivateKey) -> String {
+        MailboxSeal.name(grantBytes(of: key))
+    }
+
+    /// What the relay keeps of a grant for this iPhone: the SHA-256 of the grant's digest and
+    /// the secret's, in unpadded base64url, so no two phones' rows show the same app.
+    /// `secret`: its 32 raw bytes.
+    nonisolated static func grantHash(of key: Curve25519.KeyAgreement.PrivateKey, secret: Data) -> String {
+        MailboxSeal.name(Data(SHA256.hash(data: Data(SHA256.hash(data: grantBytes(of: key))) + Data(SHA256.hash(data: secret)))))
+    }
+
+    nonisolated private static func grantBytes(of key: Curve25519.KeyAgreement.PrivateKey) -> Data {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: key.rawRepresentation), salt: Data(),
+                               info: Data("ovenlight push grant v1".utf8), outputByteCount: 16).withUnsafeBytes { Data($0) }
+    }
+
+    /// The keys whose grants the relay should hold: the self key's, for the test, then those
+    /// of the computers that have Pilot Light, the only ones given this iPhone's address, up to
+    /// the relay's limit. Nil while the Keychain can't read the keys, even when it read the
+    /// binding: a set read without them would be smaller than it is.
+    private var grantKeys: [Curve25519.KeyAgreement.PrivateKey]? {
+        guard let all = PushKeys.all() else { return nil }
+        var keys: [String: Curve25519.KeyAgreement.PrivateKey] = [:]
+        for key in all { keys[key.account] = key.key }
+        let hosts = [PushKeys.selfHost] + notifies.subtracting([PushKeys.selfHost]).sorted()
+        return Array(hosts.compactMap { keys.removeValue(forKey: PushKeys.account($0)) }.prefix(Self.grantsLimit))
+    }
+
+    private static func grants(of keys: [Curve25519.KeyAgreement.PrivateKey], secret: Data) -> [String] {
+        keys.map { grantHash(of: $0, secret: secret) }
+    }
+
+    /// The address and grant a connector may have for the key: only once the relay has taken
+    /// a set that holds the grant, since until then a push sent with it would be refused.
+    private func address(for key: Curve25519.KeyAgreement.PrivateKey) -> (token: String, grant: String)? {
+        guard let binding, binding.token == token ?? binding.token, let secret = binding.secret.flatMap(MailboxSeal.decodeBase64URL),
+              binding.grants.contains(Self.grantHash(of: key, secret: secret)) else { return nil }
+        return (binding.token, Self.grant(of: key))
+    }
+
+    /// The self key's address and grant, once the relay holds it.
+    func confirmed(_ key: Curve25519.KeyAgreement.PrivateKey) async -> (token: String, grant: String)? {
+        await syncRelay().value
+        return address(for: key)
+    }
+
+    /// Brings the relay up to date with this iPhone, at a new token, a change to the grants,
+    /// and each return to the front. An address a new token retired is unbound, and so is one
+    /// with no grants left, so a phone with no Pilot Light computer holds no row, until a
+    /// DELETE gets through. An unbound address is claimed once there's a grant to hold, and a
+    /// bound one gets a PUT of its grants when they changed or the relay last took them 300
+    /// days ago.
+    @discardableResult
+    func syncRelay() -> Task<Void, Never> { syncRelay(atLook: false) }
+
+    @discardableResult
+    private func syncRelay(atLook look: Bool) -> Task<Void, Never> {
+        if let queuedSync {
+            if !look { queuedAtLook = false }
+            return queuedSync
+        }
+        queuedAtLook = look
+        let task = onRelay { [self] in
+            queuedSync = nil
+            let look = queuedAtLook
+            guard let session = relaySession() else { return }
+            defer { session.finishTasksAndInvalidate() }
+            guard !untrusted, let token = token ?? binding?.token, let keys = grantKeys else { return }
+            if let held = binding, held.token != token || (held.secret != nil && keys.isEmpty) {
+                if held.token != token { refused = nil }
+                binding = Binding(token: token, retired: held.retired + (held.secret.map { [Retired(token: held.token, secret: $0)] } ?? []))
+                // A write the Keychain didn't take leaves the old binding, which is no reason to put.
+                guard let now = binding, now.token == token, now.secret == nil else { return }
+            }
+            for old in binding?.retired ?? [] {
+                // Done only at the relay's 204: any other answer, as a 403 from the edge in front of
+                // it, could hide one that never reached it.
+                guard let (status, _) = await relay("DELETE", ["to": Self.address(token: old.token), "secret": old.secret], session: session),
+                      status == 204, var held = binding else { continue }
+                held.retired.removeAll { $0 == old }
+                binding = held.secret == nil && held.challenge == nil && held.retired.isEmpty && grantKeys?.isEmpty == true ? nil : held
+            }
+            if binding?.secret != nil { await put(session, atLook: look) } else { await claim(token, session: session) }
+        }
+        queuedSync = task
+        return task
+    }
+
+    /// Claims the address: the relay answers with a challenge in a background push, which
+    /// only this iPhone gets, and paces them. A challenge whose answer didn't get through is
+    /// answered again while the relay still takes it, with no new claim.
+    private func claim(_ token: String, session: URLSession) async {
+        guard !untrusted, grantKeys?.isEmpty == false else { return }
+        var held = binding ?? Binding(token: token)
+        if let challenge = held.challenge, let at = held.challenged, Date.now.timeIntervalSince(at) < Self.challengeFor {
+            return await sendAnswer(challenge, session: session)
+        }
+        held.challenge = nil
+        held.challenged = nil
+        if binding != held { binding = held }
+        _ = await relay("POST", path: "v1/phone/claim", ["to": Self.address(token: held.token)], session: session)
+    }
+
+    /// Answers the relay's challenge to a claim on its way, with a new secret and the grants.
+    /// The challenge is kept, for another try should this one not get through.
+    @discardableResult
+    func answer(_ challenge: String) -> Task<Void, Never> {
+        if !untrusted, var held = binding, held.secret == nil {
+            held.challenge = challenge
+            held.challenged = .now
+            binding = held
+        }
+        return onRelay { [self] in
+            guard let session = relaySession() else { return }
+            defer { session.finishTasksAndInvalidate() }
+            await sendAnswer(challenge, session: session)
+        }
+    }
+
+    private func sendAnswer(_ challenge: String, session: URLSession) async {
+        let keys = grantKeys
+        guard !untrusted, let held = binding, held.secret == nil, let keys, !keys.isEmpty else { return }
+        let bytes = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let secret = MailboxSeal.name(bytes), grants = Self.grants(of: keys, secret: bytes)
+        let fields: [String: Any] = ["to": Self.address(token: held.token), "c": challenge, "newSecret": secret,
+                                     "seq": held.seq + 1, "grants": grants]
+        switch await relay("PUT", fields, session: session) {
+        case let (200, seq)?:
+            binding = Binding(token: held.token, secret: secret, seq: seq ?? held.seq + 1, grants: grants, confirmed: .now, retired: held.retired)
+            NodeManager.shared.registerForNotifications()
+            onBound()
+        case (401, _)?:
+            // Too old a challenge: the claim goes again.
+            if var now = binding, now.challenge == challenge {
+                now.challenge = nil
+                now.challenged = nil
+                binding = now
+            }
+            await claim(held.token, session: session)
+        default:
+            break
+        }
+    }
+
+    /// A PUT of the grants. A stale seq (409) goes again above the relay's, and an unknown
+    /// secret (401) means the relay holds no binding: connectors lose the address, and it's
+    /// claimed again. One not reached goes at the next change or return to the front, and so
+    /// does one refused otherwise, as at a 429 or 400, but never again at a look (`due`).
+    private func put(_ session: URLSession, atLook look: Bool) async {
+        for _ in 0..<4 {
+            guard var held = binding, let secret = held.secret, let bytes = MailboxSeal.decodeBase64URL(secret), let keys = grantKeys else { return }
+            // No grants left since the sync started: the next one unbinds the address instead.
+            guard !keys.isEmpty else {
+                syncRelay()
+                return
+            }
+            let grants = Self.grants(of: keys, secret: bytes)
+            let due = held.confirmed.map { Date.now.timeIntervalSince($0) > Self.putAgainAfter } ?? true
+            guard grants != held.grants || due, !look || grants != refused else { return }
+            let fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]
+            switch await relay("PUT", fields, session: session) {
+            case let (200, seq)?:
+                held.seq = seq ?? held.seq + 1
+                held.grants = grants
+                held.confirmed = .now
+                binding = held
+                refused = nil
+                NodeManager.shared.registerForNotifications()
+            case let (409, seq?)?:
+                held.seq = seq
+                binding = held
+            case (401, _)?:
+                binding = Binding(token: held.token, seq: held.seq, retired: held.retired)
+                NodeManager.shared.registerForNotifications()
+                return await claim(held.token, session: session)
+            case _?:
+                refused = grants
+                return
+            case nil:
+                return
+            }
+        }
+    }
+
+    /// A request to the relay's /v1/phone routes: its status and the seq its answer carries.
+    /// Nil when the relay couldn't be reached.
+    private func relay(_ method: String, path: String = "v1/phone", _ fields: [String: Any], session: URLSession) async -> (Int, Int?)? {
+        guard let url = URL(string: path, relativeTo: PilotLightRelay.url) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
+        guard let (data, response) = try? await session.cappedData(for: request, within: .seconds(10)),
+              let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+        return (status, ((try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any])?["seq"] as? Int)
     }
 
     enum Outcome: Equatable {
@@ -466,13 +870,16 @@ final class PushRegistration: NSObject, ObservableObject {
         ["apns": ["token": token, "sandbox": sandbox]]
     }
 
-    /// A registration: the app's key, this iPhone's address once it has a token, and its
-    /// switches. `alerts` sends the app's notifications, `sleep` the computer's sleep alert
+    /// A registration: the app's key, this iPhone's address and the app's grant once the relay
+    /// holds it, and its switches. `alerts` sends the app's notifications, `sleep` the computer's sleep alert
     /// (read only from the owner), and wakes are always on, since a background push needs no
     /// permission.
-    nonisolated static func body(key: String, token: String?, alerts: Bool, sleep: Bool) -> Data {
+    nonisolated static func body(key: String, to: (token: String, grant: String)?, alerts: Bool, sleep: Bool) -> Data {
         var fields: [String: Any] = ["key": key, "alerts": alerts, "wakes": true, "sleep": sleep]
-        if let token { fields["to"] = address(token: token) }
+        if let to {
+            fields["to"] = address(token: to.token)
+            fields["grant"] = to.grant
+        }
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
@@ -495,7 +902,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// it (nil for the owner's own), and when the app was removed.
     /// `registered`: its connector took this iPhone's registration (`registered`).
     struct Pending: Codable, Equatable {
-        var body: Data
+        /// None until the keys read, to find the key the app had (`takeOwedKeys`).
+        var body: Data?
         var membershipID: String?
         var since: Date
         var registered = false
@@ -579,9 +987,9 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         // Documents/push-log.txt, since a simulated push skips the notification extension:
         // title, subtitle, body, the page a tap opens and "quiet" for one with no banner.
         if UserDefaults.standard.bool(forKey: "pushLog") {
-            let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all(),
+            let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all() ?? [],
                                               seen: PushSeen(defaults: .standard), now: .now)
-            let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all())?.path ?? "",
+            let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all() ?? [])?.path ?? "",
                         shown.interruptionLevel == .passive ? "quiet" : ""].joined(separator: "\t") + "\n"
             SavedJSON.appendToDocuments(line, file: "push-log.txt")
         }
@@ -593,7 +1001,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let tap = Self.tap(of: response.notification.request.content.userInfo,
-                                 remote: response.notification.request.trigger is UNPushNotificationTrigger, keys: PushKeys.all()) else { return }
+                                 remote: response.notification.request.trigger is UNPushNotificationTrigger, keys: PushKeys.all() ?? []) else { return }
         await MainActor.run {
             guard let router else { return pendingTap = tap }
             open(tap, with: router)
@@ -624,6 +1032,28 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// then checks its manifests, in the 30 seconds iOS gives it.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        // The relay's challenge to a claim is a background push too, but no wake.
+        if let challenge = userInfo[PushRegistration.claimField] as? String {
+            Task { @MainActor in
+                let registration = PushRegistration.shared
+                // Once bound, a challenge is to someone else's claim on this address.
+                guard registration.binding.map({ $0.secret == nil }) == true else { return done(.noData) }
+                // Within iOS's time, as the relay's other steps may be ahead of it.
+                let ended = FirstResult<Void>(), answer = registration.answer(challenge)
+                Task {
+                    await answer.value
+                    ended.offer(())
+                }
+                let limit = Task {
+                    try? await Task.sleep(for: MailboxRefresh.backgroundLimit, clock: .suspending)
+                    ended.offer(())
+                }
+                await ended.value
+                limit.cancel()
+                done(registration.binding?.secret != nil ? .newData : .failed)
+            }
+            return
+        }
         // iOS also brings an app's alert here while Ovenlight is in front: no wake, no pass.
         guard Self.isWake(userInfo) else { return done(.noData) }
         let record = (userInfo["r"] as? String).flatMap { Data(base64Encoded: $0) }

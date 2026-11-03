@@ -1061,7 +1061,7 @@ final class PilotLightCountTests: XCTestCase {
         misses.note(.old, for: host)
         let counts = try XCTUnwrap(misses.counts(for: host))
         XCTAssertEqual(counts, CopyMisses.Counts(none: 2, old: 1))
-        let body = PushRegistration.body(PushRegistration.body(key: "k", token: nil, alerts: true, sleep: true), misses: counts)
+        let body = PushRegistration.body(PushRegistration.body(key: "k", to: nil, alerts: true, sleep: true), misses: counts)
         let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(fields["misses"] as? [String: Int], ["none": 2, "old": 1])
         XCTAssertEqual(fields["key"] as? String, "k")
@@ -1088,8 +1088,10 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertFalse(shown.quiet)
         let byApp = try PilotLightTest.seal(PilotLightTest.message(now: now), to: app.publicKey)
         XCTAssertNil(PushRendering.open(byApp, keys: [PushKeys.AppKey(account: PushKeys.account(host), owner: true, key: app)]), "a test sealed to an app's key")
-        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: PilotLightTest.body(proof: "apple:jws", token: "ab12", sealed: sealed)) as? NSDictionary)
-        XCTAssertEqual(body, ["to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]], "sealed": sealed, "proof": "apple:jws"])
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: PilotLightTest.body(proof: "apple:jws", to: (token: "ab12", grant: "g"),
+                                                                                    sealed: sealed)) as? NSDictionary)
+        XCTAssertEqual(body, ["to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]], "grant": "g", "sealed": sealed,
+                              "proof": "apple:jws"])
     }
 
     /// The test's key goes at launch once this iPhone holds no Pilot Light purchase, and
@@ -1103,7 +1105,7 @@ final class PilotLightActivationTests: XCTestCase {
             XCTAssertNotNil(PushKeys.key(for: keyHost, owner: owner, create: true))
         }
         PilotLightStore.shared.sweepTestKey()
-        XCTAssertEqual(PushKeys.all().map(\.account), [PushKeys.account(host)])
+        XCTAssertEqual(PushKeys.all()?.map(\.account), [PushKeys.account(host)])
     }
 
     /// Every released connector before Pilot Light answers its route with a 404 `not_found`.

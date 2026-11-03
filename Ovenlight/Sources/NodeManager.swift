@@ -1375,12 +1375,12 @@ final class NodeManager: ObservableObject {
 
     // MARK: Lifecycle
 
-    private var isRunningTests: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
+    nonisolated static var isRunningTests: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
 
     /// Brings every node up, checking each live one's listener (see `MembershipNode`), and
     /// reads the copies' stamps.
     func didBecomeActive() async {
-        guard !isRunningTests else { return }
+        guard !Self.isRunningTests else { return }
         // A prewarmed launch before the first unlock after a restart reads no defaults, so the
         // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
         // reads owner mode, and starts the owner's node if it's on.

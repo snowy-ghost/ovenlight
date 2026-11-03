@@ -349,11 +349,11 @@ final class PushMessageTests: XCTestCase {
         let registration = PushRegistration(defaults: defaults)
         registration.setOn(false, for: app)
         XCTAssertNotNil(registration.due(app))
-        XCTAssertEqual(PushKeys.all().map(\.muted), [true], "the extension can tell")
+        XCTAssertEqual(PushKeys.all()?.map(\.muted), [true], "the extension can tell")
         registration.setOn(true, for: app)
-        XCTAssertEqual(PushKeys.all().map(\.muted), [false])
+        XCTAssertEqual(PushKeys.all()?.map(\.muted), [false])
         registration.setOn(false, for: app)
-        XCTAssertEqual(PushKeys.all().map(\.muted), [true])
+        XCTAssertEqual(PushKeys.all()?.map(\.muted), [true])
 
         let vectors = try PushVectors.load()
         let seen = PushSeen(defaults: defaults)
@@ -594,12 +594,13 @@ final class PushRegistrationTests: XCTestCase {
     }
 
     func testTheBody() throws {
-        let body = PushRegistration.body(key: "k", token: "ab12", alerts: false, sleep: true)
+        let body = PushRegistration.body(key: "k", to: (token: "ab12", grant: "g"), alerts: false, sleep: true)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? NSDictionary)
-        XCTAssertEqual(json, ["key": "k", "to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]],
+        XCTAssertEqual(json, ["key": "k", "to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]], "grant": "g",
                               "alerts": false, "wakes": true, "sleep": true])
-        XCTAssertEqual(body, PushRegistration.body(key: "k", token: "ab12", alerts: false, sleep: true), "the same registration, byte for byte")
-        let noToken = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.body(key: "k", token: nil, alerts: true, sleep: true)) as? NSDictionary)
+        XCTAssertEqual(body, PushRegistration.body(key: "k", to: (token: "ab12", grant: "g"), alerts: false, sleep: true),
+                       "the same registration, byte for byte")
+        let noToken = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.body(key: "k", to: nil, alerts: true, sleep: true)) as? NSDictionary)
         XCTAssertEqual(noToken, ["key": "k", "alerts": true, "wakes": true, "sleep": true], "no address, and copies still sealed to the key")
 
         let removal = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(key: "k")) as? NSDictionary)
@@ -618,7 +619,7 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(registration.token)
         let due = try XCTUnwrap(registration.due(app)?.body)
         let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: true, create: false))
-        XCTAssertEqual(due, PushRegistration.body(key: PushKeys.publicKey(of: key), token: nil, alerts: true, sleep: true))
+        XCTAssertEqual(due, PushRegistration.body(key: PushKeys.publicKey(of: key), to: nil, alerts: true, sleep: true))
     }
 
     /// Removing an app takes the notifications it showed out of Notification Center, and
@@ -693,14 +694,26 @@ final class PushRegistrationTests: XCTestCase {
 
     /// The push address goes only to a computer whose last answer said it has Pilot Light: it's
     /// one per install, so owners comparing registrations could otherwise tie this iPhone's
-    /// apps together. An answer that turns it on or off makes the registration due at once.
-    func testOnlyAComputerWithPilotLightGetsThePushAddress() throws {
+    /// apps together. An answer that turns it on makes the registration due once the relay
+    /// holds its grant, and one that turns it off at once.
+    func testOnlyAComputerWithPilotLightGetsThePushAddress() async throws {
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
+        let relay = StubRelay()
+        relay.start()
+        defer {
+            StubProtocol.onRequest = nil
+            StubProtocol.answers = [:]
+            PushKeys.setBinding(nil)
+        }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
-        let registration = PushRegistration(defaults: defaults)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(#function)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        PushKeys.setBinding(nil)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
+        registration.relaySession = { StubProtocol.session() }
         registration.didRegister(Data([0xab, 0x12]))
         func address(_ body: Data?) throws -> NSDictionary? {
             try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? NSDictionary)["to"] as? NSDictionary
@@ -710,9 +723,12 @@ final class PushRegistrationTests: XCTestCase {
         registration.answered(.registered(notifies: false), for: app.host, body: first, misses: nil)
         XCTAssertNil(registration.due(app), "taken")
         registration.cameToFront()
+        await registration.relayWork?.value
         XCTAssertNil(try address(registration.due(app)?.body), "nor at the next look")
         registration.answered(.registered(notifies: true), for: app.host, body: first, misses: nil)
-        let on = try XCTUnwrap(registration.due(app)?.body, "due at once")
+        await registration.relayWork?.value
+        await registration.answer("c").value
+        let on = try XCTUnwrap(registration.due(app)?.body, "due once the relay holds its grant")
         XCTAssertEqual(try address(on), ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]])
         registration.answered(.registered(notifies: true), for: app.host, body: on, misses: nil)
         XCTAssertNil(registration.due(app))
@@ -721,7 +737,7 @@ final class PushRegistrationTests: XCTestCase {
     }
 
     func testPostingReadsTheConnectorsAnswer() async throws {
-        let body = PushRegistration.body(key: "k", token: "ab12", alerts: true, sleep: true)
+        let body = PushRegistration.body(key: "k", to: (token: "ab12", grant: "g"), alerts: true, sleep: true)
         let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
         for (answer, want) in [((200, Data("{}".utf8)), PushRegistration.Outcome.registered(notifies: false)),
                                ((200, Data(#"{"notifies":true,"push":false}"#.utf8)), .registered(notifies: true)),
@@ -849,10 +865,10 @@ final class PushRegistrationTests: XCTestCase {
         let guide = try XCTUnwrap(PushKeys.key(for: "guide.other.ts.net", owner: false, create: true))
         XCTAssertNotEqual(guide.rawRepresentation, chores.rawRepresentation)
         XCTAssertEqual(Data(base64Encoded: PushKeys.publicKey(of: chores))?.count, 32)
-        let owners = Dictionary(uniqueKeysWithValues: PushKeys.all().map { ($0.account, $0.owner) })
+        let owners = Dictionary(uniqueKeysWithValues: try XCTUnwrap(PushKeys.all()).map { ($0.account, $0.owner) })
         XCTAssertEqual(owners, [PushKeys.account("chores.example.ts.net"): true, PushKeys.account("guide.other.ts.net"): false])
         PushKeys.delete(host: "chores.example.ts.net")
-        XCTAssertEqual(PushKeys.all().map(\.account), [PushKeys.account("guide.other.ts.net")])
+        XCTAssertEqual(PushKeys.all()?.map(\.account), [PushKeys.account("guide.other.ts.net")])
         XCTAssertNotNil(PushKeys.accessGroup, "the group the extension shares")
     }
 
@@ -872,13 +888,66 @@ final class PushRegistrationTests: XCTestCase {
         let gone = try XCTUnwrap(PushKeys.key(for: "gone.example.ts.net", owner: true, create: false))
         let kept = WebApp(name: "Chores", startURL: URL(string: "https://Chores.Example.ts.net./")!)
         PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
-        XCTAssertEqual(Set(PushKeys.all().map(\.account)), Set(["chores.example.ts.net", PushKeys.selfHost].map(PushKeys.account)))
+        XCTAssertEqual(Set(try XCTUnwrap(PushKeys.all()).map(\.account)), Set(["chores.example.ts.net", PushKeys.selfHost].map(PushKeys.account)))
         let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey).flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         XCTAssertEqual(Array(owed.keys), ["gone.example.ts.net"],
                        "a guest's network that's gone forgot this iPhone with it, and a computer without Pilot Light has nothing to stop")
         let removal = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0)["gone.example.ts.net"]?.body })
         XCTAssertEqual(removal, PushRegistration.removal(key: PushKeys.publicKey(of: gone)), "by the key the app had")
+    }
+
+    /// A Keychain read that fails, as for something other than the lock, is no word of which
+    /// keys are gone: the launch sweep drops no ledger record, which would let an older copy
+    /// back in for every app.
+    func testAKeychainReadThatFailsKeepsTheLedger() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let ledger = MailboxLedger(file: file)
+        XCTAssertNotNil(ledger.read())
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!)
+        let slot = MailboxSeal.slot(for: try XCTUnwrap(PushKeys.key(for: app.host, owner: true, create: true)).publicKey)
+        for each in [slot, "gone"] { ledger.set(.init(seq: 3, etag: nil, store: nil), for: each) }
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, [slot, "gone"])
+        PushKeys.readsFail = false
+        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, [slot], "once the Keychain reads")
+        PushKeys.delete(host: app.host)
+        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        XCTAssertEqual(MailboxLedger(file: file).read()?.isEmpty, true, "a Keychain with no key left")
+    }
+
+    /// A sweep while the Keychain can't read the keys leaves each key and the word that its
+    /// computer has Pilot Light, and a removal then leaves its removal owed, so the next sweep
+    /// once they read tells each connector to forget this iPhone.
+    func testAKeychainReadThatFailsLeavesTheRemovalOwed() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let hosts = ["chores.example.ts.net", "gone.example.ts.net"]
+        for host in hosts { XCTAssertNotNil(PushKeys.key(for: host, owner: true, create: true)) }
+        defaults.set(hosts, forKey: PushRegistration.notifiesKey)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        registration.sweep(keeping: [chores], memberships: [])
+        registration.forget(chores, now: false)
+        PushKeys.readsFail = false
+        XCTAssertEqual(Set(try XCTUnwrap(PushKeys.all()).map(\.account)), Set(hosts.map(PushKeys.account)), "no key went unread")
+        registration.sweep(keeping: [], memberships: [])
+        let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
+            .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
+        XCTAssertEqual(Set(owed.keys), Set(hosts), "each connector is told once the keys read")
+        XCTAssertEqual(PushKeys.all()?.isEmpty, true)
     }
 
     /// A removed app's missed copies go with its registration, and so do those of apps gone
@@ -1417,6 +1486,778 @@ final class PushRegistrationTests: XCTestCase {
         for path in [nil, "", "today", "//evil.example/", "https://evil.example/", "/\\evil.example"] as [String?] {
             XCTAssertNil(Router.page(path, of: app), path ?? "nil")
         }
+    }
+}
+
+/// The relay's /v1/phone routes, through StubProtocol: what each request carried, in order,
+/// and what each is answered, by default as the relay answers a phone that holds its secret.
+final class StubRelay: @unchecked Sendable {
+    struct Request {
+        var method: String
+        var path: String
+        var body: NSDictionary
+    }
+
+    private let lock = NSLock()
+    private var _requests: [Request] = []
+    private var _answer: (Request) -> (status: Int, body: String) = StubRelay.honest
+
+    var requests: [Request] { lock.withLock { _requests } }
+    var answer: (Request) -> (status: Int, body: String) {
+        get { lock.withLock { _answer } }
+        set { lock.withLock { _answer = newValue } }
+    }
+
+    /// A claim's 202, a DELETE's 204, and a PUT's 200 with the seq it carried.
+    static func honest(_ request: Request) -> (status: Int, body: String) {
+        switch (request.method, request.path) {
+        case ("POST", _): (202, "{}")
+        case ("DELETE", _): (204, "")
+        default: (200, #"{"seq":\#(request.body["seq"] as? Int ?? 0)}"#)
+        }
+    }
+
+    /// Answers StubProtocol's requests to /v1/phone from here on.
+    func start() {
+        StubProtocol.onRequest = { [self] request in
+            guard let path = request.url?.path, path.hasPrefix("/v1/phone") else { return }
+            let recorded = Request(method: request.httpMethod ?? "", path: path, body: Self.body(of: request))
+            let answer = lock.withLock {
+                _requests.append(recorded)
+                return _answer
+            }(recorded)
+            StubProtocol.answers[path] = (answer.status, ["Content-Type": "application/json"], Data(answer.body.utf8))
+        }
+    }
+
+    private static func body(of request: URLRequest) -> NSDictionary {
+        var data = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while case let read = stream.read(&buffer, maxLength: buffer.count), read > 0 { data.append(buffer, count: read) }
+        }
+        return ((try? JSONSerialization.jsonObject(with: data)) as? NSDictionary) ?? [:]
+    }
+}
+
+/// Push grants: the relay sends to this iPhone only for a computer it allows, by the hash of
+/// each app's grant, in a set bound to this iPhone's address by a claim it answered.
+@MainActor
+final class PushGrantTests: XCTestCase {
+    private var relay = StubRelay()
+
+    override func setUp() {
+        StubProtocol.seen = []
+        StubProtocol.answers = [:]
+        relay = StubRelay()
+        relay.start()
+        PushKeys.deleteAll()
+        PushKeys.setBinding(nil)
+    }
+
+    override func tearDown() {
+        StubProtocol.onRequest = nil
+        StubProtocol.answers = [:]
+        StubProtocol.seen = []
+        PushKeys.deleteAll()
+        PushKeys.setBinding(nil)
+    }
+
+    private static let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+    private static let guide = WebApp(name: "Guide", startURL: URL(string: "https://guide.example.ts.net/")!, discovered: true)
+    private static let address: NSDictionary = ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]]
+
+    /// A registration with defaults and a folder of its own, as a fresh install has, whose
+    /// relay is the stub. `folder`: another registration's, as the same install's.
+    private func registration(_ name: String = #function, folder: URL? = nil) throws -> PushRegistration {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let directory = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(name)", isDirectory: true)
+        if folder == nil {
+            try? FileManager.default.removeItem(at: directory)
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        }
+        let registration = PushRegistration(defaults: defaults, directory: directory)
+        registration.relaySession = { StubProtocol.session() }
+        return registration
+    }
+
+    /// The token ab12 arrives, Chores' computer has Pilot Light, its claim goes, and the
+    /// challenge it brought is answered.
+    private func bind(_ registration: PushRegistration) async throws {
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(Self.chores, at: registration)
+        await registration.answer("c1").value
+        XCTAssertNotNil(registration.binding?.secret, "not bound")
+    }
+
+    /// The app's connector answers that its computer has Pilot Light, and whatever that sets
+    /// off at the relay ends. As the answer to an earlier registration, so the next one is
+    /// still due.
+    private func hearPilotLight(_ app: WebApp, at registration: PushRegistration) async throws {
+        XCTAssertNotNil(registration.due(app), "its key wasn't made")
+        registration.answered(.registered(notifies: true), for: app.host, body: Data(), misses: nil)
+        await settle(registration)
+    }
+
+    /// Waits for the relay steps under way, and any they set off, without starting one.
+    private func settle(_ registration: PushRegistration) async {
+        while let work = registration.relayWork {
+            await work.value
+            if registration.relayWork == work { return }
+        }
+    }
+
+    /// The removals owed, as saved in the test's defaults.
+    private func owed(_ name: String = #function) throws -> [String: PushRegistration.Pending] {
+        try XCTUnwrap(UserDefaults(suiteName: name)?.data(forKey: PushRegistration.pendingKey)
+            .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
+    }
+
+    private func registered(_ app: WebApp, at registration: PushRegistration) throws -> NSDictionary {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(registration.due(app)?.body)) as? NSDictionary)
+    }
+
+    /// The grant hash the relay holds for the host's key, under the binding's secret.
+    private func grantHash(_ host: String, at registration: PushRegistration) throws -> String {
+        try grantHash(XCTUnwrap(PushKeys.key(for: host, owner: host != PushKeys.selfHost, create: false)), at: registration)
+    }
+
+    private func grantHash(_ key: Curve25519.KeyAgreement.PrivateKey, at registration: PushRegistration) throws -> String {
+        try grantHash(key, secret: XCTUnwrap(registration.binding?.secret))
+    }
+
+    private func grantHash(_ key: Curve25519.KeyAgreement.PrivateKey, secret: String) throws -> String {
+        PushRegistration.grantHash(of: key, secret: try XCTUnwrap(MailboxSeal.decodeBase64URL(secret)))
+    }
+
+    private var puts: [StubRelay.Request] { relay.requests.filter { $0.method == "PUT" } }
+
+    /// The connector gets the address and the grant only once the relay has confirmed a set
+    /// that holds the grant: before, a push it sent would only be refused.
+    func testDueWithholdsTheAddressAndGrantUntilTheRelayConfirms() async throws {
+        let registration = try registration()
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(Self.chores, at: registration)
+        let unbound = try registered(Self.chores, at: registration)
+        XCTAssertNil(unbound["to"], "before the claim was answered")
+        XCTAssertNil(unbound["grant"])
+        XCTAssertTrue(puts.isEmpty, "a PUT with no binding")
+
+        relay.answer = { _ in (500, "") }
+        await registration.answer("c1").value
+        XCTAssertNil(try registered(Self.chores, at: registration)["to"], "the relay didn't confirm the answer")
+
+        relay.answer = StubRelay.honest
+        await registration.answer("c2").value
+        let key = try XCTUnwrap(PushKeys.key(for: Self.chores.host, owner: true, create: false))
+        let bound = try registered(Self.chores, at: registration)
+        XCTAssertEqual(bound["to"] as? NSDictionary, Self.address)
+        XCTAssertEqual(bound["grant"] as? String, PushRegistration.grant(of: key))
+        let answer = try XCTUnwrap(puts.last?.body)
+        XCTAssertEqual(answer["c"] as? String, "c2")
+        XCTAssertEqual(answer["grants"] as? [String], [try grantHash(key, secret: XCTUnwrap(answer["newSecret"] as? String))])
+        XCTAssertEqual(answer["to"] as? NSDictionary, Self.address)
+        XCTAssertNil(answer["secret"])
+
+        // Another app's grant waits for a set that holds it.
+        relay.answer = { _ in (503, "") }
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertNil(try registered(Self.guide, at: registration)["to"], "the relay didn't confirm the set with its grant")
+        XCTAssertNil(try registered(Self.guide, at: registration)["grant"])
+        relay.answer = StubRelay.honest
+        await registration.syncRelay().value
+        XCTAssertEqual(try registered(Self.guide, at: registration)["to"] as? NSDictionary, Self.address)
+    }
+
+    /// Removing an app takes its grant from the relay at once, though its computer is asleep:
+    /// it would otherwise go on reaching this iPhone until it hears.
+    func testForgetPutsTheSmallerSetWithNoComputerReachable() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        try await hearPilotLight(Self.guide, at: registration)
+        let guide = try grantHash(Self.guide.host, at: registration), secret = try XCTUnwrap(registration.binding?.secret)
+        let before = puts.count
+        registration.forget(Self.chores)
+        await settle(registration)
+        let sent = Array(puts.dropFirst(before))
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.body["grants"] as? [String], [guide])
+        XCTAssertEqual(sent.first?.body["secret"] as? String, secret)
+        XCTAssertEqual(sent.first?.body["seq"] as? Int, 3)
+        XCTAssertNil(sent.first?.body["c"])
+        XCTAssertEqual(registration.binding?.grants, [guide])
+    }
+
+    /// Sign Out takes the grants of the apps found on the owner's computers from the relay
+    /// before it's done, and leaves the rest.
+    func testSignOutPutsTheSmallerSet() async throws {
+        let registration = try registration()
+        registration.removalsWait = .seconds(2)
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
+        try await bind(registration)
+        let own = try grantHash(PushKeys.selfHost, at: registration)
+        XCTAssertEqual(registration.binding?.grants.count, 2)
+        await registration.forgetOwnersApps(in: [Self.chores])
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [own], "the Sign Out ended before its PUT")
+        XCTAssertEqual(registration.binding?.grants, [own])
+    }
+
+    /// A removal while the keys can't be read is owed at once: its computer drops out of the
+    /// set and gets nothing more. Once the keys read, the next look puts the smaller set and
+    /// queues its connector's removal by the key the app had, and the key goes.
+    func testARemovalDuringAKeyReadFailureGoesOnceReadsRecover() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        try await hearPilotLight(Self.guide, at: registration)
+        let guide = try grantHash(Self.guide.host, at: registration)
+        let key = try XCTUnwrap(PushKeys.key(for: Self.chores.host, owner: true, create: false))
+        let before = puts.count
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        registration.forget(Self.chores)
+        await settle(registration)
+        XCTAssertEqual(puts.count, before, "a set put with the keys unread")
+        XCTAssertFalse(registration.hasPilotLight(Self.chores.host), "its computer is still sent the address")
+        XCTAssertEqual(Array(try owed().keys), [Self.chores.host], "the removal isn't owed")
+        XCTAssertNil(try owed()[Self.chores.host]?.body)
+        XCTAssertNotNil(PushKeys.key(for: Self.chores.host, owner: true, create: false), "the key went before its removal")
+
+        PushKeys.readsFail = false
+        registration.retryPending()
+        await settle(registration)
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [guide])
+        XCTAssertEqual(try owed()[Self.chores.host]?.body, PushRegistration.removal(key: PushKeys.publicKey(of: key)))
+        XCTAssertNil(PushKeys.key(for: Self.chores.host, owner: true, create: false))
+    }
+
+    /// Sign Out while the keys can't be read owes each removal as a removal does, and they go
+    /// once the keys read.
+    func testASignOutDuringAKeyReadFailureGoesOnceReadsRecover() async throws {
+        let registration = try registration()
+        registration.removalsWait = .seconds(2)
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
+        try await bind(registration)
+        let own = try grantHash(PushKeys.selfHost, at: registration)
+        let key = try XCTUnwrap(PushKeys.key(for: Self.chores.host, owner: true, create: false))
+        let before = puts.count
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        await registration.forgetOwnersApps(in: [Self.chores])
+        XCTAssertEqual(puts.count, before, "a set put with the keys unread")
+        XCTAssertEqual(Array(try owed().keys), [Self.chores.host], "the removal isn't owed")
+        XCTAssertNil(try owed()[Self.chores.host]?.body)
+
+        PushKeys.readsFail = false
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [own])
+        XCTAssertEqual(try owed()[Self.chores.host]?.body, PushRegistration.removal(key: PushKeys.publicKey(of: key)))
+        XCTAssertNil(PushKeys.key(for: Self.chores.host, owner: true, create: false))
+    }
+
+    /// The relay's challenge comes as a background push, which iOS hands over with Ovenlight
+    /// in front or not, before any token this launch: it's answered from the pending claim
+    /// alone, and never taken for a mailbox wake. Once bound, a challenge is a stranger's
+    /// claim, and changes nothing.
+    func testAChallengeIsAnsweredWhileUnboundInTheBackgroundToo() async throws {
+        let shared = PushRegistration.shared, session = shared.relaySession
+        shared.relaySession = { StubProtocol.session() }
+        defer {
+            shared.relaySession = session
+            shared.binding = nil
+        }
+        // A purchase made the self key, so there's a grant to hold.
+        let key = try XCTUnwrap(PushKeys.key(for: PushKeys.selfHost, owner: false, create: true))
+        shared.binding = PushRegistration.Binding(token: "ab12")
+        let delegate = AppDelegate()
+        func deliver(_ challenge: String) async -> UIBackgroundFetchResult {
+            await withCheckedContinuation { done in
+                delegate.application(.shared, didReceiveRemoteNotification: ["aps": ["content-available": 1], PushRegistration.claimField: challenge]) {
+                    done.resume(returning: $0)
+                }
+            }
+        }
+        let answered = await deliver("c1")
+        XCTAssertEqual(answered, .newData)
+        XCTAssertEqual(puts.count, 1)
+        let body = try XCTUnwrap(puts.first?.body)
+        XCTAssertEqual(body["to"] as? NSDictionary, Self.address)
+        XCTAssertEqual(body["c"] as? String, "c1")
+        XCTAssertEqual(body["seq"] as? Int, 1)
+        let secret = try XCTUnwrap(body["newSecret"] as? String)
+        XCTAssertEqual(body["grants"] as? [String], [try grantHash(key, secret: secret)])
+        XCTAssertEqual(MailboxSeal.decodeBase64URL(secret)?.count, 32)
+        XCTAssertNil(body["secret"])
+        XCTAssertEqual(shared.binding?.secret, secret)
+
+        let ignored = await deliver("c2")
+        XCTAssertEqual(ignored, .noData)
+        XCTAssertEqual(relay.requests.count, 1, "a challenge answered while bound")
+        XCTAssertEqual(shared.binding?.secret, secret)
+    }
+
+    /// A PUT the relay finds stale (409) goes again above the seq it answers, with the secret.
+    func testA409RetriesAboveTheStoredSeq() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        relay.answer = { request in
+            request.method == "PUT" && request.body["secret"] != nil && (request.body["seq"] as? Int ?? 0) <= 7
+                ? (409, #"{"seq":7}"#) : StubRelay.honest(request)
+        }
+        try await hearPilotLight(Self.guide, at: registration)
+        let secret = try XCTUnwrap(registration.binding?.secret)
+        XCTAssertEqual(puts.dropFirst().map { $0.body["seq"] as? Int }, [2, 8])
+        XCTAssertEqual(puts.dropFirst().map { $0.body["secret"] as? String }, [secret, secret])
+        XCTAssertEqual(registration.binding?.seq, 8)
+        XCTAssertEqual(Set(registration.binding?.grants ?? []), [try grantHash(Self.chores.host, at: registration), try grantHash(Self.guide.host, at: registration)])
+    }
+
+    /// The grant is HKDF-SHA256 of the app's push key's raw bytes, as the relay and the
+    /// Android app derive it, and the relay keeps the SHA-256 of its 16 bytes' digest and the
+    /// secret's 32 bytes' digest. The shared vector in docs/protocol.md.
+    func testTheGrantMatchesTheSharedVector() throws {
+        let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(UInt8(1)...32))
+        XCTAssertEqual(key.rawRepresentation, Data(UInt8(1)...32), "the key's raw bytes aren't as given")
+        let grant = PushRegistration.grant(of: key), secret = Data(UInt8(0x21)...0x40)
+        XCTAssertEqual(grant, "EuthPyuOWDx37c7miVWazQ")
+        XCTAssertEqual(MailboxSeal.name(secret), "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A")
+        XCTAssertEqual(MailboxSeal.name(Data(SHA256.hash(data: try XCTUnwrap(MailboxSeal.decodeBase64URL(grant))))),
+                       "ppvViaEq3gAX69a0dnhvq2snmSIRgJ_23hKYdtCQnN0")
+        XCTAssertEqual(MailboxSeal.name(Data(SHA256.hash(data: secret))), "fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE")
+        XCTAssertEqual(PushRegistration.grantHash(of: key, secret: secret), "yFER6D2F8h37TRCO9VCZV46XfixsGqwnzoA2Ev2CdNI")
+    }
+
+    /// A guest who only takes the app's Keep Warm copies, with notifications off, still needs
+    /// its grant at the relay: the computer's wakes, which bring each new copy, are sent with
+    /// it, and come back refused without it. Its connector answers `notifies` from its Pilot
+    /// Light alone, whatever the registration's switches.
+    func testACopiesOnlyRegistrationsHostIsInTheGrantSet() async throws {
+        let registration = try registration()
+        registration.didRegister(Data([0xab, 0x12]))
+        registration.authorizationRead(.denied)
+        var app = Self.chores
+        app.membershipID = "m1"
+        registration.setOn(false, for: app)
+        let first = try registered(app, at: registration)
+        XCTAssertEqual(first["alerts"] as? Bool, false)
+        XCTAssertEqual(first["sleep"] as? Bool, false)
+        XCTAssertEqual(first["wakes"] as? Bool, true)
+        try await hearPilotLight(app, at: registration)
+        await registration.answer("c1").value
+        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: false))
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [try grantHash(key, at: registration)])
+        let confirmed = try registered(app, at: registration)
+        XCTAssertEqual(confirmed["to"] as? NSDictionary, Self.address)
+        XCTAssertEqual(confirmed["grant"] as? String, PushRegistration.grant(of: key))
+        XCTAssertEqual(confirmed["alerts"] as? Bool, false)
+    }
+
+    /// A 401 says the relay holds no binding for this secret: the grants are withheld from
+    /// connectors, and the address is claimed again.
+    func testA401ClaimsAgain() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        relay.answer = { request in request.method == "PUT" ? (401, "{}") : StubRelay.honest(request) }
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertEqual(registration.binding, PushRegistration.Binding(token: "ab12", seq: 1), "the binding wasn't dropped")
+        XCTAssertEqual(relay.requests.last?.path, "/v1/phone/claim")
+        XCTAssertEqual(relay.requests.last?.body["to"] as? NSDictionary, Self.address)
+        XCTAssertNil(try registered(Self.chores, at: registration)["to"])
+    }
+
+    /// A new token unbinds the old address with its secret, and claims the new one.
+    func testANewTokenUnbindsTheOldAddressAndClaimsTheNew() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let secret = try XCTUnwrap(registration.binding?.secret), before = relay.requests.count
+        registration.didRegister(Data([0xcd, 0x34]))
+        await settle(registration)
+        let sent = Array(relay.requests.dropFirst(before))
+        XCTAssertEqual(sent.map(\.method), ["DELETE", "POST"])
+        XCTAssertEqual(sent.first?.body, ["to": Self.address, "secret": secret])
+        XCTAssertEqual(sent.last?.body, ["to": ["apns": ["token": "cd34", "sandbox": PushRegistration.sandbox]]])
+        XCTAssertEqual(registration.binding, PushRegistration.Binding(token: "cd34"))
+        XCTAssertNil(try registered(Self.chores, at: registration)["to"], "the old address's grant still handed out")
+    }
+
+    /// The relay answers a well-formed DELETE 204 whatever it held, so any other answer, as a
+    /// 403 from the edge in front of it, keeps the old address and its secret, which go again
+    /// at each return to the front until the relay takes them.
+    func testARetiredAddressIsDeletedOnceItGetsThrough() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let secret = try XCTUnwrap(registration.binding?.secret)
+        relay.answer = { request in request.method == "DELETE" ? (503, "") : StubRelay.honest(request) }
+        registration.didRegister(Data([0xcd, 0x34]))
+        await settle(registration)
+        XCTAssertEqual(registration.binding?.retired, [PushRegistration.Retired(token: "ab12", secret: secret)])
+        XCTAssertEqual(relay.requests.last?.path, "/v1/phone/claim", "the new address waited on the old one")
+
+        relay.answer = { request in request.method == "DELETE" ? (429, "") : StubRelay.honest(request) }
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(registration.binding?.retired.count, 1, "dropped at a 429")
+
+        for status in [400, 403, 404] {
+            relay.answer = { request in request.method == "DELETE" ? (status, "") : StubRelay.honest(request) }
+            registration.cameToFront()
+            await settle(registration)
+            XCTAssertEqual(registration.binding?.retired.count, 1, "dropped at a \(status)")
+        }
+
+        relay.answer = StubRelay.honest
+        var before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(before).filter { $0.method == "DELETE" }.map(\.body), [["to": Self.address, "secret": secret]])
+        XCTAssertEqual(registration.binding?.retired, [], "kept past a 204")
+        before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertFalse(relay.requests.dropFirst(before).contains { $0.method == "DELETE" }, "deleted again")
+    }
+
+    /// The Keychain keeps the binding past a deletion of Ovenlight: a new install, whose
+    /// folder is new, starts without it, and claims afresh.
+    func testABindingLeftFromAnEarlierInstallGoes() async throws {
+        try await bind(try registration("\(#function).earlier"))
+        XCTAssertNotEqual(PushKeys.binding(), .missing)
+        let reinstalled = try registration()
+        XCTAssertNil(reinstalled.binding)
+        XCTAssertEqual(PushKeys.binding(), .missing, "the earlier install's secret is still kept")
+        let before = relay.requests.count
+        reinstalled.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(Self.chores, at: reinstalled)
+        XCTAssertEqual(relay.requests.dropFirst(before).map(\.path), ["/v1/phone/claim"])
+    }
+
+    /// Defaults that read empty, as at a launch prewarmed before the first unlock, are no
+    /// sign of a new install: the binding stays, and goes untrusted, and no step reaches the
+    /// relay, which would otherwise take a set with no app in it.
+    func testABindingReadWithoutItsDefaultsIsKeptAndPutsNothing() async throws {
+        // A purchase made the self key, a grant even with no computer read.
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
+        let installed = try registration("\(#function).installed")
+        try await bind(installed)
+        let held = try XCTUnwrap(installed.binding)
+        let prewarmed = try registration(folder: FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(#function).installed", isDirectory: true))
+        XCTAssertNil(prewarmed.binding, "trusted")
+        XCTAssertNotEqual(PushKeys.binding(), .missing, "taken for an earlier install's")
+        let before = relay.requests.count
+        prewarmed.didRegister(Data([0xab, 0x12]))
+        // What a prewarmed launch can reach: it comes to the front only past the first unlock.
+        prewarmed.registerAgain()
+        await settle(prewarmed)
+        await prewarmed.answer("c9").value
+        XCTAssertEqual(relay.requests.count, before, "a relay step with defaults unread")
+        XCTAssertEqual(installed.binding, held)
+    }
+
+    /// A binding gone from the Keychain while defaults say there is one (a move to a new
+    /// iPhone carries defaults, never the item) is none: the claim goes afresh, and the
+    /// relay's answer replaces the row.
+    func testABindingLostFromItsStoreClaimsAgain() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        PushKeys.setBinding(nil)
+        let before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(before).map(\.path), ["/v1/phone/claim"])
+        await registration.answer("c2").value
+        XCTAssertNotNil(registration.binding?.secret, "not bound again")
+    }
+
+    /// A PUT the relay refused (as 429 or 400) isn't sent again at each look: the same set
+    /// waits for the next return to the front.
+    func testARefusedPutWaitsForTheFront() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        relay.answer = { request in request.method == "PUT" ? (429, "") : StubRelay.honest(request) }
+        try await hearPilotLight(Self.guide, at: registration)
+        var before = puts.count
+        for _ in 0..<3 {
+            _ = registration.due(Self.guide)
+            await settle(registration)
+        }
+        XCTAssertEqual(puts.count, before, "a refused set sent again at a look")
+        relay.answer = StubRelay.honest
+        before = puts.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(puts.count, before + 1)
+        XCTAssertNotNil(try registered(Self.guide, at: registration)["to"])
+    }
+
+    /// The relay holds at most 64 grants for an address: a set past that keeps the self key's,
+    /// which the test after a purchase needs, and the hosts that sort first.
+    func testTheSelfKeysGrantStaysInAFullSet() async throws {
+        let registration = try registration()
+        let own = try XCTUnwrap(PushKeys.key(for: PushKeys.selfHost, owner: false, create: true))
+        try await bind(registration)
+        let hosts = (0..<64).map { String(format: "app%03d.example.ts.net", $0) }
+        for host in hosts {
+            _ = PushKeys.key(for: host, owner: true, create: true)
+            registration.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
+        }
+        await settle(registration)
+        let sent = try XCTUnwrap(puts.last?.body["grants"] as? [String])
+        XCTAssertEqual(sent.count, 64)
+        XCTAssertEqual(sent.first, try grantHash(own, at: registration))
+        let kept = Array((hosts + [Self.chores.host]).sorted().prefix(63))
+        XCTAssertEqual(Array(sent.dropFirst()), try kept.map { try grantHash($0, at: registration) })
+        XCTAssertEqual(registration.binding?.grants, sent)
+    }
+
+    /// A phone whose last app with Pilot Light went, and that has no self key, holds no row
+    /// at the relay: its address is unbound, until the DELETE gets through, rather than kept
+    /// alive with an empty set.
+    func testAPhoneWithNoGrantsLeftDeletesItsRow() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let secret = try XCTUnwrap(registration.binding?.secret)
+        relay.answer = { request in request.method == "DELETE" ? (503, "") : StubRelay.honest(request) }
+        var before = relay.requests.count
+        registration.forget(Self.chores)
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(before).map(\.method), ["DELETE"], "an empty set put")
+        XCTAssertEqual(registration.binding?.retired, [PushRegistration.Retired(token: "ab12", secret: secret)])
+        XCTAssertNil(registration.binding?.secret)
+
+        relay.answer = StubRelay.honest
+        before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(before).map(\.body), [["to": Self.address, "secret": secret]])
+        XCTAssertNil(registration.binding)
+        XCTAssertEqual(PushKeys.binding(), .missing)
+    }
+
+    /// A Keychain read that fails now, as at a background launch the Keychain turns away, is
+    /// no sign the binding is gone: nothing reaches the relay and nothing is written, and the
+    /// binding is as it was once the read works again.
+    func testABindingThatWontReadNowIsKeptAndClaimsNothing() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let held = try XCTUnwrap(registration.binding), stored = PushKeys.binding()
+        PushKeys.bindingUnreadable = true
+        defer { PushKeys.bindingUnreadable = false }
+        let before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertNil(registration.due(Self.guide))
+        _ = PushKeys.key(for: Self.guide.host, owner: !Self.guide.isShared, create: true)
+        registration.answered(.registered(notifies: true), for: Self.guide.host, body: Data(), misses: nil)
+        await settle(registration)
+        await registration.answer("c9").value
+        XCTAssertEqual(relay.requests.count, before, "a relay step with the binding unread")
+        XCTAssertEqual(UserDefaults(suiteName: #function)?.bool(forKey: PushRegistration.bindingKey), true, "its mark cleared")
+        PushKeys.bindingUnreadable = false
+        XCTAssertEqual(PushKeys.binding(), stored, "the item was written")
+        XCTAssertEqual(registration.binding, held)
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [try grantHash(Self.chores.host, at: registration), try grantHash(Self.guide.host, at: registration)],
+                       "not caught up once the read works")
+    }
+
+    /// A defaults write that was lost leaves the binding's mark there unset, with the item and
+    /// the folder's mark both in place. Back in front, past the first unlock, defaults read
+    /// what they hold, so the binding is trusted again rather than held for good.
+    func testABindingWhoseDefaultsWereLostIsTrustedAgainInFront() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let held = try XCTUnwrap(registration.binding)
+        try XCTUnwrap(UserDefaults(suiteName: #function)).removeObject(forKey: PushRegistration.bindingKey)
+        XCTAssertNil(registration.binding, "trusted with its mark lost")
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(registration.binding, held)
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [try grantHash(Self.chores.host, at: registration), try grantHash(Self.guide.host, at: registration)])
+    }
+
+    /// A registration sent while the binding can't be read would go without its address and
+    /// clear the one the connector holds, so none goes. One read before the token comes back,
+    /// at a launch, still carries the address the binding holds.
+    func testAnUnreadableBindingSendsNoRegistration() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        XCTAssertNotNil(try registered(Self.chores, at: registration)["to"])
+        PushKeys.bindingUnreadable = true
+        defer { PushKeys.bindingUnreadable = false }
+        XCTAssertNil(registration.due(Self.chores), "sent without its address")
+        PushKeys.bindingUnreadable = false
+        let launched = PushRegistration(defaults: try XCTUnwrap(UserDefaults(suiteName: #function)),
+                                        directory: FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(#function)", isDirectory: true))
+        launched.relaySession = { StubProtocol.session() }
+        XCTAssertNil(launched.token)
+        XCTAssertNotNil(try registered(Self.chores, at: launched)["to"], "the address dropped before the token came")
+    }
+
+    /// The test after a purchase waits for the binding, so it goes once a claim binds, as
+    /// Android's does at its address.
+    func testTheTestGoesOnceTheClaimBinds() async throws {
+        let registration = try registration()
+        var bound = 0
+        registration.onBound = { bound += 1 }
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(Self.chores, at: registration)
+        XCTAssertEqual(bound, 0, "before the relay took the answer")
+        await registration.answer("c1").value
+        XCTAssertEqual(bound, 1)
+        try await hearPilotLight(Self.guide, at: registration)
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(bound, 1, "again at a PUT of a bound address")
+    }
+
+    /// A fresh invite to an app already listed makes its key anew: with that app the only
+    /// grant, the relay's set still goes from the old grant to the new one in one PUT, never
+    /// through an empty set that would unbind the address and claim it again.
+    func testARenewedKeyIsPutWithoutClaimingAgain() async throws {
+        let registration = try registration()
+        var app = Self.chores
+        app.membershipID = "m1"
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(app, at: registration)
+        await registration.answer("c1").value
+        let old = try grantHash(app.host, at: registration), before = relay.requests.count
+        registration.renewKey(of: app)
+        registration.cameToFront()
+        await settle(registration)
+        let sent = Array(relay.requests.dropFirst(before))
+        XCTAssertEqual(sent.map(\.method), ["PUT"])
+        let renewed = try grantHash(app.host, at: registration)
+        XCTAssertNotEqual(renewed, old, "the key wasn't made anew")
+        XCTAssertEqual(sent.first?.body["grants"] as? [String], [renewed])
+        XCTAssertNotNil(registration.binding?.secret)
+        XCTAssertNotNil(try registered(app, at: registration)["to"])
+    }
+
+    /// A Keychain read of the keys that fails while the binding reads, as for something other
+    /// than the lock, is no word of which keys are left: the address isn't retired as though
+    /// none were, and nothing goes to the relay until the keys read.
+    func testAKeychainReadThatFailsSendsNothing() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let held = try XCTUnwrap(registration.binding)
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        let before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.count, before, "a relay step with the keys unread")
+        XCTAssertEqual(registration.binding, held)
+    }
+
+    /// The test after a purchase is sealed to the self key, whose grant the relay must hold
+    /// before /v1/test sends it. It leads the set, which the relay caps.
+    func testTheSelfKeysGrantIsPutBeforeTheTest() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let key = try XCTUnwrap(PushKeys.key(for: PushKeys.selfHost, owner: false, create: true))
+        relay.answer = { _ in (503, "") }
+        let refused = await registration.confirmed(key)
+        XCTAssertNil(refused, "the relay didn't take the grant")
+        relay.answer = StubRelay.honest
+        let confirmed = await registration.confirmed(key)
+        XCTAssertEqual(confirmed?.token, "ab12")
+        XCTAssertEqual(confirmed?.grant, PushRegistration.grant(of: key))
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [try grantHash(key, at: registration), try grantHash(Self.chores.host, at: registration)])
+    }
+
+    /// A fresh invite to an app already listed replaces its key (`AppRegistry.addShared`),
+    /// with its host still known to have Pilot Light: the new key's grant goes to the relay.
+    func testANewKeyUnderAKnownHostIsPut() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        PushKeys.delete(host: Self.chores.host)
+        XCTAssertNil(try registered(Self.chores, at: registration)["to"])
+        await settle(registration)
+        let key = try XCTUnwrap(PushKeys.key(for: Self.chores.host, owner: true, create: false))
+        XCTAssertEqual(puts.last?.body["grants"] as? [String], [try grantHash(key, at: registration)])
+        XCTAssertEqual(try registered(Self.chores, at: registration)["grant"] as? String, PushRegistration.grant(of: key))
+    }
+
+    /// The relay sends one challenge in each 10-minute window, and takes it in the next one
+    /// too: one whose answer didn't get through is kept, and answered again at the next look,
+    /// with no new claim.
+    func testAChallengeThatDidntGetThroughIsAnsweredAgain() async throws {
+        let registration = try registration()
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(Self.chores, at: registration)
+        relay.answer = { request in request.method == "PUT" ? (503, "") : StubRelay.honest(request) }
+        await registration.answer("c1").value
+        XCTAssertEqual(registration.binding?.challenge, "c1")
+        let before = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        let again = Array(relay.requests.dropFirst(before))
+        XCTAssertEqual(again.map(\.method), ["PUT"], "claimed again")
+        XCTAssertEqual(again.first?.body["c"] as? String, "c1")
+
+        relay.answer = StubRelay.honest
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertNotNil(registration.binding?.secret, "the kept challenge wasn't answered")
+        XCTAssertEqual(puts.last?.body["c"] as? String, "c1")
+        XCTAssertNil(registration.binding?.challenge)
+
+        // Past both windows the relay won't take it, so the claim goes again.
+        registration.binding = PushRegistration.Binding(token: "ab12", challenge: "c2", challenged: .now - 21 * 60)
+        let stale = relay.requests.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.dropFirst(stale).map(\.path), ["/v1/phone/claim"])
+    }
+
+    /// The relay drops a row with no PUT in 400 days: a set it confirmed over 300 days ago
+    /// goes again at the next return to the front, unchanged.
+    func testAPutOlderThan300DaysGoesAgain() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let day: TimeInterval = 24 * 3600
+        var held = try XCTUnwrap(registration.binding)
+        XCTAssertEqual(held.confirmed.map { abs($0.timeIntervalSinceNow) < 60 }, true, "the answer's 200 wasn't timed")
+        held.confirmed = .now - 299 * day
+        registration.binding = held
+        var before = puts.count
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(puts.count, before, "put again before its time")
+
+        held.confirmed = .now - 301 * day
+        registration.binding = held
+        before = puts.count
+        registration.cameToFront()
+        await settle(registration)
+        let sent = Array(puts.dropFirst(before))
+        XCTAssertEqual(sent.map { $0.body["grants"] as? [String] }, [held.grants])
+        XCTAssertEqual(sent.first?.body["seq"] as? Int, held.seq + 1)
+        XCTAssertEqual(registration.binding?.confirmed.map { abs($0.timeIntervalSinceNow) < 60 }, true)
+    }
+
+    /// A phone with no Pilot Light computer and no purchase never sends the relay its address:
+    /// it claims only once there's a grant to hold.
+    func testAPhoneWithNoPilotLightComputerNeverClaims() async throws {
+        let registration = try registration()
+        registration.didRegister(Data([0xab, 0x12]))
+        let body = try XCTUnwrap(registration.due(Self.chores)?.body)
+        registration.answered(.registered(notifies: false), for: Self.chores.host, body: body, misses: nil)
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.map(\.path), [], "the address went to the relay")
+        XCTAssertNil(registration.binding)
+
+        // A purchase makes the self key.
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
+        registration.cameToFront()
+        await settle(registration)
+        XCTAssertEqual(relay.requests.map(\.path), ["/v1/phone/claim"])
     }
 }
 

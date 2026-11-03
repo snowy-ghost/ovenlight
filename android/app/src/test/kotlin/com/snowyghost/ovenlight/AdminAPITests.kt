@@ -67,7 +67,7 @@ class AdminAPITests {
                     assertEquals(count(data, "groupInvites"), list.groupInvites.size)
                     assertTrue(list.offersGroupInvites && list.offersMove)
                     assertEquals(listOf(false, true), list.groupInvites.map { it.canceledWhy != null })
-                    assertEquals("Annie joined through the open link", listOf("Family chat"), list.openGroups(list.guests).map { it.label })
+                    assertEquals("Annie joined through the open link", listOf("Family chat"), list.openGroups(list.guests).map { it.to })
                     assertEquals(listOf(true, false, false, false, false), list.guests.map { it.lastOpened != null })
                     assertEquals("App Review joined through a review invite", listOf(false, false, false, false, true), list.guests.map { it.review })
                     assertNotNull(list.openedSince)
@@ -115,7 +115,6 @@ class AdminAPITests {
                 name == "guest-removed" || name == "guest-removed-with-errors" -> {
                     val result = AdminAPI.decode(AdminRevokeResult.decoder, data)
                     assertEquals(count(data, "removed"), result.removed.size)
-                    assertEquals(count(data, "openGroups"), result.openGroups.size)
                 }
                 name == "feedback" ->
                     assertEquals(listOf(true, false), AdminAPI.decodeEach(AdminFeedback.decoder, data).elements.map { it.hasScreenshot })

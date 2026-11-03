@@ -787,7 +787,7 @@ class GuestManagerTests {
         s.guests.accept(echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal"))
         assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value["4b8d2e6f1a"])
         assertEquals(listOf(app.host), renewed)
-        assertNull("the old key went", keys.key(app.host, owner = false, create = false))
+        assertNotEquals("the old key went", first, keys.publicKey(keys.key(app.host, owner = false, create = false)!!))
         push.registerIfDue(app) { send }
         val fresh = posted.receive()
         assertNotEquals(first, fresh)
@@ -1275,6 +1275,30 @@ class GuestManagerTests {
         assertFalse(app.isStarter)
         assertEquals("Echo", app.name)
         assertTrue(starters.removed.isEmpty())
+    }
+
+    /**
+     * A link relayed with its host swapped for a made-up one under the owner's suffix, and the
+     * relayer's own signing key: the node doesn't list that host, so its starter copy doesn't open.
+     */
+    @Test
+    fun testAStarterForAHostMissingFromThePeersDoesntOpen() = runTest {
+        val s = setup()
+        val starters = FakeStarters().also { s.guests.starters = it }
+        starters.starter = Mailbox.Starter(UUID.randomUUID(), Instant.now().plusSeconds(3600))
+        s.clients.anyStatus = status("Running", peers = guidePeer, suffix = "taildef456.ts.net")
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
+        s.guests.accept(signedInvite)
+
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[signedInvite.invite])
+        assertTrue("no app is added", s.registry.apps.isEmpty())
+        assertTrue("the copy isn't opened, so none is kept", starters.opened.isEmpty())
+
+        // Listed, though offline, the host is the real app node: its starter copy opens.
+        val offline = echoPeer.replace("\"Online\":true", "\"Online\":false")
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$offline", suffix = "taildef456.ts.net")
+        s.guests.retry(signedInvite.invite)
+        assertTrue(s.registry.apps.single().isStarter)
     }
 
     /** A claim that fails for good takes the app its starter copy added, and its data. */

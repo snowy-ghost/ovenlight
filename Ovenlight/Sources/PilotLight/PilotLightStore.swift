@@ -247,14 +247,17 @@ final class PilotLightStore: ObservableObject {
         }
         Task {
             await refresh()
-            sweepTestKey()
+            // Not in the test host, whose sweep would take the self key the tests make.
+            if !NodeManager.isRunningTests { sweepTestKey() }
         }
     }
 
     /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this
     /// iPhone holds no purchase.
     func sweepTestKey() {
-        if transaction == nil { PushKeys.delete(host: PushKeys.selfHost) }
+        guard transaction == nil else { return }
+        PushKeys.delete(host: PushKeys.selfHost)
+        PushRegistration.shared.syncRelay()
     }
 
     /// Reads the purchase that covers now, and sends it on unless `handingOff` is false, as in
@@ -438,7 +441,7 @@ final class PilotLightStore: ObservableObject {
             computers[host] = newer(computer, on: host, asked: asked)
         }
         guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
-        PushRegistration.shared.cameToFront()
+        PushRegistration.shared.registerAgain()
         NodeManager.shared.registerForNotifications()
     }
 
@@ -519,8 +522,9 @@ enum PilotLightTest {
         return (sender.encapsulatedKey + (try sender.seal(plain))).base64EncodedString()
     }
 
-    static func body(proof: String, token: String, sealed: String) -> Data {
-        let fields: [String: Any] = ["to": PushRegistration.address(token: token), "sealed": sealed, "proof": proof]
+    /// `to`: this iPhone's address and the self key's grant, which the relay holds.
+    static func body(proof: String, to: (token: String, grant: String), sealed: String) -> Data {
+        let fields: [String: Any] = ["to": PushRegistration.address(token: to.token), "grant": to.grant, "sealed": sealed, "proof": proof]
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
@@ -550,15 +554,17 @@ enum PilotLightTest {
         // Read now rather than trusted from the last look: a return to the front reads it
         // apart from this, and the person may have just allowed them in Settings.
         await PushRegistration.shared.readAuthorization()
-        guard let proof = PilotLightStore.shared.proof, let token = PushRegistration.shared.token,
+        guard let proof = PilotLightStore.shared.proof, PushRegistration.shared.token != nil,
               let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
               owed(original, sent: defaults.stringArray(forKey: sentKey) ?? [], denied: PushRegistration.shared.denied),
+              // The relay sends only to a grant it holds, so the self key's goes to it first.
+              let to = await PushRegistration.shared.confirmed(key),
               let sealed = try? seal(message(), to: key.publicKey),
               let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url) else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body(proof: proof, token: token, sealed: sealed)
+        request.httpBody = body(proof: proof, to: to, sealed: sealed)
         let session = PilotLightRelay.session()
         defer { session.finishTasksAndInvalidate() }
         guard let (data, response) = try? await session.cappedData(for: request),
