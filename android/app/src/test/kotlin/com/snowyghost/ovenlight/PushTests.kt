@@ -36,6 +36,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -1802,6 +1803,8 @@ class PushTests {
         push.registerIfDue(chores) { send }
         runCurrent()
         assertNotNull(posted.single()["to"])
+        push.cameToFront()
+        runCurrent()
         relay.answer = { if (it.method == "PUT") FetchResponse(401, "{}".toByteArray()) else relay.honest(it) }
         relay.challenge = {}
         val before = relay.calls.size
@@ -1814,6 +1817,7 @@ class PushTests {
         runCurrent()
         assertEquals("registered again", 2, posted.size)
         assertNull("without the address", posted.last()["to"])
+        assertEquals("one claim for this return to the front", 2, relay.calls.size - before)
     }
 
     /** A new address (Firebase's token or installation ID) unbinds the old one with its secret, best effort, and claims the new one. */
@@ -1910,6 +1914,42 @@ class PushTests {
         runCurrent()
         assertEquals(relay.grants(choresKey, guideKey), relay.puts.last()["grants"])
         assertEquals("under the secret it had", secret, relay.puts.last()["secret"])
+
+        // The binding alone refuses: it's not taken for none, so nothing claims or answers.
+        val bound = relay.calls.size
+        seal.failure = GeneralSecurityException("refused")
+        seal.failing = { it == "relay binding" }
+        push.cameToFront()
+        push.answerClaim("c9")
+        runCurrent()
+        assertEquals("nothing went while the binding refused", bound, relay.calls.size)
+        seal.failure = null
+        assertEquals("it opens with the secret it had", secret, JsonPrimitive(keys.binding().getOrThrow()!!.secret))
+    }
+
+    /**
+     * Android only: a key broken for good, as one Keystore refuses for good on Android 12 and
+     * below or one sealed under a Keystore key since replaced, opens nothing sent to it here. It's
+     * left out of the set, so it can't hold back every app's grant.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testABrokenKeyIsLeftOutOfTheSet() = runTest {
+        val seal = FlakySeal()
+        val keys = PushKeys(File(temp.root, "flaky.json"), seal, sealing)
+        val relay = FakeRelay()
+        val push = granting(relay, keys = keys)
+        val choresKey = keys.key(chores.host, owner = true, create = true)!!
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        push.replied(guide.host, push = true, notifies = true)
+        runCurrent()
+
+        seal.failure = AEADBadTagException("sealed under another key")
+        seal.failing = { it == Discovery.normalizedHost(guide.host) }
+        push.updateGrants()
+        runCurrent()
+        assertEquals(relay.grants(choresKey), relay.puts.last()["grants"])
     }
 
     /**
@@ -2058,13 +2098,101 @@ class PushTests {
         runCurrent()
         assertEquals("tried once", 1, relay.calls.count { it.method == "DELETE" })
 
+        // A 429 isn't through: it goes again at the next return.
+        relay.answer = { if (it.method == "DELETE") FetchResponse(429) else relay.honest(it) }
+        push.cameToFront()
+        runCurrent()
+        // The relay answers every DELETE it takes 204: one it refuses otherwise won't go through either.
+        relay.answer = { if (it.method == "DELETE") FetchResponse(400) else relay.honest(it) }
+        push.cameToFront()
+        runCurrent()
+        assertEquals(listOf(unbind, unbind, unbind), relay.calls.filter { it.method == "DELETE" }.map { it.body })
+        push.cameToFront()
+        runCurrent()
+        assertEquals("gone once it got through", 3, relay.calls.count { it.method == "DELETE" })
+    }
+
+    /**
+     * A set the relay refused, as with a 429, isn't put again at each look for a registration,
+     * only at the next change to the set or return to the front.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARefusedPutWaitsForTheFront() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        relay.answer = { if (it.method == "PUT") FetchResponse(429) else relay.honest(it) }
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals(2, relay.puts.size)
+        repeat(3) { assertNull(push.registered(guide)["to"]) }
+        runCurrent()
+        assertEquals("not again at each look", 2, relay.puts.size)
+
         relay.answer = relay::honest
         push.cameToFront()
         runCurrent()
-        assertEquals(listOf(unbind, unbind), relay.calls.filter { it.method == "DELETE" }.map { it.body })
+        assertEquals("again at the front", 3, relay.puts.size)
+        assertNotNull(push.registered(guide)["to"])
+    }
+
+    /** A bound phone whose set is left with no grant deletes its row, so a phone with no Pilot Light computer holds none, and keeps the address and its secret until the DELETE gets through. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAPhoneWithNoGrantsLeftDeletesItsRow() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        // A connector that wants the address, with no key for it here, and a purchase's self key.
+        push.replied(chores.host, push = true)
+        keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        push.updateGrants()
+        runCurrent()
+        assertEquals(listOf("POST /v1/phone/claim", "PUT /v1/phone"), relay.requests())
+        val unbind = JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)), "secret" to JsonPrimitive(relay.secret)))
+
+        relay.answer = { if (it.method == "DELETE") FetchResponse(503) else relay.honest(it) }
+        keys.delete(PushKeys.SELF_HOST)
+        push.updateGrants()
+        runCurrent()
+        push.updateGrants()
+        runCurrent()
+        assertEquals("no PUT of an empty set", listOf("DELETE /v1/phone"), relay.requests().drop(2))
+        assertEquals(unbind, relay.calls.last().body)
+        assertNull("unbound", keys.binding().getOrThrow()!!.secret)
+
+        relay.answer = relay::honest
         push.cameToFront()
         runCurrent()
-        assertEquals("gone once it got through", 2, relay.calls.count { it.method == "DELETE" })
+        push.cameToFront()
+        runCurrent()
+        assertEquals("deleted again until it got through, and never claimed", listOf("DELETE /v1/phone", "DELETE /v1/phone"), relay.requests().drop(2))
+        assertEquals(emptyList<PushKeys.Retired>(), keys.binding().getOrThrow()!!.retired)
+    }
+
+    /** A binding gone from its store, its file missing or its seal broken, is none: the phone claims afresh. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testABindingLostFromItsStoreClaimsAgain() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        val key = keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val file = File(temp.root, "push-binding.json")
+
+        for (lose in listOf({ assertTrue(file.delete()) }, { file.writeBytes(ByteArray(64)) })) {
+            lose()
+            val before = relay.calls.size
+            push.cameToFront()
+            runCurrent()
+            assertEquals(listOf("POST /v1/phone/claim", "PUT /v1/phone"), relay.requests().drop(before))
+            assertEquals(relay.grants(key), relay.puts.last()["grants"])
+            assertNotNull(keys.binding().getOrThrow()!!.secret)
+        }
     }
 }
 
