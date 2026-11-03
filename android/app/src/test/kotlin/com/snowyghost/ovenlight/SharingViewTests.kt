@@ -321,6 +321,19 @@ class SharingViewTests {
         assertEquals(1, refreshes)
     }
 
+    /** An app that leaves the list while its removal asks is "the app", as on the iPhone: its slug is no name people know. */
+    @Test
+    fun testARemovalFromAnAppThatWentSaysTheApp() {
+        val flow = MutableStateFlow(listOf(machine))
+        show(state(flow = flow), SharingPage.App(machine.id, "book-club"))
+        composeRule.onNodeWithContentDescription("Sam options").performClick()
+        composeRule.onNodeWithText("Remove Sam").performClick()
+        flow.value = listOf(machine.copy(apps = machine.apps.filter { it.slug != "book-club" }))
+        composeRule.waitForIdle()
+        inDialog("Sam can’t open the app anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.")
+            .assertIsDisplayed()
+    }
+
     @Test
     fun testNothingIsRemovedWithoutTheScreenLock() {
         show(state(confirm = false), SharingPage.App(machine.id, "book-club"))

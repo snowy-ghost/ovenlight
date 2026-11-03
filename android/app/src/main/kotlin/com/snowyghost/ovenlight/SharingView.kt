@@ -816,10 +816,12 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     val person = removing
     if (person != null && machine != null) {
         val offered = openGroups(person)
+        // As the iPhone says it: an app missing from the list isn't named by its slug, which people don't know.
+        val appName = app?.name ?: "the app"
         RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
-            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug) +
-                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug, app?.name ?: "the app"),
+            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, appName) +
+                SharingCopy.invitesCanceled(machine.guests, person.id, page.slug, appName),
             offered.size, onDismiss = { removing = null },
         ) { stopping ->
             scope.launch {
