@@ -48,6 +48,7 @@ testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: t
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
+testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
 testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry or offer to time a reminder by
 testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap

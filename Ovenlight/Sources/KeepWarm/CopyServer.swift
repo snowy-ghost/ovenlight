@@ -247,11 +247,11 @@ final class CopyServer: @unchecked Sendable {
         }
     }
 
-    private func arrived(_ connection: NWConnection) {
+    /// A connection from the listener. One arriving as the server stops goes to `serve`, which closes it.
+    func arrived(_ connection: NWConnection) {
         guard let port = connection.remotePort else { return connection.cancel() }
         let known: Bool = lock.withLock {
-            if stopped { return false }
-            if announced.remove(port) != nil { return true }
+            if stopped || announced.remove(port) != nil { return true }
             unannounced[port] = connection
             return false
         }

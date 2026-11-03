@@ -1262,6 +1262,21 @@ final class KeepWarmWebTests: XCTestCase {
         return try await connection.receive(exactly: 2)
     }
 
+    /// A connection arriving as the copy server stops is closed, not left open.
+    func testAConnectionArrivingAsTheCopyServerStopsIsClosed() async throws {
+        let server = try await showCopy()
+        server.stop()
+        let pages = try await PageServer([:])
+        defer { pages.stop() }
+        let connection = NWConnection(host: .ipv4(.loopback), port: try XCTUnwrap(NWEndpoint.Port(rawValue: pages.port)), using: .tcp)
+        defer { connection.cancel() }
+        try await connection.start(on: DispatchQueue(label: "copy-server-test"), timeout: 3)
+        let closed = expectation(description: "closed")
+        connection.stateUpdateHandler = { if case .cancelled = $0 { closed.fulfill() } }
+        server.arrived(connection)
+        await fulfillment(of: [closed], timeout: CopyServer.rendezvous + 1)
+    }
+
     /// A connection the front proxy didn't open gets nothing from the copy server.
     func testTheCopyServerServesOnlyItsFrontProxy() async throws {
         let server = try await showCopy()
