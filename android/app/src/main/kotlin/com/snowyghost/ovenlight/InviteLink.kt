@@ -216,10 +216,14 @@ data class InviteLink(
         private fun decodeSigningKey(text: String): ByteArray? =
             if ('=' in text) null else runCatching { Base64.getUrlDecoder().decode(text) }.getOrNull()?.takeIf { it.size == 32 }
 
-        /** Finds an invite in pasted text, for example the whole message the owner sent. */
+        /**
+         * Finds an invite in pasted text, for example the whole message the owner sent. Punctuation
+         * after the link ends the sentence, not the link, whose last field is the version number.
+         */
         fun parse(text: String, allowLocalHTTP: Boolean = isDebugBuild): InviteLink {
             val match = linkInText.find(text) ?: throw ParseError.NotAnInvite
-            return parse(uri(match.value) ?: throw ParseError.NotAnInvite, allowLocalHTTP)
+            val link = match.value.trimEnd { it in ".,;:!?)]}" }
+            return parse(uri(link) ?: throw ParseError.NotAnInvite, allowLocalHTTP)
         }
 
         /**

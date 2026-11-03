@@ -121,6 +121,15 @@ class InviteLinkTests {
         assertThrows(InviteLink.ParseError::class.java) { InviteLink.parse(text = "no link here", allowLocalHTTP = false) }
     }
 
+    /** A sentence's punctuation after the link isn't read as part of its version. */
+    @Test
+    fun testALinkEndingASentenceKeepsItsVersion() {
+        for (end in listOf(".", ",", ";", ":", "!", "?", ")", "]", "}", ").", "!)")) {
+            assertEquals(end, "3f9a1c2b7e", InviteLink.parse(text = "Open this link ($connectorLink$end on your phone", allowLocalHTTP = false).invite)
+            assertEquals(end, "3f9a1c2b7e", InviteLink.parse(text = "Open $universalLink$end", allowLocalHTTP = false).invite)
+        }
+    }
+
     @Test
     fun testChecksVersionControlAndRequiredFields() {
         assertEquals(InviteLink.ParseError.NotAnInvite, error("ovenlight://open?app=Coach"))
