@@ -1716,7 +1716,8 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		}
 	}
 	var devices []push.Device
-	var owed []string // the slot each device's wake is owed for, "" for a copy's
+	var owed []string      // the slot each device's wake is owed for, "" for a copy's
+	at := p.now().Round(0) // when the wakes go, which may be well into the round
 	ask := func(to push.Address, record, slot, phone string) {
 		id := to.ID()
 		if phone != "" {
@@ -1726,16 +1727,16 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 			return
 		}
 		devices, owed = append(devices, push.Device{To: to, Record: record}), append(owed, slot)
-		box.asked[id] = append(box.asked[id], r.now)
+		box.asked[id] = append(box.asked[id], at)
 		if phone != "" {
-			box.asked[phone] = append(box.asked[phone], r.now)
+			box.asked[phone] = append(box.asked[phone], at)
 		}
 	}
 	rec := box.ledger.Read()
 	box.mu.Lock()
-	for id, at := range box.asked {
-		if at = slices.DeleteFunc(at, func(t time.Time) bool { return r.now.Sub(t) >= time.Hour }); len(at) > 0 {
-			box.asked[id] = at
+	for id, asked := range box.asked {
+		if asked = slices.DeleteFunc(asked, func(t time.Time) bool { return at.Sub(t) >= time.Hour }); len(asked) > 0 {
+			box.asked[id] = asked
 		} else {
 			delete(box.asked, id)
 		}
@@ -1773,7 +1774,7 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		case res.Status == push.StatusPaced:
 			// Held back for the hour: the next try waits it out.
 			box.mu.Lock()
-			box.asked[devices[i].To.ID()] = []time.Time{r.now, r.now}
+			box.asked[devices[i].To.ID()] = []time.Time{at, at}
 			box.mu.Unlock()
 		case res.Status == push.StatusFailed && res.Passing:
 			r.undone = true

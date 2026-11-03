@@ -5138,6 +5138,47 @@ func TestMailboxOwedAcrossInviteBack(t *testing.T) {
 
 // A removal's wake still owed when the guest is invited back goes no more, though the off
 // that takes its place hasn't landed: the phone has the app again.
+// A wake counts against the hour from when it goes, not from when its round began, so a
+// slow round doesn't let a third in under the hour.
+func TestMailboxWakeCountsFromWhenItGoes(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	s.clock.add(2 * time.Hour)
+	var woke []time.Time
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/wake" {
+			woke = append(woke, s.clock.now())
+		}
+		return nil
+	})
+	slot := slotOf(t, owner.device)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if name == slot {
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			s.relay.mu.Unlock()
+			s.clock.add(5 * time.Minute) // a slow round: the copy lands, and wakes, 5 minutes in
+		}
+	}
+	s.relay.mu.Unlock()
+	start := s.clock.now()
+	for _, at := range []time.Duration{0, 25 * time.Minute, 61 * time.Minute} {
+		s.clock.add(start.Add(at).Sub(s.clock.now()))
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+	}
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if len(woke) < 2 {
+		t.Fatalf("wakes at %v, want at least the first two", woke)
+	}
+	if len(woke) > 2 && woke[2].Sub(woke[0]) < time.Hour {
+		t.Errorf("a third wake %v after the first (wakes at %v)", woke[2].Sub(woke[0]), woke)
+	}
+}
+
 func TestMailboxRemovedWakeAfterInviteBack(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	s.addApp("zeta")
