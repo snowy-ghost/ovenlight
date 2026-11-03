@@ -602,6 +602,34 @@ func TestDiff(t *testing.T) {
 	}
 }
 
+// Past maxDiffD the diff is one hunk that deletes the whole current text and adds the
+// proposed one, so its trace stays bounded.
+func TestDiffPastItsBoundIsOneHunk(t *testing.T) {
+	var a, b, want strings.Builder
+	want.WriteString("--- current policy\n+++ proposed policy\n@@ -1,1200 +1,1200 @@\n")
+	for i := range 1200 {
+		fmt.Fprintf(&a, "%d\n", i)
+		if i%2 == 1 {
+			fmt.Fprintf(&b, "changed %d\n", i)
+		} else {
+			fmt.Fprintf(&b, "%d\n", i)
+		}
+	}
+	for _, line := range strings.SplitAfter(a.String(), "\n") {
+		if line != "" {
+			want.WriteString("-" + line)
+		}
+	}
+	for _, line := range strings.SplitAfter(b.String(), "\n") {
+		if line != "" {
+			want.WriteString("+" + line)
+		}
+	}
+	if got := Diff(a.String(), b.String()); got != want.String() {
+		t.Errorf("diff starts:\n%.300s", got)
+	}
+}
+
 // Tailscale reads tag names as lowercase, so a tagOwners key in other case is the same
 // tag: its owners count, it isn't added again, and it goes with its app.
 func TestTagNamesIgnoreCase(t *testing.T) {
