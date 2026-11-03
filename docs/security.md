@@ -692,7 +692,10 @@ somewhere that isn't the owner's, so it is sealed like a message.
   it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
   hour after its name's hold ends, which is 30 days after the invite expires and at most
   92 days after the link was made. It deletes everything a connector keeps 30 days, and
-  up to an hour, after the connector last wrote with a purchase that counts.
+  up to an hour, after the connector last wrote with a purchase that counts. A starter
+  whose name's hold hasn't ended by then loses its contents but keeps its name, empty,
+  until the hold ends, so no one holding its link can take the name while the computer
+  is away.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it is
   unlocked.
