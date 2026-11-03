@@ -573,7 +573,11 @@ one someone shared, when its host is a `ts.net` name:
 
 - **Asking:** at launch Ovenlight takes provisional authorization, which asks nothing, so
   the first notifications arrive quietly in Notification Center, with Keep and Turn Off.
-  The owner is asked for full authorization after buying Pilot Light.
+  The owner is asked for full authorization once Pilot Light first covers the phone,
+  whether from a purchase or restore on it or from a computer that holds one. A guest is
+  asked once, the first time Ovenlight comes to the front while a quiet notification from
+  a shared app waits in Notification Center, after a line that names the app and who
+  shared it.
 - **The keys:** one for each app, made on first use and kept in the Keychain in a group
   the notification extension shares, readable after the first unlock, on this device only.
   Each key's Keychain account is the SHA-256 of its app's host, in hex, so the keys left
