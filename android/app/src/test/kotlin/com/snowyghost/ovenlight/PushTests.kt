@@ -1720,6 +1720,8 @@ class PushTests {
         assertNotNull("its removal is owed from the start", owed)
         assertEquals("nothing went unread", listOf<String>(), removals)
         assertEquals("no set went unread", puts, relay.puts.size)
+        // The app added again through a new membership, which would register the key the removal is waiting for.
+        rig.push.registerIfDue(coach.copy(membershipID = "again")) { fail("a registration while its host's removal waits for its key"); null }
 
         seal.failure = null
         assertArrayEquals("the key stays until its removal is made", key, keys.key(coach.host, owner = true, create = false))
