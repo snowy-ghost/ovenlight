@@ -369,6 +369,39 @@ class PushTests {
     }
 
     /**
+     * A Reconnect during a Sign Out, while its removals wait, closes no node under them and
+     * starts none, then or after.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAReconnectDuringASignOutWaitsForIt() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net")
+        var removals = 0
+        var closedUnderIt = false
+        val answer = CompletableDeferred<Unit>()
+        rig.clients.answering = { request ->
+            if ("remove" in okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()) {
+                removals += 1
+                answer.await()
+                closedUnderIt = rig.clients.nodes.first().closed
+            }
+            FetchResponse(200, "{}".toByteArray())
+        }
+        val signOut = launch { rig.nodes.disableOwner() }
+        until("sent the removal") { removals == 1 }
+        val restart = launch { rig.nodes.owner.restart() }
+        advanceTimeBy(1_000)
+        answer.complete(Unit)
+        signOut.join()
+        restart.join()
+        advanceTimeBy(2_500)
+        assertFalse("the Reconnect closed the node under the removal", closedUnderIt)
+        assertEquals("the removal's one try", 1, removals)
+        assertEquals("the Reconnect started a node", 1, rig.clients.nodes.size)
+        assertFalse(rig.nodes.owner.isRunning)
+    }
+
+    /**
      * Signs out with one app found on the owner's computer, whose connector answers its removal
      * with [answering] and [body]: what was posted to it and when the node logged out, the
      * removal, and what's still owed there.

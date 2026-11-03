@@ -368,9 +368,14 @@ class MembershipNode(
 
     // Lifecycle
 
-    /** Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing to a restart under way. */
+    /**
+     * Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing
+     * to a restart under way. Not the owner's during a Sign Out, from its removals on: a mark left
+     * by a force quit is finished at launch.
+     */
     suspend fun restart() {
-        if (state.value.isStuck || forgotten || !restarting.compareAndSet(false, true)) return
+        val signingOut = id == Membership.ownerID && preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY)
+        if (state.value.isStuck || forgotten || signingOut || !restarting.compareAndSet(false, true)) return
         try {
             stop()
             start()

@@ -530,25 +530,6 @@ class NodeManagerTests {
         assertEquals("the node's name isn't kept for its next start", preferences.getString(NodeManager.HOST_NAME_KEY), clients.hostNames.last())
     }
 
-    /** A Reconnect while the node logs out for a Sign Out starts no node, then or after it. */
-    @Test
-    fun testAReconnectDuringASignOutWaitsForIt() = runTest {
-        val clients = FakeClients()
-        val preferences = MemoryStore()
-        val nodes = manager(clients, preferences)
-        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
-        nodes.enableOwner()
-        advanceTimeBy(2_500)
-        var restart: Job? = null
-        clients.onLogout = { restart = launch { nodes.owner.restart() } }
-        nodes.disableOwner()
-        restart!!.join()
-        advanceTimeBy(2_500)
-        assertEquals("the Reconnect started a node", 1, clients.nodes.size)
-        assertFalse(nodes.owner.isRunning)
-        assertFalse(nodes.ownerEnabled.value)
-    }
-
     /**
      * Android only: a second Sign Out, made while the first runs after a tap on Use My Own
      * Computers, joins it, so its mark stays until the one pass ends and a tap after leaves
