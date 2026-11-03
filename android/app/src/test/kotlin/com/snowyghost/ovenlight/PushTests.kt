@@ -2098,18 +2098,20 @@ class PushTests {
         runCurrent()
         assertEquals("tried once", 1, relay.calls.count { it.method == "DELETE" })
 
-        // A 429 isn't through: it goes again at the next return.
-        relay.answer = { if (it.method == "DELETE") FetchResponse(429) else relay.honest(it) }
-        push.cameToFront()
-        runCurrent()
+        // Neither a 429 nor an answer that isn't the relay's, as a 200 from a sign-in page, is through: each goes again at the next return.
+        for (status in listOf(429, 200)) {
+            relay.answer = { if (it.method == "DELETE") FetchResponse(status) else relay.honest(it) }
+            push.cameToFront()
+            runCurrent()
+        }
         // The relay answers every DELETE it takes 204: one it refuses otherwise won't go through either.
         relay.answer = { if (it.method == "DELETE") FetchResponse(400) else relay.honest(it) }
         push.cameToFront()
         runCurrent()
-        assertEquals(listOf(unbind, unbind, unbind), relay.calls.filter { it.method == "DELETE" }.map { it.body })
+        assertEquals(List(4) { unbind }, relay.calls.filter { it.method == "DELETE" }.map { it.body })
         push.cameToFront()
         runCurrent()
-        assertEquals("gone once it got through", 3, relay.calls.count { it.method == "DELETE" })
+        assertEquals("gone once it got through", 4, relay.calls.count { it.method == "DELETE" })
     }
 
     /**
@@ -2171,6 +2173,39 @@ class PushTests {
         runCurrent()
         assertEquals("deleted again until it got through, and never claimed", listOf("DELETE /v1/phone", "DELETE /v1/phone"), relay.requests().drop(2))
         assertEquals(emptyList<PushKeys.Retired>(), keys.binding().getOrThrow()!!.retired)
+
+        // A grant that comes back in the same front, as with a purchase after the row went, is claimed at once.
+        keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        push.updateGrants()
+        runCurrent()
+        keys.delete(PushKeys.SELF_HOST)
+        push.updateGrants()
+        runCurrent()
+        val own = keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        push.updateGrants()
+        runCurrent()
+        assertEquals(listOf("POST /v1/phone/claim", "PUT /v1/phone", "DELETE /v1/phone", "POST /v1/phone/claim", "PUT /v1/phone"), relay.requests().drop(4))
+        assertEquals(relay.grants(own), relay.puts.last()["grants"])
+    }
+
+    /** A claim of an app already here renews its key in place: the set with the new grant is put, with no DELETE and no claim, though it was the only grant. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARenewedKeyIsPutWithoutClaimingAgain() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        val old = keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = true, notifies = true)
+        runCurrent()
+        val before = relay.calls.size
+
+        push.renew(guide)
+        runCurrent()
+        val renewed = keys.key(guide.host, owner = false, create = false)!!
+        assertFalse(renewed.contentEquals(old))
+        assertEquals(listOf("PUT /v1/phone"), relay.requests().drop(before))
+        assertEquals(relay.grants(renewed), relay.puts.last()["grants"])
+        assertEquals(JsonPrimitive(PushRegistration.grant(renewed)), push.registered(guide)["grant"])
     }
 
     /** A binding gone from its store, its file missing or its seal broken, is none: the phone claims afresh. */
