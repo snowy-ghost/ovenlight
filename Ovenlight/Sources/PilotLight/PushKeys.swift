@@ -76,7 +76,7 @@ enum PushKeys {
     #if DEBUG
     /// For tests: each read of every key fails, as the Keychain's may for something other
     /// than the lock.
-    static var readsFail = false
+    nonisolated(unsafe) static var readsFail = false
     #endif
 
     /// Every app's key, for the extension to try, or nil when the Keychain couldn't be read, as

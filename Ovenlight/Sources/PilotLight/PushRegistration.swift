@@ -276,7 +276,10 @@ final class PushRegistration: NSObject, ObservableObject {
     func sweep(keeping apps: [WebApp], memberships: [Membership], ledger: MailboxLedger = Mailbox.shared.ledger) {
         let hosts = Set(apps.map { PushKeys.normalized($0.host) })
         let kept = Set(hosts.union([PushKeys.selfHost]).map(PushKeys.account))
-        for key in PushKeys.all() ?? [] where !kept.contains(key.account) {
+        // A read that failed is no word of which keys are gone: what's kept of each host
+        // stays, so the next sweep can still tell its connector.
+        guard let keys = PushKeys.all() else { return }
+        for key in keys where !kept.contains(key.account) {
             guard let host = notifies.first(where: { PushKeys.account($0) == key.account }) else {
                 PushKeys.delete(account: key.account)
                 continue
@@ -299,15 +302,18 @@ final class PushRegistration: NSObject, ObservableObject {
         // An app added at the host later starts with none of these.
         CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
-        remember(notifies: notifies.subtracting([host]))
-        let took = registered.contains(host)
-        if took { registered.remove(host) }
         Task {
             let center = UNUserNotificationCenter.current()
             let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
             center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
         }
-        let key = PushKeys.all()?.first { $0.account == PushKeys.account(host) }?.key
+        // A read that failed leaves the key and what's kept of its host, for a later sweep to
+        // tell its connector.
+        guard let keys = PushKeys.all() else { return }
+        remember(notifies: notifies.subtracting([host]))
+        let took = registered.contains(host)
+        if took { registered.remove(host) }
+        let key = keys.first { $0.account == PushKeys.account(host) }?.key
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
         var all = pending

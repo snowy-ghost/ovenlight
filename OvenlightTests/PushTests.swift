@@ -924,6 +924,32 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(MailboxLedger(file: file).read()?.isEmpty, true, "a Keychain with no key left")
     }
 
+    /// A sweep or a removal while the Keychain can't read the keys leaves each key and the
+    /// word that its computer has Pilot Light, so the next sweep once they read tells its
+    /// connector to forget this iPhone.
+    func testAKeychainReadThatFailsLeavesTheRemovalOwed() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let hosts = ["chores.example.ts.net", "gone.example.ts.net"]
+        for host in hosts { XCTAssertNotNil(PushKeys.key(for: host, owner: true, create: true)) }
+        defaults.set(hosts, forKey: PushRegistration.notifiesKey)
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        PushKeys.readsFail = true
+        defer { PushKeys.readsFail = false }
+        registration.sweep(keeping: [chores], memberships: [])
+        registration.forget(chores, now: false)
+        PushKeys.readsFail = false
+        XCTAssertEqual(Set(try XCTUnwrap(PushKeys.all()).map(\.account)), Set(hosts.map(PushKeys.account)), "no key went unread")
+        registration.sweep(keeping: [], memberships: [])
+        let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
+            .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
+        XCTAssertEqual(Set(owed.keys), Set(hosts), "each connector is told once the keys read")
+        XCTAssertEqual(PushKeys.all()?.isEmpty, true)
+    }
+
     /// A removed app's missed copies go with its registration, and so do those of apps gone
     /// at launch.
     func testARemovedAppsMissesGo() throws {
