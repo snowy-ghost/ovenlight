@@ -375,10 +375,11 @@ class GuestManager(
 
         setPhase(inviteID, JoinPhase.Claiming)
         val apps = registry.apps.filter { it.membershipID == membershipID }.map { it.host }
-        val through = Claim.through(invite, apps, node.readStatus())
+        val status = node.readStatus()
+        val through = Claim.through(invite, apps, status)
         if (through.isNotEmpty()) log("${invite.host} isn't among the peers, claiming through ${through.joinToString(", ")}")
         // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
-        if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID)
+        if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID, status)
         val pending = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }
         val outcome = claim(invite, node, through, pending?.accepted?.let { Claim.waited(it, wallClock()) }, pending?.name)
         // Claimed through another app, the device's new tag reaches the node in a moment: the app
@@ -416,7 +417,7 @@ class GuestManager(
                 }
             }
             Claim.Step.Retry -> {
-                openStarter(inviteID, membershipID)
+                openStarter(inviteID, membershipID, node.readStatus())
                 fail(inviteID, membershipID, JoinError.Network, node)
             }
         }
@@ -425,13 +426,17 @@ class GuestManager(
     /**
      * Adds the app from the invite's starter copy, when its connector left one in the mailbox and
      * the link's signing key signed it, so it opens while the claim waits for the computer. Not
-     * for an app already here, which keeps its own storage.
+     * for an app already here, which keeps its own storage. Only for a host the node's [status]
+     * lists, online or offline: a guest's tag reaches only app nodes, so a listed host is the real
+     * one, while a link relayed with a made-up host and the relayer's own signing key opens nothing.
+     * A guest claiming a second app through another one has no starter until the retag lists the host.
      */
-    private suspend fun openStarter(inviteID: String, membershipID: String) {
+    private suspend fun openStarter(inviteID: String, membershipID: String, status: TailnetStatus?) {
         val starters = starters ?: return
         val claim = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID } ?: return
         val invite = claim.invite
         if (invite.sign == null || !isOnline()) return
+        if (status?.peers?.any { Discovery.normalizedHost(it.dnsName) == invite.host } != true) return
         if (registry.apps.any { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == invite.host }) return
         val starter = starters.open(claim) ?: return
         // The claim may have landed or been withdrawn meanwhile.
