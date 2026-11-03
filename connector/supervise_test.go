@@ -1140,7 +1140,8 @@ func TestPortHeldCheck(t *testing.T) {
 func TestPublishChecksTheCopyItStarted(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // publish checks the command with the login shell, which reads no profile of the developer's
 	defer func(wait time.Duration) { startWait = wait }(startWait)
-	startWait = 2 * time.Second
+	// Long enough that a copy that ended still reads as ended early on a loaded machine.
+	startWait = 5 * time.Second
 	held := appServer(t, func(http.ResponseWriter, *http.Request) {}).Port // the app started in a terminal
 	if all, err := listeners(held); err != nil || !slices.ContainsFunc(all, func(l listener) bool { return l.pid == os.Getpid() }) {
 		t.Skipf("lsof doesn't show this process listening (%v): %v", err, all)

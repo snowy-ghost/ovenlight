@@ -662,9 +662,10 @@ func TestUpdaterSecurityFixBusy(t *testing.T) {
 func TestUpdaterWaitsForAnOpenRequest(t *testing.T) {
 	d, _ := testDaemon(t)
 	opened, release := make(chan struct{}), make(chan struct{})
+	open := sync.OnceFunc(func() { close(opened) }) // the connector's own read of ovenlight.json comes here too
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.(http.Flusher).Flush()
-		close(opened)
+		open()
 		<-release
 	}))
 	t.Cleanup(app.Close)
