@@ -6543,24 +6543,28 @@ func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
 	if copies() == 0 {
 		t.Error("no copy a pace after the last one's landing")
 	}
-	// A copy that isn't early, slow too, keeps the pace from its landing past the round.
+	// A slow copy that isn't early counts from its landing too: written every 30 seconds,
+	// so the app is never a quiet minute, the next waits that pace out.
 	s.live(mailboxPace)
 	s.relay.mu.Lock()
 	s.relay.putHook = slowBody
 	s.relay.mu.Unlock()
 	s.write("coach")
 	s.round(mailboxAfterWrite)
-	box, found := s.d.pilot.box, false
-	for key, p := range box.paced {
-		if p.copied.Equal(s.clock.now()) {
-			found = true
-			if !p.at.Equal(p.copied) || p.early {
-				t.Errorf("%s's pace after a copy that landed 4 minutes into its round: at %v, landed %v, early %v", key, p.at, p.copied, p.early)
-			}
-		}
+	landed, from = s.clock.now(), s.requests()
+	for s.clock.now().Before(landed.Add(mailboxPace - time.Minute)) {
+		s.write("coach")
+		s.tick(30 * time.Second)
 	}
-	if !found {
-		t.Error("no pace stamped as the copy landed")
+	if got := copies(); got != 0 {
+		t.Errorf("%d copies within a pace of a copy that isn't early landing, the app written each 30 seconds", got)
+	}
+	for range 4 {
+		s.write("coach")
+		s.tick(30 * time.Second)
+	}
+	if copies() == 0 {
+		t.Error("no copy a pace after that one's landing")
 	}
 }
 
