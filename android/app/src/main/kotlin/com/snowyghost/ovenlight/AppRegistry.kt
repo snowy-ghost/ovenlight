@@ -321,7 +321,7 @@ class AppRegistry(
                         manifestName = manifest.name,
                         themeColorHex = manifest.themeColor ?: it.themeColorHex,
                         slug = it.slug ?: manifest.slug,
-                        shareTarget = manifest.shareTarget,
+                        shareTarget = manifest.shareTarget(it.shareTarget),
                     )
                 }
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL

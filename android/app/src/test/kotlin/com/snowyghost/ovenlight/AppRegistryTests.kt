@@ -382,6 +382,25 @@ class AppRegistryTests {
         assertTrue(refreshed.iconFile != null)
     }
 
+    /**
+     * A connector that couldn't read its app's manifest leaves shareTarget out of ovenlight.json,
+     * and the target saved from an earlier read stays. One that read no target says null.
+     */
+    @Test
+    fun testAFailedShareTargetReadKeepsTheSavedTarget() = runTest {
+        val saved = ShareTarget("/share", "GET", ShareTarget.urlencoded, ShareTarget.Params(text = "t"))
+        val app = WebApp(name = "Coach", startURL = URI("https://coach.tailabc123.ts.net/"), discovered = true, iconFile = "coach.png", shareTarget = saved)
+        var target = ""
+        val registry = answering(listOf(app), mutableListOf()) { """{"name":"Coach","version":1,"icon":"/icon.png"$target}""" }
+        registry.refreshMetadata(app.id)
+        assertEquals(saved, registry.apps.single().shareTarget)
+        val found = DiscoveredApp("coach.tailabc123.ts.net", OvenlightManifest.parse("""{"name":"Coach","version":1}""".toByteArray())!!)
+        assertEquals("nor does discovery drop it", saved, DiscoveryMerge.merge(listOf(found), registry.apps, emptySet()).single().shareTarget)
+        target = ""","shareTarget":null"""
+        registry.refreshMetadata(app.id)
+        assertNull(registry.apps.single().shareTarget)
+    }
+
     /** The picker reads each app again for its share target, and an icon the app has stays as it is, with no fetch. */
     @Test
     fun testThePickerKeepsAnIconItHas() = runTest {

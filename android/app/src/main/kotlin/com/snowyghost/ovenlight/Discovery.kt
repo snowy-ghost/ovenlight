@@ -6,6 +6,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.jsonObject
 
 /** `/.well-known/ovenlight.json`, served by the Ovenlight connector for each published app. */
 @Serializable
@@ -17,7 +19,12 @@ data class OvenlightManifest(
     val themeColor: String? = null,
     val shareTarget: ShareTarget? = null,
     val version: Int,
+    /** False when the connector left shareTarget out, as it does when it couldn't read the app's manifest. */
+    @Transient val readShareTarget: Boolean = true,
 ) {
+    /** The share target to save: this one, or [saved] when the connector couldn't read the app's. */
+    fun shareTarget(saved: ShareTarget?): ShareTarget? = if (readShareTarget) shareTarget else saved
+
     companion object {
         const val path = "/.well-known/ovenlight.json"
 
@@ -26,14 +33,15 @@ data class OvenlightManifest(
          * on its tile, and a shared app's comes from someone else's computer.
          */
         fun parse(data: ByteArray): OvenlightManifest? {
-            val manifest = try {
-                decodeJSON(serializer(), data)
+            val (manifest, tree) = try {
+                val tree = parseJSON(data).jsonObject
+                ovenlightJSON.decodeFromJsonElement(serializer(), tree) to tree
             } catch (_: Exception) {
                 return null
             }
             if (manifest.version < 1) return null
             val name = InviteLink.label(manifest.name) ?: return null
-            return manifest.copy(name = name)
+            return manifest.copy(name = name, readShareTarget = "shareTarget" in tree)
         }
     }
 }

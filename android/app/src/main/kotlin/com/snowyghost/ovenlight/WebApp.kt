@@ -166,7 +166,7 @@ object DiscoveryMerge {
                     manifestName = item.manifest.name,
                     themeColorHex = item.manifest.themeColor ?: app.themeColorHex,
                     slug = item.manifest.slug ?: app.slug,
-                    shareTarget = item.manifest.shareTarget,
+                    shareTarget = item.manifest.shareTarget(app.shareTarget),
                     // Added by its address, it's still a connector's app: Send Feedback and Share.
                     discovered = true,
                 )
