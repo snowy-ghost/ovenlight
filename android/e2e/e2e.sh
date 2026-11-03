@@ -75,7 +75,8 @@
 # on return, and in airplane mode a cold open shows the copy at once and says the phone is
 # offline.
 # pilotlight runs Pilot Light's mailbox and notifications against a frozen copy of the relay under
-# wrangler dev (RELAY_REF of ~/src/ovenlight-relay-android, android-pilot-light by default) with a
+# wrangler dev (RELAY_REF of RELAY_REPO, by default the commit checked out in
+# ~/src/ovenlight-relay-android, so a run tests the relay it was handed) with a
 # fake FCM, and a connector holding a purchase the relay's test root signed. With no Firebase
 # project, the debug build's pushAddress stands in for Firebase's (an installation ID, or a token
 # with FCM_FIELD=token), and each send the fake FCM prints is handed to the phone through
@@ -304,8 +305,8 @@ fi
 
 RELAY_ENV=
 if [[ $SCENARIO == pilotlight ]]; then
-  say "the relay at ${RELAY_REF:=android-pilot-light}, a frozen copy under wrangler dev, with a fake APNs, a fake FCM, a fake App Store and a test root"
   RELAY_REPO=${RELAY_REPO:-$HOME/src/ovenlight-relay-android}
+  say "the relay at ${RELAY_REF:=$(git -C $RELAY_REPO rev-parse --short HEAD)} in $RELAY_REPO, a frozen copy under wrangler dev, with a fake APNs, a fake FCM, a fake App Store and a test root"
   mkdir -p $D/relay
   git -C $RELAY_REPO archive "$RELAY_REF" | tar -x -C $D/relay
   cp -cR $RELAY_REPO/node_modules $D/relay/
