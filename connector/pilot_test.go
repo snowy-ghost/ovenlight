@@ -410,6 +410,8 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	clock := &testClock{t: wireT0, boot: time.Hour}
 	d.pilot.relay.Base, d.pilot.now, d.pilot.wake.boot = relay.URL, clock.now, clock.sinceBoot
 	relay.now = clock.now
+	// A new state folder's ledger starts over, Rebuilding: these start from one that settled.
+	d.pilot.box.ledger.Edit(func(f *mailbox.Record) { f.Rebuilding = nil })
 	return d, relay, clock
 }
 

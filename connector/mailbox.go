@@ -131,6 +131,7 @@ type wait struct {
 	wait    time.Duration
 	lasting bool
 	off     bool // the app has no copy for the person: their slots that held one hold off
+	cut     bool // the round ran out of time before it, which is no word on the copy
 }
 
 // pace is a device's last build that ended, which the pace counts from (see mayCopy),
@@ -143,10 +144,10 @@ type pace struct {
 	early  bool
 }
 
-// openMailbox opens the mailbox's state, its ledger Rebuilding if it starts over while
-// the relay may hold copies under the stored purchase, paid (see mailbox.OpenLedger).
-func openMailbox(stateDir string, paid bool) (*mailboxState, error) {
-	l, err := mailbox.OpenLedger(filepath.Join(stateDir, "mailbox.json"), paid)
+// openMailbox opens the mailbox's state, its ledger Rebuilding if it starts over (see
+// mailbox.OpenLedger).
+func openMailbox(stateDir string) (*mailboxState, error) {
+	l, err := mailbox.OpenLedger(filepath.Join(stateDir, "mailbox.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -400,11 +401,13 @@ type boxRound struct {
 	outcome map[string]int
 	undone  bool // whether the round left something undone (see mailboxRetry)
 	jumped  bool // whether a stale manifest or index moved the seqs ahead this round (see jump)
-	// wanted are the slots the plan has hold a copy or starter, of nodes that are up, and
-	// rebuilding whether one of them hasn't landed since the ledger started over, so no
-	// index goes (see mailbox.Record.Rebuilding).
+	// wanted are the slots the plan has hold a copy or starter, of nodes that are up,
+	// rebuilding whether one of them hasn't landed since the ledger started over, within a
+	// day of it, so no index goes, and cleared whether the index that ends it went (see
+	// mailbox.Record.Rebuilding).
 	wanted     []string
 	rebuilding bool
+	cleared    bool
 }
 
 // How a job fared, each outranking those before it (see fare), so a slot that failed goes
@@ -460,7 +463,7 @@ func (d *daemon) mailboxRound() bool {
 	if rb := r.rec.Rebuilding; r.rebuilding {
 		for _, slot := range r.rec.Slots {
 			for _, h := range slot.Bodies {
-				if c, ok := r.rec.Bodies[h]; ok && !rb.Bodies[h] {
+				if c, ok := r.rec.Bodies[h]; ok && !rb.Bodies[c.Name] {
 					missing = append(missing, push.BoxBody+"/"+c.Name)
 				}
 			}
@@ -491,6 +494,12 @@ func (d *daemon) mailboxRound() bool {
 			clear(r.unname)
 		} else {
 			box.last, box.indexed = now, names
+			if rb := r.rec.Rebuilding; rb != nil {
+				// The index dropped the copies and starters not landed since the ledger started
+				// over (see named): they go after the next, which finds them missing.
+				r.cleared = true
+				r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !rb.Slots[t.key] })
+			}
 		}
 	}
 	lost := r.lost(set(missing))
@@ -521,7 +530,17 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
-		r.rebuilding = slices.ContainsFunc(r.wanted, func(key string) bool { return !rb.Slots[key] })
+		if rb.Until.IsZero() {
+			rb.Until = now.Add(24 * time.Hour)
+			if err := box.ledger.Edit(func(f *mailbox.Record) {
+				if f.Rebuilding != nil {
+					f.Rebuilding.Until = rb.Until
+				}
+			}); err != nil {
+				log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+			}
+		}
+		r.rebuilding = now.Before(rb.Until) && slices.ContainsFunc(r.wanted, func(key string) bool { return !rb.Slots[key] })
 	}
 	if r.paused = held; held {
 		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
@@ -712,7 +731,7 @@ func (r *boxRound) consider(j *job) {
 			}
 		}
 	}
-	if !owed && !box.waits[j.key].lasting && !r.tooLarge[app] {
+	if w := box.waits[j.key]; !owed && (!w.lasting || w.cut) && !r.tooLarge[app] {
 		r.wanted = append(r.wanted, j.slots()...) // what the relay won't take holds no index off
 	}
 	if owed || box.waiting(j.key, app, r.now) || box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting {
@@ -825,7 +844,7 @@ func (r *boxRound) finish() {
 		case jobDone:
 			delete(box.waits, key)
 		case jobCut:
-			box.waits[key] = wait{stamp: r.stamp(), wait: mailboxRetry, lasting: true}
+			box.waits[key] = wait{stamp: r.stamp(), wait: mailboxRetry, lasting: true, cut: true}
 		case jobFailed: // twice as long at each failure in a row
 			prev := box.waits[key]
 			if prev.lasting {
@@ -1183,9 +1202,13 @@ func (r *boxRound) names() []string {
 }
 
 // named is whether the index lists the slot: it holds something the relay should keep.
+// While the ledger rebuilds, a copy or starter is named only once it landed since: the
+// relay may hold one from before there, whose bodies the ledger doesn't know.
 func (r *boxRound) named(key string) bool {
 	slot, ok := r.rec.Slots[key]
-	return ok && !r.drop[key] && !r.unname[key] && slot.Kind != ""
+	rb := r.rec.Rebuilding
+	return ok && !r.drop[key] && !r.unname[key] && slot.Kind != "" &&
+		(rb == nil || rb.Slots[key] || slot.Kind == mailbox.KindRemoved || slot.Kind == mailbox.KindOff)
 }
 
 // lost is the slots the relay lacks, or lacks a body of: not current, whatever they were.
@@ -1665,14 +1688,14 @@ func (r *boxRound) settle(lost map[string]bool) {
 	box.mu.Unlock()
 	err := box.ledger.Edit(func(f *mailbox.Record) {
 		f.Writes, f.Seq = writes, max(f.Seq, seq)
-		if rb := f.Rebuilding; rb != nil && !r.rebuilding {
+		if rb := f.Rebuilding; rb != nil && r.cleared {
 			f.Rebuilding = nil
 		} else if rb != nil {
 			for _, t := range r.targets {
 				if t.landed && !t.revocation() {
 					rb.Slots[t.key] = true
 					for _, h := range t.bodies() {
-						rb.Bodies[h] = true
+						rb.Bodies[r.rec.Bodies[h].Name] = true
 					}
 				}
 			}

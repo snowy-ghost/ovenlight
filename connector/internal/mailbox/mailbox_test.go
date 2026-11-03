@@ -193,9 +193,14 @@ func TestVectorsForThePhone(t *testing.T) {
 
 func TestLedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mailbox.json")
-	l, err := OpenLedger(path, false)
+	l, err := OpenLedger(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A ledger that starts over rebuilds, whatever the connector holds: the relay keeps what
+	// it held for a month.
+	if l.Read().Rebuilding == nil {
+		t.Fatal("a new ledger isn't Rebuilding")
 	}
 	l.Edit(func(r *Record) {
 		r.Bodies["ab"] = Chunk{Name: "n", Key: "k"}
@@ -209,7 +214,7 @@ func TestLedger(t *testing.T) {
 	// A copy read is the reader's own.
 	r := l.Read()
 	r.Slots["m/y"] = Slot{}
-	again, err := OpenLedger(path, false)
+	again, err := OpenLedger(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +261,7 @@ func TestLedger(t *testing.T) {
 	// A damaged ledger is kept aside and starts over: the next round sends everything, under
 	// seqs from the clock.
 	os.WriteFile(path, []byte("{"), 0o600)
-	if l, err := OpenLedger(path, false); err != nil || len(l.Read().Slots) != 0 {
+	if l, err := OpenLedger(path); err != nil || len(l.Read().Slots) != 0 {
 		t.Fatalf("damaged: %v", err)
 	}
 	if kept, err := os.ReadFile(path + ".damaged"); err != nil || string(kept) != "{" {

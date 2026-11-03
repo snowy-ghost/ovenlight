@@ -42,14 +42,17 @@ type Record struct {
 	// seqs go on above: an index names no slot, so its seq is kept nowhere else.
 	Seq int64 `json:"seq,omitempty"`
 	// Rebuilding is set while a ledger that started over, missing or damaged, may know less
-	// than the relay holds: its copies name bodies an index would delete, so none goes
-	// until each slot that should hold a copy has landed one since.
+	// than the relay holds: the relay's copies name bodies an index would delete, so none
+	// goes until each slot that should hold a copy has landed one since, or until a day
+	// after. That index names only the copies and starters that landed, so the relay drops
+	// the rest whole, and they go again after it.
 	Rebuilding *Rebuild `json:"rebuilding,omitempty"`
 }
 
-// Rebuild is what landed since the ledger started over: the slots, and the bodies they
-// named, by SHA-256.
+// Rebuild is what landed since the ledger started over, the slots and the object names of
+// the bodies they named, and when the rebuild ends whatever is still to land.
 type Rebuild struct {
+	Until  time.Time       `json:"until,omitzero"` // set by the first round (see mailboxPlan)
 	Slots  map[string]bool `json:"slots"`
 	Bodies map[string]bool `json:"bodies"`
 }
@@ -118,9 +121,9 @@ const RevocationKept = 30 * 24 * time.Hour
 
 // OpenLedger reads the ledger at path. A missing file is an empty ledger, and so is a
 // damaged one, which it logs and keeps aside: the next round sends everything again, under
-// new sequence numbers, and the revocations it held are lost. Either is Rebuilding when
-// the relay may hold anything for it, as after a purchase was stored.
-func OpenLedger(path string, mayHold bool) (*Ledger, error) {
+// new sequence numbers, and the revocations it held are lost. Either is Rebuilding, since
+// the relay may hold copies for it from before.
+func OpenLedger(path string) (*Ledger, error) {
 	l := &Ledger{path: path}
 	data, err := jsonfile.ReadFile(path)
 	over := false
@@ -136,7 +139,7 @@ func OpenLedger(path string, mayHold bool) (*Ledger, error) {
 			l.f, over = Record{}, true
 		}
 	}
-	if over && mayHold {
+	if over {
 		l.f.Rebuilding = &Rebuild{}
 	}
 	if r := l.f.Rebuilding; r != nil {
@@ -166,7 +169,7 @@ func (l *Ledger) Read() Record {
 func (f Record) clone() Record {
 	f.Bodies, f.Slots = maps.Clone(f.Bodies), maps.Clone(f.Slots)
 	if r := f.Rebuilding; r != nil {
-		f.Rebuilding = &Rebuild{Slots: maps.Clone(r.Slots), Bodies: maps.Clone(r.Bodies)}
+		f.Rebuilding = &Rebuild{Until: r.Until, Slots: maps.Clone(r.Slots), Bodies: maps.Clone(r.Bodies)}
 	}
 	return f
 }

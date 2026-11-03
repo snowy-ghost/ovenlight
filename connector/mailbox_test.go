@@ -210,7 +210,7 @@ func TestMailboxRound(t *testing.T) {
 		*r = mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}
 	})
 	var err error
-	if d.pilot.box, err = openMailbox(d.stateDir, true); err != nil {
+	if d.pilot.box, err = openMailbox(d.stateDir); err != nil {
 		t.Fatal(err)
 	}
 	clock.add(time.Minute)
@@ -4310,7 +4310,7 @@ func TestMailboxScenarios(t *testing.T) {
 		tablet.want = mailbox.KindRemoved
 		s.live(10 * time.Minute)
 		saves()
-		box, err := openMailbox(s.d.stateDir, true)
+		box, err := openMailbox(s.d.stateDir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4651,7 +4651,7 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("a quiet hour while the ledger can't be saved brought %d indexes, %d requests for copies and %d PUTs", n, b, s.relay.puts()-puts)
 		}
 		saves()
-		box, err := openMailbox(s.d.stateDir, true)
+		box, err := openMailbox(s.d.stateDir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4693,7 +4693,7 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Fatal("the write's copy didn't go")
 		}
 		saves()
-		box, err := openMailbox(s.d.stateDir, true)
+		box, err := openMailbox(s.d.stateDir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4720,7 +4720,7 @@ func TestMailboxScenarios(t *testing.T) {
 		s.refuseFor(nil)
 		(<-broke)()
 		s.live(mailboxRetry)
-		if box, err = openMailbox(s.d.stateDir, true); err != nil {
+		if box, err = openMailbox(s.d.stateDir); err != nil {
 			t.Fatal(err)
 		}
 		s.d.pilot.box = box
@@ -5215,14 +5215,7 @@ func TestMailboxRebuildsBeforeItIndexes(t *testing.T) {
 	sam := s.phone("coach", samDev, "Sam", "b2", true)
 	s.phone("zeta", ownerID, "Alex", "c1", true)
 	s.live(time.Hour)
-	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
-		t.Fatal(err)
-	}
-	box, err := openMailbox(s.d.stateDir, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.d.pilot.box = box
+	s.loseLedger()
 	nodeDown(s.d.nodes["zeta"])
 	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
 	from, slot := indexes(), slotOf(t, sam.device)
@@ -5266,6 +5259,199 @@ func TestMailboxRebuildsBeforeItIndexes(t *testing.T) {
 	defer s.relay.mu.Unlock()
 	if len(s.relay.box) != len(names) {
 		t.Errorf("the relay holds %d objects, the index named %d", len(s.relay.box), len(names))
+	}
+}
+
+// loseLedger is the connector starting again with mailbox.json gone.
+func (s *scene) loseLedger() {
+	s.t.Helper()
+	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+		s.t.Fatal(err)
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.d.pilot.box = box
+}
+
+// A lost ledger's rebuild lasts a day at most. Its index names only the copies and
+// starters that landed since, so the relay drops a slot still to land whole, manifest and
+// bodies together, and never keeps a manifest whose bodies it deleted. A slot the relay
+// refuses for good holds no index off at all.
+func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
+	for _, refusal := range []*push.Error{
+		{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute},
+		{Status: http.StatusBadRequest, Code: "bad_request"},
+	} {
+		t.Run(refusal.Code, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			sam := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(time.Hour)
+			s.loseLedger()
+			indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+			from, slot := indexes(), slotOf(t, sam.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return refusal
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			start := s.clock.now()
+			for indexes() == from {
+				if s.clock.now().Sub(start) > 25*time.Hour {
+					t.Fatal("no index in the day after the loss")
+				}
+				s.round(30 * time.Minute)
+			}
+			at := s.clock.now().Sub(start)
+			if busy := refusal.Code == push.CodeBusy; busy && at < 24*time.Hour || !busy && at > 30*time.Minute {
+				t.Errorf("the first index %v after the loss", at)
+			}
+			if s.relay.object(slot) != nil || !s.current(owner) {
+				t.Errorf("after the first index: Sam's slot held %v, the owner's copy current %v", s.relay.object(slot) != nil, s.current(owner))
+			}
+			s.refusePut(nil)
+			s.write("coach")
+			s.live(time.Hour)
+			if !s.current(owner) || !s.current(sam) {
+				t.Errorf("once the relay took Sam's copy: the owner's copy current %v, Sam's %v", s.current(owner), s.current(sam))
+			}
+		})
+	}
+}
+
+// A lost ledger's rebuild into a box its old objects fill, every new body refused
+// over_quota, ends at its day: the index frees the room and the copies land after it. So
+// does one with an app whose server stopped, once the server answers again.
+func TestMailboxRebuildOverQuotaStillIndexes(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("an app stopped %v", stopped), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			sam := s.phone("coach", samDev, "Sam", "b2", true)
+			var zeta *copyApp
+			var onZeta *phone
+			if stopped {
+				zeta = s.addApp("zeta")
+				onZeta = s.phone("zeta", ownerID, "Alex", "c1", true)
+			}
+			s.live(time.Hour)
+			s.relay.mu.Lock()
+			held := len(s.relay.box)
+			s.relay.mu.Unlock()
+			s.loseLedger()
+			if stopped {
+				zeta.down.Store(true)
+			}
+			s.refusePut(func(name string, _ []byte) *push.Error { // under the relay's mu
+				if _, ok := s.relay.box[name]; !ok && strings.HasPrefix(name, push.BoxBody+"/") && len(s.relay.box) >= held {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+				}
+				return nil
+			})
+			indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+			current := func(p *phone) bool { return s.relay.object(slotOf(t, p.device)) != nil && s.current(p) }
+			from := indexes()
+			s.write("coach")
+			for i := 0; indexes() == from || !current(owner) || !current(sam); i++ {
+				if i == 60 {
+					t.Fatalf("30 hours on: %d indexes, the owner's copy current %v, Sam's %v", indexes()-from, current(owner), current(sam))
+				}
+				s.round(mailboxRetryMax)
+			}
+			if !stopped {
+				return
+			}
+			zeta.down.Store(false)
+			s.live(time.Hour)
+			if !current(onZeta) {
+				t.Error("zeta's copy didn't land once its server answered")
+			}
+		})
+	}
+}
+
+// A copy the round's deadline cut short still holds a lost ledger's index off: the cut
+// says nothing of whether the relay takes it.
+func TestMailboxRebuildWaitsForACutCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.loseLedger()
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from, slot := indexes(), slotOf(t, sam.device)
+	was, wasPlan := roundTimeout, planTimeout
+	roundTimeout, planTimeout = 2*time.Second, time.Second
+	t.Cleanup(func() { roundTimeout, planTimeout = was, wasPlan })
+	release := make(chan struct{})
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if name == slot {
+			<-release
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	close(release)
+	s.relay.mu.Lock()
+	s.relay.putHook = nil
+	s.relay.mu.Unlock()
+	roundTimeout, planTimeout = was, wasPlan
+	for i := 0; indexes() == from; i++ {
+		if i == 60 {
+			t.Fatal("no index in the hour after the cut")
+		}
+		s.tick(time.Minute)
+		if indexes() > from && (s.relay.object(slot) == nil || !s.current(sam)) {
+			t.Fatal("an index went before Sam's cut copy landed")
+		}
+	}
+	if !s.current(owner) || !s.current(sam) {
+		t.Errorf("after the first index: the owner's copy current %v, Sam's %v", s.current(owner), s.current(sam))
+	}
+}
+
+// A body that leaves every copy during a lost ledger's rebuild and comes back goes up
+// again under its new name.
+func TestMailboxRebuildSendsABodyBackUnderItsNewName(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	n := s.d.nodes["coach"]
+	whoIsAs(n, ownerID)
+	for _, p := range []string{"/app.js", "/data.json"} {
+		req := httptest.NewRequest("GET", "https://coach.tail1.ts.net"+p, nil)
+		req.Header.Set("Accept", "*/*")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		n.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	s.live(time.Hour)
+	s.loseLedger()
+	slot := slotOf(t, sam.device) // refused throughout, so the rebuild lasts
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	for _, visits := range []int64{0, 1, 0} {
+		s.apps["coach"].visits.Store(visits)
+		s.write("coach")
+		s.round(mailboxPace)
+		man := s.manifest(owner)
+		if !slices.Equal(entryPaths(man), []string{"/", "/app.js", "/data.json"}) || bodyOf(t, s.relay, man.Entries[2]) != fmt.Sprintf(`{"visits": %d}`, visits) {
+			t.Fatalf("the owner's copy at %d visits: %+v", visits, man)
+		}
 	}
 }
 
@@ -6238,7 +6424,7 @@ func TestMailboxBudgetKeepsTheDaysWordAcrossARestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			box, err := openMailbox(s.d.stateDir, true)
+			box, err := openMailbox(s.d.stateDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -6277,7 +6463,7 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	if err := os.WriteFile(path, died, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	box, err := openMailbox(s.d.stateDir, true)
+	box, err := openMailbox(s.d.stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6438,7 +6624,7 @@ func TestMailboxIndexSeqRisesAcrossARestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			box, err := openMailbox(s.d.stateDir, true)
+			box, err := openMailbox(s.d.stateDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -6477,7 +6663,7 @@ func TestMailboxIndexSeqOutlastsAClockAhead(t *testing.T) {
 	}
 	s.refuseFor(nil)
 	s.clock.step(-3 * 24 * time.Hour)
-	box, err := openMailbox(s.d.stateDir, true)
+	box, err := openMailbox(s.d.stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
