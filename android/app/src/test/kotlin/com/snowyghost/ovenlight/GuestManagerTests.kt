@@ -6,6 +6,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -532,6 +533,48 @@ class GuestManagerTests {
         s.guests.accept(notes, name = "Annie")
         advanceTimeBy(60_000)
         assertEquals("one network, one membership", s.guests.membershipID(groupInvite.invite), s.guests.membershipID(notes.invite))
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
+        assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
+
+        s.guests.rename(groupInvite.invite, "Annie B")
+        advanceTimeBy(60_000)
+        val added = s.registry.apps.single { Discovery.normalizedHost(it.host) == notes.host }
+        assertEquals("the rename carried it on", JoinPhase.Joined(added.id), s.guests.phases.value[notes.invite])
+    }
+
+    /**
+     * A group claim accepted while the one before it is under way, which then ends with its
+     * name taken, waits for that one's rename too, rather than failing as if the network were down.
+     */
+    @Test
+    fun testAClaimBehindAnInFlightClaimThatEndsNameTakenWaits() = runTest {
+        val s = setup()
+        val notesPeer = """"k3":{"HostName":"notes","DNSName":"notes.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        s.clients.anyStatus = status("Running", peers = "$echoPeer,$notesPeer", suffix = "taildef456.ts.net")
+        val notesClaimURL = "https://notes.taildef456.ts.net/__ovenlight/claim"
+        s.clients.respond = { request ->
+            val url = request.url.toString()
+            val name = if (url == claimURL || url == notesClaimURL) bodyOf(request)["name"]?.jsonPrimitive?.content else null
+            when {
+                url == notesClaimURL -> answer(200, """{"name":"$name"}""")
+                url != claimURL -> null
+                name == "Annie" -> answer(409, """{"error":"someone here is already called \"annie\"; join under another name","code":"name_taken"}""")
+                else -> answer(200, """{"name":"$name","app":"echo-board","appName":"Echo Board","owner":"Riley"}""")
+            }
+        }
+        val held = CompletableDeferred<Unit>()
+        s.clients.beforeAnswer = { if (s.clients.requests.last().url.toString() == claimURL && !held.isCompleted) held.await() }
+        val notes = groupInvite.copy(invite = "8b9c0d1e2f", app = "notes", host = "notes.taildef456.ts.net", name = "Notes")
+        val first = backgroundScope.launch { s.guests.accept(groupInvite, name = "Annie") }
+        advanceTimeBy(5_000)
+        assertTrue("the first claim is under way", s.clients.requests.any { it.url.toString() == claimURL })
+
+        s.guests.accept(notes, name = "Annie")
+        assertEquals(JoinPhase.Joining, s.guests.phases.value[notes.invite])
+        held.complete(Unit)
+        first.join()
+        advanceTimeBy(60_000)
         assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
         assertEquals("it waits for the rename", JoinPhase.Joining, s.guests.phases.value[notes.invite])
         assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
