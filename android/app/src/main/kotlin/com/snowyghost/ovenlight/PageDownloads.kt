@@ -179,9 +179,12 @@ class PageDownloads(
         match(blob.href)
     }
 
-    /** What waits to be paired stays small, the oldest going first. */
+    /**
+     * What waits to be paired stays small, the oldest going first. Not the blob read: one waits at
+     * a time, already held to [BLOB_LIMIT], and counting it would drop the start it waits for.
+     */
     private fun keepPendingSmall() {
-        fun bytes() = reads.values.sumOf { it.blob.bytes.size.toLong() } + clicks.keys.sumOf { it.length.toLong() } + started.keys.sumOf { it.length.toLong() }
+        fun bytes() = clicks.keys.sumOf { it.length.toLong() } + started.keys.sumOf { it.length.toLong() }
         while (clicks.size > PENDING_CLICKS) clicks.remove(clicks.keys.first())
         while (started.size > PENDING_CLICKS) started.remove(started.keys.first())
         while (bytes() > PENDING_BYTES && (clicks.isNotEmpty() || started.isNotEmpty())) {
