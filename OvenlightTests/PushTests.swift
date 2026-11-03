@@ -1039,16 +1039,19 @@ final class PushRegistrationTests: XCTestCase {
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         await registry.mergeDiscovered([DiscoveredApp(host: Self.coach, manifest: OvenlightManifest(name: "Coach", version: 1))])
         let app = try XCTUnwrap(registry.apps.first)
+        // Only this app's posts count: a request an earlier test left going could land meanwhile.
+        StubProtocol.seen = []
+        func posts() -> Int { StubProtocol.seen.filter { $0.url?.absoluteString == "https://\(Self.coach)/__ovenlight/push" }.count }
         registration.cameToFront()
         registration.registerIfDue(app, node: nodes.owner)
         registration.forget(app, now: false)
         // The removal goes only once the registration's answer is in.
         let deadline = ContinuousClock.now + .seconds(10)
-        while StubProtocol.seen.count < 2, ContinuousClock.now < deadline {
+        while posts() < 2, ContinuousClock.now < deadline {
             registration.retryPending()
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertEqual(StubProtocol.seen.count, 2, "the registration and then its removal")
+        XCTAssertEqual(posts(), 2, "the registration and then its removal")
         XCTAssertFalse(registration.hasPilotLight(Self.coach), "the answer was taken")
     }
 

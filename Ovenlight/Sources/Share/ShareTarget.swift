@@ -21,6 +21,9 @@ struct ShareTarget: Codable, Hashable {
     static let urlencoded = "application/x-www-form-urlencoded"
     static let maxURL = 8 * 1024
     static let maxBody = 64 * 1024
+    /// The longest share target a connector's ovenlight.json saves, as a manifest's links are
+    /// held to 2 KB (`ManifestParser.resolve`).
+    static let maxSaved = 2 * 1024
     /// Tells the app's connector this request is a share, so it keeps no copy of the answer and
     /// no record of the address (the connector's `shareHeader`).
     static let header = "Ovenlight-Share"
@@ -62,10 +65,17 @@ struct ShareTarget: Codable, Hashable {
         self.params = params
     }
 
+    /// Its characters, which `OvenlightManifest.parse` holds to `maxSaved`.
+    var size: Int { [action, method, enctype, params.title, params.text, params.url].reduce(0) { $0 + ($1?.utf16.count ?? 0) } }
+
     /// Text and links, as a GET or an urlencoded POST, to the app's own origin. This comes from
     /// the app's manifest as saved, so nothing it says is taken on trust.
-    func canSend(to app: WebApp) -> Bool {
-        ["GET", "POST"].contains(method) && enctype == Self.urlencoded && !params.isEmpty && Router.page(action, of: app) != nil
+    func canSend(to app: WebApp) -> Bool { page(in: app) != nil }
+
+    /// The action's page in `app`, for a target a phone can send.
+    private func page(in app: WebApp) -> URL? {
+        guard ["GET", "POST"].contains(method), enctype == Self.urlencoded, !params.isEmpty else { return nil }
+        return Router.page(action, of: app)
     }
 
     /// The form an item makes: only declared params, none empty. A URL with no param of its
@@ -90,8 +100,7 @@ struct ShareTarget: Codable, Hashable {
     /// its body, never a stream, which WebKit wouldn't carry into a new process.
     func send(_ item: ShareItem, to app: WebApp) -> Send {
         let form = fields(for: item)
-        guard canSend(to: app), !form.isEmpty, let page = Router.page(action, of: app),
-              var parts = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return .unusable }
+        guard !form.isEmpty, let page = page(in: app), var parts = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return .unusable }
         // A fragment never reaches the app, and a query added after one wouldn't either.
         parts.fragment = nil
         guard let url = parts.url else { return .unusable }
@@ -131,6 +140,11 @@ extension ShareHandoff {
     func sweep(now: Date = .now) {
         guard let file, let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
               now.timeIntervalSince(written) >= Self.maxAge else { return }
+        discard()
+    }
+
+    /// The share goes, with the notification that leads to it.
+    func discard() {
         delete()
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.notification])
     }

@@ -435,9 +435,9 @@ final class MembershipNode: ObservableObject {
         guard let node else { return }
         self.node = nil
         // close(), not down(): TailscaleKit's down() calls tailscale_up.
-        log.notice("\(self.id, privacy: .public): closing the node")
+        log.notice("\(self.id, privacy: .private(mask: .hash)): closing the node")
         do { try await closeNode(node) } catch { log.error("close failed: \(String(describing: error), privacy: .public)") }
-        log.notice("\(self.id, privacy: .public): node closed")
+        log.notice("\(self.id, privacy: .private(mask: .hash)): node closed")
     }
 
     /// Runs a start or stop after the one before. tsnet's close has no time limit, and only a
@@ -512,12 +512,12 @@ final class MembershipNode: ObservableObject {
             // and live data stores pick up the route without recreating their web views.
             front.setUpstream(.init(host: ip, port: port.rawValue, username: "tsnet", password: loopback.proxyCredential))
             routeStores()
-            log.notice("\(self.id, privacy: .public): node started, loopback \(loopback.address, privacy: .public), proxy applied to \(self.stores.count) stores")
+            log.notice("\(self.id, privacy: .private(mask: .hash)): node started, loopback \(loopback.address, privacy: .public), proxy applied to \(self.stores.count) stores")
             pollTask = Task { [weak self] in await self?.poll(generation: current) }
         } catch {
             // One that started is closed here, as the guards close theirs, never by its deinit on the main actor.
             try? await started?.close()
-            log.error("\(self.id, privacy: .public): node start failed: \(String(describing: error), privacy: .public)")
+            log.error("\(self.id, privacy: .private(mask: .hash)): node start failed: \(String(describing: error), privacy: .public)")
             send(.error(ConnectionCopy.couldNotStart))
         }
     }
@@ -612,14 +612,32 @@ final class MembershipNode: ObservableObject {
     /// carried go with it. A node that isn't running, but has a saved login, starts from it
     /// first, after any start under way, so the device doesn't stay listed on the network.
     /// Offline, the logout fails and the state goes anyway. It's one step, so a stop or start
-    /// meanwhile waits for it, and it holds `forgetting` throughout.
-    func logOutAndForget() async {
-        if let loggingOut { return await loggingOut.value }
+    /// meanwhile waits for it, and it holds `forgetting` throughout. `untilStuck` waits only
+    /// as long as the step has before the state says it's stuck, and is false if that ran out.
+    @discardableResult
+    func logOutAndForget(untilStuck: Bool = false) async -> Bool {
+        let task = loggingOut ?? startLogout()
+        guard untilStuck else {
+            await task.value
+            return true
+        }
+        let ended = FirstResult<Bool>()
+        Task { await task.value; ended.offer(true) }
+        Task {
+            try? await Task.sleep(for: logoutStuckAfter, clock: .suspending)
+            ended.offer(false)
+        }
+        return await ended.value
+    }
+
+    /// A start and a close, each given a step's time, and the logout its 5 seconds.
+    private var logoutStuckAfter: Duration { stepLimit * 2 + .seconds(5) }
+
+    private func startLogout() -> Task<Void, Never> {
         let task = Task { [self] in
             WebViewPool.shared.discard(attachedTo: self)
             front.stop()
-            // A start and a close, each given a step's time, and the logout its 5 seconds.
-            await inOrder(within: nil, stuckAfter: stepLimit * 2 + .seconds(5)) { [self] in
+            await inOrder(within: nil, stuckAfter: logoutStuckAfter) { [self] in
                 if node == nil, !NodeManager.hasNoLogin(in: NodeManager.stateDirectory(for: id)), let settings = settings() {
                     generation += 1
                     await launch(settings, generation: generation, forLogout: true)
@@ -637,10 +655,10 @@ final class MembershipNode: ObservableObject {
             answers = nil
             discovered = []
             seenHosts = []
+            loggingOut = nil
         }
         loggingOut = task
-        await task.value
-        loggingOut = nil
+        return task
     }
 
     /// Ends a `forget`: the node may start again, and does now if `starting`.
@@ -799,7 +817,7 @@ final class MembershipNode: ObservableObject {
         if outcome.reachable || hosts.isEmpty { onAnswers() }
         // A phone with no network at all hears nothing from anyone: that look says nothing.
         guard !isOwner, NetworkPath.shared.isSatisfied, silence.record(probed: hosts, reachable: outcome.reachable) else { return }
-        log.notice("\(self.id, privacy: .public): no app has answered for a while, restarting the node")
+        log.notice("\(self.id, privacy: .private(mask: .hash)): no app has answered for a while, restarting the node")
         Task { await restart() }
     }
 
@@ -861,7 +879,7 @@ final class MembershipNode: ObservableObject {
     private func send(_ event: NodeEvent) {
         let next = NodeMachine.next(state, event)
         if next != state {
-            log.notice("\(self.id, privacy: .public): state \(self.state.logDescription, privacy: .public) -> \(next.logDescription, privacy: .public)")
+            log.notice("\(self.id, privacy: .private(mask: .hash)): state \(self.state.logDescription, privacy: .public) -> \(next.logDescription, privacy: .public)")
             state = next
         }
     }

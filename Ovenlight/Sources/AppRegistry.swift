@@ -56,12 +56,16 @@ final class AppRegistry: ObservableObject {
         }
     }
 
-    private func save() {
-        guard !loadFailed else { return }
+    /// Whether the apps were saved: none are while the file couldn't be read.
+    @discardableResult
+    private func save() -> Bool {
+        guard !loadFailed else { return false }
+        var saved = true
         do {
             try SavedJSON.encode(apps, keeping: unread)
                 .write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
+            saved = false
             SavedJSON.log.error("apps: couldn't save: \(String(describing: error), privacy: .public)")
         }
         do {
@@ -70,6 +74,7 @@ final class AppRegistry: ObservableObject {
         } catch {
             SavedJSON.log.error("dismissed hosts: couldn't save: \(String(describing: error), privacy: .public)")
         }
+        return saved
     }
 
     /// Icons read once from disk; views ask on every render.
@@ -124,7 +129,7 @@ final class AppRegistry: ObservableObject {
     /// stops being a starter, and starts in a fresh data store, since whoever relayed the link
     /// could have signed the starter. Every app of the membership takes the owner's name as
     /// this claim gave it, the same one its membership keeps. Nil, adding nothing, for a host
-    /// another membership holds (see `isShared(_:outside:)`).
+    /// another membership holds (see `isShared(_:outside:)`) or when the list couldn't be saved.
     @discardableResult
     func addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = nil,
                    starterExpires: Date? = nil, starterInvite: String? = nil) -> WebApp? {
@@ -145,13 +150,12 @@ final class AppRegistry: ObservableObject {
                 WebViewPool.shared.discard(apps[index].id)
                 WebViewPool.shared.dropWaitingDownloads(of: apps[index].id)
                 apps[index].dataStoreID = UUID()
-                save()
                 Task { await Self.removeDataStore(starterStore) }
             } else if starterExpires == nil {
                 // The registration after the claim takes the new key to the connector.
                 PushKeys.delete(host: host)
             }
-            return apps[index]
+            return save() ? apps[index] : nil
         }
         var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
         if let dataStoreID { app.dataStoreID = dataStoreID }
@@ -163,7 +167,10 @@ final class AppRegistry: ObservableObject {
         app.sharedBy = sharedBy
         app.isNew = true
         apps.append(app)
-        save()
+        guard save() else {
+            apps.removeLast()
+            return nil
+        }
         Task { await refreshMetadata(for: app.id) }
         return app
     }
@@ -339,7 +346,7 @@ final class AppRegistry: ObservableObject {
             updated.manifestName = manifest.name
             if let theme = manifest.themeColor { updated.themeColorHex = theme }
             if updated.slug == nil { updated.slug = manifest.slug }
-            updated.shareTarget = manifest.shareTarget
+            updated.shareTarget = manifest.shareTarget(keeping: updated.shareTarget)
             if updated != apps[index] { apps[index] = updated; save() }
             if !(keepingIcon && app.iconFile != nil),
                let iconURL = DiscoveredApp(host: Discovery.normalizedHost(app.host), manifest: manifest).iconURL {

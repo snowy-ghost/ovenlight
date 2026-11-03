@@ -1,5 +1,4 @@
 import SwiftUI
-import UserNotifications
 
 /// Where a share goes: shown only past the lock, while a hand-off waits. Nothing is preselected
 /// or remembered, and only a tap sends. Closing it deletes the item, sent or not.
@@ -197,8 +196,7 @@ extension Router {
 
     /// The picker has closed: the item goes, sent or not, with the notification that led to it.
     func shareClosed(_ handoff: ShareHandoff = ShareHandoff()) {
-        handoff.delete()
+        handoff.discard()
         shareItem = nil
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [ShareHandoff.notification])
     }
 }

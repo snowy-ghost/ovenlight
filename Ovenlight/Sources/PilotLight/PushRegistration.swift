@@ -407,7 +407,7 @@ final class PushRegistration: NSObject, ObservableObject {
             // A connector without Pilot Light: asked again at the next look.
             remember(notifies: notifies.subtracting([host]))
         case .refused(let status):
-            log.info("notifications: \(host, privacy: .public) refused the registration with \(status)")
+            log.info("notifications: \(host, privacy: .private(mask: .hash)) refused the registration with \(status)")
         case nil:
             // Not reached: asked again at the next look.
             break

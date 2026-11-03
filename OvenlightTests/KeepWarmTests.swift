@@ -644,6 +644,21 @@ final class CopyCertificateTests: XCTestCase {
         }
     }
 
+    /// A key and certificate left by an open that ended before deleting them go with the next.
+    func testAKeyAndCertificateLeftInTheKeychainGoWithTheNextIdentity() throws {
+        let key = try XCTUnwrap(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256] as CFDictionary, nil))
+        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, try CopyCertificate.identity(for: appHost).certificate as CFData))
+        let left: [(CFString, Any)] = [(kSecClassKey, key), (kSecClassCertificate, certificate)]
+        defer { left.forEach { SecItemDelete([kSecClass: $0.0, kSecAttrLabel: "left"] as CFDictionary) } }
+        for (kind, value) in left {
+            XCTAssertEqual(SecItemAdd([kSecClass: kind, kSecValueRef: value, kSecAttrLabel: "left"] as CFDictionary, nil), errSecSuccess)
+        }
+        _ = try CopyCertificate.identity(for: appHost)
+        for (kind, _) in left {
+            XCTAssertEqual(SecItemCopyMatching([kSecClass: kind, kSecAttrLabel: "left"] as CFDictionary, nil), errSecItemNotFound, "\(kind)")
+        }
+    }
+
     /// Made for one host at the same moment, as two opens can, each identity comes with the
     /// certificate it serves.
     func testEachIdentityWithTheCertificateItServes() throws {
@@ -1313,6 +1328,21 @@ final class KeepWarmWebTests: XCTestCase {
         _ = try await connection.receive(exactly: 2)
         try await connection.send(SOCKS5.credentials(username: username, password: password))
         return try await connection.receive(exactly: 2)
+    }
+
+    /// A connection arriving as the copy server stops is closed, not left open.
+    func testAConnectionArrivingAsTheCopyServerStopsIsClosed() async throws {
+        let server = try await showCopy()
+        server.stop()
+        let pages = try await PageServer([:])
+        defer { pages.stop() }
+        let connection = NWConnection(host: .ipv4(.loopback), port: try XCTUnwrap(NWEndpoint.Port(rawValue: pages.port)), using: .tcp)
+        defer { connection.cancel() }
+        try await connection.start(on: DispatchQueue(label: "copy-server-test"), timeout: 3)
+        let closed = expectation(description: "closed")
+        connection.stateUpdateHandler = { if case .cancelled = $0 { closed.fulfill() } }
+        server.arrived(connection)
+        await fulfillment(of: [closed], timeout: CopyServer.rendezvous + 1)
     }
 
     /// A connection the front proxy didn't open gets nothing from the copy server.
@@ -2019,6 +2049,47 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(arrived, "\(String(describing: webView.url))")
         XCTAssertEqual(server.header("ovenlight-share", on: "/share"), "1")
         XCTAssertEqual(server.header("ovenlight-share", on: "/thanks"), "1", "the redirect's target didn't carry the mark")
+    }
+
+    /// A share waiting for the gate outlasts the loaded page going somewhere of its own, a
+    /// redirect included: only the share's own load gets the app's answer.
+    func testAShareWaitingForTheGateOutlastsThePagesOwnNavigation() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/next": .init(body: "<h1>Next</h1>"),
+                                           "/hop": .init(body: "", redirect: "/next")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.pretend(gate: .probing)
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        XCTAssertNotNil(coordinator.pendingShare)
+        for (path, loads) in [("/next", 1), ("/hop", 2)] {
+            _ = try await webView.evaluateJavaScript("location.href = '\(path)'")
+            let arrived = await within { server.requests(to: "/next") == loads && webView.url?.path == "/next" && !webView.isLoading }
+            XCTAssertTrue(arrived, path)
+            XCTAssertNotNil(coordinator.pendingShare, "\(path) dropped the share")
+        }
+    }
+
+    /// The app down as the loaded page goes somewhere of its own, while a share waits for the
+    /// gate: the page goes there, as with no share waiting, and the share, never sent, can't
+    /// reach the app.
+    func testAShareWaitingForTheGateLeavesThePageItsDownAnswer() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/next": .init(body: "Notes isn’t running", appDown: true)])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.pretend(gate: .probing)
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        _ = try await webView.evaluateJavaScript("location.href = '/next'")
+        let arrived = await within { webView.url?.path == "/next" && !webView.isLoading }
+        XCTAssertTrue(arrived, "the down answer was cancelled")
+        XCTAssertNil(coordinator.pendingShare)
+        XCTAssertEqual(coordinator.shareFailureOwed, ShareCopy.cantReach(coordinator.app))
+        XCTAssertEqual(server.requests(to: "/share"), 0)
     }
 
     /// The app answering a share with 204 has the words and shows nothing: the share is done, the
@@ -3036,6 +3107,21 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertThrowsError(try saveCopy(recipeBox, in: .shared, id: app.dataStoreID), "Sam's copy came back")
         look("guest:p-sam")
         XCTAssertNoThrow(try saveCopy(recipeBox, in: .shared, id: app.dataStoreID), "moved back, Sam's copy stayed out")
+    }
+
+    /// The look that finds a move drops the copy once, though both its whoami and its pass over
+    /// the copies find the move before the drop runs: the fetch the drop starts is the one that
+    /// runs, with no second drop stopping it to start another.
+    func testAMoveDropsTheOldPersonsCopyOnce() async throws {
+        let (app, _, look) = try samsPhone()
+        look("guest:p-annie")
+        // The drop runs, and a second one queued behind it would be stopping its fetch here.
+        await Task.yield()
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the look left Sam's copy")
+        let fetch = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID], "a second drop stopped the first's fetch")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(fetch.isCancelled, "a second drop stopped the first's fetch")
+        XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], fetch, "a second drop started another fetch")
     }
 
     /// Sam's phone (`samsPhone`) with his copy in a page the pool keeps, as while the app on

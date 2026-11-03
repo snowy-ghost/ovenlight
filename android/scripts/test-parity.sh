@@ -25,6 +25,8 @@ testOnlyTheAppsOwnPagesOpenAPopupInPlace        # Android opens no popups: setSu
 testAPageCantAnswerForItsViewport               # WebView has no script world apart from the page's: PageLook checks what comes back instead
 testAShareDuringADownloadWaitsForAnEndedPageToShow    # Android: an ended renderer's view can't load again: it goes as the app opens, download and all (WebViewPool.page), so the share starts in the new page (testAShareReachesAPageWhoseProcessEndedWhileAway)
 testAShareWaitingOutADownloadThatEndsGoesToTheNewView # Android: no share waits out a download, as above
+testAShareWaitingForTheGateLeavesThePageItsDownAnswer # iPhone only: WebView can't cancel a response, and Android's down answer already fails only a started share (AppPage.shareLoadFailed)
+testAShareWaitingForTheGateOutlastsThePagesOwnNavigation # iPhone only: WebKit's response and redirect callbacks end a share, and Android's ends only at its next load (AppPage.loadStart)
 testAStepEndingAsItsWatchWakesIsntStuck       # iOS only: Swift's watch is checked with isCancelled after it wakes; a cancelled Kotlin watch never resumes past its delay (MembershipNode.inOrder)
 testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)
 testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopback and the phone's own address past the proxy; Android's proxy refuses them (proxy_test.go)
@@ -38,6 +40,7 @@ testACertificateForTheHostOnly                  # iPhone only: Android's copy ne
 testTheKeychainServesIt                         # iPhone only, as above
 testEachIdentityWithTheCertificateItServes      # iPhone only, as above
 testOnlyTheCopyServersCertificateForTheAppsHost # iPhone only, as above
+testAKeyAndCertificateLeftInTheKeychainGoWithTheNextIdentity # iPhone only, as above
 testTheRuleListsOfAppsGoneAreSwept              # iPhone only: Android keeps no rule list, since its interceptor fences the copy (testCopyContentRulesLetOnlyTheAppsAddressThrough)
 testOnlyASleepAlertThatSoundsIsTimeSensitive   # iPhone only: a Focus's time-sensitive interruption level; Android's sleep alert channel sets how it sounds
 testTheCopyIsRefusedWithoutItsTrust             # iPhone only: Android has no trust step, and a view serves only its own session's copy (testOnlyTheAppsOwnHost)
@@ -47,6 +50,7 @@ testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: t
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
+testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
 testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry or offer to time a reminder by
 testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
@@ -118,6 +122,7 @@ testTheSignInPageWaitsForAClearUnderWay  # iPhone only, since SFSafariViewContro
 testTheSignInSheetCountsItselfAndForgetsTheSignInAsItCloses  # iPhone only, as above: Android's sign-in is a Custom Tab in the browser's own session, which Ovenlight can't clear, and its return closes the sheet (MainActivity.returnedFromTab)
 testTheShareNotificationStaysQuietInsideOvenlight  # iPhone only: the share extension's notification, which Android's share sheet never posts, as its picker opens in Ovenlight
 testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's NSItemProvider reading. Android reads its share Intent's one EXTRA_TEXT
+testTheExtensionsDoneWaitsForTheOutcome  # iPhone only: the share extension's Done waits for its NSItemProvider loads. Android's ShareActivity reads its Intent at once and has no button
 testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 EOF
 }

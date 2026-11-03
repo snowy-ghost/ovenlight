@@ -87,9 +87,6 @@ struct InviteLink: Codable, Equatable, Hashable {
         return String(host[host.index(after: dot)...])
     }
 
-    /// The page universal links open. With Ovenlight installed iOS hands them to it
-    /// (Associated Domains); otherwise the page offers Ovenlight.
-    static let joinPage = URL(string: "https://ovenlight.app/join")!
     /// The join page's hosts. iOS opens the app for a tapped link only to another domain than
     /// the page's own, so the page's Open in Ovenlight on iPhone links to `open`.
     private static let universalHosts: Set<String> = ["ovenlight.app", "open.ovenlight.app"]
@@ -173,19 +170,23 @@ struct InviteLink: Codable, Equatable, Hashable {
         return link
     }
 
-    /// Finds an invite in pasted text, for example the whole message the owner sent.
+    /// Finds an invite in pasted text, for example the whole message the owner sent. Punctuation
+    /// after the link ends the sentence, not the link, whose last field is the version number.
     static func parse(text: String, allowLocalHTTP: Bool = isDebugBuild) throws(ParseError) -> InviteLink {
         let pattern = #"(ovenlight://join\?|https://(open\.)?ovenlight\.app/join(\.html|/)?#)[^\s<>"']+"#
-        guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]),
-              let url = URL(string: String(text[range])) else { throw .notAnInvite }
+        guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { throw .notAnInvite }
+        var link = text[range]
+        while let last = link.last, ".,;:!?)]}".contains(last) { link.removeLast() }
+        guard let url = URL(string: String(link)) else { throw .notAnInvite }
         return try parse(url, allowLocalHTTP: allowLocalHTTP)
     }
 
-    /// A display label: trimmed, without control characters, at most 64 characters. A character
-    /// can carry any number of combining marks, so only 16 scalars a character are read.
+    /// A display label: trimmed, without control characters, on one line, at most 64 characters.
+    /// A character can carry any number of combining marks, so only 16 scalars a character are read.
     static func label(_ text: String?) -> String? {
         guard let text else { return nil }
-        let visible = text.unicodeScalars.lazy.filter { !isHidden($0) }.prefix(maxLabel * 16)
+        let visible = text.unicodeScalars.lazy.filter { !isHidden($0) }
+            .map { [.lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) ? " " : $0 }.prefix(maxLabel * 16)
         let cleaned = String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? nil : String(cleaned.prefix(maxLabel))
     }

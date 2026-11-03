@@ -10,16 +10,38 @@ struct OvenlightManifest: Decodable, Equatable {
     /// Where the app takes a share (null from a connector when it takes none).
     var shareTarget: ShareTarget?
     var version: Int
+    /// False when the connector left shareTarget out, as it does when it couldn't read the app's manifest.
+    var readShareTarget = true
 
     static let path = "/.well-known/ovenlight.json"
 
+    /// The share target to save: this one, or `saved` when the connector couldn't read the app's.
+    func shareTarget(keeping saved: ShareTarget?) -> ShareTarget? { readShareTarget ? shareTarget : saved }
+
     /// The name is cleaned like an invite's labels (see `InviteLink.label`): it names the
-    /// app on its tile, and a shared app's comes from someone else's computer.
+    /// app on its tile, and a shared app's comes from someone else's computer. A share target past
+    /// `ShareTarget.maxSaved` is none, as no app's manifest declares one that long.
     static func parse(_ data: Data) -> OvenlightManifest? {
         guard var manifest = try? JSONDecoder().decode(OvenlightManifest.self, from: data.shallowJSON()),
               manifest.version >= 1, let name = InviteLink.label(manifest.name) else { return nil }
         manifest.name = name
+        if let target = manifest.shareTarget, target.size > ShareTarget.maxSaved { manifest.shareTarget = nil }
         return manifest
+    }
+}
+
+extension OvenlightManifest {
+    private enum CodingKeys: String, CodingKey { case name, slug, icon, themeColor, shareTarget, version }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        slug = try c.decodeIfPresent(String.self, forKey: .slug)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        themeColor = try c.decodeIfPresent(String.self, forKey: .themeColor)
+        shareTarget = try c.decodeIfPresent(ShareTarget.self, forKey: .shareTarget)
+        version = try c.decode(Int.self, forKey: .version)
+        readShareTarget = c.contains(.shareTarget)
     }
 }
 

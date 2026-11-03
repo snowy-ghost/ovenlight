@@ -14,9 +14,13 @@ enum CopyCertificate {
         case identity
     }
 
+    /// Held while the Keychain holds a key and certificate, so one open doesn't sweep another's.
+    private static let keychain = NSLock()
+
     /// A new certificate for `host`, with a new key, and the identity to serve it with. The
     /// Keychain holds the two only until the identity is read: an item there outlives
-    /// Ovenlight, and the certificate names the host.
+    /// Ovenlight, and the certificate names the host. Ovenlight keeps no other key or
+    /// certificate there, so any it finds were left by one ended before it could delete them.
     static func identity(for host: String, now: Date = .now) throws -> (identity: SecIdentity, certificate: Data) {
         let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
         guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, nil), let publicKey = SecKeyCopyPublicKey(key),
@@ -32,15 +36,18 @@ enum CopyCertificate {
         guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else { throw Failure.identity }
         let label = UUID().uuidString
         let items: [[CFString: Any]] = [[kSecClass: kSecClassKey, kSecAttrLabel: label], [kSecClass: kSecClassCertificate, kSecAttrLabel: label]]
-        defer { items.forEach { SecItemDelete($0 as CFDictionary) } }
-        for (item, value) in zip(items, [key, certificate] as [Any]) {
-            let added = SecItemAdd(item.merging([kSecValueRef: value, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, nil)
-            guard added == errSecSuccess else { throw Failure.keychain(added) }
+        return try keychain.withLock {
+            for kind in [kSecClassKey, kSecClassCertificate] { SecItemDelete([kSecClass: kind] as CFDictionary) }
+            defer { items.forEach { SecItemDelete($0 as CFDictionary) } }
+            for (item, value) in zip(items, [key, certificate] as [Any]) {
+                let added = SecItemAdd(item.merging([kSecValueRef: value, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, nil)
+                guard added == errSecSuccess else { throw Failure.keychain(added) }
+            }
+            var found: CFTypeRef?
+            let status = SecItemCopyMatching([kSecClass: kSecClassIdentity, kSecAttrLabel: label, kSecReturnRef: true] as CFDictionary, &found)
+            guard status == errSecSuccess, let found, CFGetTypeID(found) == SecIdentityGetTypeID() else { throw Failure.keychain(status) }
+            return (found as! SecIdentity, der)
         }
-        var found: CFTypeRef?
-        let status = SecItemCopyMatching([kSecClass: kSecClassIdentity, kSecAttrLabel: label, kSecReturnRef: true] as CFDictionary, &found)
-        guard status == errSecSuccess, let found, CFGetTypeID(found) == SecIdentityGetTypeID() else { throw Failure.keychain(status) }
-        return (found as! SecIdentity, der)
     }
 
     /// A self-signed X.509 v3 certificate for `host`, valid from a day before `now` for a

@@ -104,6 +104,8 @@ struct AdminGuest: Decodable, Equatable, Identifiable {
     var lastOpened: Date?
     /// The invite the device joined with.
     var inviteId: String?
+    /// Whether that invite was made for Apple's App Review, which the connector won't move.
+    var review: Bool?
 
     var id: String { "\(deviceId)/\(app)" }
     var isActive: Bool { removedAt == nil }
@@ -120,9 +122,10 @@ extension AdminGuest {
         removedAt = try? c.decodeIfPresent(Date.self, forKey: .removedAt)
         lastOpened = (try? c.decodeIfPresent(String.self, forKey: .lastOpened)).flatMap { AdminAPI.parseDay($0) }
         inviteId = try? c.decodeIfPresent(String.self, forKey: .inviteId)
+        review = try? c.decodeIfPresent(Bool.self, forKey: .review)
     }
 
-    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, claimedAt, removedAt, lastOpened, inviteId }
+    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, claimedAt, removedAt, lastOpened, inviteId, review }
 }
 
 /// One person's active devices, for listing and removing guests together.
@@ -345,7 +348,7 @@ struct AdminGuestList: Decodable, Equatable {
     /// Whether these guests' device can move to another person: not one that joined through a
     /// review invite, which the connector refuses.
     func canMove(_ guests: [AdminGuest]) -> Bool {
-        offersMove && !guests.contains { guest in invites.contains { $0.id == guest.inviteId && $0.review == true } }
+        offersMove && !guests.contains { $0.review == true }
     }
 
     /// The open group links these guests joined through, which removing them leaves open.
@@ -818,7 +821,7 @@ final class OwnerSharing: ObservableObject {
         var asked = Set<String>()
         var failedHosts: [String: AdminError] = [:]
         func failed(_ host: String, _ error: AdminError) {
-            log.info("admin \(host, privacy: .public): \(String(describing: error), privacy: .public)")
+            log.info("admin \(host, privacy: .private(mask: .hash)): \(String(describing: error), privacy: .public)")
             failedHosts[host] = error
         }
         var round = Self.firstRound(candidates, known: machines)

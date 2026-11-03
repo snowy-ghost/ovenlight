@@ -101,7 +101,7 @@ enum DiscoveryMerge {
                 apps[index].manifestName = item.manifest.name
                 if let theme = item.manifest.themeColor { apps[index].themeColorHex = theme }
                 if let slug = item.manifest.slug { apps[index].slug = slug }
-                apps[index].shareTarget = item.manifest.shareTarget
+                apps[index].shareTarget = item.manifest.shareTarget(keeping: apps[index].shareTarget)
                 // Added by its address, it's still a connector's app: Send Feedback and Share.
                 apps[index].discovered = true
             } else {

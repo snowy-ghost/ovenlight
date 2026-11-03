@@ -117,6 +117,8 @@ final class KeepWarmSession {
     /// under them, and which doesn't go for its age meanwhile (counted as a fetch, see
     /// `CopyStore.fetching`). A view the pool drops and the one that replaces it can both count.
     private(set) static var showing: [UUID: Int] = [:]
+    /// The stores whose copy `dropCopy` is dropping.
+    private static var dropping: Set<UUID> = []
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -286,11 +288,15 @@ final class KeepWarmSession {
     /// after a move: deletes the copy unless it is that person's, and brings theirs through
     /// `makeSession` at once, however recent the last try, copy or not. The pages that show the
     /// copy, on screen or kept by the pool, close first through `close`, as when access to the
-    /// app ends (`GuestManager.closePages`).
+    /// app ends (`GuestManager.closePages`). One move drops once: a call while the store's drop
+    /// is under way, as the look that found the move makes again before the drop has run, does
+    /// nothing, where a second drop would stop the first's fetch only to start another.
     static func dropCopy(of app: WebApp, close: () -> Void, makeSession: @escaping @MainActor () -> URLSession?) {
         let id = app.dataStoreID
+        guard dropping.insert(id).inserted else { return }
         if showing[id] != nil { close() }
         Task {
+            defer { dropping.remove(id) }
             // A fetch under way could bring the old copy back.
             await stopFetching(id)
             // A page still opening it as it closed counts until its open ends: `refreshCopies` drops it.
