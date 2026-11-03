@@ -25,6 +25,21 @@ type SiteManifest struct {
 	ThemeColor  *string      `json:"themeColor"`  // CSS color, or null
 	ShareTarget *ShareTarget `json:"shareTarget"` // where a phone's share goes, or null
 	Version     int          `json:"version"`
+	// targetUnread is a read that failed before it reached a share target. The answer
+	// leaves shareTarget out then, so a phone keeps the one it saved, as it keeps an icon
+	// and color for a null: a null target says the app has none.
+	targetUnread bool
+}
+
+func (m SiteManifest) MarshalJSON() ([]byte, error) {
+	type fields SiteManifest
+	if !m.targetUnread {
+		return json.Marshal(fields(m))
+	}
+	return json.Marshal(struct {
+		fields
+		ShareTarget *ShareTarget `json:"shareTarget,omitempty"`
+	}{fields: fields(m)})
 }
 
 // ShareTarget is the web manifest's share_target, in the form a phone can use.
@@ -307,10 +322,11 @@ const maxMetaBody = 1 << 20
 func fetchSiteManifest(ctx context.Context, client *http.Client, upstream *url.URL, app App) (SiteManifest, error) {
 	d, err := discover(ctx, client, upstream)
 	if err != nil {
-		return SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1}, err
+		return SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1, targetUnread: true}, err
 	}
 	site := buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest)
 	if d.manifestFailed {
+		site.targetUnread = true
 		return site, d.manifestErr
 	}
 	return site, nil

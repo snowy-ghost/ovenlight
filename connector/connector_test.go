@@ -509,6 +509,42 @@ func TestIsGETShareReadsTheLastManifest(t *testing.T) {
 	}
 }
 
+// After a read that failed before reaching the manifest's share target, ovenlight.json
+// leaves shareTarget out, so a phone keeps the one it saved. A manifest with none says null.
+func TestAFailedReadLeavesTheShareTargetOut(t *testing.T) {
+	for _, tc := range []struct {
+		name, page, manifest string
+		code                 int
+		has                  bool
+	}{
+		{"page fails", "", "", http.StatusServiceUnavailable, false},
+		{"manifest fails", `<link rel="manifest" href="/m.json">`, "", http.StatusServiceUnavailable, false},
+		{"manifest has none", `<link rel="manifest" href="/m.json">`, `{"theme_color": "#fff"}`, http.StatusOK, true},
+	} {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if (r.URL.Path == "/" && tc.page == "") || (r.URL.Path != "/" && tc.manifest == "") {
+				http.Error(w, "starting", tc.code)
+			} else if r.URL.Path == "/" {
+				fmt.Fprint(w, tc.page)
+			} else {
+				fmt.Fprint(w, tc.manifest)
+			}
+		})
+		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+		t.Cleanup(n.cancel)
+		n.refreshMeta()
+		data, err := json.Marshal(n.lastManifest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var answer map[string]json.RawMessage
+		json.Unmarshal(data, &answer)
+		if target, has := answer["shareTarget"]; has != tc.has || (has && string(target) != "null") {
+			t.Errorf("%s: ovenlight.json is %s", tc.name, data)
+		}
+	}
+}
+
 func TestBindAddressParsing(t *testing.T) {
 	found := parseListeners("p98494\ncnode\nf12\nn127.0.0.1:4317\nf13\nn[::1]:4317\np98495\ncnode\nf12\nn127.0.0.1:4317\n")
 	if !reflect.DeepEqual(found, []listener{{98494, "node", "127.0.0.1:4317"}, {98494, "node", "[::1]:4317"}, {98495, "node", "127.0.0.1:4317"}}) {
