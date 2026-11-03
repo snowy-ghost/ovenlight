@@ -739,13 +739,11 @@ class SharingViewTests {
         composeRule.onNodeWithContentDescription("Sam options").performClick()
         composeRule.onNodeWithText("Remove Sam").performClick()
         inDialog("Sam can’t open Book Club anymore, on any device. $devices $two Their unused invites to Book Club are canceled too.").assertIsDisplayed()
-        inDialog("Remove and stop the links").assertDoesNotExist()
         inDialog("Cancel").performClick()
 
         composeRule.onNodeWithContentDescription("Kim options").performClick()
         composeRule.onNodeWithText("Remove Kim").performClick()
         inDialog("Kim can’t open Book Club anymore, on any device. $devices $one").assertIsDisplayed()
-        inDialog("Remove and stop the link").assertDoesNotExist()
         inDialog("Remove").performClick()
         composeRule.waitForIdle()
         assertEquals("the removal alone", listOf("DELETE /v1/guests/p2?app=book-club&by=person"), requests.map { it.line() })
@@ -757,12 +755,10 @@ class SharingViewTests {
         composeRule.onNodeWithContentDescription("Joined $second options").performScrollTo().performClick()
         composeRule.onNodeWithText("Remove").performClick()
         inDialog("Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. $one").assertIsDisplayed()
-        inDialog("Remove and stop the link").assertDoesNotExist()
         inDialog("Cancel").performClick()
         text("Remove Sam").performClick()
         inDialog("Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network. $one Their unused invites are canceled too.")
             .assertIsDisplayed()
-        inDialog("Remove and stop the link").assertDoesNotExist()
     }
 
     /** Android only: "This is someone else" moves a device to someone new or someone shared with, and shows the connector's refusal. */

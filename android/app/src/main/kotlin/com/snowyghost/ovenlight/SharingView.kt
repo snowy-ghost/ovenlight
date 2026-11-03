@@ -235,7 +235,7 @@ object SharingCopy {
     private val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 }
 
-/** Removing someone, with a single Remove. */
+/** Asks before removing someone, saying what the removal does in [message]. */
 @Composable
 internal fun RemoveConfirmation(title: String, message: String, onDismiss: () -> Unit, remove: () -> Unit) =
     Confirmation(title, message, stringResource(R.string.sharing_remove), onDismiss, action = remove)
