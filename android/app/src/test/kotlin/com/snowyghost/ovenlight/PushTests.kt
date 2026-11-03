@@ -545,7 +545,7 @@ class PushTests {
         assertNull("nothing left owed", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[earlier] })
     }
 
-    /** A registration that ends while a later app is forgotten is followed by its removal all the same. */
+    /** Android only: a registration that ends while a later app is forgotten, which the iPhone's forgets (they don't suspend) never allow, is followed by its removal all the same. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testSigningOutSendsTheRemovalAfterARegistrationEndedDuringALaterForget() = runTest {

@@ -933,7 +933,7 @@ class NodeManager(
         if (mutableOwnerEnabled.value) preferences.putBoolean(OWNER_ENABLED_KEY, true) else preferences.remove(OWNER_ENABLED_KEY)
         preferences.remove(ENABLE_AFTER_SIGN_OUT_KEY)
         preferences.remove(SIGN_OUT_PENDING_KEY)
-        // A tap meanwhile found the node up and started nothing: the node starts afresh.
+        // A tap meanwhile saved its wish and started nothing: the node starts here, under a name made after the old one went.
         if (mutableOwnerEnabled.value) owner.start()
     }
 

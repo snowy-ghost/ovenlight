@@ -14,7 +14,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -388,8 +387,8 @@ class NodeManagerTests {
     }
 
     /**
-     * Use My Own Computers tapped while a Sign Out waits on the owner's computers finds the
-     * node up, so it starts nothing: the Sign Out's end starts the node afresh, as the iPhone's does.
+     * Use My Own Computers tapped while a Sign Out waits on the owner's computers saves its
+     * wish and starts nothing: the Sign Out's end starts the node afresh, as the iPhone's does.
      */
     @Test
     fun testATapDuringASignOutEndsWithTheOwnersNodeStarted() = runTest {
@@ -400,11 +399,7 @@ class NodeManagerTests {
         advanceTimeBy(2_500)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
 
-        nodes.onOwnerSigningOut = {
-            nodes.enableOwner()
-            // The tap's start runs now, with the node still up.
-            yield()
-        }
+        nodes.onOwnerSigningOut = { nodes.enableOwner() }
         nodes.disableOwner()
         advanceTimeBy(2_500)
         assertTrue(nodes.ownerEnabled.value)
@@ -488,7 +483,7 @@ class NodeManagerTests {
         assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
     }
 
-    /** Use My Own Computers tapped while the node logs out starts nothing then: the node starts at the Sign Out's end, under a name made after the old one went. */
+    /** Android only: Use My Own Computers tapped while the node logs out starts nothing then: the node starts at the Sign Out's end, under a name made after the old one went. */
     @Test
     fun testATapDuringTheLogoutStartsTheNodeAfterTheOldNameGoes() = runTest {
         val clients = FakeClients()

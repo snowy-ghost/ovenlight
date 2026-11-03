@@ -425,8 +425,7 @@ class PushRegistration(
                 launch {
                     sending[slot]?.join()
                     if (tried) return@launch
-                    // Or the one a retry started first.
-                    pending[slot]?.let { sendOwed(slot, it) ?: sending[slot] }?.join()
+                    pending[slot]?.let { sendOwed(slot, it) }?.join()
                 }
             }
         }
