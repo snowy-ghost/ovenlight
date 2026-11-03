@@ -222,8 +222,8 @@ type stampWorld struct {
 	well, on bool
 	quiet    *quietHours // the owner's quiet hours
 	// anchor is what the connector last heard of the relay's time since its start: "",
-	// "honest" or "lying", as a Date the connector cut to relayAhead counts. lastTrusted is
-	// whether its last stamp was trusted.
+	// "honest" or "lying" (see honest for a stamp it cuts). lastTrusted is whether its last
+	// stamp was trusted.
 	anchor      string
 	lastTrusted bool
 	// lies is how many more answers lie, by skew on their Date or by lieAlertedAt, and
@@ -288,13 +288,21 @@ func (w *stampWorld) fail(format string, args ...any) {
 		strings.Join(w.events[max(0, len(w.events)-30):], "\n  "))
 }
 
+// honest is whether a stamp made now is on the relay's honest time: the connector's last
+// Date was, and the computer's clock is now at most relayAhead behind it, as the
+// connector cuts the relay's time to that as it stamps, whatever the clock was when the
+// Date came.
+func (w *stampWorld) honest() bool {
+	return w.anchor == "honest" && w.clock.now().Sub(w.now) >= -relayAhead
+}
+
 // trust is whether a stamp made now is one (1) and (2) cover: on the relay's honest time,
 // or before an answer on a clock under a day behind and a few minutes ahead, after a
 // stamp that was.
 func (w *stampWorld) trust() bool {
 	switch w.anchor {
 	case "honest":
-		return true
+		return w.honest()
 	case "":
 		off := w.clock.now().Sub(w.now)
 		return w.lastTrusted && off > -23*time.Hour && off <= 4*time.Minute
@@ -359,7 +367,7 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		w.seq++
-		m.made, m.call, m.trusted, m.honest, m.quiet = w.seq, w.calls, w.trust(), w.anchor == "honest", w.quiet
+		m.made, m.call, m.trusted, m.honest, m.quiet = w.seq, w.calls, w.trust(), w.honest(), w.quiet
 		w.lastTrusted = m.trusted
 		w.msgs[m.id] = m
 		down = append(down, m)
@@ -417,11 +425,10 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rw.Header().Set("Date", w.now.Add(skew).UTC().Format(http.TimeFormat))
-	// A lost answer's Date never reaches the connector, and one more than relayAhead ahead
-	// of a clock behind is cut to that, as a lie would be.
+	// A lost answer's Date never reaches the connector.
 	if mode != "lose" {
 		w.anchor = "honest"
-		if skew != 0 || w.clock.now().Sub(w.now) < -relayAhead {
+		if skew != 0 {
 			w.anchor = "lying"
 		}
 	}
@@ -716,7 +723,7 @@ func (w *stampWorld) noteOwed(owed *owedAllClear, alertedAt int64) string {
 			return ""
 		}
 	}
-	m.trusted, m.honest = w.trust(), w.anchor == "honest"
+	m.trusted, m.honest = w.trust(), w.honest()
 	w.lastTrusted = m.trusted
 	if m.honest && (m.at < w.now.Unix() || m.at > w.now.Add(5*time.Minute).Unix()) {
 		return fmt.Sprintf("(4) %s stamped on the relay's honest time %d", m, w.now.Unix())
