@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.time.Instant
@@ -11,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -40,7 +42,32 @@ class DeepJSONTests {
             parseJSON(nested(64))
             assertThrows(SerializationException::class.java) { parseJSON(nested(65)) }
         }
-        assertEquals("brackets in a string don't count", 1, (parseJSON("""["${"[{".repeat(100)}\"\\"]""") as JsonArray).size)
+        assertEquals("brackets in a string don't count", 1, (parseJSON("""["\"${"[{".repeat(100)}\\"]""") as JsonArray).size)
+    }
+
+    /**
+     * Arrays 100 deep parse on a 1 MB stack, so only the cap refuses them: each reader of JSON from
+     * outside takes what it reads whole, and the same with a field 100 deep as malformed.
+     */
+    @Test
+    fun testEachReaderTakesJSON100DeepAsMalformed() {
+        val wire = File(System.getProperty("ovenlight.wireDir")!!)
+        val readers: Map<String, Pair<String, (String) -> Boolean>> = mapOf(
+            "web manifest" to ("""{"name":"Recipes"}""" to { json -> ManifestParser.metadata(json.toByteArray(), URI("https://$appHost/manifest.json")).name != null }),
+            "Keep Warm copy" to (manifest(recipeBox).decodeToString() to { json -> CopyManifest.decode(json.toByteArray()) != null }),
+            "push" to ("""{"v":1,"kind":"app","id":"m1","at":1791727327}""" to { json -> PushMessage.decode(json.toByteArray()) != null }),
+            "admin answer" to (File(wire, "apps.json").readText() to { json -> runCatching { AdminAPI.decodeEach(AdminApp.decoder, json.toByteArray()).elements.isNotEmpty() }.getOrDefault(false) }),
+            "relay reply" to ("""{"result":{"status":"sent"}}""" to { json -> runBlocking { PilotLightTest.post("https://relay.example/", { FetchResponse(200, json.toByteArray()) }, "{}") } }),
+            "whoami" to (File(wire, "whoami-guest.json").readText() to { json -> GuestProbe.userID(json.toByteArray()) != null }),
+            "ovenlight.json" to ("""{"name":"Recipes","version":1}""" to { json -> OvenlightManifest.parse(json.toByteArray()) != null }),
+            "claim" to (File(wire, "claim.json").readText() to { json -> Claim.interpret(200, body = json.toByteArray()) is Claim.Step.Claimed }),
+            "mailbox" to ("""{"version":1,"kind":"copy","host":"$appHost","seq":1,"made":"2026-10-11T14:02:07Z","entries":[]}""" to { json -> MailboxManifest.decode(json.toByteArray()) != null }),
+            "page message" to ("""{"t":"capture"}""" to { json -> PageMessage.parse(json) == PageMessage.Capture }),
+            "page look" to ("""{"cover":true}""" to { json -> PageLook.decoded(json).cover }),
+        )
+        for ((name, reader) in readers) assertTrue(name, reader.second(reader.first))
+        val readDeep = readers.filter { (_, reader) -> reader.second(reader.first.replaceFirst("{", """{"x":${arrays(100)},""")) }.keys
+        assertEquals("read 100 deep", emptySet<String>(), readDeep)
     }
 
     @Test
