@@ -443,7 +443,8 @@ type pilotView struct {
 	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
 	// Copies is copiesThinned while a round of this pace or the last held a guest's copy
 	// back for the budget, and copiesWaiting once the relay said none of its day's writes
-	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies).
+	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies), which shows as
+	// a copies-only hold too.
 	Copies string `json:"copies,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
@@ -495,7 +496,15 @@ func (d *daemon) pilotView() pilotView {
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
 		proof, _ := d.pilot.current()
-		v.Copies = d.pilot.box.copies(d.pilot.relayTime(d.pilot.now()), proof)
+		now := d.pilot.now()
+		relayNow := d.pilot.relayTime(now)
+		v.Copies = d.pilot.box.copies(relayNow, proof)
+		if v.Copies == copiesWaiting {
+			// A spent day holds copies and starters to the relay's next, as its 429 did:
+			// the phones read the hold.
+			until := now.Add(relayNow.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(relayNow))
+			v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, push.CodeRateLimited, true
+		}
 	}
 	return v
 }

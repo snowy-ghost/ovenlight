@@ -343,7 +343,8 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 }
 
 // The view says how guests' copies go as the day's writes run short, while the owner's
-// go on, and that a 429's pause holds only copies.
+// go on, and that a 429's pause holds only copies. None left holds the owner's too, which
+// shows as the pause the relay's 429 brought before: the phones read that.
 func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
@@ -369,15 +370,15 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	s.live(mailboxPace)
 	s.write("coach")
 	s.live(time.Minute)
-	if v := s.d.pilotView(); v.Copies != copiesThinned {
-		t.Errorf("a guest's copy held for the budget: %q", v.Copies)
+	if v := s.d.pilotView(); v.Copies != copiesThinned || v.MailboxHeldUntil != nil {
+		t.Errorf("a guest's copy held for the budget: %q, held until %v", v.Copies, v.MailboxHeldUntil)
 	}
 	box := s.d.pilot.box
 	box.mu.Lock()
 	box.writes.Left = 0
 	box.mu.Unlock()
-	if v := s.d.pilotView(); v.Copies != copiesWaiting {
-		t.Errorf("none of the day's writes left: %q", v.Copies)
+	if v := s.d.pilotView(); v.Copies != copiesWaiting || v.MailboxHeldUntil == nil || !v.MailboxHeldUntil.Equal(day.Add(24*time.Hour)) || v.MailboxHeldFor != push.CodeRateLimited || !v.MailboxCopiesOnly || v.MailboxRemovalsHeld {
+		t.Errorf("none of the day's writes left: %q, held until %v for %q, copies only %v, removals held %v", v.Copies, v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld)
 	}
 	s.clock.add(day.Add(24 * time.Hour).Sub(s.clock.now()))
 	if v := s.d.pilotView(); v.Copies != "" {
