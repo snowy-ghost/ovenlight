@@ -395,9 +395,11 @@ final class MembershipNode: ObservableObject {
     }
 
     /// Tries again, after a failure or from Reconnect. One at a time, so a second tap adds
-    /// nothing to a restart under way.
+    /// nothing to a restart under way. Never the owner's during a Sign Out, whose removals
+    /// and logout go through the node it has.
     func restart() async {
-        guard !state.isStuck, !restarting, !forgetting else { return }
+        guard !state.isStuck, !restarting, !forgetting,
+              !(isOwner && UserDefaults.standard.bool(forKey: NodeManager.signOutPendingKey)) else { return }
         restarting = true
         defer { restarting = false }
         await stop()

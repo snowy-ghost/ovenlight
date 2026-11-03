@@ -1035,6 +1035,20 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertLessThan(out.took, .seconds(15), "Sign Out waited past the cap")
     }
 
+    /// Reconnect tapped while a Sign Out waits on a registration under way leaves the owner's
+    /// node to the removal that follows it.
+    @MainActor
+    func testAReconnectDuringASignOutWaitsForIt() async throws {
+        let reconnect = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(100))
+            await NodeManager.shared.owner.restart()
+        }
+        let out = try await signOut(answering: 200, registering: [Self.coach], cap: .seconds(5))
+        await reconnect.value
+        XCTAssertEqual(out.posted[Self.coach]?.last ?? nil, out.removals[Self.coach], "the removal didn't go")
+        XCTAssertNil(out.owed[Self.coach], "the removal is still owed")
+    }
+
     /// A registration answered once its app's removal is owed, as after Sign Out's forget, isn't
     /// taken: its computer isn't counted as having Pilot Light, and the removal goes after it.
     @MainActor
