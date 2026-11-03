@@ -422,8 +422,8 @@ kept as carefully as the app's own:
   the phone is unlocked. A plain note beside it says when it was made, which the phone can
   read from the first unlock after a restart. On Android, the copy and each of its bodies
   are sealed (AES-GCM, each under its own name) with a key in Android Keystore, and a
-  plain note beside them says when it was made, which the phone can read while locked.
-  From Android 15 that key works only while the phone is unlocked. Android advises against
+  plain note beside them says when it was made, which the phone can read from the first
+  unlock after a restart. From Android 15 that key works only while the phone is unlocked. Android advises against
   such a key on earlier versions, so on Android 10 to 14 a copy is protected like its
   app's data: encrypted, and readable from the first unlock after a restart. After an
   update to Android 15, Ovenlight's first launch deletes the copies made before it and
