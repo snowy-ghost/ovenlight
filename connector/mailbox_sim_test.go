@@ -898,7 +898,8 @@ func (m *sim) settle() {
 			m.clock.add(now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now))
 		}
 		m.live(max(time.Hour, time.Duration(live+3)*mailboxPace))
-		if m.short.IsZero() {
+		// A day the cap cut short holds every copy to its end without running short.
+		if !slices.ContainsFunc(m.phones, func(p *simPhone) bool { return p.gone < 0 && !m.current(p) }) {
 			break
 		}
 	}
