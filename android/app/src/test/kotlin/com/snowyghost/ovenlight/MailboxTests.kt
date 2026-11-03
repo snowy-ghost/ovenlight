@@ -233,6 +233,44 @@ class MailboxTests {
         assertEquals(setOf(sealing.slotName(sealing.publicKey(key))), keys.slots())
     }
 
+    /**
+     * Android only: a key broken for good, as one sealed under a Keystore key since replaced,
+     * opens nothing sent to it here, so its slot leaves with those of keys that are gone, and
+     * so do their records. A key that won't open just now keeps every record.
+     */
+    @Test
+    fun testABrokenKeysSlotLeavesTheLedger() {
+        val file = File(root, "push-keys.json")
+        val broken = PushKeys(file, KeySeal.random(), sealing).key("broken.example.ts.net", owner = true, create = true)!!
+        val keys = PushKeys(file, seal, sealing)
+        val kept = sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = true)!!))
+        val ledger = MailboxLedger(File(root, "sweep.json"))
+        for (slot in listOf(kept, sealing.slotName(sealing.publicKey(broken)), "gone")) ledger.set(MailboxLedger.Record(3), slot)
+
+        seal.refusing = true
+        // As the launch sweep does.
+        keys.slots()?.let(ledger::keep)
+        assertEquals("a refusal that may pass", 3, MailboxLedger(File(root, "sweep.json")).read()?.size)
+        seal.refusing = false
+        keys.slots()?.let(ledger::keep)
+        assertEquals(setOf(kept), MailboxLedger(File(root, "sweep.json")).read()?.keys)
+    }
+
+    /** A keys file that can't be read is no word of which keys are gone, so the launch sweep drops no record. */
+    @Test
+    fun testAKeychainReadThatFailsKeepsTheLedger() {
+        val file = File(root, "push-keys.json")
+        val keys = PushKeys(file, seal, sealing)
+        val slot = sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = true)!!))
+        val ledger = MailboxLedger(File(root, "sweep.json"))
+        for (each in listOf(slot, "gone")) ledger.set(MailboxLedger.Record(3), each)
+        // A folder in the file's place reads as an IOException.
+        assertTrue(file.delete() && file.mkdir())
+        assertNull(keys.slots())
+        keys.slots()?.let(ledger::keep)
+        assertEquals(setOf(slot, "gone"), MailboxLedger(File(root, "sweep.json")).read()?.keys)
+    }
+
     /** A body is read only up to its manifest's size plus its nonce and tag. */
     @Test
     fun testReadsAreCapped() = runTest {

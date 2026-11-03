@@ -1953,6 +1953,32 @@ class PushTests {
     }
 
     /**
+     * A keys file that can't be read is no word of which keys are left: the address isn't
+     * retired as though none were, and nothing goes to the relay until the file reads.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAKeychainReadThatFailsSendsNothing() = runTest {
+        val file = File(temp.root, "unread.json")
+        val keys = PushKeys(file, KeySeal.random(), sealing)
+        val relay = FakeRelay()
+        val push = granting(relay, keys = keys)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val secret = keys.binding().getOrThrow()!!.secret
+        val before = relay.calls.size
+
+        // A folder in the file's place reads as an IOException.
+        assertTrue(file.delete() && file.mkdir())
+        push.cameToFront()
+        push.updateGrants()
+        runCurrent()
+        assertEquals("nothing went", before, relay.calls.size)
+        assertEquals(secret, keys.binding().getOrThrow()!!.secret)
+    }
+
+    /**
      * A challenge whose answer didn't get through is answered again at the next return to the
      * front while it's fresh, as the relay pushes one challenge each window: one older than 20
      * minutes is claimed afresh.
