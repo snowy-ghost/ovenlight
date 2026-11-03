@@ -95,11 +95,12 @@ type guestView struct {
 	DeviceGone bool       `json:"deviceGone,omitempty"`
 	// LastOpened is the day (2006-01-02) the device last used the app, if it has since openedSince.
 	LastOpened string `json:"lastOpened,omitempty"`
+	Review     bool   `json:"review,omitempty"` // joined through a review invite, so it can't be moved
 }
 
 func (g Guest) view() guestView {
 	return guestView{DeviceID: g.DeviceID, Person: g.Person, Name: g.Name, App: g.App, DeviceName: g.DeviceName, InviteID: g.InviteID,
-		ClaimedAt: g.ClaimedAt, RemovedAt: g.RemovedAt, RemovedWhy: g.RemovedWhy, DeviceGone: g.DeviceGone, LastOpened: g.LastOpened}
+		ClaimedAt: g.ClaimedAt, RemovedAt: g.RemovedAt, RemovedWhy: g.RemovedWhy, DeviceGone: g.DeviceGone, LastOpened: g.LastOpened, Review: g.Review}
 }
 
 // deviceView is a guest device in the tailnet that claimed no invite.

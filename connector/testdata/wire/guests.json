@@ -43,6 +43,16 @@
       "deviceName": "annie-pixel",
       "inviteId": "a7b8c9d0e1",
       "claimedAt": "2026-10-01T13:04:05.123456789-07:00"
+    },
+    {
+      "deviceId": "nReviewPhone",
+      "person": "0a1b2c3d4e",
+      "name": "App Review",
+      "app": "coach",
+      "deviceName": "review-iphone",
+      "inviteId": "d4e5f6a7b8",
+      "claimedAt": "2026-10-01T14:04:05.123456789-07:00",
+      "review": true
     }
   ],
   "invites": [

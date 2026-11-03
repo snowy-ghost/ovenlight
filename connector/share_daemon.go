@@ -728,7 +728,11 @@ func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDev
 	if out.Unclaimed == nil {
 		out.Unclaimed = []tsapi.Device{}
 	}
-	out.Guests = append(out.Guests, st.Guests...)
+	for _, g := range st.Guests {
+		inv := st.invite(g.InviteID)
+		g.Review = inv != nil && inv.Review
+		out.Guests = append(out.Guests, g)
+	}
 	for _, inv := range st.Invites {
 		if inv.State == inviteSent {
 			out.Invites = append(out.Invites, inv)

@@ -114,6 +114,9 @@ type Guest struct {
 	// this computer's calendar: a page of it loaded, or one already open made a request
 	// (noteOpened). A date, not a time, so a phone in another time zone reads the same day.
 	LastOpened string `json:"lastOpened,omitempty"`
+	// Review is a device that joined through a review invite, which can't be moved: the
+	// guest list sets it from the invite.
+	Review bool `json:"-"`
 }
 
 func (g Guest) Active() bool { return g.RemovedAt == nil }
