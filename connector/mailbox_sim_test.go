@@ -37,7 +37,7 @@ func TestMailboxSimulator(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
+				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
 			// 40 minutes either way. The day's writes run short enough that pacing decides.
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -101,6 +101,7 @@ type sim struct {
 	unsettled  map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	atProbe    simReading           // the day's writes left as the probe's answer said
 	holds      map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
+	landings   map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
 	ahead      bool                 // whether the relay holds an index seq more than a day ahead
 	slow       time.Duration        // how long each body takes to upload
 	drifted    time.Time            // when the relay's clock last drifted
@@ -985,15 +986,26 @@ func (m *sim) watch() {
 	}
 	// A copy held for the budget waits for the relay's next pace (ruling 5). One held with
 	// no word of the day's writes waits only for the next round, and one held soon after
-	// the relay's clock drifted may be off by the drift, until an answer's date says.
+	// the relay's clock drifted may be off by the drift, until an answer's date says. A
+	// spent day's build is early too, but holds no copy for the budget: the day's copies
+	// wait for its end (see boxRound.finish).
+	spent := m.d.pilot.box.copies(m.d.pilot.relayTime(m.clock.now()), m.proof) == copiesWaiting
 	for key, p := range m.d.pilot.box.paced {
 		if now.Sub(m.drifted) < 2*mailboxPace {
 			break
+		}
+		if p.at.Equal(p.copied) {
+			m.landings[key] = p.gen
 		}
 		if !p.early || p.at.Equal(p.copied) || m.holds[key].Equal(p.at) || !p.at.Add(mailboxPace).After(m.clock.now()) {
 			continue
 		}
 		m.holds[key] = p.at
+		// A clock set back moves a landing's early pace back too, keeping its round, and that
+		// is no hold either (see mailboxState.setBack).
+		if spent || m.landings[key] == p.gen {
+			continue
+		}
 		release := p.at.Add(mailboxPace + m.back + m.skew)
 		if early := release.Add(mailboxPace / 2).Truncate(mailboxPace).Sub(release); early > 5*time.Second {
 			m.fail("pace %s, slot %s: a copy held back goes again at %s, %v before the relay's next pace (ruling 5)", paceName(now), key, release.UTC().Format("15:04:05"), early)
