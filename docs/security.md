@@ -232,34 +232,36 @@ a node's key expires within 30 days.
   remove. Removing one of its devices doesn't keep that phone out while places remain:
   it can join again and claim. To end it, revoke the person or the invite's ID.
 - A group invite, for a group chat (`share --group "Family chat"`, or from Ovenlight), has
-  a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group link
-  is a credential that admits up to 10 devices for 3 days, so anyone who sees the chat,
-  or a message forwarded from it, can join until it's full, expires or you cancel it.
-  A phone that already belongs to someone joins as that person, and any other as whoever
-  types their name on it. The connector refuses a name that reads the same as one a
-  current guest goes by or an open invite was made out to, as your Tailscale display name
-  (or login, without one) or the name invites show for you, or as a device, invite or
-  person ID here. It compares the names composed (Unicode NFC), without case, without
-  invisible characters (format characters, variation selectors and the other
-  default-ignorable ones, such as the Hangul fillers), with every run of spaces as one
-  (U+2800, the blank Braille pattern, counts as a space) and trimmed, and never changes
-  the name it keeps. Any name, yours included, is refused with a line or paragraph
-  separator, with no visible character, with any Unicode direction mark (U+200E, U+200F
-  and U+061C included) or with `=?`, which apps would read as an encoded name. A name that
-  merely looks like another isn't refused, so apps tell you apart from guests by role,
-  never by name. The refusal tells whoever holds the link that a name is taken here, so
-  each phone learns that at most 3 times per link, and is then refused it. The link as a
-  whole tells that at most 30 times, 3 for each of its places, and then takes no one new,
-  whatever name they type: only a phone that already belongs to someone you share with
-  still joins, as that person, which tells no name. The counts live in the connector's
-  memory, so a restart starts them again. Removing someone who joined with a group link,
-  however you remove them, cancels the link: from a reset phone or any other, they could
-  join with it again as someone new, and nothing they bring tells them apart. Everyone
-  else who joined keeps the app, and the link stays listed as canceled, with the reason,
-  until it would have expired. The invite itself belongs to no one: it never tags a phone
-  ahead of its claim and has no starter copy. Its key is deleted once the tenth device has
-  claimed, when it's canceled, or by the sync once it expires. Revoking the invite's ID
-  removes every device that joined with it.
+  a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group link is
+  a credential that admits up to 10 devices for 3 days, so anyone who sees the chat, or a
+  message forwarded from it, can join until it's full, expires or you cancel it. A phone
+  that already belongs to someone joins as that person, and any other as whoever types
+  their name on it. The connector refuses a name that reads the same as one a current
+  guest goes by or an open invite was made out to, as your Tailscale display name (or
+  login, without one) or the name invites show for you, or as a device, invite or person
+  ID here. It compares the names composed (Unicode NFC), without case, without invisible
+  characters (format characters, variation selectors and the other default-ignorable ones,
+  such as the Hangul fillers), with every run of spaces as one (U+2800, the blank Braille
+  pattern, counts as a space) and trimmed, and never changes the name it keeps. Any name,
+  yours included, is refused with a line or paragraph separator, with no visible
+  character, with any Unicode direction mark (U+200E, U+200F and U+061C included) or with
+  `=?`, which apps would read as an encoded name. A name that merely looks like another
+  isn't refused, so apps tell you apart from guests by role, never by name. The refusal
+  tells whoever holds the link that a name is taken here, so each phone learns that at
+  most 3 times per link, and is then refused it. The link as a whole tells that at most 30
+  times, 3 for each of its places, and then takes no one new, whatever name they type:
+  only a phone that already belongs to someone you share with still joins, as that person,
+  which tells no name. The counts live in the connector's memory, so a restart starts them
+  again. When you remove someone who joined with a group link, from any phone or your
+  computer, Ovenlight cancels the link: from a reset phone or any other, they could join
+  with it again as someone new, and nothing they bring tells them apart. Deleting their
+  device in the Tailscale admin console doesn't cancel it, since a device can leave the
+  tailnet for reasons other than a removal. Everyone else who joined keeps the app, and
+  the link stays listed as canceled, with the reason, until it would have expired. The
+  invite itself belongs to no one: it never tags a phone ahead of its claim and has no
+  starter copy. Its key is deleted once the tenth device has claimed, when it's canceled,
+  or by the sync once it expires. Revoking the invite's ID removes every device that
+  joined with it.
 - A leaked group link is bounded twice. Its places cap who can join the app. And while
   its key works, any number of devices can join your tailnet with it without claiming,
   each a tagged device the connector refuses. So the sync cancels a group link, deleting
@@ -646,50 +648,54 @@ somewhere that isn't the owner's, so it is sealed like a message.
   not off, and not a group invite), and only once the relay holds the starter's name for
   this computer. The relay gives a name to the first connector that writes there, so
   before the link exists the connector writes an empty starter at it, which a phone opens
-  as none. If the relay hasn't taken it within about 10 seconds, the link goes without
-  `sign`. The name stays this computer's until its hold ends (see Retention). Once the
-  invite closes or goes to someone else, or Keep Warm turns off, the connector puts an
-  empty starter in the starter's place the next time it reaches the relay. Someone who
-  relays a link can replace its `sign` with a key of their own, but they can't write at
-  its name, so that only keeps the starter away. A made-up `host` gets no starter either:
-  a phone opens a starter only for a host among its tailnet peers, and a guest's tag
-  reaches only the owner's app nodes. So a guest who already has another of the owner's
-  apps gets no starter for a new one while the owner's computer is off, since the new
-  app's host joins their peers only once the claim lands. Two cases leave a name free
-  while a phone may still look there: a claim still pending when the name's hold ends,
-  with the owner's computer unreachable all that time, and a lost mailbox ledger, which
-  forgets the names of invites already closed. Someone holding the link could then upload
-  a starter signed with a key of their own: until the claim lands, the phone shows their
-  pages at the app's real address, under the owner's name. A starter copy opens no other
-  site or app on either phone (a link, `window.open` or a form to another site is refused,
-  since the phone's browser would load it over the phone's own internet), but the pages
-  can say anything. Their scripts can still send what the pages show, or what the person
-  types, to a server the forger picks: on both phones through the WebRTC gap in a frame's
-  first document (see [On the phone](#on-the-phone)), on iOS 26 also through WebTransport,
-  and on Android also through DNS prefetch. That is no more than the same person gets by
-  sending their own invite in its place. The claimed app then starts in a fresh data
-  store. The phone derives the starter's name and key from the link's auth key, and opens
-  a starter only when that key signed it and it names the link's host and invite, so a
-  starter sealed again under another invite's key opens nowhere. A starter is built as the
-  person invited, and the app is asked, as them, only for the start page, where it
-  redirects, and the owner's paths without a query that the answers kept so far name word
-  for word (a script the page loads, data the script fetches). It keeps those that aren't
-  pages (HTML, or of no declared type) and answer the person invited exactly as they
-  answer the owner, status and headers included. So the owner's searches and personal
-  pages never reach them, nor the path of any page the owner opened, nor an owner's path
-  that merely answers everyone alike, such as a search in a path segment or an upload's
-  unguessable URL, unless the app's own answers to the person invited name it. A leaked
-  link opens the starter until the invite is claimed or canceled, as it can already join,
-  since either empties it in the same round. Past the invite's expiry Ovenlight no longer
-  opens it, but other software holding the link still can, until the owner's computer next
-  reaches the relay or the name's hold ends (see Retention). Once the subscription has
-  ended, a claim or cancel no longer empties it, and the relay keeps it as Retention says.
-  A group invite has no starter: it belongs to no one, so there's no one to build it as.
+  as none. If the relay hasn't taken it about 10 seconds after the connector sends it, the
+  link goes without `sign`. The name stays this computer's until its hold ends (see
+  Retention). Once the invite closes or goes to someone else, or Keep Warm turns off, the
+  connector puts an empty starter in the starter's place the next time it reaches the
+  relay. Someone who relays a link can replace its `sign` with a key of their own, but
+  they can't write at its name, so that only keeps the starter away. A made-up `host` gets
+  no starter either: a phone opens a starter only for a host among its tailnet peers, and
+  a guest's tag reaches only the owner's app nodes. So a guest who already has another of
+  the owner's apps gets no starter for a new one while the owner's computer is off, since
+  the new app's host joins their peers only once the claim lands. Two cases leave a name
+  free while a phone may still look there: a claim still pending when the name's hold
+  ends, with the owner's computer unreachable all that time, and a lost mailbox ledger,
+  which forgets the names of invites already closed. Someone holding the link could then
+  upload a starter signed with a key of their own: until the claim lands, the phone shows
+  their pages at the app's real address, under the owner's name. A starter copy opens no
+  other site or app on either phone (a link, `window.open` or a form to another site is
+  refused, since the phone's browser would load it over the phone's own internet), but the
+  pages can say anything. Their scripts can still send what the pages show, or what the
+  person types, to a server the forger picks: on both phones through the WebRTC gap in a
+  frame's first document (see [On the phone](#on-the-phone)), on iOS 26 also through
+  WebTransport, and on Android also through DNS prefetch. That is no more than the same
+  person gets by sending their own invite in its place. The claimed app then starts in a
+  fresh data store. The phone derives the starter's name and key from the link's auth key,
+  and opens a starter only when that key signed it and it names the link's host and
+  invite, so a starter sealed again under another invite's key opens nowhere. A starter is
+  built as the person invited, and the app is asked, as them, only for the start page,
+  where it redirects, and the owner's paths without a query that the answers kept so far
+  name word for word (a script the page loads, data the script fetches). It keeps those
+  that aren't pages (HTML, or of no declared type) and answer the person invited exactly
+  as they answer the owner, status and headers included. So the owner's searches and
+  personal pages never reach them, nor the path of any page the owner opened, nor an
+  owner's path that merely answers everyone alike, such as a search in a path segment or
+  an upload's unguessable URL, unless the app's own answers to the person invited name it.
+  A leaked link opens the starter until the invite is claimed or canceled, as it can
+  already join, since either empties it in the same round. Past the invite's expiry
+  Ovenlight no longer opens it, but other software holding the link still can, until the
+  owner's computer next reaches the relay or the name's hold ends (see Retention). Once
+  the subscription has ended, a claim or cancel no longer empties it, and the relay keeps
+  it as Retention says. A group invite has no starter: it belongs to no one, so there's no
+  one to build it as.
 - **Retention.** A phone opens a starter only until the expiry the connector signs into
   it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
   hour after its name's hold ends, which is 30 days after the invite expires and at most
   92 days after the link was made. It deletes everything a connector keeps 30 days, and
-  up to an hour, after the connector last wrote with a purchase that counts.
+  up to an hour, after the connector last wrote with a purchase that counts. A starter
+  whose name's hold hasn't ended by then loses its contents but keeps its name, empty,
+  until the hold ends, so no one holding its link can take the name while the computer
+  is away.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it is
   unlocked.

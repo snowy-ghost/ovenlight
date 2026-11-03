@@ -58,6 +58,14 @@ func ValidToken(t string) bool {
 	return err == nil
 }
 
+// ValidGrant reports whether g is a push grant as base64url writes 16 bytes, with no
+// padding. Decoding alone passes a grant with a line break in it, which the relay
+// refuses, and with it the whole batch.
+func ValidGrant(g string) bool {
+	b, err := base64.RawURLEncoding.DecodeString(g)
+	return err == nil && len(b) == 16 && base64.RawURLEncoding.EncodeToString(b) == g
+}
+
 // AppMessage is what an app sends, as the device sees it once opened.
 type AppMessage struct {
 	V     int    `json:"v"`

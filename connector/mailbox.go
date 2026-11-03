@@ -1238,10 +1238,10 @@ func (r *boxRound) writeAhead() {
 
 func slotKey(reg keyed) string { return push.BoxManifest + "/" + seal.SlotName(reg.key) }
 
-// wakeOf is where to wake the phone, if anywhere: none without a grant, which the relay
-// would refuse the whole request for.
+// wakeOf is where to wake the phone, if anywhere: none without a valid grant, which the
+// relay would refuse the whole request for.
 func wakeOf(to *mailbox.Recipient) *push.Address {
-	if to == nil || !to.Wakes || to.Grant == "" {
+	if to == nil || !to.Wakes || !push.ValidGrant(to.Grant) {
 		return nil
 	}
 	return to.To
@@ -1966,7 +1966,7 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(rec.Slots)) {
 		switch w := rec.Slots[key].Wake; {
-		case w != nil && w.Grant == "":
+		case w != nil && !push.ValidGrant(w.Grant):
 			done[key] = w.Record // never goes, as on gone
 		case w != nil:
 			ask(*w, key, "")

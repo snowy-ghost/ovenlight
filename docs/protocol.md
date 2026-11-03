@@ -728,7 +728,7 @@ to 0x40, SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` 
   "grants"}`, where `newSecret` is its new `S` in base64url without padding. That
   replaces any binding before. Later PUTs carry `"secret"`, the same value, in place of
   `c` and `newSecret`, each with a `seq` above the last. `grants` is the whole set, at
-  most 256 `gh`. Any other shape, or more grants, is 400 `bad_request`. A PUT answers 200
+  most 64 `gh`. Any other shape, or more grants, is 400 `bad_request`. A PUT answers 200
   `{"seq"}`. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
   phone claims again. When `seq` isn't above the relay's, it answers 409 `stale` with the
   relay's `seq`, and the phone sends again above that. `DELETE /v1/phone` with `{"to",

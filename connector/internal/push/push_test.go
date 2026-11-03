@@ -390,10 +390,11 @@ func TestDropGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: "g1", Key: "k1", Alerts: true})
-	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: "g2", Key: "k2", Alerts: true})
+	g1, g2 := grant(1), grant(2)
+	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: g1, Key: "k1", Alerts: true})
+	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: g2, Key: "k2", Alerts: true})
 	r.Set(Registration{App: "chores", Device: "tablet", UserID: "guest:kim", Key: "k3"})
-	if err := r.DropGrants([]Outgoing{{To: *apns("01"), Grant: "g1"}, {To: *apns("02"), Grant: "g2"}, {To: *apns("01")}}); err != nil {
+	if err := r.DropGrants([]Outgoing{{To: *apns("01"), Grant: g1}, {To: *apns("02"), Grant: g2}, {To: *apns("01")}}); err != nil {
 		t.Fatal(err)
 	}
 	again, err := OpenRegistry(path)
@@ -401,27 +402,44 @@ func TestDropGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := again.All()
-	if len(got) != 3 || got[0].To != nil || got[0].Grant != "" || got[0].Key != "k1" || got[1].To == nil || got[1].Grant != "g2" || got[2].Key != "k3" {
+	if len(got) != 3 || got[0].To != nil || got[0].Grant != "" || got[0].Key != "k1" || got[1].To == nil || got[1].Grant != g2 || got[2].Key != "k3" {
 		t.Fatalf("after dropping g1: %+v", got)
 	}
 }
 
 // A registration saved with an address and no grant loads without the address, as
-// DropGrants leaves one: the relay would refuse every push sent beside it.
+// DropGrants leaves one: the relay would refuse every push sent beside it. So does one
+// whose grant isn't as base64url writes 16 bytes, such as one with a line break in it,
+// which decoding alone lets through.
 func TestRegistryLoadsNoAddressWithoutAGrant(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "push.json")
-	os.WriteFile(path, []byte(`{"devices": [
-		{"app": "chores", "device": "old", "userId": "me", "owner": true, "to": {"apns": {"token": "`+apns("01").APNs.Token+`", "sandbox": false}}, "key": "k1", "alerts": true},
-		{"app": "chores", "device": "new", "userId": "me", "owner": true, "to": {"apns": {"token": "`+apns("02").APNs.Token+`", "sandbox": false}}, "grant": "g2", "key": "k2", "alerts": true}
-	]}`), 0o600)
+	g := grant(2)
+	row := func(device, extra string) string {
+		return `{"app": "chores", "device": "` + device + `", "userId": "me", "owner": true, "to": {"apns": {"token": "` + apns("01").APNs.Token + `", "sandbox": false}}` + extra + `, "key": "k-` + device + `", "alerts": true}`
+	}
+	rows := []string{row("old", ""), row("new", `, "grant": "`+g+`"`)}
+	for _, bad := range []string{g[:12] + `\n` + g[12:], g + `\n`, g + `\r`, g + "==", "g2", g[:21] + "h"} {
+		rows = append(rows, row("bad", `, "grant": "`+bad+`"`))
+	}
+	os.WriteFile(path, []byte(`{"devices": [`+strings.Join(rows, ",")+`]}`), 0o600)
 	r, err := OpenRegistry(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := r.All()
-	if len(got) != 2 || got[0].To != nil || got[0].Key != "k1" || !got[0].Alerts || got[1].To == nil || got[1].Grant != "g2" {
+	if len(got) != len(rows) || got[0].To != nil || got[0].Key != "k-old" || !got[0].Alerts || got[1].To == nil || got[1].Grant != g {
 		t.Fatalf("loaded %+v", got)
 	}
+	for _, reg := range got[2:] {
+		if reg.To != nil || reg.Grant != "" || reg.Key != "k-bad" || !reg.Alerts {
+			t.Errorf("a grant that isn't canonical kept %+v", reg)
+		}
+	}
+}
+
+// grant is a push grant as a phone sends it: 16 bytes in base64url with no padding.
+func grant(b byte) string {
+	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 16))
 }
 
 // One person's registration never replaces another's, whatever key it claims.
