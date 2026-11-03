@@ -373,7 +373,7 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	}
 	box := s.d.pilot.box
 	box.mu.Lock()
-	box.left = 0
+	box.writes.Left = 0
 	box.mu.Unlock()
 	if v := s.d.pilotView(); v.GuestCopies != guestCopiesWaiting {
 		t.Errorf("none of the day's writes left: %q", v.GuestCopies)
@@ -384,7 +384,7 @@ func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
 	}
 	// A pause says so instead, even with none of the day's writes left.
 	box.mu.Lock()
-	box.left, box.leftDay = 0, s.clock.now().Unix()/86_400
+	box.writes.Left, box.writes.Day = 0, s.clock.now().Unix()/86_400
 	box.mu.Unlock()
 	s.refuseFor(func(string) *push.Error {
 		return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Hour}
@@ -5916,6 +5916,40 @@ func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 	}
 	if held == 0 {
 		t.Fatal("no guest's copy was held back")
+	}
+}
+
+// The relay's word on the day's writes outlasts a restart with the ledger, so no copy goes
+// alone to hear it again: one does only once the ledger is lost.
+func TestMailboxBudgetKeepsTheDaysWordAcrossARestart(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ledger lost %v", lost), func(t *testing.T) {
+			s, _, _, people := shortDay(t, 60, "Sam")
+			// The day's pool is spent, as the removal, let in on the room kept for
+			// revocations, hears.
+			s.relay.mu.Lock()
+			s.relay.writes = s.relay.wrote[s.clock.now().UTC().Truncate(24*time.Hour)]
+			s.relay.mu.Unlock()
+			s.remove(people[0])
+			s.round(0)
+			if lost {
+				if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			box, err := openMailbox(s.d.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.d.pilot.box = box
+			s.clock.add(time.Second) // a restart takes at least that
+			puts := s.relay.puts()
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			if went := s.relay.puts() > puts; went != lost {
+				t.Errorf("a copy went to hear the day's writes %v, want %v", went, lost)
+			}
+		})
 	}
 }
 
