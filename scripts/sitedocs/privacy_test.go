@@ -25,3 +25,21 @@ func TestPrivacyPagesNameCloudflaresRecord(t *testing.T) {
 		}
 	}
 }
+
+// Every page that speaks for Ovenlight's privacy says "no analytics code", never a bare
+// "no analytics", since App Privacy and Data safety declare Analytics for Cloudflare's
+// record of the relay's requests.
+func TestNoBareNoAnalyticsClaim(t *testing.T) {
+	pages := []string{"../../site/privacy.html", "../../site/privacy/android.html", "../../site/index.html", "../../site/support.html", "../../README.md"}
+	for _, page := range pages {
+		b, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, claim := range []string{"no analytics, ads or tracking", "no accounts, analytics or ads"} {
+			if strings.Contains(string(b), claim) {
+				t.Errorf("%s still says %q", page, claim)
+			}
+		}
+	}
+}
