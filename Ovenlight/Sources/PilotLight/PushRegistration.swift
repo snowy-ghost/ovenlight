@@ -501,14 +501,20 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Kept in the Keychain (PushKeys), whose items outlive Ovenlight, and marked in this
     /// install's folder and its defaults, which don't. One in a folder with no mark is an
     /// earlier install's, and goes, so this one claims afresh. Defaults that read empty, as at
-    /// a launch prewarmed before the first unlock, are no such sign (`untrusted`). Defaults
-    /// that say there's one the Keychain doesn't have, as after a move to a new iPhone, which
-    /// carries defaults but never the item, mean there's none: both read only after the first
-    /// unlock.
+    /// a launch prewarmed before the first unlock, are no such sign, and nor is a Keychain
+    /// read that fails now (`untrusted`). Defaults that say there's one the Keychain doesn't
+    /// have, as after a move to a new iPhone, which carries defaults but never the item, mean
+    /// there's none: both read only after the first unlock.
     var binding: Binding? {
         get {
-            guard let data = PushKeys.binding() else {
+            let data: Data
+            switch PushKeys.binding() {
+            case .item(let item):
+                data = item
+            case .missing:
                 if defaults.bool(forKey: Self.bindingKey) { defaults.set(false, forKey: Self.bindingKey) }
+                return nil
+            case .unreadable:
                 return nil
             }
             guard FileManager.default.fileExists(atPath: bindingMark.path) else {
@@ -531,11 +537,16 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
-    /// This install's binding is in the Keychain while defaults read without its mark: they
-    /// can't be read yet, and with them the hosts the grants come from. No step reaches the
-    /// relay, which would take a smaller set or a claim afresh, until they can.
+    /// The Keychain can't read the binding now, or this install's binding is in it while
+    /// defaults read without its mark: they can't be read yet, and with them the hosts the
+    /// grants come from. No step reaches the relay or writes the binding, which would take a
+    /// smaller set or a claim afresh, until both can.
     private var untrusted: Bool {
-        FileManager.default.fileExists(atPath: bindingMark.path) && PushKeys.binding() != nil && !defaults.bool(forKey: Self.bindingKey)
+        switch PushKeys.binding() {
+        case .item: FileManager.default.fileExists(atPath: bindingMark.path) && !defaults.bool(forKey: Self.bindingKey)
+        case .missing: false
+        case .unreadable: true
+        }
     }
 
     /// Nil while tests run, so the test host never reaches the relay, and tests set their own.
@@ -649,7 +660,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// only this iPhone gets, and paces them. A challenge whose answer didn't get through is
     /// answered again while the relay still takes it, with no new claim.
     private func claim(_ token: String, session: URLSession) async {
-        guard !grantKeys.isEmpty else { return }
+        guard !untrusted, !grantKeys.isEmpty else { return }
         var held = binding ?? Binding(token: token)
         if let challenge = held.challenge, let at = held.challenged, Date.now.timeIntervalSince(at) < Self.challengeFor {
             return await sendAnswer(challenge, session: session)

@@ -118,22 +118,40 @@ enum PushKeys {
     /// on this device only, so no backup brings its secret to another iPhone.
     private static let bindingService = service + ".binding"
 
-    static func binding() -> Data? {
+    /// What the Keychain holds of the binding: the item, none, or nothing it could read now.
+    enum Stored: Equatable {
+        case item(Data)
+        case missing
+        case unreadable
+    }
+
+    static func binding() -> Stored {
+        #if DEBUG
+        if bindingUnreadable { return .unreadable }
+        #endif
         var lookup = query("binding", service: bindingService)
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         lookup[kSecReturnData as String] = true
         var item: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess else { return nil }
-        return item as? Data
+        switch SecItemCopyMatching(lookup as CFDictionary, &item) {
+        case errSecSuccess: return (item as? Data).map(Stored.item) ?? .unreadable
+        case errSecItemNotFound: return .missing
+        default: return .unreadable
+        }
     }
+
+    #if DEBUG
+    /// Tests: the binding's read fails, as at a background launch the Keychain turns away.
+    nonisolated(unsafe) static var bindingUnreadable = false
+    #endif
 
     /// Nil deletes it. Whether the Keychain took it.
     @discardableResult
     static func setBinding(_ data: Data?) -> Bool {
         let item = query("binding", service: bindingService)
         guard let data else {
-            SecItemDelete(item as CFDictionary)
-            return true
+            let deleted = SecItemDelete(item as CFDictionary)
+            return deleted == errSecSuccess || deleted == errSecItemNotFound
         }
         let updated = SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         guard updated == errSecItemNotFound else { return updated == errSecSuccess }
