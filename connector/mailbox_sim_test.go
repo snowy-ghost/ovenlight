@@ -1204,7 +1204,7 @@ func TestMailboxSimulatorNodeDownAtALostLedger(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			box, err := openMailbox(s.d.stateDir, true)
+			box, err := openMailbox(s.d.stateDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1305,7 +1305,7 @@ func TestMailboxSimulatorRebuildDeadline(t *testing.T) {
 	if err := os.Remove(filepath.Join(s.d.stateDir, "mailbox.json")); err != nil {
 		t.Fatal(err)
 	}
-	box, err := openMailbox(s.d.stateDir, true)
+	box, err := openMailbox(s.d.stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
