@@ -108,7 +108,7 @@ type mailboxState struct {
 	copyOnly bool           // the hold keeps back only copies and starters (see failed)
 	revoked  bool           // a revocation's 429 brought it, so it holds every round as a refusal does (see failed)
 	seen     time.Time      // the wall clock as last read (see setBack)
-	writes   mailbox.Writes // the relay's last word on the day's writes (see budget), saved with the round
+	writes   mailbox.Writes // the relay's last word on the day's writes (see budget and saveWrites)
 	shortAt  time.Time      // when a round last held a guest's copy or starter back for the budget
 	tooLarge map[string]bool
 	gen      uint64                 // counts writes and pokes, so a round knows which came after it began
@@ -1494,18 +1494,23 @@ func (r *boxRound) hold(t *boxTarget, release time.Time) {
 
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new pool, a new day's or proof's, starts the pace running with what was left
-// before this write, so the writes that heard it count in the pace (see budget).
+// before this write, so the writes that heard it count in the pace (see budget), and is
+// saved at once (see saveWrites).
 func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []byte, seq int64, expires time.Time) error {
 	p := r.d.pilot
 	left, day, err := p.relay.Put(ctx, r.proof, conn, kind, name, object, seq, expires)
 	if left >= 0 {
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
-		if day != p.box.writes.Day || r.proof != p.box.writes.For {
+		pool := day != p.box.writes.Day || r.proof != p.box.writes.For
+		if pool {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
 		p.box.writes.Left, p.box.writes.Day, p.box.writes.For = left, day, r.proof
 		p.box.mu.Unlock()
+		if pool {
+			p.box.saveWrites()
+		}
 	}
 	return err
 }
@@ -1547,8 +1552,25 @@ func (b *mailboxState) floor(now time.Time, guest bool) bool {
 
 func (b *mailboxState) went(now time.Time, guest bool) {
 	b.mu.Lock()
-	*b.wentAt(guest) = paceOf(now)
+	at := b.wentAt(guest)
+	floor := !at.Equal(paceOf(now))
+	*at = paceOf(now)
 	b.mu.Unlock()
+	if floor {
+		b.saveWrites()
+	}
+}
+
+// saveWrites saves the relay's word on the day's writes and the pace's floors ahead of the
+// round's settle, so a restart before it neither asks the relay again nor spends a floor
+// twice. One that can't be saved is kept, and the next save takes it (see Ledger.Edit).
+func (b *mailboxState) saveWrites() {
+	b.mu.Lock()
+	writes := b.writes
+	b.mu.Unlock()
+	if err := b.ledger.Edit(func(f *mailbox.Record) { f.Writes = writes }); err != nil {
+		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+	}
 }
 
 func (b *mailboxState) wentAt(guest bool) *time.Time {

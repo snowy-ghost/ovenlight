@@ -5988,6 +5988,43 @@ func TestMailboxBudgetKeepsTheDaysWordAcrossARestart(t *testing.T) {
 	}
 }
 
+// A restart before the round that heard a new day's writes settles keeps that word, and
+// the pace's floors it spent: the connector asks the relay again no sooner than it would
+// have, however often it restarts.
+func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
+	s, _, phones, _ := shortDay(t, 60, "Sam")
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute).Sub(s.clock.now()))
+	// The process dies as Sam's copy goes, after the owner's heard the day.
+	path, sam := filepath.Join(s.d.stateDir, "mailbox.json"), slotOf(t, phones[0].device)
+	var died []byte
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == sam && died == nil {
+			died, _ = os.ReadFile(path)
+		}
+		return nil
+	})
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	if died == nil {
+		t.Fatal("no copy of Sam's went in the round that heard the day")
+	}
+	if err := os.WriteFile(path, died, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, _ := s.d.pilot.current()
+	now := s.d.pilot.relayTime(s.clock.now())
+	if _, _, known := box.budget(now, proof); !known {
+		t.Error("the restart lost the day's word, so a copy goes alone to hear it again")
+	}
+	if box.floor(now, false) {
+		t.Error("the restart lost the owner's copy of the pace, so another goes on the floor")
+	}
+}
+
 // A connector whose clock runs ahead of the relay's takes the writes left in the relay's
 // day before its midnight for the old day's, not the new one's.
 func TestMailboxBudgetKeepsTheRelaysDay(t *testing.T) {
