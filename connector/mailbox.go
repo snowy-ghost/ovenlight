@@ -738,8 +738,8 @@ func (r *boxRound) consider(j *job) {
 	// A spent day's copies and starters wait for the relay's next, with no build each pace,
 	// but for a person whose slot holds a copy: built at the pace all the same, to find an
 	// off, which goes on the room kept for revocations.
-	j.probe = box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting
-	if owed || box.waiting(j.key, app, r.now) || j.probe && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
+	j.spent = box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting
+	if owed || box.waiting(j.key, app, r.now) || j.spent && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
 		return r.rec.Slots[key].Kind == mailbox.KindCopy
 	})) {
 		return
@@ -834,7 +834,7 @@ func (r *boxRound) finish() {
 			}
 			o, ended := r.outcome[j.key]
 			for _, key := range j.to {
-				if !j.probe { // a probe's copy didn't go (see consider)
+				if !j.spent { // a spent day's copy didn't go (see consider)
 					box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
 				}
 				// One that sent nothing leaves a copy this round sent, and an early copy within
@@ -842,7 +842,7 @@ func (r *boxRound) finish() {
 				paced := j.paced(key)
 				last := box.paced[paced]
 				kept := last.copied.Equal(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
-				if (ended && o <= jobNoCopy || j.probe && !ended) && !kept {
+				if (ended && o <= jobNoCopy || j.spent && !ended) && !kept {
 					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied}
 				}
 			}
@@ -897,7 +897,7 @@ type job struct {
 	owner   *copies.Manifest // a starter's: the owner's copy, which it holds only what matches of
 	err     error
 	tried   bool
-	probe   bool // built on a spent day only to find an off (see consider)
+	spent   bool // built on a spent day only to find an off (see consider)
 }
 
 func (j *job) kind() string {
@@ -1002,7 +1002,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 					r.revoke(key, slot, mailbox.KindOff)
 				}
 			}
-		case j.probe: // its copy waits for the relay's next day, and so does its wait
+		case j.spent: // its copy waits for the relay's next day, and so does its wait
 		default:
 			for _, key := range j.to {
 				reg := j.reg(key)
