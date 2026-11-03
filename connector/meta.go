@@ -316,7 +316,7 @@ func (m webManifest) shareTarget(manifestURL *url.URL) (*ShareTarget, string) {
 	// Measured as resolved and encoded, which is what the phones get.
 	target := &ShareTarget{Action: action, Method: method, Enctype: enctype, Params: named}
 	if n := target.size(); n > maxShareTarget {
-		return nil, fmt.Sprintf("its action, method, enctype and params come to %d UTF-16 units, and the phones keep at most %d", n, maxShareTarget)
+		return nil, fmt.Sprintf("its action, method, enctype and param names come to %d UTF-16 units, and the phones keep at most %d", n, maxShareTarget)
 	}
 	return target, ""
 }

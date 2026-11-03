@@ -945,7 +945,7 @@ func discoveryChecks(app App, host string, quote func(string) string) []Check {
 		case why != "":
 			checks = append(checks, Check{ID: "share-target", Status: statusWarn, Actor: actorAgent,
 				Message: "the web manifest's share_target isn't used, so Ovenlight won't offer the app for shares: " + quote(clip(why, 200)),
-				Fix:     `Declare it as {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}}, with a relative action, method GET or POST, enctype left out or application/x-www-form-urlencoded, and a text or url param or both (a title alone isn't sent). The phones keep a target whose action, method, enctype and params come to at most 2048 UTF-16 units together.`})
+				Fix:     `Declare it as {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}}, with a relative action, method GET or POST, enctype left out or application/x-www-form-urlencoded, and a text or url param or both (a title alone isn't sent). Phones keep a target only when its action, method, enctype and param names come to 2048 UTF-16 units or fewer.`})
 		case target != nil && target.Enctype != formEnctype:
 			checks = append(checks, Check{ID: "share-target", Status: statusWarn, Actor: actorAgent,
 				Message: "the web manifest's share_target isn't used, so Ovenlight won't offer the app for shares: it takes files (multipart/form-data), which Ovenlight doesn't send yet",

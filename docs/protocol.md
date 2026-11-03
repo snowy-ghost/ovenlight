@@ -110,7 +110,9 @@ describes the app for the launcher:
 When the connector's read of the app fails, the answer leaves `shareTarget` out, and the
 phone keeps the target it saved. In `shareTarget`, `action` is a path on the app's own
 origin, `method` is `GET` or `POST`, and `params` holds `text`, `url` or both, and may
-hold `title`. The phone sends a share with
+hold `title`. Phones drop a target whose `action`, `method`, `enctype` and `params` names
+come to more than 2,048 UTF-16 units together, counted as this answer gives them. The phone
+sends a share with
 `Ovenlight-Share: 1` where it can (Android's POST takes no headers), which keeps the request
 out of the sender's copy and doesn't reach the app. The phone ignores an answer with `version` below 1 or an empty `name`. How the connector fills it
 in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
