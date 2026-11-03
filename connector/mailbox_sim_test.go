@@ -396,7 +396,7 @@ func (m *sim) remove() {
 	now := m.relayNow()
 	left, spent := m.left(now), 0
 	for _, w := range m.puts {
-		if w.at.Truncate(mailboxPace).Equal(now.Truncate(mailboxPace)) && w.counts && w.kind != mailbox.KindRemoved {
+		if w.at.Truncate(mailboxPace).Equal(now.Truncate(mailboxPace)) && w.counts && !revoking(w.kind) {
 			left, spent = max(left, w.left), spent+1
 		}
 	}
@@ -603,6 +603,12 @@ func (m *sim) live(d time.Duration) {
 	}
 }
 
+// revoking is whether a manifest of kind revokes, the person removed or the copy turned off:
+// revocations go outside the day's writes and the budget, so no copy check counts them.
+func revoking(kind string) bool {
+	return kind == mailbox.KindRemoved || kind == mailbox.KindOff
+}
+
 // put notes a box PUT as it comes, and checks that a copy's writes trust the day: none
 // goes once the day's writes read 0 (invariant 5), and none past the cap but one probe a
 // day with no reading of it, so none is 429'd for them or lands on the room kept for
@@ -646,7 +652,7 @@ func (m *sim) put(name string, object []byte) {
 				w.kind = man.Kind
 			}
 		}
-		if w.kind != mailbox.KindRemoved {
+		if !revoking(w.kind) {
 			m.most = max(m.most, w.cost)
 		}
 	default:
@@ -657,7 +663,7 @@ func (m *sim) put(name string, object []byte) {
 	w.counts = m.mode == "" || m.mode == "full" || m.mode == "lose" || m.mode == "spent" && kept
 	over := w.counts && w.left == 0
 	w.refused, w.kept = over && !kept, over && kept
-	if w.kind != mailbox.KindRemoved {
+	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
 		case read && m.reading.left == 0:
@@ -679,7 +685,7 @@ func (m *sim) put(name string, object []byte) {
 	box.mu.Lock()
 	knows := box.knowsLocked(at, box.writes.For)
 	box.mu.Unlock()
-	if w.kind != mailbox.KindRemoved && !knows && !m.probing {
+	if !revoking(w.kind) && !knows && !m.probing {
 		m.probing, m.heard, m.probeDay = true, false, day
 		m.probes[day]++
 		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day] {
@@ -1030,7 +1036,7 @@ func (m *sim) paced() {
 		}
 		// A slow upload carries a copy's writes into the pace after the one that let it go.
 		s.skip = s.skip || w.mode == "lose" || w.mode == "full" || w.slow
-		if !w.counts || w.kind == mailbox.KindRemoved {
+		if !w.counts || revoking(w.kind) {
 			continue
 		}
 		s.writes++
