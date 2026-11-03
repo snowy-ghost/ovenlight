@@ -4,6 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -204,6 +207,40 @@ class PageDownloadsTests {
         downloads.cancel(saying = true)
         held!!.countDown()
         assertEquals(listOf<String?>("export.csv"), failures.toList())
+    }
+
+    /**
+     * A download that has just finished says nothing as its page goes, or as Ovenlight leaves,
+     * while the page's thread has yet to let go of it: it didn't stop.
+     */
+    @Test
+    fun testADownloadThatJustFinishedDoesntSayItStopped() {
+        // The page's thread, run a task at a time.
+        val queued = object : CoroutineDispatcher() {
+            val tasks = LinkedBlockingQueue<Runnable>()
+            override fun dispatch(context: CoroutineContext, block: Runnable) { tasks.add(block) }
+        }
+        fun runUntil(done: () -> Boolean) {
+            repeat(500) {
+                if (done()) return
+                queued.tasks.poll()?.run() ?: Thread.sleep(10)
+            }
+            assertTrue(done())
+        }
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
+            client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
+        )
+        downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+        runUntil { DownloadShelf.waiting.value[app].orEmpty().isNotEmpty() }
+        // Back from the file's work, the job ends, and its letting go waits its turn.
+        runUntil { queued.tasks.isNotEmpty() }
+        queued.tasks.poll()!!.run()
+        assertEquals("only the letting go waits", 1, queued.tasks.size)
+        downloads.left()
+        downloads.returned()
+        downloads.cancel(saying = true)
+        assertEquals(emptyList<String?>(), failures.toList())
     }
 
     /** Android only: a download that leaving Ovenlight ended says so, under its name, once its page is back on screen. */

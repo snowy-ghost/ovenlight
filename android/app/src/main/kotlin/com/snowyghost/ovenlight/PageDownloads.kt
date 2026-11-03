@@ -194,7 +194,7 @@ class PageDownloads(
      * One the person is still waiting on as the page goes says so ([saying]).
      */
     fun cancel(saying: Boolean = false) {
-        if (saying) jobs.values.forEach { failed(it()) }
+        if (saying) underWay().forEach { failed(it()) }
         jobs.keys.toList().forEach { it.cancel() }
         calls.forEach { it.cancel() }
         started.clear()
@@ -202,9 +202,12 @@ class PageDownloads(
         reads.clear()
     }
 
+    /** The names of the downloads still running: one that just ended waits a turn of the page's thread to leave [jobs]. */
+    private fun underWay() = jobs.filterKeys { it.isActive }.values
+
     /** Ovenlight left: its downloads stop as [cancel] stops them, and each says so once its page is back on screen ([returned]). */
     fun left() {
-        endedAway += jobs.values.map { it() }
+        endedAway += underWay().map { it() }
         cancel()
     }
 
