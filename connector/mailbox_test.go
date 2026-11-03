@@ -6460,6 +6460,31 @@ func TestMailboxBudgetSpentDayWaitsForTheNext(t *testing.T) {
 	}
 }
 
+// A spent day's last build, early as it is, keeps no pace past the relay's day's end: an
+// owner's copy changed just before 00:00 UTC goes as the next day starts.
+func TestMailboxBudgetSpentDaysLastBuildEndsWithTheDay(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60, "Sam")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(2 * time.Minute) // which hears none left
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("copies %q after the day's writes were spent", got)
+	}
+	s.clock.add(day.Add(24*time.Hour - 10*time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.live(2 * time.Minute) // a spent build at 23:50 UTC
+	s.clock.add(day.Add(24*time.Hour - 2*time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.clock.add(day.Add(24*time.Hour + 30*time.Second).Sub(s.clock.now()))
+	s.live(time.Minute + 20*time.Second)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy changed at 23:58 UTC, at 00:01:50: %q", s.start(owner))
+	}
+}
+
 // A spent day still builds once a pace for a person whose slot holds a copy, so an app
 // that now refuses them their start page has their copy wiped on the room the relay keeps
 // for revocations, not on its next day.

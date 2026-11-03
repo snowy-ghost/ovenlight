@@ -849,8 +849,14 @@ func (r *boxRound) finish() {
 				kept := !last.copied.Before(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
 				if (ended && o <= jobNoCopy || j.spent && !ended) && !kept {
 					// A spent day's build counts as early, so a write doesn't bring the next within
-					// the pace (see mayCopy).
-					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied, early: j.spent && !ended}
+					// the pace (see mayCopy), and its pace ends by the relay's day's end, so the
+					// next day's first copy doesn't wait for it.
+					st := r.stamp()
+					relayNow := r.d.pilot.relayTime(r.now)
+					if last := r.now.Add(dayEnd(relayNow).Add(-mailboxPace).Sub(relayNow)); j.spent && !ended && last.Before(st.at) {
+						st.at = last
+					}
+					box.paced[paced] = pace{stamp: st, copied: last.copied, early: j.spent && !ended}
 				}
 			}
 		}
@@ -1637,7 +1643,7 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, kn
 		// left still bounds the day.
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
-	paces := int(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(b.writes.PaceAt) / mailboxPace)
+	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace)
 	return (b.writes.PaceLeft+paces-1)/paces - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, true
 }
 
@@ -1691,8 +1697,7 @@ func (b *mailboxState) saveWrites() {
 // cap's does (its per-address limits answer a minute). That holds on a day not heard of
 // yet, as when another computer on the purchase spent it.
 func (b *mailboxState) spend(now time.Time, proof string, retryAfter time.Duration) bool {
-	end := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	if d := now.Add(retryAfter).Sub(end); retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
+	if d := now.Add(retryAfter).Sub(dayEnd(now)); retryAfter <= time.Minute || d < -time.Minute || d > time.Minute {
 		return false
 	}
 	b.mu.Lock()
@@ -1718,6 +1723,9 @@ func (b *mailboxState) short(now time.Time) {
 // paceOf is when the pace that holds t began, whole paces into its UTC day: Truncate
 // counts from a UTC midnight, and a pace divides a day.
 func paceOf(t time.Time) time.Time { return t.UTC().Truncate(mailboxPace) }
+
+// dayEnd is the UTC midnight that ends t's day: the relay's day's end, for t in its time.
+func dayEnd(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour) }
 
 // copies is how the budget treats copies at now, in the relay's time, under proof:
 // copiesWaiting once the relay said none of its day's writes are left, so no copy goes,
