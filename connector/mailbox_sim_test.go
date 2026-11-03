@@ -77,6 +77,7 @@ type sim struct {
 	skew     time.Duration      // how far the relay's clock is ahead of real time
 	puts     []simPut           // every box PUT, as it came
 	bodies   int                // the bodies put since the last manifest or starter
+	copyID   int                // the copy those bodies are of, counting each manifest or starter put
 	most     int                // the most writes a copy took
 	reading  simReading         // the day's writes left, as the connector last heard
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
@@ -117,10 +118,11 @@ type sim struct {
 type simPut struct {
 	at                    time.Time
 	slot, who, kind, mode string
-	guest, slow           bool
+	guest                 bool
 	cost, left            int
 	counts, refused, kept bool
 	stale                 bool // refused for its seq
+	copy                  int  // the copy it is a write of (see copyID)
 }
 
 // simReading is the day's writes left, as the last answer that said put it.
@@ -681,10 +683,10 @@ func (m *sim) put(name string, object []byte) {
 		m.older, m.proof, m.reading, m.probed, m.probeCopy = was, proof, simReading{}, map[time.Time]bool{}, true
 		m.renewed[day]++
 	}
-	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), slow: m.slow > 0}
+	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID}
 	switch kind, _, _ := strings.Cut(name, "/"); kind {
 	case push.BoxManifest, push.BoxStarter:
-		w.slot, w.who, w.cost, w.guest, w.kind, m.bodies = name, name, m.bodies+1, true, mailbox.KindStarter, 0
+		w.slot, w.who, w.cost, w.guest, w.kind, m.bodies, m.copyID = name, name, m.bodies+1, true, mailbox.KindStarter, 0, m.copyID+1
 		for _, p := range m.phones {
 			if name != slotOf(m.t, p.device) {
 				continue
@@ -724,7 +726,7 @@ func (m *sim) put(name string, object []byte) {
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
 	if w.kind == "body" && w.refused {
-		w.cost, m.bodies = m.bodies, 0 // a copy the cap cut short spent the bodies it sent
+		w.cost, m.bodies, m.copyID = m.bodies, 0, m.copyID+1 // a copy the cap cut short spent the bodies it sent
 	}
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
@@ -1100,12 +1102,20 @@ func (m *sim) current(p *simPhone) bool {
 
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
 // its share and two single copies, the largest in it and the largest guest's, where the connector heard every
-// answer, kept its ledger, and uploaded at speed.
+// answer and kept its ledger. A copy in flight across a pace's end is charged, in each
+// pace, the writes of it that land there.
 func (m *sim) paced() {
 	type stat struct {
 		left, writes, most, guest int
 		who                       []string
 		skip                      bool
+		of                        map[int]int // each copy's writes in the pace
+	}
+	guests := map[int]bool{}
+	for _, w := range m.puts {
+		if w.slot != "" && w.guest {
+			guests[w.copy] = true
+		}
 	}
 	stats := map[time.Time]*stat{}
 	var order []time.Time
@@ -1113,20 +1123,21 @@ func (m *sim) paced() {
 		at := w.at.Truncate(mailboxPace)
 		s := stats[at]
 		if s == nil {
-			s = &stat{left: w.left}
+			s = &stat{left: w.left, of: map[int]int{}}
 			stats[at], order = s, append(order, at)
 		}
-		// A slow upload carries a copy's writes into the pace after the one that let it go.
-		s.skip = s.skip || w.mode == "lose" || w.mode == "full" || w.slow
+		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
 		if !w.counts || revoking(w.kind) {
 			continue
 		}
 		s.writes++
+		s.of[w.copy]++
+		s.most = max(s.most, s.of[w.copy])
+		if guests[w.copy] {
+			s.guest = max(s.guest, s.of[w.copy])
+		}
 		if w.slot != "" || w.refused {
-			s.most, s.who = max(s.most, w.cost), append(s.who, fmt.Sprintf("%s (%d)", w.who, w.cost))
-			if w.guest {
-				s.guest = max(s.guest, w.cost)
-			}
+			s.who = append(s.who, fmt.Sprintf("%s (%d)", w.who, w.cost))
 		}
 	}
 	for _, at := range m.restarts {
