@@ -185,21 +185,27 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.stamp(for: id, now: fetched))
     }
 
+    private func deepManifest(nesting depth: Int) -> Data {
+        let deep = String(repeating: #"{"a":"#, count: depth - 2) + "1" + String(repeating: "}", count: depth - 2)
+        return Data(#"{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","x":\#(deep)},"entries":[]}"#.utf8)
+    }
+
+    /// copy.json holds the manifest one level down, so one as deep as a commit takes opens.
+    func testAManifestAsDeepAsTheCapOpens() throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        try store.commit(manifest: deepManifest(nesting: Data.maxJSONDepth), fetched: .now, for: id)
+        XCTAssertNotNil(store.copy(for: id))
+        XCTAssertNotNil(CopyStore(root: store.root).readStamp(for: id))
+    }
+
     /// A copy nested thousands deep, or the few hundred Foundation's own limit lets through,
     /// would run the thread that opens it out of stack: it is refused as it comes, and one on
-    /// disk is refused as it opens, tile and all. One as deep as a commit takes opens.
-    func testACopyNestedDeepIsRefusedAtCommitAndAtOpen() throws {
+    /// disk is refused as it opens, tile and all.
+    func testADeepKeepWarmCopyIsNoWholeCopy() throws {
         let store = temporaryStore(self)
-        func manifest(nesting depth: Int) -> Data {
-            let deep = String(repeating: #"{"a":"#, count: depth - 2) + "1" + String(repeating: "}", count: depth - 2)
-            return Data(#"{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","x":\#(deep)},"entries":[]}"#.utf8)
-        }
-        let deepest = try saveCopy(recipeBox, in: store)
-        try store.commit(manifest: manifest(nesting: Data.maxJSONDepth), fetched: .now, for: deepest)
-        XCTAssertNotNil(store.copy(for: deepest))
-        XCTAssertNotNil(CopyStore(root: store.root).readStamp(for: deepest))
         for depth in [500, 5_000] {
-            let raw = manifest(nesting: depth)
+            let raw = deepManifest(nesting: depth)
             let id = try saveCopy(recipeBox, in: store)
             onSmallStack { XCTAssertNil(try? store.commit(manifest: raw, fetched: .now, for: id), "\(depth) deep") }
             try (Data(#"{"fetched":"\#(ISO8601DateFormatter().string(from: .now))","manifest":"#.utf8) + raw + Data("}".utf8))

@@ -2651,7 +2651,7 @@ final class JSONDepthTests: XCTestCase {
     /// Foundation would take, reads as malformed there, as each reads the same JSON with a
     /// plain value in its place.
     @MainActor
-    func testEveryOutsideDecodeRefusesJSONNestedPast64() async throws {
+    func testEachReaderTakesJSON100DeepAsMalformed() async throws {
         let host = "recipes.tailabc123.ts.net"
         let key = Curve25519.KeyAgreement.PrivateKey()
         struct Answer: Decodable { var a: Int }
