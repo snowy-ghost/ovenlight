@@ -646,32 +646,22 @@ class PushTests {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testATapDuringASignOutRegistersNothingThroughTheOldNode() = runTest {
-        val clients = FakeClients()
-        val preferences = MemoryStore()
-        val nodes = NodeManager(
-            clients, preferences, MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
-            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
-        )
-        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
-        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
-        clients.respond = { FetchResponse(200, "{}".toByteArray()) }
-        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
-        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
-        nodes.enableOwner()
-        advanceTimeBy(100)
-        assertTrue(nodes.ownerEnabled.value)
-        assertEquals(NodeState.Ready, nodes.owner.state.value)
-
-        push.registerIfDue(app, nodes.owner)
-        // The app's menu toggle registers again too.
-        push.setOn(false, app)
-        push.setOn(true, app)
-        // The registration's key is made off the main thread, so give one time to reach the node.
-        repeat(20) {
-            runCurrent()
-            Thread.sleep(10)
+        val rig = ownerRig("coach.tailabc123.ts.net")
+        val app = rig.apps.single()
+        var asked = false
+        rig.clients.answering = { FetchResponse(200, "{}".toByteArray()) }
+        rig.nodes.onOwnerSigningOut = {
+            // The tap, then every way a registration starts, with the node still up.
+            rig.nodes.enableOwner()
+            rig.push.registerIfDue(app) { asked = true; null }
+            rig.push.registerIfDue(app, rig.nodes.owner)
+            rig.push.setOn(false, app)
+            rig.push.setOn(true, app)
         }
-        assertTrue("nothing went through the node about to log out", clients.requests.isEmpty())
+        rig.nodes.disableOwner()
+        // Read once the Sign Out is over.
+        assertFalse("a registration asked the old node for a session", asked)
+        assertTrue("nothing went through the node about to log out", rig.clients.requests.isEmpty())
     }
 
     /** A removed app's missed copies go with its registration, and so do those of apps gone at launch. */
