@@ -6584,6 +6584,42 @@ func TestMailboxBudgetChargesACopyWhereItLands(t *testing.T) {
 	}
 }
 
+// A copy whose body the relay admitted before its 00:00 UTC, and whose upload ends after
+// it, charges only its manifest to the new day, as the connector notes, and the next copy
+// goes.
+func TestMailboxBudgetAdmittedBeforeMidnight(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 60)
+	now := s.clock.now()
+	before := now.UTC().Truncate(24 * time.Hour)
+	s.clock.add(before.Add(24*time.Hour - 100*time.Second).Sub(now))
+	s.write("coach")
+	slow := true
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if slow && strings.HasPrefix(name, push.BoxBody+"/") {
+			slow = false
+			s.clock.add(2 * time.Minute) // past 00:00 by the time it's in
+		}
+	}
+	s.relay.mu.Unlock()
+	s.round(70 * time.Second)
+	if slow {
+		t.Fatal("no body went before 00:00")
+	}
+	after := before.Add(24 * time.Hour)
+	s.relay.mu.Lock()
+	writes, wrote := s.relay.writes, s.relay.wrote[after]
+	s.relay.mu.Unlock()
+	if got := s.d.pilot.box.ledger.Read().Writes; wrote != 1 || got.Day != after.Unix()/86_400 || got.Left != writes-1 {
+		t.Errorf("the new day charged %d writes, and the connector noted %d left on day %d", wrote, got.Left, got.Day)
+	}
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Errorf("the owner's copy, the new day's first: %q", s.start(owner))
+	}
+}
+
 // A manifest the relay refuses stale spent a write all the same, as the relay counts it
 // before its seq check: the pace charges the tries of a seq climbing past one never
 // noted, so the copies after them don't go past the day's writes.

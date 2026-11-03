@@ -116,8 +116,17 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		return push.Result{Status: push.StatusSent}
 	}
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The relay admits a box PUT on its headers, before the body comes, so the day it's
+		// charged to and what's left are as of then, before putHook takes upload time.
+		clock := time.Now
 		f.mu.Lock()
 		hook := f.putHook
+		if f.date != nil {
+			clock = f.date
+		} else if f.now != nil {
+			clock = f.now
+		}
+		admitted := clock()
 		f.mu.Unlock()
 		raw, _ := io.ReadAll(r.Body)
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
@@ -140,19 +149,13 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		left, relayDay := -1, int64(0)
 		if e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
-			clock := time.Now
-			if f.date != nil {
-				clock = f.date
-			} else if f.now != nil {
-				clock = f.now
-			}
-			day, writes := clock().UTC().Truncate(24*time.Hour), cmp.Or(f.writes, 100_000)
+			day, writes := admitted.UTC().Truncate(24*time.Hour), cmp.Or(f.writes, 100_000)
 			if f.wrote == nil {
 				f.wrote, f.kept = map[time.Time]int{}, map[time.Time]int{}
 			}
 			past := f.wrote[day] >= writes || f.spent != nil && f.spent(r.URL.Path)
 			if past && (!keptFor(r, raw, body) || f.kept[day] >= 1_000) {
-				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(clock())}
+				e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: day.Add(24 * time.Hour).Sub(admitted)}
 			} else {
 				f.wrote[day]++
 				if past {
@@ -307,6 +310,27 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	}))
 	t.Cleanup(f.Close)
 	return f
+}
+
+// The fake relay charges a box PUT to the day it admitted it in, and answers what that
+// day has left, though the upload ends in the next, as the relay does.
+func TestFakeRelayChargesAtAdmission(t *testing.T) {
+	f := newFakeRelay(t)
+	clock := &testClock{t: time.Date(2026, 11, 2, 23, 59, 30, 0, time.UTC)}
+	before := clock.now().Truncate(24 * time.Hour)
+	f.mu.Lock()
+	f.date, f.writes, f.wrote, f.kept = clock.now, 2, map[time.Time]int{before: 1}, map[time.Time]int{}
+	f.putHook = func(string, []byte) { clock.add(2 * time.Minute) }
+	f.mu.Unlock()
+	left, day, err := (&push.Relay{Base: f.URL}).Put(context.Background(), "proof", "conn", push.BoxBody, "x", []byte("body"), 0, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if left != 0 || day != before.Unix()/86_400 || f.wrote[before.Add(24*time.Hour)] != 0 {
+		t.Errorf("a PUT admitted before 00:00 UTC and uploaded after: %d left on day %d, %d charged to the next", left, day, f.wrote[before.Add(24*time.Hour)])
+	}
 }
 
 // keptFor is whether the relay lets the request in on the room it keeps for revocations
