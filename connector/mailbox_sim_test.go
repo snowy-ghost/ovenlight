@@ -124,13 +124,13 @@ type simReading struct {
 }
 
 // simSlot is a phone's slot as watch follows it: since when it has been stale while free
-// to take a copy (zero while it isn't), its last two copies, and the most stale guest
-// slots it waited behind.
+// to take a copy (zero while it isn't), its last copy, and the most stale guest slots it
+// waited behind.
 type simSlot struct {
-	who                  string
-	guest                bool
-	since, landed, prior time.Time
-	behind               int
+	who           string
+	guest         bool
+	since, landed time.Time
+	behind        int
 }
 
 // simPhone is a registered phone, its person, and whether it still reaches the app.
@@ -233,7 +233,7 @@ func (m *sim) fail(format string, args ...any) {
 	}
 	if !m.failed[check] {
 		m.failed[check] = true
-		m.t.Errorf("seed %d: %s\nsteps:\n  %s", m.seed, fmt.Sprintf(format, args...), strings.Join(m.did, "\n  "))
+		m.t.Errorf("seed %d: %s\nsteps:\n  %s", m.seed, msg, strings.Join(m.did, "\n  "))
 	}
 }
 
@@ -944,7 +944,7 @@ func (m *sim) watch() {
 					paceName(now), s.who, s.landed.UTC().Format("15:04:05"), o.who, o.since.UTC().Format("15:04:05"))
 			}
 		}
-		s.prior, s.landed, s.since = s.landed, w.at, time.Time{}
+		s.landed, s.since = w.at, time.Time{}
 	}
 	m.watched = len(m.puts)
 	if !m.short.IsZero() && m.short.Before(day) {
@@ -953,9 +953,7 @@ func (m *sim) watch() {
 			m.dawn = day
 		}
 	}
-	m.relay.mu.Lock()
 	clean := m.mode == "" && len(m.failing) == 0 && !jumped
-	m.relay.mu.Unlock()
 	box, wall := m.d.pilot.box, m.clock.now()
 	box.mu.Lock()
 	clean = clean && !box.hold.After(wall)
