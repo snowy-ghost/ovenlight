@@ -183,6 +183,19 @@ final class PushRegistration: NSObject, ObservableObject {
         sent = [:]
         let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         if saved != off { off = saved }
+        refused = nil
+        syncRelay()
+    }
+
+    /// A fresh invite to an app already listed (`AppRegistry.addShared`): its key is made
+    /// anew in one step, so the relay's set trades the old grant for the new one in one PUT,
+    /// never passing through an empty set, and the registration after the claim takes the new
+    /// key to the connector.
+    func renewKey(of app: WebApp) {
+        let host = PushKeys.normalized(app.host)
+        guard PushKeys.key(for: host, owner: !app.isShared, create: false) != nil else { return }
+        PushKeys.delete(host: host)
+        _ = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true)
         syncRelay()
     }
 
@@ -641,7 +654,10 @@ final class PushRegistration: NSObject, ObservableObject {
             defer { session.finishTasksAndInvalidate() }
             guard !untrusted, let token = token ?? binding?.token else { return }
             if let held = binding, held.token != token || (held.secret != nil && grantKeys.isEmpty) {
+                if held.token != token { refused = nil }
                 binding = Binding(token: token, retired: held.retired + (held.secret.map { [Retired(token: held.token, secret: $0)] } ?? []))
+                // A write the Keychain didn't take leaves the old binding, which is no reason to put.
+                guard let now = binding, now.token == token, now.secret == nil else { return }
             }
             for old in binding?.retired ?? [] {
                 // Done at the relay's 204, and at any 4xx but a 429, which would only come again.
@@ -718,7 +734,13 @@ final class PushRegistration: NSObject, ObservableObject {
     private func put(_ session: URLSession, atLook look: Bool) async {
         for _ in 0..<4 {
             guard var held = binding, let secret = held.secret, let bytes = MailboxSeal.decodeBase64URL(secret) else { return }
-            let grants = Self.grants(of: grantKeys, secret: bytes)
+            let keys = grantKeys
+            // No grants left since the sync started: the next one unbinds the address instead.
+            guard !keys.isEmpty else {
+                syncRelay()
+                return
+            }
+            let grants = Self.grants(of: keys, secret: bytes)
             let due = held.confirmed.map { Date.now.timeIntervalSince($0) > Self.putAgainAfter } ?? true
             guard grants != held.grants || due, !look || grants != refused else { return }
             let fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]

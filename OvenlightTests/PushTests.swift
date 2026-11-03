@@ -1942,6 +1942,29 @@ final class PushGrantTests: XCTestCase {
                        "not caught up once the read works")
     }
 
+    /// A fresh invite to an app already listed makes its key anew: with that app the only
+    /// grant, the relay's set still goes from the old grant to the new one in one PUT, never
+    /// through an empty set that would unbind the address and claim it again.
+    func testARenewedKeyIsPutWithoutClaimingAgain() async throws {
+        let registration = try registration()
+        var app = Self.chores
+        app.membershipID = "m1"
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(app, at: registration)
+        await registration.answer("c1").value
+        let old = try grantHash(app.host, at: registration), before = relay.requests.count
+        registration.renewKey(of: app)
+        registration.cameToFront()
+        await settle(registration)
+        let sent = Array(relay.requests.dropFirst(before))
+        XCTAssertEqual(sent.map(\.method), ["PUT"])
+        let renewed = try grantHash(app.host, at: registration)
+        XCTAssertNotEqual(renewed, old, "the key wasn't made anew")
+        XCTAssertEqual(sent.first?.body["grants"] as? [String], [renewed])
+        XCTAssertNotNil(registration.binding?.secret)
+        XCTAssertNotNil(try registered(app, at: registration)["to"])
+    }
+
     /// The test after a purchase is sealed to the self key, whose grant the relay must hold
     /// before /v1/test sends it. It leads the set, which the relay caps.
     func testTheSelfKeysGrantIsPutBeforeTheTest() async throws {
