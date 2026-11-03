@@ -4,6 +4,7 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,8 @@ class PushRegistration(
     private val log: (String) -> Unit = {},
     /** How long a Sign Out waits for the removals it sends, in milliseconds. */
     private val removalsWaitMillis: Long = TIMEOUT,
+    /** Where the key file is read and written. */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /**
      * What each connector took since Ovenlight last came to the front. Each launch and return
@@ -194,7 +197,7 @@ class PushRegistration(
         val registration = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
-                val (body, missed) = withContext(Dispatchers.IO) { due(app) } ?: return@launch
+                val (body, missed) = withContext(io) { due(app) } ?: return@launch
                 when (val outcome = post(missed?.let { body(body, it) } ?: body, host, send)) {
                     // Not taken once its removal is owed (a Sign Out came meanwhile): its host stays out of what's wanted.
                     is Outcome.Registered -> if (slot !in pending) {
@@ -393,7 +396,7 @@ class PushRegistration(
         // Owed from the moment the app leaves the list, though the removal's body waits for its key.
         through?.let { forgetting = forgetting + it }
         val sends = try {
-            val key = withContext(Dispatchers.IO) { keys.all().firstOrNull { it.host == host }?.key }
+            val key = withContext(io) { keys.all().firstOrNull { it.host == host }?.key }
             forget(host, key, telling = app.hasConnector, through = through, send = send)
         } finally {
             through?.let { forgetting = forgetting - it }
@@ -434,7 +437,7 @@ class PushRegistration(
      */
     suspend fun renew(app: WebApp) {
         val host = Discovery.normalizedHost(app.host)
-        withContext(Dispatchers.IO) { keys.delete(host) }
+        withContext(io) { keys.delete(host) }
         // The key the removed device registered is gone, and the new one is owed its removal.
         devicesRemoved.removeAll { hostOf(it) == host }
         sent.remove(host)
@@ -452,7 +455,7 @@ class PushRegistration(
      */
     suspend fun sweep(keeping: List<WebApp>, memberships: List<Membership>) {
         val hosts = keeping.map { Discovery.normalizedHost(it.host) }.toSet()
-        for (key in withContext(Dispatchers.IO) { keys.all() }) {
+        for (key in withContext(io) { keys.all() }) {
             if (key.host in hosts || key.host == PushKeys.SELF_HOST) continue
             val membership = memberships.firstOrNull { it.networkDomain == InviteLink.networkDomain(key.host) }
             forget(key.host, key.key, telling = key.owner || membership != null, through = if (key.owner) null else membership?.id)
@@ -485,7 +488,7 @@ class PushRegistration(
         val entry = owed?.let { Pending(it, through, now().toEpochMilli(), registered = host in registered) }
         if (entry != null) pending = pending + (slot(host, through) to entry)
         if (host in registered) registered = registered - host
-        withContext(Dispatchers.IO) { keys.delete(host) }
+        withContext(io) { keys.delete(host) }
         // Only its own removal: one try each, the others' are theirs.
         val sends = if (send) listOfNotNull(entry?.let { sendOwed(slot(host, through), it) }) else emptyList()
         if (host in wanted) {

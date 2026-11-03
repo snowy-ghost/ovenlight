@@ -451,7 +451,7 @@ class PushTests {
         )
         val apps = hosts.map { WebApp(it.substringBefore('.'), URI("https://$it/"), discovered = true) }
         val address = FakeAddress()
-        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, address, { apps }, removalsWaitMillis = removalsWait)
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, address, { apps }, removalsWaitMillis = removalsWait, io = StandardTestDispatcher(testScheduler))
         apps.forEach { keys.key(it.host, owner = true, create = true)!! }
         nodes.onOwnerSigningOut = { push.ownerSigningOut(apps) }
         clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
@@ -590,12 +590,7 @@ class PushTests {
         launch { rig.push.forget(coach, emptyList()) }
         until("the removal is on its way") { onItsWay.isCompleted }
         val signOut = launch { rig.nodes.disableOwner() }
-        until("marked") { rig.nodes.ownerSignOutPending }
-        // The Sign Out's own forget reads and deletes the key's file off the main thread before it waits: give it rounds to get there.
-        repeat(20) {
-            runCurrent()
-            Thread.sleep(25)
-        }
+        runCurrent()
         assertTrue("Sign Out didn't wait for the removal on its way", signOut.isActive)
         answer.complete(Unit)
         signOut.join()
