@@ -5674,44 +5674,55 @@ func TestMailboxStaleNotAllowedKeepsTheNewAddress(t *testing.T) {
 	}
 }
 
-// A revocation's wake owed to a phone the ledger holds no grant for ends without a
-// request, as on gone, and the other phones' wakes still go.
+// A revocation's wake owed to a phone the ledger holds no valid grant for ends without a
+// request, as on gone, and the other phones' wakes still go. A ledger written before
+// grants were checked can hold one with a line break in it, which the relay would refuse
+// the whole batch for.
 func TestMailboxRevocationWithNoGrantWakesNothing(t *testing.T) {
-	s := newScene(t, keepWarmEveryone)
-	s.phone("coach", ownerID, "Alex", "a1", true)
-	sam, kim := s.guest("coach", "Sam", samDev), s.guest("coach", "Kim", kimDev)
-	tablet, kimPhone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", kimDev, "Kim", "c3", true)
-	s.round(0)
-	// Both wakes are paced the first time, so they're still owed with the next round.
-	s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
-	s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusPaced})
-	s.remove(sam)
-	s.remove(kim)
-	tablet.want, kimPhone.want = mailbox.KindRemoved, mailbox.KindRemoved
-	s.round(time.Second)
-	key := slotOf(t, tablet.device)
-	s.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
-		slot := f.Slots[key]
-		if slot.Wake == nil || slot.For == nil {
-			t.Fatalf("no wake owed to Sam's tablet: %+v", slot)
-		}
-		to, wake := *slot.For, *slot.Wake
-		to.Grant, wake.Grant = "", ""
-		slot.For, slot.Wake = &to, &wake
-		f.Slots[key] = slot
-	})
-	s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
-	s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusSent})
-	from := s.requests()
-	s.round(time.Hour)
-	if got := s.wakesOf(tablet, from); len(got) != 0 {
-		t.Errorf("woke the tablet with no grant %d times", len(got))
-	}
-	if got := s.wakesOf(kimPhone, from); len(got) != 1 || got[0] == "" {
-		t.Errorf("Kim's removal woke %d times", len(got))
-	}
-	if slot := s.d.pilot.box.ledger.Read().Slots[key]; slot.Wake != nil {
-		t.Errorf("the tablet's wake is still owed: %+v", slot.Wake)
+	for name, spoil := range map[string]func(string) string{
+		"none":       func(string) string { return "" },
+		"line break": func(g string) string { return g[:12] + "\n" + g[12:] },
+		"trailing":   func(g string) string { return g + "\r\n" },
+		"padded":     func(g string) string { return g + "==" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam, kim := s.guest("coach", "Sam", samDev), s.guest("coach", "Kim", kimDev)
+			tablet, kimPhone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", kimDev, "Kim", "c3", true)
+			s.round(0)
+			// Both wakes are paced the first time, so they're still owed with the next round.
+			s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
+			s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusPaced})
+			s.remove(sam)
+			s.remove(kim)
+			tablet.want, kimPhone.want = mailbox.KindRemoved, mailbox.KindRemoved
+			s.round(time.Second)
+			key := slotOf(t, tablet.device)
+			s.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+				slot := f.Slots[key]
+				if slot.Wake == nil || slot.For == nil {
+					t.Fatalf("no wake owed to Sam's tablet: %+v", slot)
+				}
+				to, wake := *slot.For, *slot.Wake
+				to.Grant, wake.Grant = spoil(to.Grant), spoil(wake.Grant)
+				slot.For, slot.Wake = &to, &wake
+				f.Slots[key] = slot
+			})
+			s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
+			s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusSent})
+			from := s.requests()
+			s.round(time.Hour)
+			if got := s.wakesOf(tablet, from); len(got) != 0 {
+				t.Errorf("woke the tablet with no valid grant %d times", len(got))
+			}
+			if got := s.wakesOf(kimPhone, from); len(got) != 1 || got[0] == "" {
+				t.Errorf("Kim's removal woke %d times", len(got))
+			}
+			if slot := s.d.pilot.box.ledger.Read().Slots[key]; slot.Wake != nil {
+				t.Errorf("the tablet's wake is still owed: %+v", slot.Wake)
+			}
+		})
 	}
 }
 
