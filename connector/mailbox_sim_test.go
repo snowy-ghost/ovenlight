@@ -240,6 +240,14 @@ func (m *sim) fail(format string, args ...any) {
 // relayNow is the relay's clock.
 func (m *sim) relayNow() time.Time { return m.clock.now().Add(m.back + m.skew) }
 
+// keptSpent is whether the relay day spent its 1,000 writes kept for revocations, so it
+// turns them back until its end too.
+func (m *sim) keptSpent(day time.Time) bool {
+	m.relay.mu.Lock()
+	defer m.relay.mu.Unlock()
+	return m.relay.kept[day] >= 1_000
+}
+
 // left is the day's writes the relay has left at now.
 func (m *sim) left(now time.Time) int {
 	m.relay.mu.Lock()
@@ -399,6 +407,10 @@ func (m *sim) remove() {
 		if w.at.Truncate(mailboxPace).Equal(now.Truncate(mailboxPace)) && w.counts && !revoking(w.kind) {
 			left, spent = max(left, w.left), spent+1
 		}
+	}
+	// Past the room kept for them, a revocation's own 429 holds the whole mailbox to the day's end.
+	if m.keptSpent(now.UTC().Truncate(24 * time.Hour)) {
+		return
 	}
 	if !(m.ahead && m.mode == "") && m.mode != "spent" && (m.mode != "" && m.mode != "full" || m.left(now) > 0 && spent < share(now, left)) {
 		return
@@ -661,8 +673,11 @@ func (m *sim) put(name string, object []byte) {
 	}
 	kept := strings.HasPrefix(name, push.BoxManifest+"/") && len(object) <= 1<<10
 	w.counts = m.mode == "" || m.mode == "full" || m.mode == "lose" || m.mode == "spent" && kept
-	over := w.counts && w.left == 0
-	w.refused, w.kept = over && !kept, over && kept
+	if m.mode == "spent" {
+		w.left = 0 // a spent day answers a kept revocation none left
+	}
+	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
+	w.refused, w.kept = over && !roomed, over && roomed
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
