@@ -787,7 +787,7 @@ class GuestManagerTests {
         s.guests.accept(echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal"))
         assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value["4b8d2e6f1a"])
         assertEquals(listOf(app.host), renewed)
-        assertNotEquals("the old key went", first, keys.key(app.host, owner = false, create = false)?.let(keys::publicKey))
+        assertNotEquals("the old key went", first, keys.publicKey(keys.key(app.host, owner = false, create = false)!!))
         push.registerIfDue(app) { send }
         val fresh = posted.receive()
         assertNotEquals(first, fresh)
