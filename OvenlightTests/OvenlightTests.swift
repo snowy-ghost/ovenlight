@@ -2084,6 +2084,36 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(registry.apps.map { $0.iconFile != nil }, [true, true])
         XCTAssertEqual(registry.apps.map(\.name), ["Notes App", "Notes App"], "the rest is read again")
     }
+
+    /// Coach, a connector's app, in a registry whose fetches `StubProtocol` answers.
+    private func coach(shareTarget: ShareTarget? = nil) throws -> (registry: AppRegistry, app: WebApp) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!, discovered: true)
+        app.shareTarget = shareTarget
+        try JSONEncoder().encode([app]).write(to: dir.appendingPathComponent("apps.json"))
+        let session = StubProtocol.session(), answers = StubProtocol.answers
+        addTeardownBlock { session.invalidateAndCancel(); StubProtocol.answers = answers }
+        return (AppRegistry(directory: dir, session: { _ in session }), app)
+    }
+
+    /// A connector that couldn't read the app's manifest leaves shareTarget out of ovenlight.json,
+    /// and the target saved stays, as its theme does, whether the app is read again or discovered.
+    /// A null is none.
+    func testAFailedShareTargetReadKeepsTheSavedTarget() async throws {
+        let saved = ShareTarget(action: "/share", params: .init(text: "t"))
+        let (registry, app) = try coach(shareTarget: saved)
+        let failed = Data(#"{"name":"Coach","version":1}"#.utf8)
+        StubProtocol.answers = [OvenlightManifest.path: (200, [:], failed)]
+        await registry.refreshMetadata(for: app.id)
+        XCTAssertEqual(registry.apps.first?.shareTarget, saved)
+        let found = DiscoveredApp(host: "coach.tailabc123.ts.net", manifest: try XCTUnwrap(OvenlightManifest.parse(failed)))
+        XCTAssertEqual(DiscoveryMerge.merge([found], into: registry.apps, dismissedHosts: []).first?.shareTarget, saved, "nor does discovery drop it")
+        StubProtocol.answers = [OvenlightManifest.path: (200, [:], Data(#"{"name":"Coach","version":1,"shareTarget":null}"#.utf8))]
+        await registry.refreshMetadata(for: app.id)
+        XCTAssertNil(registry.apps.first?.shareTarget)
+    }
 }
 
 @MainActor

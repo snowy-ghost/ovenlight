@@ -339,7 +339,7 @@ final class AppRegistry: ObservableObject {
             updated.manifestName = manifest.name
             if let theme = manifest.themeColor { updated.themeColorHex = theme }
             if updated.slug == nil { updated.slug = manifest.slug }
-            updated.shareTarget = manifest.shareTarget
+            updated.shareTarget = manifest.shareTarget(keeping: updated.shareTarget)
             if updated != apps[index] { apps[index] = updated; save() }
             if !(keepingIcon && app.iconFile != nil),
                let iconURL = DiscoveredApp(host: Discovery.normalizedHost(app.host), manifest: manifest).iconURL {
