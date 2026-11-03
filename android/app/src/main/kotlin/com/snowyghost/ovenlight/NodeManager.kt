@@ -897,7 +897,7 @@ class NodeManager(
         mutableOwnerEnabled.value = true
         // During a Sign Out only its end saves this, so a force quit till then still finishes it,
         // and turns it on after ([ENABLE_AFTER_SIGN_OUT_KEY]).
-        preferences.putBoolean(if (preferences.getBoolean(SIGN_OUT_PENDING_KEY)) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
+        preferences.putBoolean(if (ownerSignOutPending) ENABLE_AFTER_SIGN_OUT_KEY else OWNER_ENABLED_KEY, true)
         scope.launch { owner.start() }
     }
 
@@ -944,7 +944,7 @@ class NodeManager(
      */
     suspend fun finishSignOut() = withContext(NonCancellable) {
         // Whatever owner mode says: a tap that came with the mark waits for the Sign Out's end ([ENABLE_AFTER_SIGN_OUT_KEY]).
-        val marked = preferences.getBoolean(SIGN_OUT_PENDING_KEY)
+        val marked = ownerSignOutPending
         if (!marked && (mutableOwnerEnabled.value || !stateDirectory(Membership.ownerID).exists())) return@withContext
         // As a Sign Out marks itself, so a force quit before the end finishes it again at the next launch.
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)

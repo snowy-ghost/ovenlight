@@ -34,8 +34,11 @@ data class ShareTarget(
     }
 
     /** Text and links, as a GET or an urlencoded POST, to the app's own origin. This comes from the app's manifest as saved, so nothing it says is taken on trust. */
-    fun canSend(app: WebApp): Boolean =
-        (method == "GET" || method == "POST") && enctype == urlencoded && !params.isEmpty && Router.page(action, app) != null
+    fun canSend(app: WebApp): Boolean = page(app) != null
+
+    /** The app's page the action names, for a target [canSend] takes. */
+    private fun page(app: WebApp): String? =
+        if ((method == "GET" || method == "POST") && enctype == urlencoded && !params.isEmpty) Router.page(action, app) else null
 
     /** The form an item makes: only declared params, none empty. A URL with no param of its own goes at the end of the text. */
     fun fields(item: ShareItem): List<Pair<String, String>> {
@@ -54,9 +57,9 @@ data class ShareTarget(
     /** The request that sends [item]: a GET with the form in its query, or a POST with it as its body. */
     fun send(item: ShareItem, app: WebApp): Send {
         val form = fields(item)
-        if (!canSend(app) || form.isEmpty()) return Send.Unusable
         // A fragment never reaches the app, and a query added after one wouldn't either.
-        val page = Router.page(action, app)?.let(AppPage::withoutFragment) ?: return Send.Unusable
+        val page = page(app)?.let(AppPage::withoutFragment)
+        if (page == null || form.isEmpty()) return Send.Unusable
         val encoded = form.joinToString("&") { (name, value) -> "${formEncoded(name)}=${formEncoded(value)}" }
         if (method == "POST") {
             val body = encoded.encodeToByteArray()
