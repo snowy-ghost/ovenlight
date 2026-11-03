@@ -329,6 +329,8 @@ class PushTests {
     fun testAnUnknownCallerRemovalStaysOwed() = runTest {
         val (_, _, owed) = signOut(answering = 403, body = """{"error":"unknown caller","code":"unknown_caller"}""")
         assertNotNull("the removal was dropped", owed)
+        val (_, _, refused) = signOut(answering = 403, body = """{"error":"not invited","code":"not_invited"}""")
+        assertNull("a refusal for good is the last", refused)
     }
 
     /** A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in. */
