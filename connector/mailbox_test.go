@@ -6170,9 +6170,8 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 }
 
 // A canceled invite's starter content leaves the relay in the round it closes, as a
-// revocation would, though the pace's budget for guests is spent or a rate limit pauses
-// copies. On a spent day the relay takes no empty starter, which tries once and goes on
-// the relay's next.
+// revocation would, though the pace's budget for guests is spent, a rate limit pauses
+// copies or the day's writes are spent, and its name stays held.
 func TestStarterContentLeavesWithTheRevocations(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -6215,26 +6214,44 @@ func TestStarterContentLeavesWithTheRevocations(t *testing.T) {
 			if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
 				t.Fatal(err)
 			}
-			puts := len(s.relay.calls("/v1/box/" + st.object))
 			s.round(0)
-			if c.name != "a spent day" {
-				if man := s.starterOf(st); man != nil {
-					t.Errorf("a canceled invite's starter is still on the relay with %d entries", len(man.Entries))
-				}
-				return
-			}
-			s.live(time.Hour)
-			if got := len(s.relay.calls("/v1/box/"+st.object)) - puts; got != 1 {
-				t.Errorf("the empty starter tried %d times in a spent day's hour", got)
-			}
-			s.live(dayEnd(s.clock.now()).Sub(s.clock.now()) + time.Minute)
 			if man := s.starterOf(st); man != nil {
-				t.Errorf("a canceled invite's starter is on the relay on the next day with %d entries", len(man.Entries))
+				t.Errorf("a canceled invite's starter is still on the relay with %d entries", len(man.Entries))
 			}
 			if s.heldStarter(st) == nil {
 				t.Error("the name went")
 			}
 		})
+	}
+}
+
+// A canceled invite's starter content leaves the relay in the next round, even on a day
+// whose writes are spent.
+func TestStarterContentLeavesOnASpentDay(t *testing.T) {
+	s, _, _, people := shortDay(t, 60, "Sam")
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	st := s.invite("coach", "Kim")
+	s.live(mailboxPace)
+	if s.starterOf(st) == nil {
+		t.Fatal("the starter didn't land")
+	}
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.remove(people[0]) // which hears none left
+	s.round(0)
+	s.round(10 * time.Second)
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("copies %q", got)
+	}
+	if _, err := s.d.cancelInvite(st.invite.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.round(0)
+	s.round(time.Minute)
+	if man := s.starterOf(st); man != nil {
+		t.Errorf("a canceled invite's starter, built as %s, is still on the relay with %d entries", st.name, len(man.Entries))
 	}
 }
 

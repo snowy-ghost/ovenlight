@@ -365,15 +365,16 @@ func TestFakeRelayChargesAtAdmission(t *testing.T) {
 }
 
 // keptFor is whether the relay lets the request in on the room it keeps for revocations
-// once the day's pools are spent: a manifest of at most a KiB, or a wake whose every
-// device carries a record. An index has none. Sends and heartbeats spend pools of their
+// once the day's pools are spent: a manifest or starter of at most a KiB, or a wake whose
+// every device carries a record. An index has none. Sends and heartbeats spend pools of their
 // own.
 func keptFor(r *http.Request, raw []byte, body map[string]any) bool {
 	switch {
 	case r.URL.Path == "/v1/wake":
 		return !slices.ContainsFunc(body["devices"].([]any), func(d any) bool { record, _ := d.(map[string]any)["record"].(string); return record == "" })
 	case strings.HasPrefix(r.URL.Path, "/v1/box/"):
-		return strings.HasPrefix(r.URL.Path, "/v1/box/"+push.BoxManifest+"/") && len(raw) <= 1<<10
+		kind, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/box/"), "/")
+		return (kind == push.BoxManifest || kind == push.BoxStarter) && len(raw) <= 1<<10
 	}
 	return true
 }

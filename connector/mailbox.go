@@ -1356,14 +1356,13 @@ func (r *boxRound) goes(t *boxTarget) bool {
 // guests', each by its last copy, after the bodies it names that the relay lacks. Copies
 // and starters go while the pace's budget lasts, and one of the owner's and one of guests'
 // a pace whatever is left of it, but never past the day's writes left, since the relay
-// would let a small manifest into the room it keeps for revocations: one held back waits
+// would let a small one into the room it keeps for revocations: one held back waits
 // for the next pace (see hold). With no word for today, one goes alone, and its answer
 // gives the word. What the relay doesn't take of a copy fails its job, or waits until the
 // app changes if it was refused for what it holds, and holds back nothing else. A
 // revocation or an empty starter it refuses for good waits an hour, and an empty
-// starter's 429 holds it alone until its Retry-After: the relay keeps its room for
-// revocations to manifests, so it takes none on a spent day. A failure of the relay
-// itself ends the round.
+// starter's 429 holds it alone until its Retry-After. A failure of the relay itself ends
+// the round.
 func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[string]bool) {
 	p := r.d.pilot
 	var revocations, placeholders, due []*boxTarget
