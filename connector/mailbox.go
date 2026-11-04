@@ -2119,7 +2119,7 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		if j.err != nil {
 			return
 		}
-		_, leads := starterPaths(j, offered)
+		_, leads := starterPaths(j)
 		grew := false
 		for _, req := range offered {
 			if !asked[req.Path] && leads(req.Path) {
@@ -2170,7 +2170,7 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	if j.man == nil || err != nil {
 		return nil
 	}
-	keep, _ := starterPaths(j, nil)
+	keep, _ := starterPaths(j)
 	same := *j.man
 	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool { return !keep[e.Path] })
 	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
@@ -2274,13 +2274,11 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 // starterPaths are the paths of a starter's built copy it keeps: the start page, where it
 // redirects, query and all, and, taken from there, each answer that isn't a page, answers the person
 // invited exactly as it answers the owner, and is named in a body already kept. leads
-// reports whether a path of the copy's, or of asking, is the start page's redirect or
-// named in a kept body, whatever it answers. A body names a path written whole, or a
-// reference that resolves to it as a browser resolves it (see names): a redirect against
-// the start page, and a name in a body against that body's path, or for a script or its
-// data also against the page a browser shows, where its fetches resolve. A <base href>
-// isn't followed.
-func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads func(path string) bool) {
+// reports whether a path is the start page's redirect or named in a kept body (see
+// names), whatever it answers. A body's relative names resolve against its own path,
+// and for a script or its data also against the page a browser shows, where its fetches
+// resolve. A <base href> isn't followed.
+func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	keep = map[string]bool{"/": true}
 	origin, page := &url.URL{Scheme: "https", Host: j.host, Path: "/"}, "/"
 	for _, e := range j.man.Entries {
@@ -2291,32 +2289,30 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 		}
 	}
 	start := maps.Clone(keep)
-	want := map[string]bool{}
-	for _, e := range j.man.Entries {
-		want[e.Path] = true
+	type kept struct {
+		body  string
+		bases []string
 	}
-	for _, req := range asking {
-		want[req.Path] = true
-	}
-	named := map[string]bool{}
+	var bodies []kept
 	read := func(e copies.Entry) {
-		file, ok := j.n.copies.Body(j.userID, e.Body)
-		body, err := os.ReadFile(file)
-		if !ok || err != nil {
-			return
+		if file, ok := j.n.copies.Body(j.userID, e.Body); ok {
+			if body, err := os.ReadFile(file); err == nil {
+				bases := []string{e.Path}
+				if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); t != "application/manifest+json" && (strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json")) {
+					bases = append(bases, page)
+				}
+				bodies = append(bodies, kept{string(body), bases})
+			}
 		}
-		bases := []string{e.Path}
-		if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); t != "application/manifest+json" && (strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json")) {
-			bases = append(bases, page)
-		}
-		maps.Copy(named, names(string(body), j.host, bases, want))
 	}
 	for _, e := range j.man.Entries {
 		if start[e.Path] {
 			read(e)
 		}
 	}
-	leads = func(path string) bool { return start[path] || named[path] }
+	leads = func(path string) bool {
+		return start[path] || slices.ContainsFunc(bodies, func(b kept) bool { return names(b.body, b.bases, path) })
+	}
 	for grew := true; grew; {
 		grew = false
 		for _, e := range j.man.Entries {
@@ -2332,133 +2328,35 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 	return keep, leads
 }
 
-// names are the escaped paths of want that body names, by either of two rules. One is
-// namesPath, the release's rule: a path written whole. The other is a reference resolved
-// against each of bases as a browser resolves it: after a quote, "(" or an unquoted
-// attribute's "=", everything up to its closer (the same quote, ")", or whitespace or
-// ">"), no longer than a recorded path and on one line, except a srcset's value; ASCII
-// spaces inside a "(" trimmed; in a quoted srcset, each candidate's URL as HTML reads it.
-// A reference is read without its query or fragment, never with a backslash (except the
-// one escaping a quote's closer, as in JSON), and is resolved only when its last segment
-// is a dot segment or that of a path in want. Only the second rule has a budget, a few
-// times the body's length in bytes read and allocated: past it no more references are
-// read, so a body costs time and memory in proportion to its length at most, plus the
-// first rule's for each path in want.
-func names(body, host string, bases []string, want map[string]bool) map[string]bool {
-	hits := map[string]bool{}
-	last := map[string]bool{}
-	for path := range want {
-		if namesPath(body, path) {
-			hits[path] = true
-		}
-		last[unescaped(path[strings.LastIndexByte(path, '/')+1:])] = true
+// names reports whether body names path whole (see namesPath), written absolute or
+// relative to one of bases: from the base's directory, "../" for each of its segments
+// path doesn't share, then the rest of path, after "./" or alone when it holds a "." or
+// "/" (a bare word names nothing), and either one unescaped too, as in "my logo.png". A
+// name counts wherever it stands, in prose or another URL's query too: what it admits
+// answers the person invited exactly as it answers the owner and isn't a page.
+func names(body string, bases []string, path string) bool {
+	seg := path[strings.LastIndexByte(path, '/')+1:]
+	if u, err := url.PathUnescape(seg); !strings.Contains(body, seg) && (err != nil || u == seg || !strings.Contains(body, u)) {
+		return false // every spelling of path ends in seg, or in seg unescaped
 	}
-	var from []*url.URL
-	for _, b := range bases {
-		if base, err := (&url.URL{Scheme: "https", Host: host}).Parse(b); err == nil {
-			from = append(from, base)
-		}
+	if namesPath(body, path) {
+		return true
 	}
-	budget := 4*len(body) + 64<<10 // bytes read, and what each parse can allocate
-	resolve := func(ref string) {
-		budget -= len(ref)
-		ref, _, _ = strings.Cut(ref, "?")
-		ref, _, _ = strings.Cut(ref, "#")
-		seg := ref[strings.LastIndexByte(ref, '/')+1:]
-		if ref == "" || !last[unescaped(seg)] && seg != "." && seg != ".." || strings.IndexByte(ref, '\\') >= 0 {
-			return
+	for _, base := range bases {
+		dir, common := base[:strings.LastIndexByte(base, '/')+1], 0
+		for i := 0; i < len(dir) && i < len(path) && dir[i] == path[i]; i++ {
+			if dir[i] == '/' {
+				common = i + 1
+			}
 		}
-		for _, base := range from {
-			budget -= 24*len(ref) + 256
-			if u, err := base.Parse(ref); err == nil && u.Host == host && want[u.EscapedPath()] {
-				hits[u.EscapedPath()] = true
+		rel := strings.Repeat("../", strings.Count(dir[common:], "/")) + path[common:]
+		for _, s := range []string{"./" + rel, rel} {
+			if u, err := url.PathUnescape(s); (s != rel || strings.ContainsAny(rel, "./")) && (namesPath(body, s) || err == nil && u != s && namesPath(body, u)) {
+				return true
 			}
 		}
 	}
-	// The next place of each opener's closer (a quote's own, ")", and whitespace or ">"
-	// for "="), of a newline, of "(" and "=", and of a query or fragment, from the last
-	// opener's on: openers come in order, so the body is read once for each.
-	seek := [...]string{`"`, "'", "`", ")", " \t\n\f\r>", "\n\r", "(", "=", "?#"}
-	stops := [len(seek)]int{-1, -1, -1, -1, -1, -1, -1, -1, -1}
-	next := func(k, i int) int {
-		if stops[k] < i {
-			stops[k] = len(body)
-			if at := strings.IndexAny(body[i:], seek[k]); at >= 0 {
-				stops[k] = i + at
-			}
-		}
-		return stops[k]
-	}
-	for i := 0; i < len(body) && budget >= 0; i++ {
-		k := strings.IndexByte("\"'`(=", body[i])
-		if k < 0 {
-			continue
-		}
-		set := k < 3 && srcsetBefore(body[:i])
-		end := next(k, i+1)
-		switch {
-		case end == len(body) || end-i > copies.MaxPath:
-			continue
-		case k < 4 && !set && next(5, i+1) < end: // a quote's or "("'s reference is on one line, a srcset's value may not be
-			continue
-		case k > 2 && next(k+3, i+1) < min(end, next(8, i+1)):
-			// The "(" or "=" before the closer (or the query) opens the reference that
-			// ends there: neither CSS's url() nor an unquoted attribute holds one.
-			continue
-		}
-		ref := body[i+1 : end]
-		if k == 3 {
-			ref = strings.Trim(ref, " \t\n\f\r")
-		}
-		if k < 3 && body[end-1] == '\\' {
-			ref = ref[:len(ref)-1] // an escaped closing quote, as in JSON, leaves no backslash
-		}
-		if !set {
-			resolve(ref)
-			continue
-		}
-		// A srcset's candidates, as HTML reads them: a candidate's URL is the run of
-		// non-whitespace after any whitespace and commas. One ending in commas ends the
-		// candidate there. Otherwise its descriptors run to the next comma.
-		for c := ref; ; {
-			c = strings.TrimLeft(c, " \t\n\f\r,")
-			if c == "" {
-				break
-			}
-			w := strings.IndexAny(c, " \t\n\f\r")
-			if w < 0 {
-				w = len(c)
-			}
-			u := c[:w]
-			c = c[w:]
-			if t := strings.TrimRight(u, ","); t != u {
-				u = t
-			} else {
-				_, c, _ = strings.Cut(c, ",")
-			}
-			resolve(u)
-		}
-	}
-	return hits
-}
-
-// unescaped is seg with its escapes undone, or seg when it has a malformed one.
-func unescaped(seg string) string {
-	if s, err := url.PathUnescape(seg); err == nil {
-		return s
-	}
-	return seg
-}
-
-// srcsetBefore reports whether s ends where a srcset's quoted value starts, as in
-// srcset=" or img.srcset = ', in any case.
-func srcsetBefore(s string) bool {
-	s = strings.TrimRight(s, " \t\n\f\r")
-	if !strings.HasSuffix(s, "=") && !strings.HasSuffix(s, ":") {
-		return false
-	}
-	s = strings.TrimRight(s[:len(s)-1], " \t\n\f\r")
-	return len(s) >= 6 && strings.EqualFold(s[len(s)-6:], "srcset")
+	return false
 }
 
 // namesPath reports whether body names path whole, as in src="/app.js" or

@@ -5962,11 +5962,19 @@ func claimWaited(t *testing.T, d *daemon, who Identity, key string, waited int64
 	}
 }
 
-// A body names a path only whole: not inside a longer one, nor as its prefix. A reference
-// right after a quote, "(" or "=", or in a srcset, resolves against the base as a browser
-// resolves it, never one in running text. Whatever path is asked about too, each body
-// names every path it writes whole, as namesPath reads it.
+// A body names a path only whole: not inside a longer one, nor as its prefix, written
+// absolute or relative to the body's base, as a browser resolves it. A bare word names
+// nothing. A spelling is matched wherever it stands, in prose or another URL's query
+// too: what it admits answers the person invited exactly as it answers the owner and
+// isn't a page. Whatever the base, each body names every path it writes whole, as
+// namesPath reads it.
 func TestNames(t *testing.T) {
+	var long strings.Builder // a srcset longer than any recorded path
+	long.WriteString(`<img srcset="`)
+	for i := range 12 {
+		fmt.Fprintf(&long, "images/%s-%d.jpg %dw, ", strings.Repeat("a", 175), i, i+1)
+	}
+	long.WriteString(`images/hero.jpg 2000w">`)
 	cases := []struct {
 		body, path, base string
 		want             bool
@@ -5984,18 +5992,19 @@ func TestNames(t *testing.T) {
 		{`<script src="static/app.js">`, "/app.js", "/", false},
 		{`<script src="app.js?v=2">`, "/static/app.js", "/static/", true},
 		{`<script src="app.js">`, "/static/app.js", "/", false},
-		{`see app.js here`, "/app.js", "/", false},
 		{`body { background: url(img.png) }`, "/css/img.png", "/css/style.css", true},
 		{`body { background: url(../img/bg.png) }`, "/img/bg.png", "/css/site.css", true},
 		{`body { background: url(../img/bg.png) }`, "/css/img/bg.png", "/css/site.css", false},
 		{`import { x } from "../lib/util.js"`, "/lib/util.js", "/js/app.js", true},
-		{`<img src="https://coach.tail1.ts.net/a.png">`, "/a.png", "/", true},
+		{`import("./c0.js")`, "/assets/c0.js", "/assets/main.js", true},
 		{`<img src="https://elsewhere.example/a.png">`, "/a.png", "/", false},
 		{`<img src="//elsewhere.example/a.png">`, "/a.png", "/", false},
+		{`<a href="ftp://coach.tail1.ts.net/a.png">`, "/a.png", "/", false},
 		{`<a href="mailto:a.png">`, "/mailto", "/", false},
 		{`<a href="/my%20list">`, "/my%20list", "/", true},
 		{`href="./%61pp.js"`, "/%61pp.js", "/", true},
-		{`href="sub/.."`, "/", "/x", true},
+		{`<a href="./">`, "/blog/", "/blog/post", true},
+		{`<a href="blog/">`, "/blog/", "/", true},
 		// The bytes a path keeps raw, as a Next.js route group, Vite's client or a
 		// retina image has them.
 		{`<script src="/_next/static/chunks/app/(main)/page-1.js" async="">`, "/_next/static/chunks/app/(main)/page-1.js", "/", true},
@@ -6011,153 +6020,108 @@ func TestNames(t *testing.T) {
 		{`import("./logo@2x-abc123.png")`, "/assets/logo@2x-abc123.png", "/assets/index.js", true},
 		{`<a href="javascript:go(1)">`, "/go(1)", "/", false},
 		{`<a href="/app(1).jsx">`, "/app(1).js", "/", false},
-		// Each of a srcset's candidates, and nothing in running text.
+		// Each of a srcset's candidates, however long the srcset.
 		{`<img srcset="small.png 1x, large.png 2x">`, "/gallery/large.png", "/gallery/", true},
 		{`<img srcset="small.png, large.png 2x">`, "/gallery/large.png", "/gallery/", true},
 		{`<source srcset="a-480.jpg 480w, a-960.jpg 960w">`, "/a-960.jpg", "/", true},
 		{`img.srcset = 's.png 1x, l.png 2x'`, "/l.png", "/", true},
-		{`<img srcset="small.png 1x, large.png 2x" alt="a b.png">`, "/b.png", "/", false},
-		{`see small.png, large.png here`, "/large.png", "/", false},
 		{`<img srcset="small.png 1x, logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
 		{`<img srcset="logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
-		// A srcset's descriptors are never references.
+		{long.String(), "/gallery/images/hero.jpg", "/gallery/", true},
+		// A srcset's descriptors are bare words.
 		{`<img srcset="a.png 2x">`, "/2x", "/", false},
 		{`<source srcset="a-480.jpg 480w">`, "/480w", "/", false},
-		// A reference opened inside another one is read whole too.
+		// A reference opened inside another one.
 		{`.a{background:image-set(url(logo@1x.png) 1x,url(logo@2x.png) 2x)}`, "/css/logo@1x.png", "/css/site.css", true},
 		{`f(e,'logo@2x.png')`, "/logo@2x.png", "/", true},
-		// Each reference read to its closer, past its query, with what a browser escapes.
+		// Past spaces and a query, and as a browser escapes it.
 		{`body { background: url( photo.png ) }`, "/gallery/photo.png", "/gallery/", true},
+		{`<img src=" photo.png">`, "/photo.png", "/", true},
 		{`<img src="logo@2x.png?v=1">`, "/gallery/logo@2x.png", "/gallery/", true},
 		{`<img src="@2x.png">`, "/gallery/@2x.png", "/gallery/", true},
 		{`<img src="my logo.png">`, "/gallery/my%20logo.png", "/gallery/", true},
 		{`<img src="café.png">`, "/gallery/caf%C3%A9.png", "/gallery/", true},
-		{`<img src="my logo.png">`, "/gallery/logo.png", "/gallery/", false},
 		{`<img src="a\\b.png">`, "/a%5Cb.png", "/", false},
-		// A reference inside an escaped quote of a JSON or JS string has no backslash once parsed.
+		// Inside an escaped quote of a JSON or JS string.
 		{`{"html":"<img src=\"uploads/photo.png\">"}`, "/uploads/photo.png", "/", true},
 		{`el.innerHTML="<img src=\"photo.png\">"`, "/photo.png", "/", true},
 		{`{"a":"x\\"}`, "/x", "/", false},
-		// Text between two quoted strings, and a Unicode space a browser keeps, are no reference.
-		{`"a" photo.png "b"`, "/photo.png", "/", false},
-		{`He said 'hi' photo.png 'bye'`, "/gallery/photo.png", "/gallery/", false},
-		{"<img src=\" photo.png\">", "/photo.png", "/", false},
-		{"<img src=\"photo.png\u3000\">", "/gallery/photo.png", "/gallery/", false},
-		// A srcset's candidate is its whole run of non-whitespace, commas included.
+		// With commas in it.
 		{`<img srcset="a.png?x=1,2 1x">`, "/2", "/", false},
 		{`<img srcset="image/upload/w_400,h_300/photo.jpg 400w">`, "/gallery/image/upload/w_400,h_300/photo.jpg", "/gallery/", true},
-		{`<img srcset="image/upload/w_400,h_300/photo.jpg 400w">`, "/gallery/h_300/photo.jpg", "/gallery/", false},
 		{`<img srcset="a.png,b.png, c.png 2x">`, "/c.png", "/", true},
-		{`<img srcset="a.png,b.png, c.png 2x">`, "/b.png", "/", false},
-		// A srcset's value across lines, as Prettier prints it.
+		// Across lines, as Prettier prints a srcset.
 		{"<img srcset=\"\n  small.png 1x,\n  large.png 2x\n\">", "/gallery/large.png", "/gallery/", true},
 		{"<img\n  srcset=\"\n    images/logo.png    1x,\n    images/logo@2x.png 2x\n  \"\n/>", "/images/logo@2x.png", "/", true},
 		{"<source srcset=\"\n  a-480.jpg 480w,\n  a-960.jpg 960w\n\">", "/a-960.jpg", "/", true},
 		{"<img data-srcset=\"\n  a.png 1x,\n  b.png 2x\n\">", "/b.png", "/", true},
 		{"<img srcset=\"\r\n  small.png 1x,\r\n  large.png 2x\r\n\">", "/gallery/large.png", "/gallery/", true},
 		{"<img srcset=\"\n  a.png 2x\n\">", "/2x", "/", false},
-		{"<p>It's\nlarge.png</p><p>Bob's</p>", "/large.png", "/", false},
+		// Matched wherever it stands.
+		{`see app.js here`, "/app.js", "/", true},
+		{`<img src="my logo.png">`, "/gallery/logo.png", "/gallery/", true},
+		{`<a href="https://elsewhere.example/?file=uploads/photo.png">`, "/uploads/photo.png", "/", true},
 	}
-	want := map[string]bool{}
 	for _, c := range cases {
-		want[c.path] = true
-	}
-	for _, c := range cases {
-		got := names(c.body, "coach.tail1.ts.net", []string{c.base}, want)
-		if got[c.path] != c.want {
-			t.Errorf("%s names %s from %s: %v", c.body, c.path, c.base, got[c.path])
+		if got := names(c.body, []string{c.base}, c.path); got != c.want {
+			t.Errorf("%s names %s from %s: %v", c.body, c.path, c.base, got)
 		}
-		for path := range want {
-			if namesPath(c.body, path) && !got[path] {
-				t.Errorf("%s writes %s whole, but doesn't name it", c.body, path)
+		for _, other := range cases {
+			if namesPath(c.body, other.path) && !names(c.body, []string{c.base}, other.path) {
+				t.Errorf("%s writes %s whole, but doesn't name it", c.body, other.path)
 			}
 		}
 	}
-	// The same holds past the budget, where the second rule has stopped reading.
-	want["/a/chunk-1.js"] = true
-	past := strings.Repeat(`"/a/chunk-1.js"`, 64<<10) + ` <script src="/app.js"> /my%20list /app(1).js`
-	got := names(past, "coach.tail1.ts.net", []string{"/"}, want)
-	for path := range want {
-		if namesPath(past, path) && !got[path] {
-			t.Errorf("a body past the budget writes %s whole, but doesn't name it", path)
-		}
-	}
 }
 
-// What a body names is kept only for the paths asked about: a body of distinct quoted
-// strings, none of them asked for, costs no memory however much it says.
-func TestNamesKeepsOnlyWhatIsAsked(t *testing.T) {
+// A module naming each of 200 chunks beside it names every one.
+func TestNamesEveryChunk(t *testing.T) {
 	var body strings.Builder
-	for i := 0; body.Len() < 8<<20; i++ {
-		fmt.Fprintf(&body, `"%07x",`, i)
+	for i := range 200 {
+		fmt.Fprintf(&body, `import("c%d.js");`, i)
 	}
-	body.WriteString(`<script src="app.js"></script><script>fetch("data.json")</script>`)
-	text, want := body.String(), map[string]bool{"/js/app.js": true, "/data.json": true}
-	for i := range 254 {
-		want[fmt.Sprintf("/static/chunk-%d.js", i)] = true
-	}
-	call := func() map[string]bool { return names(text, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want) }
-	if got := call(); !(got["/js/app.js"] && got["/data.json"] && len(got) == 2) {
-		t.Errorf("names %d paths, want /js/app.js and /data.json", len(got))
-	}
-	if n := testing.Benchmark(func(b *testing.B) {
-		for b.Loop() {
-			call()
+	for i := range 200 {
+		if path := fmt.Sprintf("/assets/c%d.js", i); !names(body.String(), []string{"/assets/main.js"}, path) {
+			t.Errorf("doesn't name %s", path)
 		}
-	}).AllocedBytesPerOp(); n > 1<<20 {
-		t.Errorf("a call allocates %d bytes", n)
 	}
 }
 
-// A parse is charged what it can allocate: quoted tokens of a thousand spaces, each
-// escaped to three bytes apiece and copied by every parse step, cost a few bytes of
-// allocation for each byte of the body, not dozens.
-func TestNamesChargesAllocation(t *testing.T) {
-	text := strings.Repeat(`"`+strings.Repeat(" a", 1019)+`/"`, 2055)
-	want := map[string]bool{"/": true}
-	n := testing.Benchmark(func(b *testing.B) {
-		for b.Loop() {
-			names(text, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want)
+// A long page of links still names the script after them, absolute or relative.
+func TestNamesLongPage(t *testing.T) {
+	for _, src := range []string{"/app.js", "assets/app.js"} {
+		var b strings.Builder
+		b.WriteString("<html><body><nav>")
+		for n := 0; b.Len() < 60<<10; n++ {
+			fmt.Fprintf(&b, `<a href="/blog/post-%d/">Post %d</a>`, n, n)
 		}
-	}).AllocedBytesPerOp()
-	if n > 8*int64(len(text)) {
-		t.Errorf("a call allocates %d bytes for a body of %d", n, len(text))
+		fmt.Fprintf(&b, `</nav><script src="%s"></script></body></html>`, src)
+		if path := "/" + strings.TrimPrefix(src, "/"); !names(b.String(), []string{"/"}, path) {
+			t.Errorf("doesn't name %s", path)
+		}
 	}
 }
 
-// Past its budget, a body names nothing more by a reference, but each path written whole
-// still names itself, whether or not a run of path bytes can read it.
-func TestNamesBudget(t *testing.T) {
-	body := strings.Repeat(`"/a/chunk-1.js"`, 64<<10) + `<img src="logo.png"> /app.js /app(1).js`
-	want := map[string]bool{"/a/chunk-1.js": true, "/logo.png": true, "/app.js": true, "/app(1).js": true}
-	if got := names(body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want); got["/logo.png"] || !got["/app.js"] || !got["/app(1).js"] || !got["/a/chunk-1.js"] {
-		t.Errorf("names %v", got)
+// A body costs time in proportion to its length: one 8 times as long, every spelling of
+// the path in it but with a byte after, costs about 8 times as much, never 64.
+func TestNamesLinear(t *testing.T) {
+	cost := func(n int) int64 {
+		body := strings.Repeat(`"../app.jsx",`, n/13)
+		return testing.Benchmark(func(b *testing.B) {
+			for b.Loop() {
+				names(body, []string{"/js/deep/app.js", "/"}, "/js/app.js")
+			}
+		}).NsPerOp()
+	}
+	if small, large := cost(1<<20), cost(8<<20); large > 24*small {
+		t.Errorf("1 MB costs %d ns, 8 MB %d", small, large)
 	}
 }
 
-// A page of links past the budget still names a script written whole after them, as the
-// release's rule does: the start page "/" is always asked about, so every link ending in
-// "/" is read.
-func TestNamesBudgetKeepsWholePaths(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("<html><body><nav>")
-	for n := 0; b.Len() < 60<<10; n++ {
-		fmt.Fprintf(&b, `<a href="/blog/post-%d/">Post %d</a>`, n, n)
-	}
-	b.WriteString(`</nav><script src="/app.js"></script></body></html>`)
-	body, want := b.String(), map[string]bool{"/": true, "/app.js": true}
-	if !namesPath(body, "/app.js") {
-		t.Fatal("the release's rule doesn't name /app.js")
-	}
-	if got := names(body, "coach.tail1.ts.net", []string{"/"}, want); !got["/app.js"] {
-		t.Errorf("names %v, want /app.js", got)
-	}
-}
-
-// What a kept body names is read in one pass, whatever 256 paths are asked about, one in
-// 16 of them with bytes the runs of path bytes stop at: against a 2 MB minified script, a
-// 256 KB list of quoted paths, 64 KB of "(/", and 2 MB each of openers sharing one closer
-// with a name asked about before it, of "=" sharing one, and of quotes.
+// What leads costs on a kept body, for each of 256 paths, one in 16 of them with bytes
+// a run of path bytes stops at: against a 2 MB minified script, a 256 KB list of quoted
+// paths, 64 KB of "(/", 2 MB each of openers sharing one closer with a name asked about
+// before it, of "=" sharing one, and of quotes.
 func BenchmarkNames(b *testing.B) {
 	var script, quoted strings.Builder
 	for i := 0; script.Len() < 2<<20; i++ {
@@ -6166,20 +6130,22 @@ func BenchmarkNames(b *testing.B) {
 	for i := 0; quoted.Len() < 256<<10; i++ {
 		fmt.Fprintf(&quoted, `'/static/chunk-%d.js',`, i)
 	}
-	want := map[string]bool{}
+	var want []string
 	for i := range 256 {
 		path := fmt.Sprintf("/static/chunk-%d.js", i)
 		if i%16 == 0 {
 			path = fmt.Sprintf("/_next/static/chunks/app/(group)/page-%d.js", i)
 		}
-		want[path] = true
+		want = append(want, path)
 	}
 	nested := strings.Repeat(strings.Repeat("(", 2000)+"static/chunk-1.js)", 1000)
 	equals := strings.Repeat(strings.Repeat("=", 2000)+" ", 1000)
 	for _, c := range []struct{ name, body string }{{"script", script.String()}, {"quoted", quoted.String()}, {"parens", strings.Repeat("(/", 32<<10)}, {"nested", nested}, {"equals", equals}, {"quotes", strings.Repeat(`"`, 2<<20)}} {
 		b.Run(c.name, func(b *testing.B) {
 			for b.Loop() {
-				names(c.body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want)
+				for _, path := range want {
+					names(c.body, []string{"/js/app.js", "/"}, path)
+				}
 			}
 		})
 	}
