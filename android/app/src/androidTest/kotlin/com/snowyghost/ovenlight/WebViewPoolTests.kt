@@ -1188,10 +1188,10 @@ class WebViewPoolTests {
     }
 
     /**
-     * A notification's page opened over a live page counts as the person's own tap, as on
-     * iPhone: once its computer has gone, the load that fails shows the copy, or Can't Reach
-     * with no copy. Off screen, the page looks for nothing by itself (testALiveCheckEndsOffScreen),
-     * so only the failed load can bring either.
+     * A notification's page opened over a live page whose computer has gone: the load that fails
+     * shows the copy, or the Can't Reach screen with no copy, never WebView's error page. Off
+     * screen, the page looks for nothing by itself (testALiveCheckEndsOffScreen), so only the
+     * failed load can bring either.
      */
     @Test
     fun testANotificationOverALivePageWhoseComputerWentShowsTheCopyOrCantReach() {
@@ -1208,9 +1208,48 @@ class WebViewPoolTests {
             if (withCopy) {
                 waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
             } else {
-                waitFor("Can't Reach", 20_000) { onMain { page.cantReachAlert.value } }
+                waitFor("Can't Reach", 20_000) { onMain { page.gate.value == AppLoadGate.Unreachable && !page.hasLoadedOnce.value } }
             }
             onMain { pool.discard(app.id) }
+        }
+    }
+
+    /**
+     * Android only: WebView puts its error page where the page was, where iOS keeps the page. A
+     * load the live page starts itself, as a script's redirect or reload does, that can't reach
+     * its computer shows the copy where it was going, or the Can't Reach screen with no copy and
+     * no alert, and the live app picks up there once the computer is back.
+     */
+    @Test
+    fun testAPagesOwnLoadThatCantReachTheComputerShowsTheCopyOrCantReach() {
+        for (withCopy in listOf(true, false)) {
+            val app = recipes(recipeBox + Answer("/plans", headers = mapOf("Content-Type" to "text/html; charset=utf-8"), body = "<h1>Plans</h1>"))
+            if (!withCopy) CopyStore.shared.remove(app.dataStoreID)
+            val reachable = AtomicBoolean(true)
+            // Once it can't be reached, the live app's loads go on to the proxy, whose node never
+            // comes up: it answers 503 after its 8 seconds.
+            val page = open(app, reachable = reachable::get) { if (copyMade.value == null && reachable.get()) live() else null }
+            onMain { pool.onScreen = app.id }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            // The check a page coming on screen makes would bring the copy by itself.
+            waitFor("the live check's end", 20_000) { onMain { !page.checksStillLive } }
+            reachable.set(false)
+            onMain { page.view.evaluateJavascript("location.href = '/plans'", null) }
+            val plans = "${app.startURL}plans"
+            if (withCopy) {
+                waitFor("the copy, at the page", 20_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+                assertEquals(plans, onMain { page.view.url })
+            } else {
+                waitFor("Can't Reach", 20_000) { onMain { page.gate.value == AppLoadGate.Unreachable && !page.hasLoadedOnce.value } }
+                assertFalse("an alert for a load the person didn't start", onMain { page.cantReachAlert.value })
+                reachable.set(true)
+                waitFor("the live app, by itself", 20_000) { onMain { page.hasLoadedOnce.value } }
+                assertEquals(plans, onMain { page.view.url })
+            }
+            onMain {
+                pool.onScreen = null
+                pool.discard(app.id)
+            }
         }
     }
 

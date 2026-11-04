@@ -108,7 +108,7 @@ class AppPage(
      */
     val feedback = MutableStateFlow<FeedbackDraft?>(null)
 
-    /** A link the person tapped after the first load couldn't reach the computer: say so, once. */
+    /** Reload, over a page already loaded, couldn't reach the computer: say so, once. */
     val cantReachAlert = MutableStateFlow(false)
 
     /** While the page shows the app's Keep Warm copy: when the copy was made. */
@@ -205,8 +205,6 @@ class AppPage(
     /** An app-down page was shown, so history is cleared once the real page loads. */
     private var clearHistoryOnLoad = false
 
-    /** The page's latest main-frame navigation came from a gesture or a notification's tap, not the page itself. */
-    private var tapped = false
     private val navigations = PageNavigations()
     private var gateJob: Job? = null
     private var destroyed = false
@@ -227,8 +225,14 @@ class AppPage(
      */
     private var returnTo: String? = null
 
-    /** The page a tapped notification names, for the first live load (see [open]). */
+    /**
+     * The page the next live load opens: one a tapped notification names (see [open]), or where
+     * a page lost to a failed load picks up (see [failed]).
+     */
     private var firstPage: String? = null
+
+    /** The address of the latest live page to load, where a page lost to a failed load goes back to (see [failed]). */
+    private var livePage: String? = null
     private var copyLanding: String? = null
 
     /** The copy opening, which every call to show it meanwhile waits for (see [showCopy]). */
@@ -642,7 +646,7 @@ class AppPage(
     private suspend fun giveUp(neverConnected: Boolean = false) {
         // Its failure says so itself.
         val sharing = pendingShare != null
-        // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
+        // A copy another call opened meanwhile, such as the live check's, stays, and that call
         // looks for the computer.
         if (copyMade.value != null) return
         OvenlightLog.i("${app.host}: unreachable")
@@ -681,8 +685,6 @@ class AppPage(
             shareStarted = true
             sharedAddress = withoutFragment(request.url)
             shareCommitted = false
-            // Its failure is no link the person tapped.
-            tapped = false
             if (request.body != null) view.postUrl(request.url, request.body) else view.loadUrl(request.url, request.headers)
             return
         }
@@ -690,8 +692,9 @@ class AppPage(
         val page = returnTo
         when {
             page != null -> scope.launch { loadAnew(page) }
-            // Never the share again: the start page instead.
-            reload && current != null && withoutFragment(current) != sharedAddress -> view.reload()
+            // Never the share again: the start page instead. A page to open comes first, since
+            // the page on screen can be a failed load's (see [failed]).
+            reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress -> view.reload()
             else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
     }
@@ -704,10 +707,7 @@ class AppPage(
     fun open(url: String) {
         firstPage = url
         if (!loaded.value) return
-        if (copyMade.value == null) {
-            tapped = true
-            return loadStart()
-        }
+        if (copyMade.value == null) return loadStart()
         val keepWarm = keepWarm ?: return
         // Moving on is measured from the tap, not from where the copy first opened.
         if (keepWarm.holds(url)) {
@@ -795,22 +795,32 @@ class AppPage(
         }
     }
 
-    private fun failed(code: Int, description: String, url: String?) {
+    private fun failed(code: Int, description: String, url: String?, method: String?) {
         shareLoadFailed()
-        // Once the app has rendered, a failed load leaves the page as it is. A link the person
-        // tapped that can't reach the computer says so, or opens the copy where it was going
-        // when the copy holds that page; what the page loads by itself never does.
         if (loaded.value) {
-            if (tapped && code in retryableThroughNode) {
-                // The node carried the link, so its computer is what didn't answer.
-                mutableNeverConnected.value = false
-                if (copyMade.value == null && keepWarm?.hasCopy == true) {
-                    scope.launch { if (showCopy(landing = url)) watchForLive() else cantReachAlert.value = true }
-                } else {
-                    cantReachAlert.value = true
+            // A share goes back to the page it failed over (see [backFromFailedShare]), and
+            // another site's page is no page of the app's.
+            val appsOwn = url?.let(NavigationPolicy::pageURI)?.let { NavigationPolicy.isAppOrigin(it, app.startURL) } == true
+            if (shareFailingOverPage || !appsOwn) return
+            // WebView puts its error page where the page was, where iOS keeps the page, so the
+            // page is gone whoever started the load, and goes on as one that didn't load.
+            loaded.value = false
+            unloads += 1
+            if (copyMade.value == null) {
+                // The live app picks up where a load that couldn't reach the computer was going,
+                // else on the page it left: never a form's POST again.
+                firstPage = if (method == "GET" && code in retryableThroughNode) url else livePage
+                if (code in retryableThroughNode) {
+                    // The node carried the load, so its computer is what didn't answer: the copy
+                    // there when the copy holds that page, or Can't Reach, at once.
+                    gateJob?.cancel()
+                    gateJob = scope.launch {
+                        giveUp()
+                        retryQuietly()
+                    }
+                    return
                 }
             }
-            return
         }
         // A copy that can't load has nothing to show: Can't Reach, whose Try again looks for the
         // computer, then the copy, again.
@@ -1177,7 +1187,6 @@ class AppPage(
                 }
                 return true
             }
-            if (request.isForMainFrame) tapped = request.hasGesture()
             // The computer answered.
             if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
             return overridden
@@ -1259,6 +1268,7 @@ class AppPage(
                 failedLoads = 0
                 appDownLoads = 0
                 if (!inCopy) {
+                    livePage = url
                     if (returnTo != null) mutableLiveAfterCopy.value += 1
                     returnTo = null
                     firstPage = null
@@ -1281,7 +1291,7 @@ class AppPage(
                 // As the copy opens, a load of the live page's own fails live as ever.
                 if (copyMade.value != null || withoutFragment(request.url.toString()) == clearingPage) return
             }
-            failed(error.errorCode, error.description.toString(), request.url.toString())
+            failed(error.errorCode, error.description.toString(), request.url.toString(), request.method)
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
