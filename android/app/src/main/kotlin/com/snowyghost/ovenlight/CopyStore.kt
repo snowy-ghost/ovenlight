@@ -334,8 +334,8 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     }
 
     /** Read once and never changed, so it goes between threads as it is. */
-    class Copy(val manifest: CopyManifest, val whoami: JsonObject, private val directory: File, private val seal: CopySeal) {
-        fun body(entry: CopyManifest.Entry): ByteArray? = runCatching { seal.open(File(directory, entry.body).readBytes(), sealedName(directory, entry.body)) }.getOrNull()
+    class Copy(val manifest: CopyManifest, val whoami: JsonObject, private val directory: File, private val open: (ByteArray, String) -> ByteArray) {
+        fun body(entry: CopyManifest.Entry): ByteArray? = runCatching { open(File(directory, entry.body).readBytes(), sealedName(directory, entry.body)) }.getOrNull()
     }
 
     fun directory(storeID: UUID): File = File(root, storeID.toString().uppercase())
@@ -355,6 +355,9 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     /** Whether the phone is locked, so a copy can't be written now (see [CopySeal.isLocked]). */
     val isLocked: Boolean get() = seal.isLocked
 
+    /** What the key opens: an open is the key working, as a seal is ([Refusals]). */
+    private fun unsealed(sealed: ByteArray, name: String): ByteArray = seal.open(sealed, name).also { refusals.worked() }
+
     /** A copy file as read from disk, and opened. */
     private class Opened(val sealed: ByteArray, val plain: ByteArray)
 
@@ -366,7 +369,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     private fun opened(storeID: UUID): Opened? {
         val sealed = runCatching { copyFile(storeID).readBytes() }.getOrNull() ?: return null
         return try {
-            Opened(sealed, seal.open(sealed, sealedName(directory(storeID), COPY_FILE)))
+            Opened(sealed, unsealed(sealed, sealedName(directory(storeID), COPY_FILE)))
         } catch (_: AEADBadTagException) {
             // Not sealed here (a key that refuses fails before it reads a byte): its bodies won't
             // open either, and a fetch would count them as here.
@@ -407,7 +410,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         // For a copy warm couldn't read yet: a commit or removal meanwhile knows better.
         if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (person(storeID)?.let { it != manifest.person } == true) return null
-        return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), directory(storeID), seal)
+        return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), directory(storeID), ::unsealed)
     }
 
     /**
@@ -574,6 +577,16 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
         if (before == person) return false
         runCatching { write(personFile(storeID), person.toByteArray()) }.onSuccess { persons[storeID] = person }
         before != null
+    }
+
+    /**
+     * Clear App Data moves [from]'s record to [to], the new store, which no app names yet: noted
+     * as made since launch first, so a sweep that read the apps before keeps it.
+     */
+    fun carryPerson(from: UUID, to: UUID) {
+        val person = person(from) ?: return
+        made.add(to)
+        see(person, to)
     }
 
     /** Deletes whom the store's computer took this phone for, as its app goes (see [person]). */

@@ -624,7 +624,7 @@ class KeepWarmTests {
         assertThrows("the key worked since, so this launch's refusal is the first", InvalidKeyException::class.java) {
             second.writeBody(recipeBox[1].body.toByteArray(), sha(recipeBox[1].body), id)
         }
-        assertNotNull(second.copy(kept))
+        assertTrue(second.exists(kept))
 
         val third = CopyStore(root, seal, launch = "third")
         seal.refusals = 2
@@ -636,6 +636,53 @@ class KeepWarmTests {
         seal.refusals = 2
         third.writeBody(recipeBox[2].body.toByteArray(), sha(recipeBox[2].body), UUID.randomUUID())
         assertFalse("a missing key is made in the same launch", third.hasBody(sha(recipeBox[1].body), id))
+    }
+
+    /** An open of a copy or one of its bodies is the key working, as a seal is: two passing faults in launches apart, with opens between, drop nothing. */
+    @Test
+    @Config(sdk = [30])
+    fun testAnOpenSinceARefusalKeepsTheKeyBelowAndroid13() {
+        class Refusing(key: SecretKey) : KeySeal(key) {
+            var refusals = 0
+
+            override fun seal(plain: ByteArray, name: String): ByteArray {
+                if (refusals > 0) {
+                    refusals--
+                    throw InvalidKeyException()
+                }
+                return super.seal(plain, name)
+            }
+        }
+        for (viaBody in listOf(false, true)) {
+            val seal = Refusing(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+            val root = File(Files.createTempDirectory("copies").toFile().also(roots::add), "copies")
+            val first = CopyStore(root, seal, launch = "first")
+            val kept = saveCopy(recipeBox, first)
+            val body = recipeBox[0].body
+            // Read before the refusal, so only the body's own open can clear its marker.
+            val copy = first.copy(kept)!!
+            seal.refusals = 2
+            assertThrows(InvalidKeyException::class.java) { first.writeBody(body.toByteArray(), sha(body), UUID.randomUUID()) }
+
+            val second = CopyStore(root, seal, launch = "second")
+            if (viaBody) assertNotNull(copy.body(copy.manifest.entries[0])) else second.warm()
+            seal.refusals = 2
+            assertThrows(InvalidKeyException::class.java) { second.writeBody(body.toByteArray(), sha(body), UUID.randomUUID()) }
+            assertTrue("viaBody=$viaBody: the second launch's refusal is the first since the key worked", second.exists(kept))
+            assertNotNull("viaBody=$viaBody", second.copy(kept))
+        }
+    }
+
+    /** Clear App Data's record for the new store is a store made since launch, so a sweep from before the app names it keeps it. */
+    @Test
+    fun testACarriedPersonRecordOutlivesASweepFromBeforeItsApp() {
+        val store = temporaryStore()
+        val old = UUID.randomUUID()
+        val new = UUID.randomUUID()
+        store.see("guest:p-annie", old)
+        store.carryPerson(old, new)
+        store.sweep(setOf(old))
+        assertEquals("guest:p-annie", store.person(new))
     }
 
     /**
