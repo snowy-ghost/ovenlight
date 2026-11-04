@@ -1,13 +1,11 @@
 module github.com/snowy-ghost/ovenlight/android/core
 
-go 1.27.1
-
-toolchain go1.27.3
+go 1.27.3
 
 require (
 	github.com/snowy-ghost/ovenlight/connector v0.0.0
 	golang.org/x/mobile v0.0.0-20261011034528-197770444867
-	tailscale.com v1.104.1
+	tailscale.com v1.104.5
 )
 
 require (
