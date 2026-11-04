@@ -145,6 +145,14 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`[{"name":"Soup","by":"` + r.Header.Get("Ovenlight-User-Id") + `"}]`))
 	default:
+		var k int
+		if _, err := fmt.Sscanf(r.URL.Path, "/deep/%d.js", &k); err == nil { // each imports the next, up to /deep/5.js
+			w.Header().Set("Content-Type", "text/javascript")
+			if k < 5 {
+				fmt.Fprintf(w, `import("/deep/%d.js")`, k+1)
+			}
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/notes/") {
 			w.Header().Set("Content-Type", "text/html")
 			if csp != "" {

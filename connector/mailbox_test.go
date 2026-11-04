@@ -2334,6 +2334,25 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("asked, a pace later: %v", a.asked)
 			}
 		}},
+		{"17 starter deeper than one build's walk", func(t *testing.T, s *scene) {
+			// A chain of imports longer than one walk reaches the starter at the next
+			// rebuild, which starts from the paths the last one reached.
+			n := s.d.nodes["coach"]
+			s.apps["coach"].relRef.Store("/deep/1.js")
+			chain := []string{"/", "/deep/1.js", "/deep/2.js", "/deep/3.js", "/deep/4.js", "/deep/5.js"}
+			for _, p := range chain {
+				getAs(n, ownerID, p)
+			}
+			sam := s.invite("coach", "Sam")
+			s.round(0)
+			s.write("coach")
+			s.round(mailboxPace)
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), chain) {
+				t.Errorf("the starter: %+v", man)
+			}
+			sam.gone = true
+			s.d.cancelInvite(sam.invite.ID)
+		}},
 		{"17 starter shared data", func(t *testing.T, s *scene) {
 			// Data the app answers everyone alike, named by the script the start page names,
 			// reaches the starter, as in the e2e: the owner's phone registered, their copy
