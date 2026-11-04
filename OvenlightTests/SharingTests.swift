@@ -2707,6 +2707,14 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(expiresIn(from: at(10, 26, 12, 0), after: week), "in 7 days")
     }
 
+    /// The Share page's footer names group links where the computer offers them.
+    func testTheShareFooterNamesGroupLinks() {
+        XCTAssertEqual(SharingCopy.shareFooter(groups: false),
+                       "Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
+        XCTAssertEqual(SharingCopy.shareFooter(groups: true),
+                       "A personal invite works once, on one phone, for 7 days, and a group link for up to 10 phones for 3 days. Guests reach only this app.")
+    }
+
     func testAnOpenGroupInviteSaysHowManyJoined() {
         let expires = now.addingTimeInterval(3 * 86_400 - 60)
         var group = AdminInvite(id: "g", to: "Family chat", person: "", app: "coach", state: AdminInvite.sent, expires: expires)
