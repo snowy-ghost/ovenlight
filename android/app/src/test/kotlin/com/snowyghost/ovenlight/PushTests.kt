@@ -1,6 +1,9 @@
 package com.snowyghost.ovenlight
 
+import android.Manifest
+import android.app.Application
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -41,6 +44,7 @@ import javax.crypto.KeyGenerator
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -83,20 +87,32 @@ internal class FakeNotices : Notices {
 }
 
 /**
- * Firebase as a test sets it: never contacted, counting each start and deletion, and giving
- * installation IDs ([fid]). [gives]: whether a start gives its address in time. [deletes]:
- * whether a deletion goes through.
+ * Firebase as a test sets it: never contacted, counting each start, refresh and deletion, and
+ * giving installation IDs ([fid]). [gives]: whether a start gives its address in time.
+ * [deletes]: whether a deletion goes through. [held]: the address a start gave, which each
+ * later registration hands back until a deletion, or until a test replaces it as Google would.
  */
 internal class FakeAddress(override var available: Boolean = true) : PushAddress {
     var started = 0
+    var refreshed = 0
     var deleted = 0
     var gives = true
     var deletes = true
+    var held: String? = null
 
-    override suspend fun register(): String? = if (available) fid(++started).takeIf { gives } else null
+    override suspend fun register(): String? {
+        if (!available) return null
+        held?.let {
+            refreshed++
+            return it
+        }
+        return fid(++started).takeIf { gives }?.also { held = it }
+    }
 
     override suspend fun delete(): Boolean {
         deleted++
+        // Unconfirmed or not, the next start makes a new one.
+        held = null
         return deletes
     }
 
@@ -973,7 +989,9 @@ class PushTests {
         assertEquals(FakeAddress.fid(3), again.fcmAddress)
         again.cameToFront()
         again.registerAll()
+        again.registerAll()
         assertEquals("and not once it has one", 3, failing.started)
+        assertEquals("which is refreshed instead, once after a return (testEachReturnToTheFrontRefreshesFirebasesRegistration)", 1, failing.refreshed)
 
         val unwanted = registration(MemoryStore())
         unwanted.addressChanged(FakeAddress.fid(5))
@@ -1590,13 +1608,14 @@ class PushTests {
         preferences: KeyValueStore = MemoryStore(),
         keys: PushKeys = this@PushTests.keys,
         now: () -> Instant = Instant::now,
+        address: PushAddress = FakeAddress(),
     ): PushRegistration {
         val nodes = NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
         val push = PushRegistration(
-            keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, now = now, io = StandardTestDispatcher(testScheduler),
+            keys, preferences, nodes, backgroundScope, notices, address, { emptyList() }, now = now, io = StandardTestDispatcher(testScheduler),
             relaySession = relay.session,
         )
         relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
@@ -1978,6 +1997,48 @@ class PushTests {
         assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)), "secret" to secret)), sent[0].body)
         assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(2)))), sent[1].body)
         assertNull("the old address's grant still handed out", push.registered(chores)["to"])
+    }
+
+    /**
+     * Android only: with auto-init off, Firebase never refreshes its registration by itself, so
+     * while an address is held it registers again once after each return to the front. A new
+     * address Google gave meanwhile replaces the old, which is unbound as the new one is claimed.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testEachReturnToTheFrontRefreshesFirebasesRegistration() = runTest {
+        val relay = FakeRelay()
+        val address = FakeAddress()
+        val push = granting(relay, address = address)
+        var addresses = 0
+        push.onAddress = { addresses++ }
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val secret = relay.puts.single()["newSecret"]!!
+        push.registerAll()
+        runCurrent()
+        assertEquals("not at each look", 0, address.refreshed)
+        addresses = 0
+
+        // Google dropped the registration, which Firebase's refresh finds.
+        address.held = FakeAddress.fid(2)
+        relay.challenge = {}
+        push.cameToFront()
+        runCurrent()
+        val before = relay.calls.size
+        push.registerAll()
+        runCurrent()
+        push.registerAll()
+        runCurrent()
+        assertEquals("once after the return", 1, address.refreshed)
+        assertEquals(FakeAddress.fid(2), push.fcmAddress)
+        assertEquals("Pilot Light's test that waits for an address hears of it", 1, addresses)
+        val sent = relay.calls.drop(before)
+        assertEquals(listOf("DELETE", "POST"), sent.map { it.method })
+        assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)), "secret" to secret)), sent[0].body)
+        assertEquals(JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(2)))), sent[1].body)
+        assertEquals("started once", 1, address.started)
     }
 
     /** The test after a purchase is sealed to the self key, whose grant the relay must hold before /v1/test sends it. */
@@ -2609,6 +2670,23 @@ class FirebaseNotificationTests {
         assertFalse("an alert", OvenlightMessagingService.drawnByFirebase(message("s" to "sealed")))
         assertFalse("a wake", OvenlightMessagingService.drawnByFirebase(message("w" to "1")))
         assertFalse("an address", OvenlightMessagingService.drawnByFirebase(Intent("com.google.firebase.messaging.NEW_TOKEN").putExtra("token", "t")))
+    }
+}
+
+/** Android only: each notification's tap carries its own message, even where two tags share a hash code. */
+@RunWith(AndroidJUnit4::class)
+class NotificationTapTests {
+    @Test
+    fun testEachNotificationsTapOpensItsOwnMessage() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notices = AndroidNotices(context)
+        val tags = listOf("h Aa", "h BB")
+        assertEquals("the same hash code", tags[0].hashCode(), tags[1].hashCode())
+        for (tag in tags) notices.post("app", tag, PushPresentation("Bins", "Chores", "Tonight", "h", quiet = false), "sealed $tag")
+        val shown = context.getSystemService(NotificationManager::class.java).activeNotifications.associate { it.tag to it.notification.contentIntent }
+        assertNotEquals(shown.getValue(tags[0]), shown.getValue(tags[1]))
+        for (tag in tags) assertEquals("sealed $tag", shadowOf(shown.getValue(tag)).savedIntent.getStringExtra(AndroidNotices.SEALED))
     }
 }
 

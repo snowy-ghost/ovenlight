@@ -62,6 +62,35 @@ class RouterTests {
         assertEquals(app.id, router.openApp.value?.id)
     }
 
+    /** An app the registry no longer lists closes, open or opening behind a closing screen, and one still listed stays. */
+    @Test
+    fun testAnOpenAppRemovedFromTheListClosesItsCover() {
+        val router = Router()
+        val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
+        val photos = WebApp(name = "Photos", startURL = URI("https://photos.example.com/"))
+        router.open(notes)
+        router.appAppeared()
+        router.closeIfGone(listOf(photos))
+        assertNull(router.openApp.value)
+        router.appDismissed()
+
+        router.open(notes)
+        router.appAppeared()
+        router.closeIfGone(listOf(notes, photos))
+        assertEquals(notes.id, router.openApp.value?.id)
+        router.openApp.value = null
+        router.appDismissed()
+
+        // One opening behind a closing sheet doesn't open once it's gone.
+        router.present(RootSheet.Settings())
+        router.sheetAppeared()
+        router.open(notes)
+        router.closeIfGone(listOf(photos))
+        assertNull(router.openOrOpening)
+        router.sheetDismissed()
+        assertNull(router.openApp.value)
+    }
+
     /**
      * Android only: a link to another app while a sign-in tab is over the open app swaps the
      * app at once, as with no tab up, and the tab closes. The iPhone's sign-in sheet is the open
