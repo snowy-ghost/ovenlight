@@ -81,6 +81,9 @@ final class PushRegistration: NSObject, ObservableObject {
     /// them, gets them, and its answer says whether Pilot Light started or lapsed there; a
     /// connector doesn't rewrite one that hasn't changed.
     private var sent: [String: Data] = [:]
+    /// A claim may go from a look (`due`), as once after each launch, return to the front, new
+    /// token and binding the relay dropped.
+    private var claimDue = true
     /// Each slot's registration or removal on its way.
     private var sending: [String: Task<Void, Never>] = [:]
     /// The slots whose send on its way is a removal.
@@ -172,6 +175,7 @@ final class PushRegistration: NSObject, ObservableObject {
         if UserDefaults.standard.string(forKey: "pushToken") != nil { return }
         #endif
         token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        claimDue = true
         syncRelay()
         NodeManager.shared.registerForNotifications()
     }
@@ -199,6 +203,7 @@ final class PushRegistration: NSObject, ObservableObject {
     func registerAgain() {
         takeOwedKeys()
         sent = [:]
+        claimDue = true
         let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
         if saved != off { off = saved }
         refused = nil
@@ -518,7 +523,7 @@ final class PushRegistration: NSObject, ObservableObject {
               !pending.contains(where: { $0.value.body == nil && $0.key.prefix { $0 != " " } == host }),
               let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
         let to = notifies.contains(host) ? address(for: key) : nil
-        if notifies.contains(host), to == nil, binding?.secret != nil { syncRelay(atLook: true) }
+        if notifies.contains(host), to == nil, binding?.secret != nil || claimDue { syncRelay(atLook: true) }
         let body = Self.body(key: PushKeys.publicKey(of: key), to: to, alerts: !denied && !off.contains(host), sleep: !denied)
         let misses = CopyMisses(defaults: defaults).counts(for: host)
         return sent[host] != body || misses != nil ? (body, misses) : nil
@@ -741,6 +746,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// answered again while the relay still takes it, with no new claim.
     private func claim(_ token: String, session: URLSession) async {
         guard !untrusted, grantKeys?.isEmpty == false else { return }
+        claimDue = false
         var held = binding ?? Binding(token: token)
         if let challenge = held.challenge, let at = held.challenged, Date.now.timeIntervalSince(at) < Self.challengeFor {
             return await sendAnswer(challenge, session: session)
@@ -781,6 +787,7 @@ final class PushRegistration: NSObject, ObservableObject {
             onBound()
         case (401, _)?:
             // Too old a challenge: the claim goes again.
+            claimDue = true
             if var now = binding, now.challenge == challenge {
                 now.challenge = nil
                 now.challenged = nil
@@ -821,6 +828,7 @@ final class PushRegistration: NSObject, ObservableObject {
                 binding = held
             case (401, _)?:
                 binding = Binding(token: held.token, seq: held.seq, retired: held.retired)
+                claimDue = true
                 NodeManager.shared.registerForNotifications()
                 return await claim(held.token, session: session)
             case _?:

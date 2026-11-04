@@ -1875,6 +1875,22 @@ final class PushGrantTests: XCTestCase {
         XCTAssertNil(try registered(Self.chores, at: registration)["to"])
     }
 
+    /// An iPhone restored from a backup knows which computers have Pilot Light, with no key or
+    /// binding: the first look makes the key and claims the address, with no return to the front.
+    func testARestoredPhoneClaimsAtItsFirstLook() async throws {
+        let registration = try registration()
+        UserDefaults(suiteName: #function)?.set([PushKeys.normalized(Self.chores.host)], forKey: PushRegistration.notifiesKey)
+        registration.didRegister(Data([0xab, 0x12]))
+        await settle(registration)
+        XCTAssertEqual(relay.requests.map(\.path), [], "a claim with no grant to hold")
+        XCTAssertNotNil(registration.due(Self.chores))
+        await settle(registration)
+        XCTAssertEqual(relay.requests.map(\.path), ["/v1/phone/claim"])
+        XCTAssertNotNil(registration.due(Self.chores), "the claim's challenge hasn't come")
+        await settle(registration)
+        XCTAssertEqual(relay.requests.count, 1, "a claim at every look")
+    }
+
     /// A new token unbinds the old address with its secret, and claims the new one.
     func testANewTokenUnbindsTheOldAddressAndClaimsTheNew() async throws {
         let registration = try registration()
