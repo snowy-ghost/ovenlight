@@ -3,6 +3,7 @@ import GameplayKit
 import Network
 import os
 import StoreKitTest
+import class SwiftUI.UIHostingController
 import UserNotifications
 import XCTest
 @testable import Ovenlight
@@ -2129,6 +2130,38 @@ final class PilotLightSleepAlertTests: XCTestCase {
                        "The computer with Chores can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.")
         XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: []),
                        "Your computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.")
+    }
+
+    /// With notifications off, the sheet says so with a way to Settings, as the Pilot Light
+    /// screen does, though the computer is away and its own settings can't change.
+    @MainActor
+    func testTheSleepAlertSheetOpensSettingsWhileNotificationsAreOff() async throws {
+        let host = "sheet.tailabc123.ts.net", pilot = PilotLightStore.shared, push = PushRegistration.shared
+        pilot.took([host: .status(try status(["active": false, "alerts": true, "alertsDefault": true]))], proof: "apple:jws", asked: pilot.alertAnswers)
+        push.authorizationRead(.denied)
+        defer {
+            push.authorizationRead(.authorized)
+            pilot.ownerForgotten()
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: SleepAlertSheet(host: host, apps: ["Chores"]))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func find(_ label: String, in object: NSObject) -> NSObject? {
+            if object.isAccessibilityElement, object.accessibilityLabel == label { return object }
+            for element in object.accessibilityElements ?? [] {
+                if let element = element as? NSObject, let found = find(label, in: element) { return found }
+            }
+            return ((object as? UIView)?.subviews ?? []).lazy.compactMap { find(label, in: $0) }.first
+        }
+        var button: NSObject?
+        for _ in 0..<40 where button == nil {
+            button = find(PilotLightCopy.openSettings, in: window)
+            if button == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        let found = try XCTUnwrap(button, "no way to turn notifications on")
+        XCTAssertFalse(found.accessibilityTraits.contains(.notEnabled), "off while the computer is away")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer

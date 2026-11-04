@@ -843,15 +843,9 @@ struct PilotLightView: View {
     @ViewBuilder
     private var notificationsOff: some View {
         if push.denied {
-            VStack(spacing: 8) {
-                ProblemLabel(PilotLightCopy.notificationsOff)
-                Button("Open Settings") {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
-                }
-                .buttonStyle(.bordered)
-            }
-            .font(.subheadline)
-            .padding(.horizontal, 24)
+            NotificationsOff()
+                .font(.subheadline)
+                .padding(.horizontal, 24)
         }
     }
 
@@ -926,6 +920,19 @@ struct PilotLightView: View {
         }
         .sheet(isPresented: Binding(get: { policy != nil }, set: { if !$0 { policy = nil } })) {
             if let policy { SafariView(url: policy).ignoresSafeArea() }
+        }
+    }
+}
+
+/// Notifications turned off for Ovenlight in iOS Settings, with the way to turn them on.
+struct NotificationsOff: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            ProblemLabel(PilotLightCopy.notificationsOff)
+            Button(PilotLightCopy.openSettings) {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            .buttonStyle(.bordered)
         }
     }
 }
@@ -1150,6 +1157,7 @@ enum PilotLightCopy {
     static let isOn = "Pilot Light Is On"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
+    static let openSettings = "Open Settings"
     static let offInSettings = "Off in Settings"
     static let testTitle = isOn
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
@@ -1342,6 +1350,11 @@ struct SleepAlertSheet: View {
         let readOnly = !node.ownersOnlineHosts.contains(host)
         let offline = PilotLightCopy.changeWhileOnline(status.computer, apps: apps)
         return Form {
+            // Open Settings works whether or not the computer is away.
+            if push.denied {
+                Section { NotificationsOff().frame(maxWidth: .infinity) }
+                    .ovenlightRows()
+            }
             Section {
                 Toggle(PilotLightCopy.alertMe(status.computer, apps: apps), isOn: Binding(get: { alert.on }) { on in
                     change { $0.on = on; $0.isDefault = false }
@@ -1349,7 +1362,6 @@ struct SleepAlertSheet: View {
             } footer: {
                 FormFooter {
                     VStack(alignment: .leading, spacing: 8) {
-                        if push.denied { ProblemLabel(PilotLightCopy.notificationsOff) }
                         if let failure { ProblemLabel(failure) }
                         if readOnly, failure != offline { Text(offline) }
                         if let note = alert.defaultNote { Text(note) }
@@ -1359,6 +1371,7 @@ struct SleepAlertSheet: View {
             .ovenlightRows()
             // The switches and pickers beside their labels: the grouped style stacks a long value.
             .labeledContentStyle(.automatic)
+            .disabled(readOnly)
             if alert.on {
                 Section {
                     Toggle(PilotLightCopy.quietHours, isOn: Binding(get: { alert.quiet != nil }) { on in
@@ -1385,10 +1398,10 @@ struct SleepAlertSheet: View {
                 .labeledContentStyle(.automatic)
                 // The pickers show the computer's own time: a time of day as a date in UTC.
                 .environment(\.timeZone, .gmt)
+                .disabled(readOnly)
             }
         }
         .ovenlightGroupedBackground()
-        .disabled(readOnly)
         .announcing(failure)
         .announcing(readOnly ? offline : nil)
     }
