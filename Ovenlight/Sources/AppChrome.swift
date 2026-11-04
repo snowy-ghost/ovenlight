@@ -88,6 +88,7 @@ struct AppChrome: View {
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.top == 0 } action: { noTopInset = $0 }
         .background(
             WebViewObserver(webView: webView,
+                            gates: !PullsDown.fades(reduceMotion: reduceMotion),
                             onPull: { reveal(haptic: false) },
                             onScrollDown: { hide() },
                             onTouch: { hide() })
@@ -305,8 +306,9 @@ extension Color {
 /// shrinking into its icon: the cover's own pulls wait to see which way the finger goes, and
 /// start only when it goes down. With Reduce Motion on, or before iOS 26, a swipe down calls
 /// `back` instead, and the app leaves without following the finger. That swipe takes the
-/// touch from the view's own tap, so a flick never does both.
-private struct PullsDown: ViewModifier {
+/// touch from the view's own tap, so a flick never does both. There the cover's own pulls
+/// are off, so neither `Downward` nor the gate is installed.
+struct PullsDown: ViewModifier {
     let back: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -319,13 +321,14 @@ private struct PullsDown: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .gesture(Downward())
-            .highPriorityGesture(DragGesture(minimumDistance: Downward.slop).onEnded { drag in
-                // Far enough, or flicked: where the finger would come to rest.
-                let rest = drag.predictedEndTranslation
-                if rest.height > abs(rest.width), rest.height > 120 { back() }
-            }, including: Self.fades(reduceMotion: reduceMotion) ? .all : .subviews)
+        Group {
+            if Self.fades(reduceMotion: reduceMotion) { content } else { content.gesture(Downward()) }
+        }
+        .highPriorityGesture(DragGesture(minimumDistance: Downward.slop).onEnded { drag in
+            // Far enough, or flicked: where the finger would come to rest.
+            let rest = drag.predictedEndTranslation
+            if rest.height > abs(rest.width), rest.height > 120 { back() }
+        }, including: Self.fades(reduceMotion: reduceMotion) ? .all : .subviews)
     }
 
     /// Whether `other` could start the cover's pull from a touch on `view`: it sits on a view
@@ -344,6 +347,27 @@ private struct PullsDown: ViewModifier {
 
     private static let swiftUI = Bundle(for: UIHostingController<EmptyView>.self)
 
+    /// A recognizer that never takes a touch from anything: it only fails or succeeds, which
+    /// frees or fails the recognizers that wait on it. A touch that ends fails it.
+    class Bystander: UIGestureRecognizer {
+        override init(target: Any?, action: Selector?) {
+            super.init(target: target, action: action)
+            cancelsTouchesInView = false
+            delaysTouchesEnded = false
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            state = .failed
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            state = .failed
+        }
+
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    }
+
     /// Fails once one finger has gone down, freeing the cover's pulls that wait on it, and
     /// succeeds once it has gone any other way, or a second finger lands, which fails them.
     struct Downward: UIGestureRecognizerRepresentable {
@@ -352,14 +376,8 @@ private struct PullsDown: ViewModifier {
 
         func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
 
-        final class Recognizer: UIGestureRecognizer {
+        final class Recognizer: Bystander {
             private var start: CGPoint?
-
-            override init(target: Any?, action: Selector?) {
-                super.init(target: target, action: action)
-                cancelsTouchesInView = false
-                delaysTouchesEnded = false
-            }
 
             override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
                 if start == nil, numberOfTouches == 1 { start = location(in: nil) } else { state = .ended }
@@ -373,17 +391,7 @@ private struct PullsDown: ViewModifier {
                 state = dy > abs(dx) ? .failed : .ended
             }
 
-            override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-                state = .failed
-            }
-
-            override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-                state = .failed
-            }
-
             override func reset() { start = nil }
-            override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
-            override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
             override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
                 guard let view else { return false }
@@ -395,30 +403,13 @@ private struct PullsDown: ViewModifier {
     /// Sees every touch in the window the page is in, and succeeds at once on any that misses
     /// the views pulling down goes back from, which fails the cover's pulls: the page keeps its
     /// own gestures. On those views it fails, leaving the touch to their `Downward`.
-    final class Gate: UIGestureRecognizer {
+    final class Gate: Bystander {
         weak var page: UIView?
-
-        override init(target: Any?, action: Selector?) {
-            super.init(target: target, action: action)
-            cancelsTouchesInView = false
-            delaysTouchesEnded = false
-        }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             let pullsDown = touches.allSatisfy { $0.gestureRecognizers?.contains { $0 is Downward.Recognizer } == true }
             state = pullsDown ? .failed : .ended
         }
-
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-            state = .failed
-        }
-
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-            state = .failed
-        }
-
-        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
-        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
         override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
             // The page's own recognizers, and those in it, are the page's.
@@ -430,9 +421,11 @@ private struct PullsDown: ViewModifier {
 
 /// Watches the web view without taking it over: scrolling through key-value observation,
 /// and touches through a recognizer that never claims them. Scrolling up leaves the chrome
-/// as it is. It also keeps the cover's pulls off the page (`PullsDown.Gate`).
-private struct WebViewObserver: UIViewRepresentable {
+/// as it is. While the cover's pulls are on (`gates`), it also keeps them off the page
+/// (`PullsDown.Gate`).
+struct WebViewObserver: UIViewRepresentable {
     let webView: WKWebView
+    let gates: Bool
     let onPull: () -> Void
     let onScrollDown: () -> Void
     let onTouch: () -> Void
@@ -441,22 +434,31 @@ private struct WebViewObserver: UIViewRepresentable {
         let view = GateHolder()
         view.isUserInteractionEnabled = false
         view.gate.page = webView
+        view.gates = gates
         context.coordinator.attach(to: webView)
         return view
     }
 
-    /// Puts the gate on the window it is in.
+    /// Puts the gate on the window it is in, while `gates`.
     final class GateHolder: UIView {
         let gate = PullsDown.Gate()
+        var gates = false {
+            didSet { if gates != oldValue { place() } }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            place()
+        }
+
+        private func place() {
             gate.view?.removeGestureRecognizer(gate)
-            window?.addGestureRecognizer(gate)
+            if gates { window?.addGestureRecognizer(gate) }
         }
     }
 
     func updateUIView(_ uiView: GateHolder, context: Context) {
+        uiView.gates = gates
         context.coordinator.onPull = onPull
         context.coordinator.onScrollDown = onScrollDown
         context.coordinator.onTouch = onTouch

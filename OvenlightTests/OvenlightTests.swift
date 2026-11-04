@@ -1542,6 +1542,80 @@ final class CoverTests: XCTestCase {
     }
 }
 
+/// The open app's pull back to the launcher (`PullsDown`).
+@MainActor
+final class PullsDownTests: XCTestCase {
+    private func makeWindow() throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        return window
+    }
+
+    /// What can start the cover's pull from a touch on a view: a recognizer on a view that
+    /// holds it, short of the window, but not a long press, the pull's own or SwiftUI's.
+    func testOnlyAnAncestorsRecognizersMayPull() throws {
+        let window = try makeWindow()
+        let outer = UIView(), view = UIView(), inner = UIView()
+        window.addSubview(outer)
+        outer.addSubview(view)
+        view.addSubview(inner)
+        func mayPull(_ recognizer: UIGestureRecognizer, on holder: UIView) -> Bool {
+            holder.addGestureRecognizer(recognizer)
+            return PullsDown.mayPull(recognizer, over: view)
+        }
+        XCTAssertTrue(mayPull(UIPanGestureRecognizer(), on: outer), "a pan on a view that holds it")
+        XCTAssertFalse(mayPull(UILongPressGestureRecognizer(), on: outer), "a long press holds still")
+        XCTAssertFalse(mayPull(UIPanGestureRecognizer(), on: window), "the window's")
+        XCTAssertFalse(mayPull(UIPanGestureRecognizer(), on: inner), "one inside it")
+        XCTAssertFalse(mayPull(PullsDown.Downward.Recognizer(), on: outer), "the pull's own")
+
+        // The recognizers SwiftUI adds for a view's .onTapGesture.
+        let host = UIHostingController(rootView: Color.white.frame(width: 100, height: 100).onTapGesture {})
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+        func recognizers(in view: UIView) -> [UIGestureRecognizer] {
+            (view.gestureRecognizers ?? []) + view.subviews.flatMap(recognizers)
+        }
+        let swiftUI = recognizers(in: host.view).filter {
+            Bundle(for: type(of: $0)) == Bundle(for: UIHostingController<EmptyView>.self) && !($0.view is UIWindow)
+        }
+        XCTAssertFalse(swiftUI.isEmpty, "SwiftUI added no recognizer")
+        for recognizer in swiftUI {
+            let probe = UIView()
+            recognizer.view?.addSubview(probe)
+            XCTAssertFalse(PullsDown.mayPull(recognizer, over: probe), "\(type(of: recognizer))")
+        }
+    }
+
+    /// The app follows the finger only on iOS 26 and later, with Reduce Motion off.
+    func testGoingBackFadesBeforeIOS26OrWithReduceMotion() {
+        XCTAssertTrue(PullsDown.fades(reduceMotion: true))
+        if #available(iOS 26, *) {
+            XCTAssertFalse(PullsDown.fades(reduceMotion: false))
+        } else {
+            XCTAssertTrue(PullsDown.fades(reduceMotion: false))
+        }
+    }
+
+    /// Where going back fades, the cover's pulls are off, and the gate stays off the window.
+    func testTheGateSitsOnTheWindowOnlyWhileTheCoversPullsAreOn() throws {
+        let window = try makeWindow()
+        let holder = WebViewObserver.GateHolder()
+        func gated() -> Bool { window.gestureRecognizers?.contains { $0 is PullsDown.Gate } == true }
+        window.addSubview(holder)
+        XCTAssertFalse(gated())
+        holder.gates = true
+        XCTAssertTrue(gated())
+        holder.gates = false
+        XCTAssertFalse(gated())
+        holder.gates = true
+        holder.removeFromSuperview()
+        XCTAssertFalse(gated(), "the gate leaves with its view")
+    }
+}
+
 /// The safe areas as the simulators report them: the iPhone Duo's status bar runs down its
 /// trailing side, on the cover and open alike, and an iPhone's is above it upright and hidden
 /// on its side.
