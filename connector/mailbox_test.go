@@ -6098,6 +6098,22 @@ func TestNamesKeepsOnlyWhatIsAsked(t *testing.T) {
 	}
 }
 
+// A parse is charged what it can allocate: quoted tokens of a thousand spaces, each
+// escaped to three bytes apiece and copied by every parse step, cost a few bytes of
+// allocation for each byte of the body, not dozens.
+func TestNamesChargesAllocation(t *testing.T) {
+	text := strings.Repeat(`"`+strings.Repeat(" a", 1019)+`/"`, 2055)
+	want := map[string]bool{"/": true}
+	n := testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			names(text, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want)
+		}
+	}).AllocedBytesPerOp()
+	if n > 8*int64(len(text)) {
+		t.Errorf("a call allocates %d bytes for a body of %d", n, len(text))
+	}
+}
+
 // Past its budget, a body names nothing more by a reference, but each path written whole
 // still names itself, whether or not a run of path bytes can read it.
 func TestNamesBudget(t *testing.T) {

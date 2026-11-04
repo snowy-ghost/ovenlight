@@ -2336,7 +2336,7 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 // namesPath, the release's rule: a path written whole. The other is a reference resolved
 // against each of bases as a browser resolves it: after a quote, "(" or an unquoted
 // attribute's "=", everything up to its closer (the same quote, ")", or whitespace or
-// ">"), on one line and no longer than a recorded path, a "(" 's spaces trimmed; in a
+// ">"), on one line and no longer than a recorded path, ASCII spaces inside a "(" trimmed; in a
 // quoted srcset, each candidate's first word. A reference is read without its query or
 // fragment, never with a backslash (except the one escaping a quote's closer, as in JSON),
 // and is resolved only when its last segment is a dot
@@ -2359,7 +2359,7 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			from = append(from, base)
 		}
 	}
-	budget := 4*len(body) + 64<<10 // bytes read, and 256 for each parse's allocations
+	budget := 4*len(body) + 64<<10 // bytes read, and what each parse can allocate
 	resolve := func(ref string) {
 		budget -= len(ref)
 		ref, _, _ = strings.Cut(ref, "?")
@@ -2369,7 +2369,7 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			return
 		}
 		for _, base := range from {
-			budget -= len(ref) + 256
+			budget -= 24*len(ref) + 256
 			if u, err := base.Parse(ref); err == nil && u.Host == host && want[u.EscapedPath()] {
 				hits[u.EscapedPath()] = true
 			}
