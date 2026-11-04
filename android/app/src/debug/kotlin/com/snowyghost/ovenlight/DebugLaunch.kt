@@ -122,7 +122,7 @@ object DebugLaunch {
         val model = OvenlightApp.model
         // A key given now, after the model read the settings, starts the owner's node too.
         if (intent.hasExtra("authKey")) model.nodes.enableOwner()
-        intent.getStringExtra("joinInvite")?.let { link -> runCatching { URI(link) }.getOrNull()?.let { model.router.handle(it, model.registry.apps) } }
+        intent.getStringExtra("joinInvite")?.let { link -> runCatching { URI(link) }.getOrNull()?.let { model.router.handle(it) } }
         if (intent.getBooleanExtra("lockNow", false)) model.lock.lock()
         // The e2e's copy comes sooner than a person's would (see KeepWarm.settle).
         if (intent.hasExtra("keepWarmSettleSeconds")) KeepWarm.settle = intent.getIntExtra("keepWarmSettleSeconds", 10).seconds
@@ -131,7 +131,7 @@ object DebugLaunch {
             model.scope.launch { model.refreshSharing() }
         }
         intent.getStringExtra("openApp")?.let { name ->
-            model.router.handle(URI("ovenlight", "open", null, "app=$name", null), model.registry.apps)
+            model.router.handle(URI("ovenlight", "open", null, "app=$name", null))
         }
     }
 

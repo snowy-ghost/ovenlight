@@ -592,7 +592,8 @@ final class SafariClearTests: XCTestCase {
     /// Notes open, with a Safari view its page raised over it; `takeAway` then does what
     /// Ovenlight does, and the view goes with the cover.
     private func safariOverNotes(_ takeAway: (Router) -> Void) async throws {
-        let router = Router()
+        let apps = [notes, photos]
+        let router = Router(apps: { apps })
         let host = UIHostingController(rootView: CoverHost(router: router))
         _ = try window(host)
         router.open(notes)
@@ -607,11 +608,11 @@ final class SafariClearTests: XCTestCase {
     }
 
     func testATappedNotificationForAnotherAppTakesThePagesSafariViewAway() async throws {
-        try await safariOverNotes { $0.openNotification(host: photos.host, path: nil, apps: [notes, photos]) }
+        try await safariOverNotes { $0.openNotification(host: photos.host, path: nil) }
     }
 
     func testAnOvenlightLinkTakesThePagesSafariViewAway() async throws {
-        try await safariOverNotes { $0.handle(URL(string: "ovenlight://open?app=Photos")!, apps: [notes, photos]) }
+        try await safariOverNotes { $0.handle(URL(string: "ovenlight://open?app=Photos")!) }
     }
 
     func testOpeningAnotherAppTakesThePagesSafariViewAway() async throws {

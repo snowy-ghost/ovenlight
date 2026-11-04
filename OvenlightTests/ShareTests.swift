@@ -443,7 +443,7 @@ final class ShareTests: XCTestCase {
         let router = Router()
         let hold = UUID()
         router.hold(hold, true)
-        router.handle(try XCTUnwrap(URL(string: "ovenlight://join?invite=1")), apps: [])
+        router.handle(try XCTUnwrap(URL(string: "ovenlight://join?invite=1")))
         router.shareMayShow(handoff)
         router.hold(hold, false)
         XCTAssertEqual(router.sheet?.id.hasPrefix("join"), true)
