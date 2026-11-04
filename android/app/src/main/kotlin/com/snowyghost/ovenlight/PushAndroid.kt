@@ -49,7 +49,8 @@ class AndroidNotices(private val context: Context) : Notices {
     override fun removeChannel(id: String) = manager.deleteNotificationChannel(id)
 
     override fun post(channel: String, id: String, shown: PushPresentation, tap: String?) {
-        val open = Intent(context, MainActivity::class.java).setAction(OPEN_NOTIFICATION).apply { tap?.let { putExtra(SEALED, it) } }
+        // The tag is the tap's identity, which tells PendingIntents apart: two tags can share a hash code.
+        val open = Intent(context, MainActivity::class.java).setAction(OPEN_NOTIFICATION).setIdentifier(id).apply { tap?.let { putExtra(SEALED, it) } }
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(shown.title)
@@ -59,7 +60,7 @@ class AndroidNotices(private val context: Context) : Notices {
             .setGroup(shown.thread)
             .setSilent(shown.quiet)
             .setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(context, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU

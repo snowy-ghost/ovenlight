@@ -1,6 +1,9 @@
 package com.snowyghost.ovenlight
 
+import android.Manifest
+import android.app.Application
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -41,6 +44,7 @@ import javax.crypto.KeyGenerator
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -2666,6 +2670,23 @@ class FirebaseNotificationTests {
         assertFalse("an alert", OvenlightMessagingService.drawnByFirebase(message("s" to "sealed")))
         assertFalse("a wake", OvenlightMessagingService.drawnByFirebase(message("w" to "1")))
         assertFalse("an address", OvenlightMessagingService.drawnByFirebase(Intent("com.google.firebase.messaging.NEW_TOKEN").putExtra("token", "t")))
+    }
+}
+
+/** Android only: each notification's tap carries its own message, even where two tags share a hash code. */
+@RunWith(AndroidJUnit4::class)
+class NotificationTapTests {
+    @Test
+    fun testEachNotificationsTapOpensItsOwnMessage() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notices = AndroidNotices(context)
+        val tags = listOf("h Aa", "h BB")
+        assertEquals("the same hash code", tags[0].hashCode(), tags[1].hashCode())
+        for (tag in tags) notices.post("app", tag, PushPresentation("Bins", "Chores", "Tonight", "h", quiet = false), "sealed $tag")
+        val shown = context.getSystemService(NotificationManager::class.java).activeNotifications.associate { it.tag to it.notification.contentIntent }
+        assertNotEquals(shown.getValue(tags[0]), shown.getValue(tags[1]))
+        for (tag in tags) assertEquals("sealed $tag", shadowOf(shown.getValue(tag)).savedIntent.getStringExtra(AndroidNotices.SEALED))
     }
 }
 
