@@ -99,7 +99,7 @@ func validateFeedback(req feedbackRequest) (string, []byte, error) {
 	case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model:
 		perPixel = 8
 	}
-	// Ovenlight for Android up to 1.1.2 lays a screenshot out at its column's width, and
+	// Ovenlight for Android (1.0.0 and 1.1.0) lays a screenshot out at its column's width, and
 	// Compose holds a height under 2^18 - 1 pixels only beside a width under 2^13 - 1. A
 	// screenshot no more than 32 times as tall as it's wide fits any such column, and that
 	// still takes in the page of an Android freeform window however narrow it is. A wide
