@@ -1282,7 +1282,7 @@ class AppPage(
             }
             val unloads = unloads
             // The history item's own, unless a next page has already taken its place.
-            val item = view.copyBackForwardList().currentItem?.takeIf { url != null && withoutFragment(it.url) == withoutFragment(url) }
+            val item = view.copyBackForwardList().currentItem?.takeIf { withoutFragment(it.url) == withoutFragment(url) }
             val byGet = loadedByGet(mainFrameRequest, url, item?.originalUrl, sharedAddress)
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             view.evaluateJavascript(PageLook.script) {
