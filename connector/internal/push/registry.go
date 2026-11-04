@@ -96,7 +96,7 @@ func validFCMToken(t string) bool {
 }
 
 // ID is the address as one string, its transport first: the same for one phone however
-// it registers, and for an APNs token in either environment (see DropAddresses).
+// it registers, and for an APNs token in either environment (see Refused).
 func (a *Address) ID() string {
 	switch {
 	case a == nil:
@@ -142,7 +142,7 @@ func OpenRegistry(path string) (*Registry, error) {
 		os.Rename(path, path+".damaged") // the next save writes a new one, kept aside or not
 		return r, nil
 	}
-	// An address saved without a valid grant loses it, as DropGrants takes one: the
+	// An address saved without a valid grant loses it, as Refused takes one: the
 	// relay refuses a whole batch for one item with no grant, or one it can't read. The
 	// phone hands its address on again once the relay confirms its grant.
 	for i, reg := range f.Devices {
@@ -177,37 +177,36 @@ func (r *Registry) Remove(app, device, key, userID string) (bool, error) {
 	})
 }
 
-// DropAddresses forgets these addresses, which their push service no longer takes. Each
-// registration at one keeps its key and switches without it, so the phone's copies still
-// go, and it takes no push until it registers a new address. Only the exact address goes,
-// the same transport, token and, for APNs, environment: anyone can register another
-// phone's token in the other environment, whose pushes APNs turns down, and that phone's
-// own registrations keep it.
-func (r *Registry) DropAddresses(gone []Address) error {
-	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
-		changed := false
-		for i, reg := range regs {
-			if reg.To != nil && slices.ContainsFunc(gone, reg.To.is) {
-				regs[i].To, regs[i].Grant, changed = nil, "", true
-			}
-		}
-		return regs, changed
-	})
-	return err
-}
-
-// DropGrants forgets the addresses of the registrations these pushes went to, which the
-// relay answered not_allowed: the phone no longer allows the grant, or has no binding
-// there. Only a registration still at that exact address with that grant loses it: the
+// Refused forgets, in one save, the addresses the relay's answers to these pushes turn
+// down, results[i] being sent[i]'s. One answered gone goes, as its push service no longer
+// takes it. One answered not_allowed goes from only the registrations at that exact
+// address with that grant, which the phone no longer allows or has no binding for: the
 // grant stays the same when the phone's address changes, so a push still on its way to
-// the old address mustn't take the new one. Each keeps its key, as with DropAddresses, so
-// the phone's copies still go, and takes no push until the phone registers again with a
-// grant the relay confirmed.
-func (r *Registry) DropGrants(denied []Outgoing) error {
+// the old address mustn't take the new one. Only the exact address goes, the same
+// transport, token and, for APNs, environment: anyone can register another phone's token
+// in the other environment, whose pushes APNs turns down, and that phone's own
+// registrations keep it. Each registration keeps its key and switches without its
+// address, so the phone's copies still go, and it takes no push until it registers again
+// with a grant the relay confirmed.
+func (r *Registry) Refused(sent []Outgoing, results []Result) error {
+	var gone []Address
+	var denied []Outgoing
+	for i, res := range results[:min(len(results), len(sent))] {
+		switch res.Status {
+		case StatusGone:
+			gone = append(gone, sent[i].To)
+		case StatusNotAllowed:
+			denied = append(denied, sent[i])
+		}
+	}
+	if len(gone) == 0 && len(denied) == 0 {
+		return nil
+	}
 	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
 		changed := false
 		for i, reg := range regs {
-			if reg.To != nil && reg.Grant != "" && slices.ContainsFunc(denied, func(o Outgoing) bool { return o.Grant == reg.Grant && reg.To.is(o.To) }) {
+			if reg.To != nil && (slices.ContainsFunc(gone, reg.To.is) ||
+				reg.Grant != "" && slices.ContainsFunc(denied, func(o Outgoing) bool { return o.Grant == reg.Grant && reg.To.is(o.To) })) {
 				regs[i].To, regs[i].Grant, changed = nil, "", true
 			}
 		}

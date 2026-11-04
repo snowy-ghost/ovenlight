@@ -1020,20 +1020,20 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	}
 	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
 		Path: path, ID: push.NewID(), At: p.now().Unix()}
-	outs, sentTo := make([]push.Outgoing, 0, len(devices)), make([]push.Registration, 0, len(devices))
+	outs := make([]push.Outgoing, 0, len(devices))
 	for _, reg := range sealable(devices) {
 		sealed, err := push.Seal(reg.key, msg)
 		if err != nil {
 			log.Printf("[%s] notifications: sealing for a device: %v", slug, err)
 			continue
 		}
-		outs, sentTo = append(outs, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed}), append(sentTo, reg.Registration)
+		outs = append(outs, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed})
 	}
 	if len(outs) == 0 {
 		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
-	sent := p.settle(slug, sentTo, results)
+	sent := p.settle(slug, outs, results)
 	if err != nil {
 		err = relayRefusal(err)
 		if ne := (*notifyError)(nil); errors.As(err, &ne) && ne.code == codeNotSubscribed {
@@ -1065,32 +1065,19 @@ func sealable(regs []push.Registration) []keyed {
 // settle drops the registrations whose address their push service no longer takes, or
 // whose grant the phone no longer allows, counts the alerts the relay's line of
 // push.LinePhones didn't deliver, and says where the message went.
-func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
+func (p *pilot) settle(slug string, sent []push.Outgoing, results []push.Result) notified {
 	var out notified
-	var gone []push.Address
-	var denied []push.Outgoing
-	for i, res := range results {
+	for _, res := range results {
 		switch res.Status {
 		case push.StatusSent:
 			out.Devices++
 		case push.StatusPhoneLimit:
 			out.PhoneLimit++
-		case push.StatusGone:
-			gone = append(gone, *regs[i].To)
-		case push.StatusNotAllowed:
-			denied = append(denied, push.Outgoing{To: *regs[i].To, Grant: regs[i].Grant})
 		}
 	}
 	p.counts.phoneLimit(slug, out.PhoneLimit)
-	if len(gone) > 0 {
-		if err := p.reg.DropAddresses(gone); err != nil {
-			log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
-		}
-	}
-	if len(denied) > 0 {
-		if err := p.reg.DropGrants(denied); err != nil {
-			log.Printf("notifications: forgetting the addresses of phones that no longer allow them: %v", err)
-		}
+	if err := p.reg.Refused(sent, results); err != nil {
+		log.Printf("notifications: forgetting the addresses of phones that no longer take them: %v", err)
 	}
 	return out
 }
@@ -1631,16 +1618,14 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	watching, held := beat.Watching, beat.Refused
 	// The down messages whose phone doesn't allow their grant: the relay doesn't watch
 	// them, and their registrations go without the address.
-	var denied []push.Outgoing
+	answers := make([]push.Result, len(down))
 	for _, i := range beat.NotAllowed {
 		if err == nil && i >= 0 && i < len(down) {
-			denied = append(denied, down[i])
+			answers[i].Status = push.StatusNotAllowed
 		}
 	}
-	if len(denied) > 0 {
-		if err := p.reg.DropGrants(denied); err != nil {
-			log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow the sleep alert: %v", err)
-		}
+	if err := p.reg.Refused(down, answers); err != nil {
+		log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow the sleep alert: %v", err)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

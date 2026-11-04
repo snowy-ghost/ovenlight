@@ -1989,15 +1989,9 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		copies, err = p.relay.Wake(ctx, r.proof, conn, devices[k:])
 		results = append(results, copies...)
 	}
-	var gone []push.Address
-	var denied []push.Outgoing
+	sent := make([]push.Outgoing, len(devices))
 	for i, res := range results {
-		switch res.Status {
-		case push.StatusGone:
-			gone = append(gone, devices[i].To)
-		case push.StatusNotAllowed:
-			denied = append(denied, push.Outgoing{To: devices[i].To, Grant: devices[i].Grant})
-		}
+		sent[i] = push.Outgoing{To: devices[i].To, Grant: devices[i].Grant}
 		switch {
 		case owed[i] == "":
 		case res.Status == push.StatusPaced:
@@ -2011,15 +2005,8 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 			done[owed[i]] = devices[i].Record
 		}
 	}
-	if len(gone) > 0 {
-		if err := p.reg.DropAddresses(gone); err != nil {
-			log.Printf("Pilot Light: forgetting phones their push service no longer takes: %v", err)
-		}
-	}
-	if len(denied) > 0 {
-		if err := p.reg.DropGrants(denied); err != nil {
-			log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow wakes: %v", err)
-		}
+	if err := p.reg.Refused(sent, results); err != nil {
+		log.Printf("Pilot Light: forgetting the addresses of phones that no longer take wakes: %v", err)
 	}
 	if err != nil {
 		log.Printf("Pilot Light: waking phones for their new copies: %v", err)
