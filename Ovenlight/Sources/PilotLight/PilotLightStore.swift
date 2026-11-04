@@ -589,11 +589,10 @@ struct PilotLightStatus: Decodable, Equatable {
     /// When the purchase stops counting, as the relay last told the connector: none before its
     /// first answer.
     var expires: Date?
-    /// The sleep alert: whether it's on now (none from a connector before its settings),
-    /// whether that follows the computer's battery and lid because nobody set it, and the
-    /// quiet hours, in the computer's local time.
+    /// The sleep alert: whether it's on now, whether that follows the computer's battery and
+    /// lid because nobody set it, and the quiet hours, in the computer's local time.
     var alerts: Bool?
-    var alertsDefault: Bool?
+    var alertsDefault = false
     var quiet: QuietHours?
     /// The computer's current offset from UTC, in minutes.
     var utcOffset: Int?
@@ -664,7 +663,7 @@ struct PilotLightStatus: Decodable, Equatable {
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
         alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)).flatMap { $0 }
-        alertsDefault = try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)
+        alertsDefault = (try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)).flatMap { $0 } ?? false
         quiet = (try? c.decodeIfPresent(QuietHours.self, forKey: .quiet)).flatMap { $0 }
         // Within a day either way, in minutes: another can't be a zone, and `zone` multiplies it.
         utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
@@ -732,7 +731,7 @@ struct SleepAlert: Equatable {
 
     init(_ status: PilotLightStatus) {
         let quiet = status.quiet.flatMap { QuietHours.minutes($0.from) != nil && QuietHours.minutes($0.to) != nil ? $0 : nil }
-        self.init(on: status.alerts ?? false, isDefault: status.alertsDefault ?? false, quiet: quiet)
+        self.init(on: status.alerts ?? false, isDefault: status.alertsDefault, quiet: quiet)
     }
 
     /// "On", "Off" or the quiet hours, in the phone's locale, or while it's on and the relay
@@ -994,9 +993,8 @@ struct PilotLightComputers: View {
         return nil
     }
 
-    /// The sleep alert's row: while Pilot Light is on, for a connector that has its settings,
-    /// which brought `alertsDefault`.
-    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alertsDefault != nil }
+    /// The sleep alert's row: while Pilot Light is on, for a computer that said how it's set.
+    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alerts != nil }
     /// The computers that show the row, by admin host: with more than one, each is named.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
         computers.keys.sorted().filter { if case .status(let status) = computers[$0] { showsSleepAlert(status, covered: covered) } else { false } }

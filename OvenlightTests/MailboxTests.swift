@@ -2016,15 +2016,12 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(quiet.utcOffset, -300)
         XCTAssertEqual(quiet.computer, "Riley’s Mac")
         XCTAssertNil(try status(["computer": ""]).computer)
-        // The row shows while Pilot Light is on and the computer's connector has the alert's
-        // settings: `alertsDefault` came with them, while `alerts` is older.
+        // The row shows while Pilot Light is on.
         XCTAssertTrue(PilotLightComputers.showsSleepAlert(quiet, covered: true))
         XCTAssertFalse(PilotLightComputers.showsSleepAlert(quiet, covered: false))
-        XCTAssertFalse(PilotLightComputers.showsSleepAlert(try status([:]), covered: true), "a connector before the alert's settings")
-        XCTAssertFalse(PilotLightComputers.showsSleepAlert(try status(["alerts": true]), covered: true), "a connector before the alert's settings")
         // Rows are named only when more than one computer has one.
-        let old = PilotLightStore.Computer.status(try status(["alerts": true])), new = PilotLightStore.Computer.status(quiet)
-        XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": old, "c": .tooOld], covered: true), ["a"])
+        let new = PilotLightStore.Computer.status(quiet)
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "c": .tooOld], covered: true), ["a"])
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": new], covered: true), ["a", "b"])
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": new], covered: false), [])
         // Each row's header, with several computers.
