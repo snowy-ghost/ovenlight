@@ -350,8 +350,7 @@ final class MembershipNode: ObservableObject {
         log = Logger(subsystem: "com.snowyghost.ovenlight", category: id == Membership.ownerID ? "node" : "node.guest")
         front.listenerFailed = { [weak self] in
             Task { @MainActor in
-                guard let self else { return }
-                if await self.front.ensureRunning() { self.routeStores() }
+                await self?.ensureFront()
             }
         }
     }
@@ -364,7 +363,7 @@ final class MembershipNode: ObservableObject {
     /// died while Ovenlight was suspended. Face ID prompts make the app briefly inactive
     /// without backgrounding it; a live node survives those and every other foreground.
     func ensureRunning() async {
-        if await front.ensureRunning() { routeStores() }
+        await ensureFront()
         if node != nil {
             guard !isCheckingHealth else { return }
             isCheckingHealth = true
@@ -375,6 +374,13 @@ final class MembershipNode: ObservableObject {
             await stop()
         }
         await start()
+    }
+
+    /// Starts the front proxy, unless the node logs out or is forgotten: a view made then would
+    /// go through the node on its way out.
+    private func ensureFront() async {
+        guard !forgetting else { return }
+        if await front.ensureRunning() { routeStores() }
     }
 
     /// Asks the node's local API over the loopback listener, the same one the web views'
@@ -411,7 +417,7 @@ final class MembershipNode: ObservableObject {
     func start(within limit: Duration? = nil) async {
         await inOrder(within: limit ?? stepLimit) { [self] in
             guard !forgetting else { return }
-            if await front.ensureRunning() { routeStores() }
+            await ensureFront()
             guard node == nil, let settings = settings() else { return }
             generation += 1
             send(.start)

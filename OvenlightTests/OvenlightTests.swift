@@ -3285,6 +3285,27 @@ final class NodeManagerTests: XCTestCase {
         XCTAssertFalse(lost)
         stuck.offer(())
     }
+
+    /// A return to the front while the node logs out leaves the front proxy stopped, so a web
+    /// view made then can't go through the node on its way out.
+    @MainActor
+    func testALogoutKeepsTheFrontProxyStopped() async throws {
+        let id = UUID().uuidString
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "logout-test") }
+        defer { try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id)) }
+        await node.start()
+        XCTAssertTrue(node.front.isRunning)
+        node.askLoopback = { _ in true }
+        node.sendLogout = { _ in }
+        let closing = FirstResult<Void>(), released = FirstResult<Void>()
+        node.closeNode = { closing.offer(()); await released.value; try await $0.close() }
+        let logout = Task { await node.logOutAndForget() }
+        await closing.value
+        await node.ensureRunning()
+        XCTAssertFalse(node.front.isRunning, "back on during the logout")
+        released.offer(())
+        await logout.value
+    }
 }
 
 /// iOS dials loopback, link-local and the phone's own addresses past the node's proxy, so a node
