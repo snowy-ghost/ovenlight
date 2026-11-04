@@ -1254,6 +1254,39 @@ class WebViewPoolTests {
     }
 
     /**
+     * A form the person submitted couldn't reach the computer, as a link they tapped: the copy
+     * opens over the live page. WebView asks nothing of the app for a POST, so no tap is told
+     * apart: any load of the app's own page that fails goes the same way.
+     */
+    @Test
+    fun testASubmittedFormThatCantReachTheComputerOpensTheCopy() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { request ->
+            when {
+                copyMade.value != null || !reachable.get() -> null
+                request.url.path == "/notes" -> WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    "<!doctype html><title>Notes</title><form method='post' action='/notes'><button style='position:fixed;inset:0;font-size:40px'>Save</button></form>".byteInputStream(),
+                )
+                else -> live()
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.view.loadUrl("${app.startURL}notes") }
+        waitFor("the live notes page") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.title") == "Notes" }
+        reachable.set(false)
+        tap(
+            onMain {
+                val at = IntArray(2).also(page.view::getLocationOnScreen)
+                (at[0] + page.view.width / 2f) to (at[1] + page.view.height / 2f)
+            },
+        )
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
      * A live page whose computer goes gives way to its copy as it comes back on screen, unless
      * the person has touched it since: it stays live, and the next return checks again.
      */

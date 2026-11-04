@@ -3775,6 +3775,23 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(webView.url?.path, "/")
     }
 
+    /// A form the person submitted couldn't reach the computer, which counts as a link they
+    /// tapped: the copy opens over the live page.
+    func testASubmittedFormThatCantReachTheComputerOpensTheCopy() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        try await simulateLive("/notes", "<form method='post' action='/save'><button>Save</button></form>", in: webView)
+        _ = try await run("document.querySelector('button').click(); return ''", in: webView)
+        try await Task.sleep(for: .milliseconds(300))
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        for _ in 0..<5000 where coordinator.copyMade == nil { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+    }
+
     /// A step Back as the copy's first page loads, after it commits and before it finishes,
     /// from a swipe held across the crossing or the page's own `history.back()`. The step is
     /// refused, and WebKit stops that page before it asks: it loads again.

@@ -338,8 +338,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var appDownLoads = 0
     /// One of them was just cancelled, which WebKit reports as a failed load.
     private var cancelledAppDown = false
-    /// The page's latest navigation is a link the person tapped (see `isTap`), not one the
-    /// page started itself.
+    /// The page's latest navigation is a link the person tapped or a form they submitted (see
+    /// `isTap` and `isSubmit`), not one the page started itself.
     private var tapped = false
     /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
     /// private, for tests.
@@ -1289,7 +1289,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             return decisionHandler(.cancel)
         }
-        if isMainFrame { tapped = Self.isTap(action) || notified }
+        if isMainFrame { tapped = Self.isTap(action) || Self.isSubmit(action) || notified }
         switch decision {
         case .allow where action.shouldPerformDownload:
             // `<a download>`, of the app's own pages or of a blob or data URL. Answered at once:
@@ -1333,6 +1333,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private static func isTap(_ action: WKNavigationAction) -> Bool {
         // sourceFrame is declared nonnull but can be nil for navigations the app started.
         action.navigationType == .linkActivated && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
+    }
+
+    /// A form submitted in the app's main frame, which counts as the person's own as a tap does
+    /// (a script's `submit()` too). A resubmission is never theirs: it's turned into a load of
+    /// the page (see `decidePolicyFor`).
+    private static func isSubmit(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .formSubmitted && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
     }
 
     /// A shared app answering 403 may have been unshared: ask its connector once. An
@@ -1534,8 +1541,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if ns.domain == "WebKitErrorDomain" && ns.code == Self.frameLoadInterrupted { return }
         }
         // Once the app has rendered, a failed load (offline, a file WebKit can't show)
-        // leaves the page as it is. A link the person tapped says so when it can't reach the
-        // computer; what the page loads by itself, a reload on a timer say, never does.
+        // leaves the page as it is. A link the person tapped, or a form they submitted, says so
+        // when it can't reach the computer; what the page loads by itself, a reload on a timer
+        // say, never does.
         if hasLoadedOnce {
             if tapped, ns.domain == NSURLErrorDomain,
                Self.unreachable.contains(ns.code) || usesNode && Self.retryableThroughNode.contains(ns.code) {
