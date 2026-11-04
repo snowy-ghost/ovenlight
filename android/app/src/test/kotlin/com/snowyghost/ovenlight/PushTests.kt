@@ -1350,7 +1350,7 @@ class PushTests {
         val sealed = sealing.sealPush(app, key)
         delivery.receive(mapOf("s" to sealed), now)
         val shown = PushPresentation("Bins tonight", "Chores", "Green bin out by 8.", host, quiet = false)
-        assertEquals(listOf(FakeNotices.Posted(PushChannels.app(host), "a", shown, sealed)), notices.posted)
+        assertEquals(listOf(FakeNotices.Posted(PushChannels.app(host), "$host a", shown, sealed)), notices.posted)
         val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"id":"d","at":1760300000}"""
         delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
         assertEquals("the sleep alert, on its own channel, opening no app", PushChannels.COMPUTERS to null, notices.posted.last().let { it.channel to it.tap })
@@ -1370,6 +1370,19 @@ class PushTests {
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString("record".toByteArray())), now)
         assertEquals("nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
         assertEquals("each wake runs the mailbox, with its record", listOf(null, "record"), woken)
+    }
+
+    /** Two apps' messages with the same ID each show: one never replaces the other, or comes quietly as seen before. */
+    @Test
+    fun testTwoAppsMessagesWithTheSameIDBothShow() = runTest {
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
+        val now = Instant.ofEpochSecond(1_760_300_060)
+        for (host in listOf("chores.example.ts.net", "guide.other.ts.net")) {
+            val key = keys.key(host, owner = false, create = true)!!
+            delivery.receive(mapOf("s" to sealing.sealPush("""{"v":1,"kind":"app","host":"$host","app":"A","title":"Hi","id":"a","at":1760300000}""", key)), now)
+        }
+        assertEquals(2, notices.posted.map { it.id }.toSet().size)
+        assertFalse("the second came as seen before", notices.posted.last().shown.quiet)
     }
 
     /** An app turned off in its menu shows nothing that arrives for it, though its connector hasn't heard yet and still sends. */
@@ -2548,7 +2561,7 @@ class PushMessageTests {
 
         delivery.receive(mapOf("s" to sealed), now.plusSeconds(5))
         val again = notices.posted.last()
-        assertEquals("under the same ID, so it replaces itself", "a1", again.id)
+        assertEquals("under the same ID, so it replaces itself", shown.id, again.id)
         assertTrue("the same message again comes quietly", again.shown.quiet)
 
         notices.posted.clear()

@@ -332,8 +332,10 @@ class PushDelivery(
         val key = message.key?.takeIf { it.isNotEmpty() && (message.kind == "down" || message.kind == "up") }
         // FCM may hand them over out of order: the older one shows nothing.
         if (key != null && seen.superseded(key, message.at, now, allClear = message.kind == "up")) return
-        val shown = PushPresentation.of(message, now, seen.note(message.id, message.at, message.until, now)) ?: return
-        notices.post(channel, key ?: message.id, shown, sealed.takeIf { message.kind == "app" })
+        // Another's message under the same ID neither replaces it nor comes quietly as seen: an app's is under its host.
+        val tag = key ?: "${message.host?.let(Discovery::normalizedHost) ?: message.kind} ${message.id}"
+        val shown = PushPresentation.of(message, now, seen.note(tag, message.at, message.until, now)) ?: return
+        notices.post(channel, tag, shown, sealed.takeIf { message.kind == "app" })
         key?.let { seen.shown(it, message.at, now) }
     }
 }
