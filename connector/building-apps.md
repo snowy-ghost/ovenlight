@@ -388,7 +388,7 @@ also says when the copy was made, and the handle becomes a small tag that says s
   (`overscroll-behavior: none` on the page): pulling down is how people reach the menu,
   and Reload is in it.
 - Put no controls in the top center of the page (120 by 28 points): taps there can go to
-  the handle, and on iPhone so can a drag down, which goes home.
+  the handle, and on iPhone a drag down there goes home.
 
 **Navigation.** Back goes back: a swipe from the left edge on iPhone, as in Safari, and
 the back gesture (from either edge) or button on Android. Give each screen a real history
