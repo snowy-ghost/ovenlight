@@ -17,10 +17,19 @@ enum CopyCertificate {
     /// Held while the Keychain holds a key and certificate, so one open doesn't sweep another's.
     private static let keychain = NSLock()
 
+    /// Deletes every key and certificate in the Keychain. Ovenlight keeps no other key or
+    /// certificate there, so any it finds were left by an open ended before it could delete
+    /// them, and they name the host. Run at launch as well as before each identity is made.
+    static func sweepLeftovers() { keychain.withLock(deleteAll) }
+
+    /// With `keychain` held.
+    private static func deleteAll() {
+        for kind in [kSecClassKey, kSecClassCertificate] { SecItemDelete([kSecClass: kind] as CFDictionary) }
+    }
+
     /// A new certificate for `host`, with a new key, and the identity to serve it with. The
     /// Keychain holds the two only until the identity is read: an item there outlives
-    /// Ovenlight, and the certificate names the host. Ovenlight keeps no other key or
-    /// certificate there, so any it finds were left by one ended before it could delete them.
+    /// Ovenlight, and the certificate names the host.
     static func identity(for host: String, now: Date = .now) throws -> (identity: SecIdentity, certificate: Data) {
         let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
         guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, nil), let publicKey = SecKeyCopyPublicKey(key),
@@ -37,7 +46,7 @@ enum CopyCertificate {
         let label = UUID().uuidString
         let items: [[CFString: Any]] = [[kSecClass: kSecClassKey, kSecAttrLabel: label], [kSecClass: kSecClassCertificate, kSecAttrLabel: label]]
         return try keychain.withLock {
-            for kind in [kSecClassKey, kSecClassCertificate] { SecItemDelete([kSecClass: kind] as CFDictionary) }
+            deleteAll()
             defer { items.forEach { SecItemDelete($0 as CFDictionary) } }
             for (item, value) in zip(items, [key, certificate] as [Any]) {
                 let added = SecItemAdd(item.merging([kSecValueRef: value, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, nil)

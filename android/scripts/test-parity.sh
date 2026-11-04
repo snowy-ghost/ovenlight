@@ -47,6 +47,7 @@ testTheKeychainServesIt                         # iPhone only, as above
 testEachIdentityWithTheCertificateItServes      # iPhone only, as above
 testOnlyTheCopyServersCertificateForTheAppsHost # iPhone only, as above
 testAKeyAndCertificateLeftInTheKeychainGoWithTheNextIdentity # iPhone only, as above
+testTheLaunchSweepTakesOnlyALeftoverKeyAndCertificate # iPhone only, as above
 testTheRuleListsOfAppsGoneAreSwept              # iPhone only: Android keeps no rule list, since its interceptor fences the copy (testCopyContentRulesLetOnlyTheAppsAddressThrough)
 testOnlyASleepAlertThatSoundsIsTimeSensitive   # iPhone only: a Focus's time-sensitive interruption level; Android's sleep alert channel sets how it sounds
 testTheCopyIsRefusedWithoutItsTrust             # iPhone only: Android has no trust step, and a view serves only its own session's copy (testOnlyTheAppsOwnHost)
