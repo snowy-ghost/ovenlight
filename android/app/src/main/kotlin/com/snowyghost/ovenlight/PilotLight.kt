@@ -680,6 +680,8 @@ class PilotLightStore(
         }
         // Once per purchase, ever: a refusal isn't asked again in a later launch.
         if (preferences.getString(ASKED_KEY) == proof) return
+        // Owed too, so a return sends it once notifications are allowed, though the process ends with the question.
+        testOwed = proof
         mutableNotificationQuestion.value = proof
     }
 
