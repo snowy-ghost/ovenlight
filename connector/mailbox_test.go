@@ -2308,9 +2308,9 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}},
 		{"17 starter after an older build", func(t *testing.T, s *scene) {
-			// A starter an older connector built asked for every path of the owner's: the
-			// first build here still does, but keeps none the start page doesn't lead to,
-			// and the next asks for none of them.
+			// A starter an older connector built asked for every path of the owner's: a
+			// build here starts again from the start page, so it keeps none the start page
+			// doesn't lead to, and the next asks for none of them.
 			n := s.d.nodes["coach"]
 			for _, p := range []string{"/", "/app.js", "/api/search/divorce-lawyer"} {
 				getAs(n, ownerID, p)
@@ -2333,6 +2333,43 @@ func TestMailboxScenarios(t *testing.T) {
 			if slices.Contains(a.asked, "Sam /api/search/divorce-lawyer") || !slices.Contains(a.asked, "Sam /app.js") {
 				t.Errorf("asked, a pace later: %v", a.asked)
 			}
+		}},
+		{"17 starter asks only what this build's answers name", func(t *testing.T, s *scene) {
+			// Once the start page names the upload no more, the next build doesn't ask for it
+			// as Sam, though the last one kept it.
+			n, a := s.d.nodes["coach"], s.apps["coach"]
+			a.relRef.Store("/uploads/7f3a-ultrasound.png")
+			for _, p := range []string{"/", "/app.js", "/uploads/7f3a-ultrasound.png"} {
+				getAs(n, ownerID, p)
+			}
+			sam := s.invite("coach", "Sam")
+			s.round(0)
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/uploads/7f3a-ultrasound.png"}) {
+				t.Fatalf("the starter: %+v", man)
+			}
+			a.relRef.Store("/app.js")
+			a.mu.Lock()
+			a.asked = nil
+			a.mu.Unlock()
+			s.write("coach")
+			s.round(mailboxPace)
+			a.mu.Lock()
+			asked := slices.Clone(a.asked)
+			a.mu.Unlock()
+			if slices.Contains(asked, "Sam /uploads/7f3a-ultrasound.png") {
+				t.Errorf("asked, once the start page names it no more: %v", asked)
+			}
+			stored, _ := n.copies.Requests(starterMember(sam.invite.ID))
+			var paths []string
+			for _, req := range stored {
+				paths = append(paths, req.Path)
+			}
+			slices.Sort(paths)
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/app.js"}) || !slices.Equal(paths, []string{"/", "/app.js"}) {
+				t.Errorf("the starter: %+v, its requests %v", man, paths)
+			}
+			sam.gone = true
+			s.d.cancelInvite(sam.invite.ID)
 		}},
 		{"17 starter shared data", func(t *testing.T, s *scene) {
 			// Data the app answers everyone alike, named by the script the start page names,
