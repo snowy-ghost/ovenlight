@@ -210,8 +210,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                             Warning(PilotLightCopy.NOTIFICATIONS_OFF, Modifier.padding(horizontal = 16.dp))
                             TextButton(onClick = state.openNotificationSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
                         }
-                    } else if (!state.sleepAlertShows && state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.sleepAlert?.on == true }) {
-                        // Only while some computer's alert is on: one turned off, or none to have, is the person's choice.
+                    } else if (!state.sleepAlertShows && state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }) {
+                        // Only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
                         Column {
                             Warning(PilotLightCopy.SLEEP_ALERT_BLOCKED, Modifier.padding(horizontal = 16.dp))
                             TextButton(onClick = state.openSleepAlertSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }

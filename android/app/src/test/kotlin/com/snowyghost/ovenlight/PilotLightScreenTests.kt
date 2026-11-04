@@ -270,7 +270,7 @@ class PilotLightScreenTests {
     private val computer = PilotLightCopy.computer(null, listOf("Recipes"))
 
     private fun alerting(alert: SleepAlert?, name: String? = null, checkedIn: java.time.Instant? = java.time.Instant.EPOCH) =
-        mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name, checkedIn = checkedIn)))
+        mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name, checkedIn = checkedIn, answered = java.time.Instant.EPOCH)))
 
     private fun openSheet() = composeRule.onNodeWithText(PilotLightCopy.SLEEP_ALERT).performScrollTo().performClick()
 
@@ -350,7 +350,7 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.ALERT_NOT_WATCHED)
     }
 
-    /** Android's setting blocks nothing the person wants when no computer's sleep alert is on: off on purpose, too old to have one, or none answered. */
+    /** Android's setting blocks nothing the person wants when no computer's sleep alert is on: off on purpose, answered too old to have one, or none there. A computer not heard from this launch may have it on. */
     @Test
     fun testTheBlockedSleepAlertWarningWaitsForAnAlertThatIsOn() {
         var state by mutableStateOf(
@@ -362,6 +362,8 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
         state = state.copy(computers = emptyMap())
         assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, expires = java.time.Instant.EPOCH))))
+        assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED)
         state = state.copy(computers = alerting(SleepAlert(on = true), checkedIn = null))
         assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED)
     }
