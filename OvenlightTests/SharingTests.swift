@@ -2468,12 +2468,12 @@ final class RouterTests: XCTestCase {
 
     func testInviteOpensTheJoinSheet() throws {
         let router = Router()
-        router.handle(URL(string: universalLink)!, apps: [])
+        router.handle(URL(string: universalLink)!)
         XCTAssertEqual(try join(router)?.invite?.get().invite, "3f9a1c2b7e")
         // Another page on the site isn't an invite and opens nothing.
         router.sheet = nil
         router.sheetDismissed()
-        router.handle(URL(string: "https://ovenlight.app/privacy")!, apps: [])
+        router.handle(URL(string: "https://ovenlight.app/privacy")!)
         XCTAssertNil(router.sheet)
     }
 
@@ -2481,7 +2481,7 @@ final class RouterTests: XCTestCase {
         let router = Router()
         router.open(WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!))
         router.appAppeared(router.openApp!)
-        router.handle(URL(string: connectorLink)!, apps: [])
+        router.handle(URL(string: connectorLink)!)
         XCTAssertNil(router.openApp)
         XCTAssertNil(router.sheet, "a sheet can't present while the cover is closing")
         router.appDismissed()
@@ -2497,13 +2497,39 @@ final class RouterTests: XCTestCase {
         router.appAppeared(router.openApp!)
         let composer = UUID()
         router.hold(composer, true)
-        router.handle(URL(string: universalLink)!, apps: [])
+        router.handle(URL(string: universalLink)!)
         XCTAssertEqual(router.openApp?.id, app.id, "the app and its sheet stay")
         XCTAssertNil(router.sheet)
         router.hold(composer, false)
         XCTAssertNil(router.openApp)
         router.appDismissed()
         XCTAssertEqual(try join(router)?.invite?.get().invite, "3f9a1c2b7e", "then the link goes on")
+    }
+
+    /// A held link reads the list as it goes: an app removed while it waited would open as a
+    /// blank cover with no way out.
+    func testAHeldLinkForAnAppRemovedMeanwhileOpensNothing() {
+        let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.com/")!)
+        var listed = [notes]
+        let router = Router(apps: { listed })
+        let feedback = UUID()
+        router.hold(feedback, true)
+        router.handle(URL(string: "ovenlight://open?app=Notes")!)
+        listed = []
+        router.hold(feedback, false)
+        XCTAssertNil(router.openApp)
+    }
+
+    func testAHeldNotificationForAnAppRemovedMeanwhileOpensNothing() {
+        let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.com/")!)
+        var listed = [notes]
+        let router = Router(apps: { listed })
+        let feedback = UUID()
+        router.hold(feedback, true)
+        router.openNotification(host: notes.host, path: nil)
+        listed = []
+        router.hold(feedback, false)
+        XCTAssertNil(router.openApp)
     }
 
     func testOpeningAnAppFromASheetWaitsForItToClose() {
@@ -2559,15 +2585,15 @@ final class RouterTests: XCTestCase {
 
     func testALinkedAppWaitsForTheUnlock() {
         var locked = true
-        let router = Router(isLocked: { locked })
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
-        router.handle(URL(string: "ovenlight://open?app=coach")!, apps: [app])
+        let router = Router(isLocked: { locked }, apps: { [app] })
+        router.handle(URL(string: "ovenlight://open?app=coach")!)
         XCTAssertNil(router.openApp, "nothing opens under the lock screen")
         locked = false
         XCTAssertTrue(router.appsChanged([app]), "the app it opens shows its own files")
         XCTAssertEqual(router.openApp?.id, app.id)
         locked = true
-        router.handle(URL(string: "ovenlight://open?app=coach")!, apps: [app])
+        router.handle(URL(string: "ovenlight://open?app=coach")!)
         locked = false
         XCTAssertFalse(router.appsChanged([app]), "already open: the unlock shows its files")
     }
@@ -2580,7 +2606,7 @@ final class RouterTests: XCTestCase {
         let router = Router(isLocked: { locked }, now: { now })
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
         let link = URL(string: "ovenlight://open?app=coach")!
-        router.handle(link, apps: [])
+        router.handle(link)
         now += Router.linkWait + .seconds(5)
         locked = false
         router.appsChanged([])
@@ -2589,7 +2615,7 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(router.openApp?.id, app.id, "the wait under the lock doesn't count")
 
         let late = Router(now: { now })
-        late.handle(link, apps: [])
+        late.handle(link)
         now += Router.linkWait + .seconds(1)
         late.appsChanged([app])
         XCTAssertNil(late.openApp, "the app turned up too late")
@@ -2609,11 +2635,11 @@ final class RouterTests: XCTestCase {
         saved = true
         // Stands in for Face ID, which a test can't pass; the rest is the app's own check.
         var unlocked = false
-        let router = Router(isLocked: { !unlocked && lock.holdsLinks })
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
+        let router = Router(isLocked: { !unlocked && lock.holdsLinks }, apps: { [app] })
         lock.didEnterBackground()
         now += .seconds(60)
-        router.handle(URL(string: "ovenlight://open?app=coach")!, apps: [app])
+        router.handle(URL(string: "ovenlight://open?app=coach")!)
         XCTAssertNil(router.openApp, "nothing loads before the lock screen covers it")
         lock.willBecomeActive()
         XCTAssertTrue(lock.isLocked)

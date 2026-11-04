@@ -128,7 +128,7 @@ class AppModel(context: Context) {
     )
     // No page before WebView is ready: the update screen holds every one back.
     val router = Router(
-        isLocked = { lock.holdsLinks }, webViewReady = { WebViewSetup.state.value == WebViewSetup.State.Ready }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
+        isLocked = { lock.holdsLinks }, apps = { registry.apps }, webViewReady = { WebViewSetup.state.value == WebViewSetup.State.Ready }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
         openPage = { app, url -> if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(app).open(url) },
         holdsScreen = { composer.value?.holdsLinks == true || openFeedback?.value?.holdsLinks == true },
     )
@@ -245,7 +245,7 @@ class AppModel(context: Context) {
      * drops one still waiting, so the newest link always wins. A tapped notification waits the
      * same way ([openNotification]).
      */
-    fun handleLink(url: URI) = afterFeedback { router.handle(url, registry.apps) }
+    fun handleLink(url: URI) = afterFeedback { router.handle(url) }
 
     /** Runs [open] now, or once the open app's Send feedback lets it (see [handleLink]). */
     private fun afterFeedback(open: () -> Unit) {
@@ -363,7 +363,7 @@ class AppModel(context: Context) {
     fun openNotification(sealed: String) {
         scope.launch {
             val (host, path) = withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } ?: return@launch
-            afterFeedback { router.openNotification(host, path, registry.apps) }
+            afterFeedback { router.openNotification(host, path) }
         }
     }
 
@@ -572,6 +572,8 @@ class AppModel(context: Context) {
  */
 class Router(
     private val isLocked: () -> Boolean = { false },
+    /** The apps listed now, read as a link or notification goes, so one held for Send feedback can't open an app removed meanwhile. */
+    private val apps: () -> List<WebApp> = { emptyList() },
     /** Until WebView is ready, a link waits as it does under the lock: no page can be made for it yet. */
     private val webViewReady: () -> Boolean = { true },
     /** Makes the app's page, so it loads while a screen closes before it opens. */
@@ -755,7 +757,7 @@ class Router(
      * A link, whichever way it arrived: an invite, `ovenlight://open?app=<name>`, or a home screen
      * shortcut's `ovenlight://open?id=<app ID>` (Android only, since names can change).
      */
-    fun handle(url: URI, apps: List<WebApp>) {
+    fun handle(url: URI) {
         if (InviteLink.isInvite(url)) {
             present(RootSheet.Join(JoinRequest(url)))
             return
@@ -773,14 +775,13 @@ class Router(
             name != null -> { app -> sameName(app.name, name) }
             else -> return
         }
-        appsChanged(apps)
+        appsChanged(apps())
     }
 
     /**
      * The registry's apps changed: an open app no longer listed closes (a starter whose claim
      * failed for good), and one opening behind a closing screen no longer opens, since either
-     * would be a blank page with no way out. Not part of [appsChanged], which links and
-     * notifications replay with the list they captured.
+     * would be a blank page with no way out.
      */
     fun closeIfGone(apps: List<WebApp>) {
         openApp.value?.let { open -> if (apps.none { it.id == open.id }) openApp.value = null }
@@ -808,8 +809,9 @@ class Router(
     }
 
     /** A tapped notification: its app, at the page it names, once Ovenlight is unlocked. */
-    fun openNotification(host: String, path: String?, apps: List<WebApp>) {
+    fun openNotification(host: String, path: String?) {
         val host = Discovery.normalizedHost(host)
+        val apps = this.apps()
         if (apps.none { Discovery.normalizedHost(it.host) == host }) return
         pending = { Discovery.normalizedHost(it.host) == host }
         pendingPage = path

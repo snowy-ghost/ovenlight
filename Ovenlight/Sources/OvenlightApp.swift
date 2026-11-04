@@ -15,7 +15,7 @@ struct OvenlightApp: App {
         _registry = StateObject(wrappedValue: registry)
         let lock = LockManager { Self.hasSavedData() }
         _lock = StateObject(wrappedValue: lock)
-        let router = Router(isLocked: { [weak lock] in lock?.holdsLinks ?? true })
+        let router = Router(isLocked: { [weak lock] in lock?.holdsLinks ?? true }, apps: { [weak registry] in registry?.apps ?? [] })
         _router = StateObject(wrappedValue: router)
         NodeManager.shared.onOwnerForgotten = { [weak registry, weak router] in
             // As access ending closes a guest's app: one open as it goes closes first.
@@ -123,6 +123,9 @@ final class Router: ObservableObject {
     /// A tapped notification's app (by host) and page, waiting as `pendingName` does.
     private var pendingPage: (host: String, path: String?)?
     private let isLocked: @MainActor () -> Bool
+    /// The apps listed now, read as a link or notification goes: one held behind a sheet
+    /// can't open an app removed meanwhile.
+    private let apps: @MainActor () -> [WebApp]
     private let now: () -> ContinuousClock.Instant
     /// True from the moment a cover or sheet shows until its `onDismiss`, which comes after
     /// the dismissal animation; `openApp` and `sheet` are already nil by then.
@@ -137,8 +140,10 @@ final class Router: ObservableObject {
 
     private var isClear: Bool { openApp == nil && sheet == nil && !appOnScreen && !sheetOnScreen }
 
-    init(isLocked: @escaping @MainActor () -> Bool = { false }, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    init(isLocked: @escaping @MainActor () -> Bool = { false }, apps: @escaping @MainActor () -> [WebApp] = { [] },
+         now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.isLocked = isLocked
+        self.apps = apps
         self.now = now
     }
 
@@ -271,9 +276,9 @@ final class Router: ObservableObject {
         }
     }
 
-    func handle(_ url: URL, apps: [WebApp]) {
+    func handle(_ url: URL) {
         guard holds.isEmpty else {
-            held = { [weak self] in self?.handle(url, apps: apps) }
+            held = { [weak self] in self?.handle(url) }
             return
         }
         let scheme = url.scheme?.lowercased() ?? ""
@@ -286,7 +291,7 @@ final class Router: ObservableObject {
                 .queryItems?.first(where: { $0.name == "app" })?.value else { return }
         pendingName = name
         pendingSince = nil
-        appsChanged(apps)
+        appsChanged(apps())
     }
 
     /// The trial reminder's tap: the Pilot Light screen, once nothing holds the screen.
@@ -313,12 +318,13 @@ final class Router: ObservableObject {
 
     /// A tapped notification: its app, at its page. One for an app no longer listed opens
     /// nothing, then or if the app comes back.
-    func openNotification(host: String, path: String?, apps: [WebApp]) {
+    func openNotification(host: String, path: String?) {
         guard holds.isEmpty else {
-            held = { [weak self] in self?.openNotification(host: host, path: path, apps: apps) }
+            held = { [weak self] in self?.openNotification(host: host, path: path) }
             return
         }
         let host = Discovery.normalizedHost(host)
+        let apps = self.apps()
         guard apps.contains(where: { Discovery.normalizedHost($0.host) == host }) else { return }
         pendingPage = (host, path)
         pendingName = nil
@@ -438,18 +444,18 @@ struct RootView: View {
         }
         .background(WindowCatcher { window in overlay.install(over: window, lock: lock) })
         // Custom schemes and tapped universal links (https://ovenlight.app/join#...).
-        .onOpenURL { url in router.handle(url, apps: registry.apps) }
+        .onOpenURL { url in router.handle(url) }
         .onAppear {
             #if DEBUG
             // Simulator testing: `-joinInvite "ovenlight://join?..."` opens an invite.
             if let link = UserDefaults.standard.string(forKey: "joinInvite"), let url = URL(string: link) {
-                router.handle(url, apps: registry.apps)
+                router.handle(url)
             }
             // Simulator testing: `-openApp "Interview Coach"` as a launch argument.
             if let name = UserDefaults.standard.string(forKey: "openApp"),
                let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                let url = URL(string: "ovenlight://open?app=\(encoded)") {
-                router.handle(url, apps: registry.apps)
+                router.handle(url)
             }
             #endif
         }
@@ -522,8 +528,6 @@ struct RootView: View {
             }
         }
         .onChange(of: registry.apps) { _, apps in
-            // Here, not in appsChanged: held links and notifications replay that with the
-            // list they captured.
             router.closeIfGone(from: apps)
             router.appsChanged(apps)
             Task { await guests.collectOrphans() }
@@ -536,7 +540,7 @@ struct RootView: View {
         }
         .task {
             SafariView.forgetLeftoverTailscaleSession(sheet: router.sheet)
-            PushRegistration.shared.start(router: router, apps: { registry.apps })
+            PushRegistration.shared.start(router: router)
             await node.finishSignOut()
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))

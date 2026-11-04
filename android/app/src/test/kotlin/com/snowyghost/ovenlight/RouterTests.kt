@@ -25,12 +25,12 @@ class RouterTests {
     @Test
     fun testInviteOpensTheJoinSheet() {
         val router = Router()
-        router.handle(URI(universalLink), apps = emptyList())
+        router.handle(URI(universalLink))
         assertEquals("3f9a1c2b7e", join(router)?.invite?.getOrThrow()?.invite)
         // Another page on the site isn't an invite and opens nothing.
         router.sheet.value = null
         router.sheetDismissed()
-        router.handle(URI("https://ovenlight.app/privacy"), apps = emptyList())
+        router.handle(URI("https://ovenlight.app/privacy"))
         assertNull(router.sheet.value)
     }
 
@@ -40,11 +40,35 @@ class RouterTests {
         val router = Router()
         router.open(WebApp(name = "Coach", startURL = URI("https://coach.example.com/")))
         router.appAppeared()
-        router.handle(URI(connectorLink), apps = emptyList())
+        router.handle(URI(connectorLink))
         assertNull(router.openApp.value)
         assertNull("a sheet can't show while the app is closing", router.sheet.value)
         router.appDismissed()
         assertEquals("3f9a1c2b7e", join(router)?.invite?.getOrThrow()?.invite)
+    }
+
+    /** A held link reads the list as it goes: an app removed while it waited would open as a blank page with no way out. */
+    @Test
+    fun testAHeldLinkForAnAppRemovedMeanwhileOpensNothing() {
+        val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
+        var listed = listOf(notes)
+        val router = Router(apps = { listed })
+        // As AppModel.handleLink holds it while Send feedback has a note.
+        router.heldLink = { router.handle(URI("ovenlight://open?app=Notes")) }
+        listed = emptyList()
+        assertTrue(router.holdEnded())
+        assertNull(router.openApp.value)
+    }
+
+    @Test
+    fun testAHeldNotificationForAnAppRemovedMeanwhileOpensNothing() {
+        val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
+        var listed = listOf(notes)
+        val router = Router(apps = { listed })
+        router.heldLink = { router.openNotification(notes.host, null) }
+        listed = emptyList()
+        assertTrue(router.holdEnded())
+        assertNull(router.openApp.value)
     }
 
     @Test
@@ -98,14 +122,14 @@ class RouterTests {
      */
     @Test
     fun testALinkUnderASignInTabSwapsTheOpenApp() {
-        val router = Router()
         val first = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
         val second = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
+        val router = Router(apps = { listOf(first, second) })
         router.open(first)
         router.appAppeared()
         router.presentTab(RootSheet.Login(URI("https://login.tailscale.com/a/abc")))
         router.sheetAppeared()
-        router.handle(URI("ovenlight://open?app=Notes"), apps = listOf(first, second))
+        router.handle(URI("ovenlight://open?app=Notes"))
         assertEquals(second.id, router.openOrOpening?.id)
         assertNull("the tab closes", router.sheet.value)
         router.sheetDismissed()
@@ -129,14 +153,14 @@ class RouterTests {
         var now = 1_000_000L
         val router = Router(now = { now })
         val budget = WebApp(name = "Budget", startURL = URI("https://budget.example.com/"))
-        router.handle(URI("ovenlight://open?app=Budget"), apps = emptyList())
+        router.handle(URI("ovenlight://open?app=Budget"))
         now += Router.LINK_WAIT_MILLIS
         router.appsChanged(listOf(budget))
         assertEquals("listed within the wait, it opens", budget.id, router.openApp.value?.id)
 
         router.openApp.value = null
         val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
-        router.handle(URI("ovenlight://open?app=Notes"), apps = listOf(budget))
+        router.handle(URI("ovenlight://open?app=Notes"))
         now += Router.LINK_WAIT_MILLIS + 1
         router.appsChanged(listOf(budget))
         router.appsChanged(listOf(budget, notes))
@@ -146,9 +170,9 @@ class RouterTests {
     @Test
     fun testALinkedAppWaitsForTheUnlock() {
         var locked = true
-        val router = Router(isLocked = { locked })
         val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
-        router.handle(URI("ovenlight://open?app=coach"), apps = listOf(app))
+        val router = Router(isLocked = { locked }, apps = { listOf(app) })
+        router.handle(URI("ovenlight://open?app=coach"))
         assertNull("nothing opens under the lock screen", router.openApp.value)
         locked = false
         router.appsChanged(listOf(app))
@@ -158,12 +182,14 @@ class RouterTests {
     /** Android only: a home screen shortcut opens its app by ID, which a rename doesn't change. */
     @Test
     fun testAShortcutOpensItsAppByID() {
-        val router = Router()
         val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
         val namedLikeIt = WebApp(name = app.id.toString(), startURL = URI("https://other.example.com/"))
-        router.handle(URI("ovenlight://open?id=${UUID.randomUUID()}"), apps = listOf(app, namedLikeIt))
+        var listed = listOf(app, namedLikeIt)
+        val router = Router(apps = { listed })
+        router.handle(URI("ovenlight://open?id=${UUID.randomUUID()}"))
         assertNull("a removed app's shortcut opens nothing", router.openApp.value)
-        router.handle(URI("ovenlight://open?id=${app.id}"), apps = listOf(namedLikeIt, app.copy(name = "Renamed")))
+        listed = listOf(namedLikeIt, app.copy(name = "Renamed"))
+        router.handle(URI("ovenlight://open?id=${app.id}"))
         assertEquals(app.id, router.openApp.value?.id)
     }
 
@@ -177,11 +203,11 @@ class RouterTests {
         saved = true
         // Stands in for the fingerprint or screen lock, which a test can't pass; the rest is the app's own check.
         var unlocked = false
-        val router = Router(isLocked = { !unlocked && lock.holdsLinks })
         val app = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
+        val router = Router(isLocked = { !unlocked && lock.holdsLinks }, apps = { listOf(app) })
         lock.didEnterBackground()
         now += 60_000
-        router.handle(URI("ovenlight://open?app=coach"), apps = listOf(app))
+        router.handle(URI("ovenlight://open?app=coach"))
         assertNull("nothing loads before the lock screen covers it", router.openApp.value)
         lock.willBecomeActive()
         assertTrue(lock.isLocked.value)
@@ -206,11 +232,11 @@ class RouterTests {
     @Test
     fun testANotificationOpensItsAppAtItsPage() {
         val opened = mutableListOf<Pair<String, String>>()
-        val router = Router(openPage = { app, url -> opened += app.name to url })
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
-        router.openNotification("other.example.ts.net", "/today", listOf(app))
+        val router = Router(apps = { listOf(app) }, openPage = { shown, url -> opened += shown.name to url })
+        router.openNotification("other.example.ts.net", "/today")
         assertNull(router.openApp.value)
-        router.openNotification("Chores.Example.ts.net.", "/today", listOf(app))
+        router.openNotification("Chores.Example.ts.net.", "/today")
         assertEquals(app.id, router.openApp.value?.id)
         assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
     }
@@ -220,9 +246,9 @@ class RouterTests {
     fun testANotificationTappedBeforeWebViewIsReadyOpensItsPageOnceItIs() {
         var ready = false
         val opened = mutableListOf<Pair<String, String>>()
-        val router = Router(webViewReady = { ready }, openPage = { app, url -> opened += app.name to url })
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
-        router.openNotification("chores.example.ts.net", "/today", listOf(app))
+        val router = Router(apps = { listOf(app) }, webViewReady = { ready }, openPage = { shown, url -> opened += shown.name to url })
+        router.openNotification("chores.example.ts.net", "/today")
         assertNull(router.openApp.value)
         ready = true
         router.appsChanged(listOf(app))

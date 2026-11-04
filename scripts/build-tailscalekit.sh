@@ -8,9 +8,6 @@ set -euo pipefail
 # deliberately: rerun, then test the embedded node end to end before shipping.
 LIBTAILSCALE_REPO=https://github.com/tailscale/libtailscale.git
 LIBTAILSCALE_COMMIT=d1dc45d039edb7759ecbee6ba2aea0c4bca884b8
-# libtailscale's go.mod asks for Go 1.27.1 or later. Keep the latest 1.27 patch
-# release: it carries the standard library's security fixes.
-GO_TOOLCHAIN=go1.27.3
 # -trimpath keeps the build machine's file paths, such as /Users/<name>/go, out of the binary.
 GO_FLAGS=-trimpath
 # Modules raised past what TAILSCALE_VERSION requires, for security fixes (govulncheck). Drop
@@ -51,6 +48,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # android/core/go.mod pins, so both phones move together.
 TAILSCALE_VERSION="$(awk '$1 == "tailscale.com" { print $2 }' "$root/android/core/go.mod")"
 [ -n "$TAILSCALE_VERSION" ] || { echo "no tailscale.com in android/core/go.mod" >&2; exit 1; }
+# Go is the release on that go.mod's go line, as for the Android core
+# (scripts/build-android-core.sh). libtailscale's go.mod asks for 1.27.1 or later.
+GO_TOOLCHAIN="$(awk '$1 == "go" { print "go" $2 }' "$root/android/core/go.mod")"
+[ -n "$GO_TOOLCHAIN" ] || { echo "no go line in android/core/go.mod" >&2; exit 1; }
 out="$root/Frameworks/TailscaleKit.xcframework"
 stamp="$root/Frameworks/.tailscalekit-pin"
 src="$root/build/libtailscale"

@@ -514,7 +514,7 @@ class ShareTests {
         handoff.write(ShareItem(text = "Soup"))
         var held = true
         val router = Router(holdsScreen = { held })
-        router.heldLink = { router.handle(URI("ovenlight://join?invite=1"), emptyList()) }
+        router.heldLink = { router.handle(URI("ovenlight://join?invite=1")) }
         router.shareMayShow(handoff)
         held = false
         assertTrue(router.holdEnded())

@@ -37,7 +37,6 @@ final class PushRegistration: NSObject, ObservableObject {
     @Published private(set) var denied = false
 
     private weak var router: Router?
-    private var apps: () -> [WebApp] = { [] }
     /// A tap that launched Ovenlight, before the root view is up to open it.
     private var pendingTap: Tap?
 
@@ -57,7 +56,7 @@ final class PushRegistration: NSObject, ObservableObject {
 
     func open(_ tap: Tap, with router: Router) {
         switch tap {
-        case .app(let host, let path): router.openNotification(host: host, path: path, apps: apps())
+        case .app(let host, let path): router.openNotification(host: host, path: path)
         case .pilotLight: router.openPilotLight()
         }
     }
@@ -102,9 +101,8 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// From the root view: where taps open apps, and then provisional authorization, which
     /// asks nothing, and an APNs token, which iOS gives through the app delegate.
-    func start(router: Router, apps: @escaping () -> [WebApp]) {
+    func start(router: Router) {
         self.router = router
-        self.apps = apps
         if let tap = pendingTap {
             pendingTap = nil
             open(tap, with: router)
