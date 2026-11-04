@@ -37,7 +37,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import java.util.Locale
+import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -336,9 +339,7 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
                 val start = (if (sideways) 132.dp else 96.dp).toPx()
                 val spread = across * (if (sideways) 0.30f else 0.22f)
                 val beam = Brush.linearGradient(
-                    0f to oven.lampCore.copy(alpha = min((if (dark) 0.62f else 0.8f) * lit, 1f)),
-                    0.48f to oven.lampGlow.copy(alpha = ((if (dark) 0.30f else 0.34f) * lit).coerceIn(0f, 1f)),
-                    1f to oven.lampGlow.copy(alpha = 0f),
+                    *falloff(oven, min((if (dark) 0.62f else 0.8f) * lit, 1f), ((if (dark) 0.30f else 0.34f) * lit).coerceIn(0f, 1f), at = 0.48f),
                     start = Offset(originX, originY), end = Offset(originX, along),
                 )
                 // The cone's sides and top are soft, as a blur of this sigma would leave them,
@@ -359,9 +360,7 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
                 val halo = 150.dp.toPx()
                 drawCircle(
                     Brush.radialGradient(
-                        0f to oven.lampCore.copy(alpha = ((if (dark) 0.55f else 0.42f) * lit).coerceIn(0f, 1f)),
-                        0.4f to oven.lampGlow.copy(alpha = (0.18f * lit).coerceIn(0f, 1f)),
-                        1f to oven.lampGlow.copy(alpha = 0f),
+                        *falloff(oven, ((if (dark) 0.55f else 0.42f) * lit).coerceIn(0f, 1f), (0.18f * lit).coerceIn(0f, 1f), at = 0.4f),
                         center = Offset(originX, originY), radius = halo,
                     ),
                     radius = halo, center = Offset(originX, originY),
@@ -372,14 +371,34 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
 }
 
 /**
- * How a blur fades an edge, from transparent 2.5 sigmas outside it to opaque 2.5 inside: the
- * integral of a gaussian.
+ * The light's falloff as gradient stops: [near] at the lamp, [middle] at [at] and nothing at the
+ * end, as a power law through both, warming from the core's color to nine tenths of the glow's by
+ * [at]. A gradient of straight runs has a corner at each stop, which the eye reads as a band, and
+ * a power law has none: it is one curve, finely sampled, that falls ever more gently to nothing.
  */
-private val SoftEdge = arrayOf(
-    0f to Color.Transparent, 0.2f to Color.Black.copy(alpha = 0.067f), 0.35f to Color.Black.copy(alpha = 0.227f),
-    0.5f to Color.Black.copy(alpha = 0.5f), 0.65f to Color.Black.copy(alpha = 0.773f), 0.8f to Color.Black.copy(alpha = 0.933f),
-    1f to Color.Black,
-)
+private fun falloff(oven: OvenColors, near: Float, middle: Float, at: Float): Array<Pair<Float, Color>> {
+    val power = ln(max(middle, 1e-3f) / max(near, 1e-3f)) / ln(1 - at)
+    val warming = ln(0.1f) / ln(1 - at)
+    val (core, glow) = oven.lampCore to oven.lampGlow
+    return Array(FALLOFF_STOPS) { i ->
+        val t = i / (FALLOFF_STOPS - 1f)
+        val warm = 1 - (1 - t).pow(warming)
+        // Mixed in sRGB, as the gradient itself is, since Compose's own lerp goes through Oklab.
+        t to Color(
+            core.red + (glow.red - core.red) * warm, core.green + (glow.green - core.green) * warm,
+            core.blue + (glow.blue - core.blue) * warm, near * (1 - t).pow(power),
+        )
+    }
+}
+
+private const val FALLOFF_STOPS = 17
+
+/**
+ * How a blur fades an edge, from transparent 2.5 sigmas outside it to opaque 2.5 inside:
+ * smootherstep, within 1.2% of a gaussian's integral and flat at both ends, finely sampled so no
+ * corner shows.
+ */
+private val SoftEdge = Array(17) { i -> (i / 16f).let { t -> t to Color.Black.copy(alpha = t * t * t * (t * (6 * t - 15) + 10)) } }
 
 /**
  * Draws with the canvas turned so the light runs down its own y axis, passing where it
