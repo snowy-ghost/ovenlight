@@ -6041,6 +6041,8 @@ func TestNames(t *testing.T) {
 		{`<img src="@2x.png">`, "/gallery/@2x.png", "/gallery/", true},
 		{`<img src="my logo.png">`, "/gallery/my%20logo.png", "/gallery/", true},
 		{`<img src="café.png">`, "/gallery/caf%C3%A9.png", "/gallery/", true},
+		{`<img src="/gallery/my logo.png">`, "/gallery/my%20logo.png", "/", true},
+		{`fetch("/data/café.json")`, "/data/caf%C3%A9.json", "/js/app.js", true},
 		{`<img src="a\\b.png">`, "/a%5Cb.png", "/", false},
 		// Inside an escaped quote of a JSON or JS string.
 		{`{"html":"<img src=\"uploads/photo.png\">"}`, "/uploads/photo.png", "/", true},
@@ -6071,6 +6073,46 @@ func TestNames(t *testing.T) {
 				t.Errorf("%s writes %s whole, but doesn't name it", c.body, other.path)
 			}
 		}
+	}
+}
+
+// Only the escapes a browser adds to a raw byte of a path are undone: a space inside the
+// spelling and a byte of 0x80 or more. Any other, a slash, query, fragment, percent,
+// backslash or quote among them, is a different path once decoded.
+func TestNamesUnescapesOnlyWhatABrowserEscapes(t *testing.T) {
+	for _, c := range []struct{ body, path string }{
+		{`<img src="photos/me.jpg">`, "/photos%2Fme.jpg"},
+		{`<a href="./search?q=1">`, "/search%3Fq=1"},
+		{`<a href="./notes#x">`, "/notes%23x"},
+		{`<img src="./x%41.png">`, "/x%2541.png"},
+		{`<img src="x.png">`, "/x.png%22"},
+		{`<img src="./a\\b.png">`, "/a%5Cb.png"},
+	} {
+		if names(c.body, []string{"/"}, c.path) {
+			t.Errorf("%s names %s", c.body, c.path)
+		}
+	}
+	for _, c := range []struct{ body, path string }{
+		{`<img src="my logo.png">`, "/my%20logo.png"},
+		{`<img src="café.png">`, "/caf%C3%A9.png"},
+	} {
+		if !names(c.body, []string{"/"}, c.path) {
+			t.Errorf("%s doesn't name %s", c.body, c.path)
+		}
+	}
+}
+
+// A path with an empty segment is spelled from a base only with the segment: "/b.json"
+// is the absolute /b.json, and "//cdn.example/x.png" another host.
+func TestNamesEmptySegment(t *testing.T) {
+	if names(`fetch("/b.json")`, []string{"/a/x.js"}, "/a//b.json") {
+		t.Error(`"/b.json" names /a//b.json`)
+	}
+	if names(`<img src="//cdn.example/x.png">`, []string{"/a/x.js"}, "/a///cdn.example/x.png") {
+		t.Error(`"//cdn.example/x.png" names /a///cdn.example/x.png`)
+	}
+	if !names(`fetch(".//b.json")`, []string{"/a/x.js"}, "/a//b.json") {
+		t.Error(`".//b.json" doesn't name /a//b.json`)
 	}
 }
 

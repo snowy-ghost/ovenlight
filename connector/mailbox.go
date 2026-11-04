@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -2331,15 +2332,20 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 // names reports whether body names path whole (see namesPath), written absolute or
 // relative to one of bases: from the base's directory, "../" for each of its segments
 // path doesn't share, then the rest of path, after "./" or alone when it holds a "." or
-// "/" (a bare word names nothing), and either one unescaped too, as in "my logo.png". A
-// name counts wherever it stands, in prose or another URL's query too: what it admits
-// answers the person invited exactly as it answers the owner and isn't a page.
+// "/" and doesn't start with one (a bare word names nothing), each as written or as a
+// browser leaves it raw (see browserForm), as in "my logo.png". A name counts wherever
+// it stands, in prose or another URL's query too: what it admits answers the person
+// invited exactly as it answers the owner and isn't a page.
 func names(body string, bases []string, path string) bool {
 	seg := path[strings.LastIndexByte(path, '/')+1:]
-	if u, err := url.PathUnescape(seg); !strings.Contains(body, seg) && (err != nil || u == seg || !strings.Contains(body, u)) {
-		return false // every spelling of path ends in seg, or in seg unescaped
+	if !strings.Contains(body, seg) && !strings.Contains(body, browserForm(seg)) {
+		return false // every spelling of path ends in seg, or in seg as a browser leaves it
 	}
-	if namesPath(body, path) {
+	spelled := func(s string) bool {
+		u := browserForm(s)
+		return namesPath(body, s) || u != s && namesPath(body, u)
+	}
+	if spelled(path) {
 		return true
 	}
 	for _, base := range bases {
@@ -2350,13 +2356,32 @@ func names(body string, bases []string, path string) bool {
 			}
 		}
 		rel := strings.Repeat("../", strings.Count(dir[common:], "/")) + path[common:]
-		for _, s := range []string{"./" + rel, rel} {
-			if u, err := url.PathUnescape(s); (s != rel || strings.ContainsAny(rel, "./")) && (namesPath(body, s) || err == nil && u != s && namesPath(body, u)) {
-				return true
-			}
+		if spelled("./"+rel) || strings.ContainsAny(rel, "./") && !strings.HasPrefix(rel, "/") && spelled(rel) {
+			return true
 		}
 	}
 	return false
+}
+
+// browserForm is s as a browser leaves it raw in a path: a space inside it and any byte
+// of 0x80 or more, undone from their escapes. Any other escape stays: decoded, a slash,
+// query, fragment, percent, backslash or quote is another path or a delimiter.
+func browserForm(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+3 <= len(s) {
+			if c, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil && (c >= 0x80 || c == ' ' && i > 0 && i+3 < len(s)) {
+				out.WriteByte(byte(c))
+				i += 2
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
 }
 
 // namesPath reports whether body names path whole, as in src="/app.js" or
