@@ -229,6 +229,7 @@ func loadSharingState(path string) (sharingState, error) {
 		}
 	}
 	st.Groups = groups.Groups
+	st.closeRejoinable() // a crash between the two saves left a link a revoke closed open
 	for i := range st.Invites {
 		st.Invites[i].Signed = slices.Contains(groups.Signed, st.Invites[i].ID)
 	}
@@ -916,6 +917,25 @@ func (st *sharingState) removeGuests(idx []int, why string, now time.Time) {
 		at := now
 		st.Guests[i].RemovedAt, st.Guests[i].RemovedWhy = &at, why
 	}
+}
+
+// removedByOwner is why a guest the owner removed is gone.
+const removedByOwner = "removed by the owner"
+
+// closeRejoinable cancels each open group link that someone the owner removed joined
+// with: from a reset phone or another, they would join with it again as someone new, and
+// nothing tells them apart. Those who joined keep the app. It works from the records
+// alone, so loading closes a link the revoke's save of groups.json didn't. It returns the
+// links it closed.
+func (st *sharingState) closeRejoinable() (closed []Invite) {
+	for i := range st.Groups {
+		inv := &st.Groups[i]
+		if inv.open() && slices.ContainsFunc(st.Guests, func(g Guest) bool { return g.InviteID == inv.ID && g.RemovedWhy == removedByOwner }) {
+			inv.State, inv.CanceledWhy = inviteCanceled, "you removed someone who joined with it"
+			closed = append(closed, st.counted(*inv))
+		}
+	}
+	return closed
 }
 
 // retireUnpublished ends sharing for every app not in apps, the published ones: its
