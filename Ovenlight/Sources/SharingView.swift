@@ -74,7 +74,7 @@ enum SharingCopy {
     static let groupNamePrompt = "Family chat"
     /// The Share page's footer, naming group links where the computer offers them.
     static func shareFooter(groups: Bool) -> String {
-        groups ? "A personal invite works once, on one phone, for 7 days, and a group link for up to 10 phones for 3 days. Guests reach only this app."
+        groups ? "A personal invite works once, on one phone, for 7 days. A group link lets up to 10 phones join within 3 days. Guests reach only this app."
             : "Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app."
     }
     static let groupFooter = "One link for up to 10 phones, for 3 days. Each person types their name as they join. Anyone with the link can join, so share it only in a chat you trust."

@@ -2712,7 +2712,7 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.shareFooter(groups: false),
                        "Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
         XCTAssertEqual(SharingCopy.shareFooter(groups: true),
-                       "A personal invite works once, on one phone, for 7 days, and a group link for up to 10 phones for 3 days. Guests reach only this app.")
+                       "A personal invite works once, on one phone, for 7 days. A group link lets up to 10 phones join within 3 days. Guests reach only this app.")
     }
 
     func testAnOpenGroupInviteSaysHowManyJoined() {
