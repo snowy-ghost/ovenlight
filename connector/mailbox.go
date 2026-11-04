@@ -2096,7 +2096,8 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 	// The person invited is asked only for the owner's paths without a query that the
 	// app's answers to them lead to (see starterPaths): asking for the rest as them would
 	// tell the app the owner's searches and uploads under their name. The start page
-	// first, then what it names, and so on.
+	// first, then what it names, and so on, starting from the paths the last build
+	// reached.
 	used, opened := n.copies.Requests(owner)
 	var offered []copies.Request
 	for _, req := range used {
@@ -2105,6 +2106,10 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		}
 	}
 	asked := map[string]bool{"/": true}
+	last, _ := n.copies.Requests(j.userID)
+	for _, req := range last {
+		asked[req.Path] = true
+	}
 	c := caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}}
 	for range maxStarterDepth {
 		n.copies.SetRequests(j.userID, slices.DeleteFunc(slices.Clone(offered), func(req copies.Request) bool { return !asked[req.Path] }), opened)
