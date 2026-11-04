@@ -3321,7 +3321,8 @@ func TestGroupInvite(t *testing.T) {
 
 // Removing someone who joined with a group link cancels it: from a reset phone or any
 // other, they could join with it again as someone new, and nothing tells them apart.
-// Those who joined keep the app, and the phones list the link as canceled, with why.
+// Those who joined keep the app, and the phones list the link as canceled, with why. A
+// crash between the sharing.json and groups.json saves doesn't reopen it.
 func TestRevokeClosesGroupLink(t *testing.T) {
 	d, f := wireDaemon(t)
 	n := d.nodes["coach"]
@@ -3348,6 +3349,10 @@ func TestRevokeClosesGroupLink(t *testing.T) {
 	}
 
 	const why = "you removed someone who joined with it"
+	groupsBefore, err := os.ReadFile(groupsPath(d.sh.path))
+	if err != nil {
+		t.Fatal(err)
+	}
 	rr, err := d.revoke("nSam", "coach", false)
 	if err != nil || len(rr.Removed) != 1 || len(rr.Canceled) != 1 || rr.Canceled[0].ID != res.Invite.ID || rr.Canceled[0].CanceledWhy != why || rr.Canceled[0].KeyID != "" {
 		t.Fatalf("revoke Sam: %+v %v", rr, err)
@@ -3373,6 +3378,16 @@ func TestRevokeClosesGroupLink(t *testing.T) {
 	if rec := adminCall(n, "GET", "/v1/guests", ""); json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.GroupInvites) != 1 ||
 		list.GroupInvites[0].ID != res.Invite.ID || list.GroupInvites[0].State != inviteCanceled || list.GroupInvites[0].CanceledWhy != why {
 		t.Errorf("GET /v1/guests: %s", rec.Body)
+	}
+
+	// The crash: sharing.json's save landed and groups.json's didn't, so the link and its
+	// key load open. Loading closes it again, and the sync deletes the key.
+	if err := os.WriteFile(groupsPath(d.sh.path), groupsBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := loadSharingState(d.sh.path)
+	if err != nil || len(st.Groups) != 1 || st.Groups[0].State != inviteCanceled || st.Groups[0].CanceledWhy != why || len(st.spentKeys()) != 1 {
+		t.Errorf("the link after a crash between the saves: %+v %v", st.Groups, err)
 	}
 }
 

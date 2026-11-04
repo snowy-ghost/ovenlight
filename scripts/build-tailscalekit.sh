@@ -8,10 +8,6 @@ set -euo pipefail
 # deliberately: rerun, then test the embedded node end to end before shipping.
 LIBTAILSCALE_REPO=https://github.com/tailscale/libtailscale.git
 LIBTAILSCALE_COMMIT=d1dc45d039edb7759ecbee6ba2aea0c4bca884b8
-# The tailscale.com it builds against instead, the version android/core/go.mod pins.
-# v1.104.5 turns netstack's RACK off again, so uploads don't stall after a burst of loss,
-# and keeps direct UDP up through an unreachable-host read error.
-TAILSCALE_VERSION=v1.104.5
 # libtailscale's go.mod asks for Go 1.27.1 or later. Keep the latest 1.27 patch
 # release: it carries the standard library's security fixes.
 GO_TOOLCHAIN=go1.27.3
@@ -51,11 +47,16 @@ export GOCACHE GOMODCACHE GOENV=off GOWORK=off
 unset GOFLAGS
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# The tailscale.com it builds against, in place of libtailscale's own: the one
+# android/core/go.mod pins, so both phones move together.
+TAILSCALE_VERSION="$(awk '$1 == "tailscale.com" { print $2 }' "$root/android/core/go.mod")"
+[ -n "$TAILSCALE_VERSION" ] || { echo "no tailscale.com in android/core/go.mod" >&2; exit 1; }
 out="$root/Frameworks/TailscaleKit.xcframework"
 stamp="$root/Frameworks/.tailscalekit-pin"
 src="$root/build/libtailscale"
-# A change to the settings above, the notices script or the patch rebuilds the framework.
-inputs_sum="$(cat "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
+# A change to this script, the tailscale.com pin, the notices script or the patch rebuilds
+# the framework.
+inputs_sum="$(cat "$0" "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
 want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $GO_UPGRADES $NO_LOGS_FILE $NOTICES $inputs_sum"
 
 if [ "${1:-}" != "--force" ] && [ -d "$out" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then

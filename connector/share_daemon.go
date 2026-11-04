@@ -794,19 +794,11 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	for _, i := range idx {
 		devices = append(devices, d.sh.st.Guests[i].DeviceID)
 	}
-	d.sh.st.removeGuests(idx, "removed by the owner", time.Now())
+	d.sh.st.removeGuests(idx, removedByOwner, time.Now())
 	for _, i := range idx {
-		g := d.sh.st.Guests[i]
-		res.Removed = append(res.Removed, g)
-		// The group link they joined with closes: from a reset phone or another, they would
-		// join with it again as someone new, and nothing tells them apart. Those who joined
-		// keep the app.
-		if inv := d.sh.st.invite(g.InviteID); inv != nil && inv.Group && inv.open() {
-			inv.State, inv.CanceledWhy = inviteCanceled, "you removed someone who joined with it"
-			canceled = append(canceled, d.sh.st.counted(*inv))
-		}
+		res.Removed = append(res.Removed, d.sh.st.Guests[i])
 	}
-	res.Canceled = canceled
+	res.Canceled = append(canceled, d.sh.st.closeRejoinable()...) // the group links they joined with
 	saveErr := d.sh.saveLocked()
 	d.sh.mu.Unlock()
 	if saveErr != nil {
