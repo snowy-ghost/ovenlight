@@ -171,6 +171,25 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(done.isEnabled)
     }
 
+    /// Done waits for the way back too: once the extension ends, the system can end it before
+    /// the notification is queued.
+    func testTheExtensionsDoneWaitsForTheWayBack() async throws {
+        let controller = ShareViewController()
+        let input = NSExtensionItem()
+        input.attachments = [NSItemProvider(object: "Soup" as NSString)]
+        let handoff = handoff()
+        defer { handoff.delete() }
+        var queued: CheckedContinuation<Void, Never>?
+        let taking = Task { await controller.take([input], handoff: handoff) { await withCheckedContinuation { queued = $0 } } }
+        for _ in 0..<200 where queued == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(handoff.read()?.text, "Soup")
+        XCTAssertFalse(controller.done.isEnabled, "Done before the way back was queued")
+        queued?.resume()
+        await taking.value
+        XCTAssertTrue(controller.done.isEnabled)
+        XCTAssertEqual(controller.message.text, "Open Ovenlight to choose an app")
+    }
+
     func testOnlyDeclaredParamsAreSent() {
         let item = ShareItem(title: "Soup", text: "Good soup", url: "https://example.com/soup")
         let fields = target(params: .init(title: "name", url: "link")).fields(for: item)
