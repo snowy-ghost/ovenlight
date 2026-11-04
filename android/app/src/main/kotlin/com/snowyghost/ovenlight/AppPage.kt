@@ -108,7 +108,7 @@ class AppPage(
      */
     val feedback = MutableStateFlow<FeedbackDraft?>(null)
 
-    /** A link the person tapped after the first load couldn't reach the computer: say so, once. */
+    /** Reload, over a page already loaded, couldn't reach the computer: say so, once. */
     val cantReachAlert = MutableStateFlow(false)
 
     /** While the page shows the app's Keep Warm copy: when the copy was made. */
@@ -202,11 +202,9 @@ class AppPage(
     /** The navigation under way failed, so its finished page doesn't count as loaded. */
     private var navigationFailed = false
 
-    /** An app-down page was shown, so history is cleared once the real page loads. */
+    /** An app-down page or a lost load's error page was shown, so history is cleared once the real page loads. */
     private var clearHistoryOnLoad = false
 
-    /** The page's latest main-frame navigation came from a gesture or a notification's tap, not the page itself. */
-    private var tapped = false
     private val navigations = PageNavigations()
     private var gateJob: Job? = null
     private var destroyed = false
@@ -227,8 +225,24 @@ class AppPage(
      */
     private var returnTo: String? = null
 
-    /** The page a tapped notification names, for the first live load (see [open]). */
+    /**
+     * The page the next live load opens: one a tapped notification names (see [open]), or where
+     * a page lost to a failed load picks up (see [failed]).
+     */
     private var firstPage: String? = null
+
+    /** The address of the latest live page a GET loaded, where a page lost to a failed load goes back to (see [failed]). */
+    private var livePage: String? = null
+
+    /** The latest main-frame request's address and method, which [Client.shouldInterceptRequest] sees off the main thread. */
+    @Volatile
+    private var mainFrameRequest: Pair<String, String>? = null
+
+    /** Loads lost over a page on screen, each soon after the page came back from the one before (see [failed]). */
+    private var lostLoads = 0
+
+    /** When the live page came back from its latest lost load, by the clock that runs while the phone sleeps. */
+    private var cameBack: Long? = null
     private var copyLanding: String? = null
 
     /** The copy opening, which every call to show it meanwhile waits for (see [showCopy]). */
@@ -373,6 +387,8 @@ class AppPage(
     private fun restart() {
         failedLoads = 0
         appDownLoads = 0
+        lostLoads = 0
+        cameBack = null
         error.value = null
         mutableNeverConnected.value = false
         if (copyMade.value != null) return lookAgain()
@@ -642,7 +658,7 @@ class AppPage(
     private suspend fun giveUp(neverConnected: Boolean = false) {
         // Its failure says so itself.
         val sharing = pendingShare != null
-        // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
+        // A copy another call opened meanwhile, such as the live check's, stays, and that call
         // looks for the computer.
         if (copyMade.value != null) return
         OvenlightLog.i("${app.host}: unreachable")
@@ -681,17 +697,20 @@ class AppPage(
             shareStarted = true
             sharedAddress = withoutFragment(request.url)
             shareCommitted = false
-            // Its failure is no link the person tapped.
-            tapped = false
+            lostLoads = 0
+            cameBack = null
             if (request.body != null) view.postUrl(request.url, request.body) else view.loadUrl(request.url, request.headers)
             return
         }
         val current = view.url?.takeIf { it != "about:blank" }
+        // The share's by the address it was asked at, which a redirect leaves behind.
+        val asked = view.copyBackForwardList().currentItem?.originalUrl?.let(::withoutFragment)
         val page = returnTo
         when {
             page != null -> scope.launch { loadAnew(page) }
-            // Never the share again: the start page instead.
-            reload && current != null && withoutFragment(current) != sharedAddress -> view.reload()
+            // Never the share again: the start page instead. A page to open comes first, since
+            // the page on screen can be a failed load's (see [failed]).
+            reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress && asked != sharedAddress -> view.reload()
             else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
     }
@@ -704,10 +723,7 @@ class AppPage(
     fun open(url: String) {
         firstPage = url
         if (!loaded.value) return
-        if (copyMade.value == null) {
-            tapped = true
-            return loadStart()
-        }
+        if (copyMade.value == null) return loadStart()
         val keepWarm = keepWarm ?: return
         // Moving on is measured from the tap, not from where the copy first opened.
         if (keepWarm.holds(url)) {
@@ -795,22 +811,52 @@ class AppPage(
         }
     }
 
-    private fun failed(code: Int, description: String, url: String?) {
+    private fun failed(code: Int, description: String, url: String?, method: String?) {
         shareLoadFailed()
-        // Once the app has rendered, a failed load leaves the page as it is. A link the person
-        // tapped that can't reach the computer says so, or opens the copy where it was going
-        // when the copy holds that page; what the page loads by itself never does.
         if (loaded.value) {
-            if (tapped && code in retryableThroughNode) {
-                // The node carried the link, so its computer is what didn't answer.
-                mutableNeverConnected.value = false
-                if (copyMade.value == null && keepWarm?.hasCopy == true) {
-                    scope.launch { if (showCopy(landing = url)) watchForLive() else cantReachAlert.value = true }
-                } else {
-                    cantReachAlert.value = true
+            // A share goes back to the page it failed over (see [backFromFailedShare]), and
+            // another site's page is no page of the app's.
+            val appsOwn = url?.let(NavigationPolicy::pageURI)?.let { NavigationPolicy.isAppOrigin(it, app.startURL) } == true
+            if (shareFailingOverPage || !appsOwn) return
+            // WebView puts its error page where the page was, where iOS keeps the page, so the
+            // page is gone whoever started the load, and goes on as one that didn't load.
+            loaded.value = false
+            unloads += 1
+            if (copyMade.value == null) {
+                // The live app picks up where a load that couldn't reach the computer was going,
+                // else on the page it left: never a form's POST or the share again.
+                val next = if (method == "GET" && code in retryableThroughNode) url else livePage
+                firstPage = next?.takeIf { withoutFragment(it) != sharedAddress } ?: app.startURL.toString()
+                // History keeps the error page, and maybe a POST's answer that only fails again:
+                // the page that comes back starts it over, so Back leaves the app, as from a page
+                // opened fresh.
+                clearHistoryOnLoad = true
+                if (code in retryableThroughNode) {
+                    gateJob?.cancel()
+                    // A page that loses its load again soon after it's back, as a form it sends
+                    // as it opens does, would come and go for good: past two, the copy that
+                    // doesn't look by itself, or Can't Reach, until the person tries again.
+                    lostLoads = if (cameBack?.let { SystemClock.elapsedRealtime() - it < lossesTogether.inWholeMilliseconds } == true) lostLoads + 1 else 1
+                    cameBack = null
+                    if (lostLoads > MAX_FAILED_LOADS) {
+                        gateJob = scope.launch {
+                            if (showCopy(lookingForLive = false)) return@launch
+                            loadFailure = AppLoadGate.loadFailure(code, description)
+                            error.value = ConnectionCopy.cantReachDetail(app)
+                        }
+                        return
+                    }
+                    // The node carried the load, so its computer is what didn't answer: the copy
+                    // there when the copy holds that page, or Can't Reach, at once. The gate
+                    // leaves Ready first, as for a first page that failed, or it can't give up.
+                    advance(AppLoadGate.Event.LoadFailed)
+                    gateJob = scope.launch {
+                        giveUp()
+                        retryQuietly()
+                    }
+                    return
                 }
             }
-            return
         }
         // A copy that can't load has nothing to show: Can't Reach, whose Try again looks for the
         // computer, then the copy, again.
@@ -1143,8 +1189,10 @@ class AppPage(
     @SuppressLint("MissingOnRenderProcessGone")
     private inner class Client : WebViewClient() {
         /** The copy, while it shows: off the main thread, so the server is read as it is now. */
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            emptyPage(request) ?: (if (BuildConfig.DEBUG) testAnswers?.invoke(request) else null) ?: keepWarm?.server?.answer(request)
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame) mainFrameRequest = withoutFragment(request.url.toString()) to request.method
+            return emptyPage(request) ?: (if (BuildConfig.DEBUG) testAnswers?.invoke(request) else null) ?: keepWarm?.server?.answer(request)
+        }
 
         /**
          * The empty page of an opening that gave up on it finished after all: the page from
@@ -1177,7 +1225,6 @@ class AppPage(
                 }
                 return true
             }
-            if (request.isForMainFrame) tapped = request.hasGesture()
             // The computer answered.
             if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
             return overridden
@@ -1231,11 +1278,14 @@ class AppPage(
                 return
             }
             if (!loaded.value && clearHistoryOnLoad) {
-                // The app-down page never counts, and Back never returns to it.
+                // The app-down page, or a lost load's error page, never counts, and Back never returns to it.
                 clearHistoryOnLoad = false
                 view.clearHistory()
             }
             val unloads = unloads
+            // The history item's own, unless a next page has already taken its place.
+            val item = view.copyBackForwardList().currentItem?.takeIf { withoutFragment(it.url) == withoutFragment(url) }
+            val byGet = loadedByGet(mainFrameRequest, url, item?.originalUrl, sharedAddress)
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
@@ -1259,6 +1309,9 @@ class AppPage(
                 failedLoads = 0
                 appDownLoads = 0
                 if (!inCopy) {
+                    // A POST's own answer is no page to load again, nor the share's.
+                    if (byGet && landed == null) livePage = url
+                    if (lostLoads > 0 && cameBack == null) cameBack = SystemClock.elapsedRealtime()
                     if (returnTo != null) mutableLiveAfterCopy.value += 1
                     returnTo = null
                     firstPage = null
@@ -1281,7 +1334,7 @@ class AppPage(
                 // As the copy opens, a load of the live page's own fails live as ever.
                 if (copyMade.value != null || withoutFragment(request.url.toString()) == clearingPage) return
             }
-            failed(error.errorCode, error.description.toString(), request.url.toString())
+            failed(error.errorCode, error.description.toString(), request.url.toString(), request.method)
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
@@ -1335,6 +1388,9 @@ class AppPage(
     companion object {
         private const val MAX_FAILED_LOADS = 2
 
+        /** Lost loads this close to the page's coming back count together (see [failed]). */
+        private val lossesTogether = 60.seconds
+
         /** See [opened]: a loaded page counts only live, never as a Keep Warm copy, an error or Can't Reach. */
         fun opened(loaded: Boolean, copyMade: Instant?, error: String?, cantReach: Boolean): Boolean =
             loaded && copyMade == null && error == null && !cantReach
@@ -1342,6 +1398,19 @@ class AppPage(
         /** See [reopened]: a page that didn't load tries again, unless its renderer keeps ending. */
         fun retriesOnReopen(loaded: Boolean, unreachable: Boolean, error: String?, rendererStopped: Boolean): Boolean =
             !loaded && !rendererStopped && (unreachable || error != null)
+
+        /**
+         * See [livePage]: whether a GET other than the share at [shared] loaded the page that
+         * finished at [url], from the latest main-frame [request] WebView asked about, which can
+         * be the next page's already. WebView asks nothing of a redirect's hops, so a page a GET
+         * was redirected to matches by its history item's [originalUrl]: a GET's redirects stay
+         * GETs, and a share's page is the share's wherever it was redirected.
+         */
+        fun loadedByGet(request: Pair<String, String>?, url: String?, originalUrl: String?, shared: String?): Boolean {
+            val (address, method) = request ?: return false
+            if (method != "GET" || address == shared) return false
+            return address == url?.let(::withoutFragment) || address == originalUrl?.let(::withoutFragment)
+        }
 
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
         internal val CLEARING_WAIT = 5.seconds

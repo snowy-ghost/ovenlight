@@ -1188,10 +1188,10 @@ class WebViewPoolTests {
     }
 
     /**
-     * A notification's page opened over a live page counts as the person's own tap, as on
-     * iPhone: once its computer has gone, the load that fails shows the copy, or Can't Reach
-     * with no copy. Off screen, the page looks for nothing by itself (testALiveCheckEndsOffScreen),
-     * so only the failed load can bring either.
+     * A notification's page opened over a live page whose computer has gone: the load that fails
+     * shows the copy, or the Can't Reach screen with no copy, never WebView's error page. Off
+     * screen, the page looks for nothing by itself (testALiveCheckEndsOffScreen), so only the
+     * failed load can bring either.
      */
     @Test
     fun testANotificationOverALivePageWhoseComputerWentShowsTheCopyOrCantReach() {
@@ -1208,10 +1208,174 @@ class WebViewPoolTests {
             if (withCopy) {
                 waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
             } else {
-                waitFor("Can't Reach", 20_000) { onMain { page.cantReachAlert.value } }
+                waitFor("Can't Reach", 20_000) { onMain { page.gate.value == AppLoadGate.Unreachable && !page.hasLoadedOnce.value } }
             }
             onMain { pool.discard(app.id) }
         }
+    }
+
+    /**
+     * Android only: WebView puts its error page where the page was, where iOS keeps the page. A
+     * load the live page starts itself, as a script's redirect or reload does, that can't reach
+     * its computer shows the copy where it was going, or the Can't Reach screen with no copy and
+     * no alert, and the live app picks up there once the computer is back.
+     */
+    @Test
+    fun testAPagesOwnLoadThatCantReachTheComputerShowsTheCopyOrCantReach() {
+        for (withCopy in listOf(true, false)) {
+            val app = recipes(recipeBox + Answer("/plans", headers = mapOf("Content-Type" to "text/html; charset=utf-8"), body = "<h1>Plans</h1>"))
+            if (!withCopy) CopyStore.shared.remove(app.dataStoreID)
+            val reachable = AtomicBoolean(true)
+            // Once it can't be reached, the live app's loads go on to the proxy, whose node never
+            // comes up: it answers 503 after its 8 seconds.
+            val page = open(app, reachable = reachable::get) { if (copyMade.value == null && reachable.get()) live() else null }
+            onMain { pool.onScreen = app.id }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            // The check a page coming on screen makes would bring the copy by itself.
+            waitFor("the live check's end", 20_000) { onMain { !page.checksStillLive } }
+            reachable.set(false)
+            onMain { page.view.evaluateJavascript("location.href = '/plans'", null) }
+            val plans = "${app.startURL}plans"
+            if (withCopy) {
+                waitFor("the copy, at the page", 20_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+                assertEquals(plans, onMain { page.view.url })
+            } else {
+                waitFor("Can't Reach", 20_000) { onMain { page.gate.value == AppLoadGate.Unreachable && !page.hasLoadedOnce.value } }
+                assertFalse("an alert for a load the person didn't start", onMain { page.cantReachAlert.value })
+                reachable.set(true)
+                waitFor("the live app, by itself", 20_000) { onMain { page.hasLoadedOnce.value } }
+                assertEquals(plans, onMain { page.view.url })
+            }
+            onMain {
+                pool.onScreen = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
+     * The live page at [path] of an app with no copy, on screen past its live check. Asked for
+     * at [path], by GET or POST, the app answers with a form posting back there, `#again`, and
+     * one posting to /delete, `#gone`. [loads] counts that page's loads.
+     */
+    private fun formPage(path: String, loads: AtomicInteger = AtomicInteger()): LiveNotes {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val reachable = AtomicBoolean(true)
+        // Once it can't be reached, the live app's loads go on to the proxy, whose node never
+        // comes up: it answers 503 after its 8 seconds.
+        val page = open(app, reachable = reachable::get) { request ->
+            when {
+                !reachable.get() -> null
+                request.url.path == path -> WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    ("<!doctype html><title>Form</title><form id='again' method='post'><button>Save</button></form>" +
+                        "<form id='gone' method='post' action='/delete'><button>Delete</button></form>").byteInputStream(),
+                ).also { loads.incrementAndGet() }
+                else -> live()
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        waitFor("the live check's end", 20_000) { onMain { !page.checksStillLive } }
+        return LiveNotes(app, page, reachable)
+    }
+
+    /**
+     * Sends `#gone` with the computer away, then brings the computer back once Can't Reach shows,
+     * and waits for the live app, with no error.
+     */
+    private fun formLostAndBack(form: LiveNotes) {
+        val page = form.page
+        waitFor("the form") { evaluate(page.view, "document.title") == "Form" }
+        form.reachable.set(false)
+        evaluate(page.view, "document.getElementById('gone').submit()")
+        waitFor("Can't Reach", 20_000) { onMain { page.gate.value == AppLoadGate.Unreachable && !page.hasLoadedOnce.value } }
+        form.reachable.set(true)
+        waitFor("the live app, by itself", 20_000) { onMain { page.hasLoadedOnce.value || page.loadError.value != null } }
+        assertNull(onMain { page.loadError.value })
+    }
+
+    /**
+     * Android only: a share the app answered with a page of its own, whose form then couldn't
+     * reach the computer. The live app picks up at its start page, never at the share's address,
+     * which would send the share again.
+     */
+    @Test
+    fun testAFormOnAShareThatCantReachTheComputerNeverSendsTheShareAgain() {
+        val shares = AtomicInteger()
+        val form = formPage("/share", shares)
+        onMain { form.page.share(shareTo(form.app)) }
+        formLostAndBack(form)
+        assertEquals(form.app.startURL.toString(), onMain { form.page.view.url })
+        assertEquals("the share went again", 1, shares.get())
+        onMain {
+            pool.onScreen = null
+            pool.discard(form.app.id)
+        }
+    }
+
+    /**
+     * Android only: WebView keeps a failed load's error page in history, and a form's POST answer
+     * can sit below it, which Back would only load from the cache that never kept it. The page
+     * that comes back holds the history alone, as a page opened fresh does, after a plain page
+     * and after one that first posted its own form.
+     */
+    @Test
+    fun testBackAfterALostLoadNeverLandsOnItsErrorPage() {
+        for (postedFirst in listOf(false, true)) {
+            val form = formPage("/notes")
+            val page = form.page
+            val notes = "${form.app.startURL}notes"
+            onMain { page.view.loadUrl(notes) }
+            waitFor("the live notes page") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.title") == "Form" }
+            if (postedFirst) {
+                evaluate(page.view, "window.kept = 'yes'")
+                evaluate(page.view, "document.getElementById('again').submit()")
+                waitFor("the form's answer") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "String(window.kept)") != "yes" }
+            }
+            formLostAndBack(form)
+            assertEquals("posted first: $postedFirst", notes, onMain { page.view.url })
+            val history = onMain { page.view.copyBackForwardList().let { list -> (0 until list.size).map { list.getItemAtIndex(it).url } } }
+            assertEquals("posted first: $postedFirst", listOf(notes), history)
+            onMain {
+                pool.onScreen = null
+                pool.discard(form.app.id)
+            }
+        }
+    }
+
+    /**
+     * A form the person submitted couldn't reach the computer, as a link they tapped: the copy
+     * opens over the live page. WebView asks nothing of the app for a POST, so no tap is told
+     * apart: any load of the app's own page that fails goes the same way.
+     */
+    @Test
+    fun testASubmittedFormThatCantReachTheComputerOpensTheCopy() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { request ->
+            when {
+                copyMade.value != null || !reachable.get() -> null
+                request.url.path == "/notes" -> WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    "<!doctype html><title>Notes</title><form method='post' action='/notes'><button style='position:fixed;inset:0;font-size:40px'>Save</button></form>".byteInputStream(),
+                )
+                else -> live()
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.view.loadUrl("${app.startURL}notes") }
+        waitFor("the live notes page") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.title") == "Notes" }
+        reachable.set(false)
+        tap(
+            onMain {
+                val at = IntArray(2).also(page.view::getLocationOnScreen)
+                (at[0] + page.view.width / 2f) to (at[1] + page.view.height / 2f)
+            },
+        )
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
     }
 
     /**
