@@ -58,6 +58,20 @@ private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString(
 
 private val CopyReply.text: String get() = body.decodeToString()
 
+/** A seal that refuses its next [refusals] seals with [refusal], as Keystore does below Android 13. */
+private class Refusing(key: SecretKey) : KeySeal(key) {
+    var refusals = 0
+    var refusal: () -> Exception = { InvalidKeyException() }
+
+    override fun seal(plain: ByteArray, name: String): ByteArray {
+        if (refusals > 0) {
+            refusals--
+            throw refusal()
+        }
+        return super.seal(plain, name)
+    }
+}
+
 /**
  * Keep Warm's copies, as `KeepWarmTests.swift` has them: the manifest, the store and its seal,
  * the fetch, what a copy answers, and the words. Robolectric for the words, which read the
@@ -596,18 +610,6 @@ class KeepWarmTests {
     @Test
     @Config(sdk = [30])
     fun testOneLaunchsRefusalsBelowAndroid13KeepTheCopies() {
-        class Refusing(key: SecretKey) : KeySeal(key) {
-            var refusals = 0
-            var refusal: () -> Exception = { InvalidKeyException() }
-
-            override fun seal(plain: ByteArray, name: String): ByteArray {
-                if (refusals > 0) {
-                    refusals--
-                    throw refusal()
-                }
-                return super.seal(plain, name)
-            }
-        }
         val seal = Refusing(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
         val root = File(Files.createTempDirectory("copies").toFile().also(roots::add), "copies")
         val first = CopyStore(root, seal, launch = "first")
@@ -642,17 +644,6 @@ class KeepWarmTests {
     @Test
     @Config(sdk = [30])
     fun testAnOpenSinceARefusalKeepsTheKeyBelowAndroid13() {
-        class Refusing(key: SecretKey) : KeySeal(key) {
-            var refusals = 0
-
-            override fun seal(plain: ByteArray, name: String): ByteArray {
-                if (refusals > 0) {
-                    refusals--
-                    throw InvalidKeyException()
-                }
-                return super.seal(plain, name)
-            }
-        }
         for (viaBody in listOf(false, true)) {
             val seal = Refusing(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
             val root = File(Files.createTempDirectory("copies").toFile().also(roots::add), "copies")
