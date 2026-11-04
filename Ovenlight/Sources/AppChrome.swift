@@ -82,9 +82,9 @@ struct AppChrome: View {
                     .modifier(PullsDown(back: actions.home))
             }
         }
-        // The cover's pull starts only on the chrome (`PullsDown`). With Reduce Motion on, a
-        // swipe there goes back with a fade instead.
-        .interactiveDismissDisabled(reduceMotion)
+        // The cover's pull starts only on the chrome (`PullsDown`). Where it fades instead, the
+        // cover's own pulls stay off.
+        .interactiveDismissDisabled(PullsDown.fades(reduceMotion: reduceMotion))
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.top == 0 } action: { noTopInset = $0 }
         .background(
             WebViewObserver(webView: webView,
@@ -128,6 +128,7 @@ struct AppChrome: View {
             }
             .accessibilityLabel("All Apps")
             .accessibilityShowsLargeContentViewer { Label("All Apps", systemImage: "square.grid.2x2") }
+            .modifier(PullsDown(back: actions.home))
 
             Divider().frame(height: 18)
 
@@ -188,8 +189,6 @@ struct AppChrome: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("\(app.name) options")
-            // The swipe down on the capsule, for VoiceOver.
-            .accessibilityAction(named: "All Apps", actions.home)
             // The name alone: the viewer would draw the app's icon as a flat silhouette.
             .accessibilityShowsLargeContentViewer { Text(app.name) }
 
@@ -201,7 +200,6 @@ struct AppChrome: View {
         .foregroundStyle(.primary)
         .ovenlightGlass(in: Capsule(), interactive: true)
         .simultaneousGesture(TapGesture().onEnded { autoHides = false })
-        .modifier(PullsDown(back: actions.home))
         // Stops growing where the system's bars do. The tip, outside the cap, keeps the
         // reader's size.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -305,30 +303,42 @@ extension Color {
 
 /// Pulling down from this view goes back to the launcher, the app following the finger and
 /// shrinking into its icon: the cover's own pulls wait to see which way the finger goes, and
-/// start only when it goes down. With Reduce Motion on, a swipe down calls `back` instead, and
-/// the app fades out. None of it takes a touch from anything else.
+/// start only when it goes down. With Reduce Motion on, or before iOS 26, a swipe down calls
+/// `back` instead, and the app fades out. That swipe takes the touch from the view's own tap,
+/// so a flick never does both.
 private struct PullsDown: ViewModifier {
     let back: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Whether going back fades rather than follows the finger. The cover's pull follows it
+    /// only where its recognizers are known to sit as `mayPull` expects: iOS 26 and later.
+    static func fades(reduceMotion: Bool) -> Bool {
+        if #available(iOS 26, *) { return reduceMotion }
+        return true
+    }
+
     func body(content: Content) -> some View {
         content
             .gesture(Downward())
-            .simultaneousGesture(DragGesture(minimumDistance: Downward.slop).onEnded { drag in
+            .highPriorityGesture(DragGesture(minimumDistance: Downward.slop).onEnded { drag in
                 // Far enough, or flicked: where the finger would come to rest.
                 let rest = drag.predictedEndTranslation
                 if rest.height > abs(rest.width), rest.height > 120 { back() }
-            }, including: reduceMotion ? .all : .none)
+            }, including: Self.fades(reduceMotion: reduceMotion) ? .all : .subviews)
     }
 
     /// Whether `other` could start the cover's pull from a touch on `view`: it sits on a view
     /// that holds `view`, short of the window. Rather than naming the pull's recognizers, it
-    /// counts every one there but SwiftUI's own, which run the views' gestures, and this
-    /// file's, so a pull iOS adds or renames stays off the page too.
+    /// counts every one there but SwiftUI's own, which run the views' gestures, this file's,
+    /// and long presses, which hold still (the Large Content Viewer's among them), so a pull
+    /// iOS adds or renames stays off the page too.
     static func mayPull(_ other: UIGestureRecognizer, over view: UIView) -> Bool {
         guard let holder = other.view, !(holder is UIWindow), view.isDescendant(of: holder),
-              !(other is Downward.Recognizer) else { return false }
+              !(other is Downward.Recognizer), !(other is UILongPressGestureRecognizer),
+              !holder.interactions.contains(where: {
+                  ($0 as? UILargeContentViewerInteraction)?.gestureRecognizerForExclusionRelationship === other
+              }) else { return false }
         return Bundle(for: type(of: other)) != swiftUI
     }
 
