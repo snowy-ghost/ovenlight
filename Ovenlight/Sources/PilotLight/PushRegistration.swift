@@ -114,11 +114,15 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         #endif
         Task {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge, .provisional])
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: Self.authorizationOptions.union(.provisional))
             await readAuthorization()
             UIApplication.shared.registerForRemoteNotifications()
         }
     }
+
+    /// What Ovenlight asks iOS for, quietly at launch and in full later. No badge: nothing here
+    /// sets one, and without it iOS ignores a number in a push.
+    static let authorizationOptions: UNAuthorizationOptions = [.alert, .sound]
 
     /// Whether iOS lets Ovenlight notify at all, read at launch and each time Ovenlight
     /// comes to the front, since the person may have changed it in Settings.
@@ -159,7 +163,7 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// After buying Pilot Light, the owner is asked for notifications that interrupt.
     func askForFullAuthorization() async {
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: Self.authorizationOptions)
         await readAuthorization()
     }
 

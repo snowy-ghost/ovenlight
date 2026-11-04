@@ -585,6 +585,12 @@ final class PushRegistrationTests: XCTestCase {
         guard case .pilotLight = router.sheet else { return XCTFail("\(String(describing: router.sheet))") }
     }
 
+    /// Nothing in Ovenlight sets a badge, so it never asks for one: without it, iOS ignores a
+    /// number a relay that lies puts in a push.
+    func testOvenlightAsksForNoBadge() {
+        XCTAssertFalse(PushRegistration.authorizationOptions.contains(.badge))
+    }
+
     /// Only the relay's background pushes are wakes: an app's alert, which iOS also hands
     /// over while Ovenlight is in front, brings no mailbox pass.
     func testOnlyABackgroundPushIsAWake() {
