@@ -589,6 +589,56 @@ class KeepWarmTests {
     }
 
     /**
+     * Android only: below 13, where Keystore can't say a refusal may pass, a key refused in one
+     * launch keeps every copy, and is replaced once a later launch is refused too, unless the
+     * key worked in between. A key that's missing is made at once, as for the first copy.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun testOneLaunchsRefusalsBelowAndroid13KeepTheCopies() {
+        class Refusing(key: SecretKey) : KeySeal(key) {
+            var refusals = 0
+            var refusal: () -> Exception = { InvalidKeyException() }
+
+            override fun seal(plain: ByteArray, name: String): ByteArray {
+                if (refusals > 0) {
+                    refusals--
+                    throw refusal()
+                }
+                return super.seal(plain, name)
+            }
+        }
+        val seal = Refusing(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val root = File(Files.createTempDirectory("copies").toFile().also(roots::add), "copies")
+        val first = CopyStore(root, seal, launch = "first")
+        val kept = saveCopy(recipeBox, first)
+        val id = UUID.randomUUID()
+        val body = recipeBox[0].body
+        seal.refusals = 4
+        repeat(2) { assertThrows(InvalidKeyException::class.java) { first.writeBody(body.toByteArray(), sha(body), id) } }
+        assertNotNull("one launch's refusals keep the copy", first.copy(kept))
+
+        first.writeBody(body.toByteArray(), sha(body), id)
+        val second = CopyStore(root, seal, launch = "second")
+        seal.refusals = 2
+        assertThrows("the key worked since, so this launch's refusal is the first", InvalidKeyException::class.java) {
+            second.writeBody(recipeBox[1].body.toByteArray(), sha(recipeBox[1].body), id)
+        }
+        assertNotNull(second.copy(kept))
+
+        val third = CopyStore(root, seal, launch = "third")
+        seal.refusals = 2
+        third.writeBody(recipeBox[1].body.toByteArray(), sha(recipeBox[1].body), id)
+        assertFalse("refused in a later launch too, the key gives way", third.exists(kept) || third.hasBody(sha(body), id))
+        assertTrue(third.hasBody(sha(recipeBox[1].body), id))
+
+        seal.refusal = { MissingKeyException() }
+        seal.refusals = 2
+        third.writeBody(recipeBox[2].body.toByteArray(), sha(recipeBox[2].body), UUID.randomUUID())
+        assertFalse("a missing key is made in the same launch", third.hasBody(sha(recipeBox[1].body), id))
+    }
+
+    /**
      * Android only: from Android 15 the phone's key works only while the phone is unlocked, and
      * a refusal while keyguard says locked is the lock's. Below 15, where Android advises against
      * that limit, the key has none, so keyguard says nothing about a refusal.

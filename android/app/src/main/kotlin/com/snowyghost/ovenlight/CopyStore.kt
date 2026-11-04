@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import java.io.File
@@ -215,6 +216,39 @@ class MissingKeyException : InvalidKeyException("no key")
 fun Throwable.mayPass(): Boolean =
     Build.VERSION.SDK_INT >= 33 && generateSequence(this) { it.cause }.any { it is KeyStoreException && it.isTransientFailure }
 
+/** This launch, as [Refusals] tells it from the one before. */
+internal val THIS_LAUNCH = UUID.randomUUID().toString()
+
+/**
+ * Whether a seal's key is broken by a refusal that isn't the lock's: at once when it's gone or
+ * invalid for good, and from Android 13 unless Keystore says it may pass. Below that, where Keystore can't say, only once a refusal came in
+ * an earlier launch too, so one passing fault replaces no key: [file] keeps the launch that was
+ * refused until the key works again ([worked]).
+ */
+internal class Refusals(private val file: File, private val launch: String) {
+    /** Whether [file] may be there, so a key that works costs no look at it after the first. */
+    private var marked = true
+
+    @Synchronized
+    fun broken(refusal: Throwable): Boolean {
+        if (refusal is MissingKeyException || refusal is KeyPermanentlyInvalidatedException) return true
+        if (Build.VERSION.SDK_INT >= 33) return !refusal.mayPass()
+        val before = runCatching { file.readText() }.getOrNull()
+        if (before != null && before != launch) return true
+        if (before == null) runCatching { CopyStore.write(file, launch.toByteArray()) }
+        marked = true
+        return false
+    }
+
+    @Synchronized
+    fun worked() {
+        if (marked) {
+            file.delete()
+            marked = false
+        }
+    }
+}
+
 /**
  * The copies on this phone, one per app's data store: a copy is part of what the app keeps
  * here, so it lives and dies with the store. Each is a folder named after the store, holding
@@ -223,7 +257,10 @@ fun Throwable.mayPass(): Boolean =
  * out of backups and out of the cache Android empties when it needs room. Beside it, `people`
  * keeps whom each store's computer takes this phone for ([person]).
  */
-class CopyStore(val root: File, private val seal: CopySeal) {
+class CopyStore(val root: File, private val seal: CopySeal, launch: String = THIS_LAUNCH) {
+    /** Beside [root], whose folders the sweep owns. */
+    private val refusals = Refusals(File(root.parentFile, "${root.name}.refused"), launch)
+
     /** What [warm] read, by store, and what commits and removals since have said: all [stamp] reads. */
     private val stamps = ConcurrentHashMap<UUID, Known>()
 
@@ -572,9 +609,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * [plain] sealed as the store's file [name]. A fetch runs only while Ovenlight is in use, so
-     * a key refused twice, and not for the lock or with Keystore's word that the refusal may
-     * pass, is missing (as before the first copy) or broken for good (as KeyMint leaves one
-     * after a firmware update). Then every copy goes, since none can be read again and a fetch
+     * a key refused twice, and not for the lock or a refusal that may pass ([Refusals]), is
+     * missing (as before the first copy) or broken for good (as KeyMint leaves one after a
+     * firmware update). Then every copy goes, since none can be read again and a fetch
      * would count their bodies as here, and a new key takes its place: the next fetch brings
      * every body again. The second try waits for any new key
      * another seal is making, so the bodies sealed at once share one.
@@ -582,20 +619,20 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     private fun sealed(plain: ByteArray, storeID: UUID, name: String): ByteArray {
         val under = sealedName(directory(storeID), name)
         try {
-            return seal.seal(plain, under)
+            return seal.seal(plain, under).also { refusals.worked() }
         } catch (_: GeneralSecurityException) {
         }
         synchronized(rekeying) {
             try {
-                return seal.seal(plain, under)
+                return seal.seal(plain, under).also { refusals.worked() }
             } catch (refusal: GeneralSecurityException) {
                 // The lock's refusal: Keystore's own word for it (which some phones also give after
                 // a face unlock), or any refusal while the phone is locked. Or one that may pass.
-                if (refusal is UserNotAuthenticatedException || seal.isLocked || refusal.mayPass()) throw refusal
+                if (refusal is UserNotAuthenticatedException || seal.isLocked || !refusals.broken(refusal)) throw refusal
             }
             removeAll()
             seal.newKey()
-            return seal.seal(plain, under)
+            return seal.seal(plain, under).also { refusals.worked() }
         }
     }
 

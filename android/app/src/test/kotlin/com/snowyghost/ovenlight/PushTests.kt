@@ -50,6 +50,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
@@ -1479,7 +1480,7 @@ class PushTests {
      * Android only: a key that fails to open once is not missing: it waits for the next try
      * rather than being replaced, which would leave what was sealed to it unopenable. One the
      * Keystore key never sealed, a Keystore key that's gone or invalid, and one Keystore refuses
-     * without saying the refusal may pass are replaced.
+     * for good are replaced.
      */
     @Test
     fun testAKeyThatFailsToOpenOnceIsNotReplaced() {
@@ -1496,11 +1497,12 @@ class PushTests {
         assertArrayEquals("the next try opens it", key, keys.key(host, owner = true, create = true))
 
         // Keystore's refusals come as an InvalidKeyException. Before Android 13, which can't say
-        // whether one may pass, it's replaced, or a key blob KeyMint refuses for good would leave
-        // push silent (from 13: testAKeyKeystoreSaysMayPassWaits).
+        // whether one may pass, one launch's refusal waits and a later launch's replaces it, or a
+        // key blob KeyMint refuses for good would leave push silent (from 13: testAKeyKeystoreSaysMayPassWaits).
         seal.failure = InvalidKeyException("Keystore operation failed")
-        val refused = keys.key(host, owner = true, create = true)
-        assertNotNull("a key Keystore refuses with no word that it may pass is replaced", refused)
+        assertNull("a refusal in one launch waits", keys.key(host, owner = true, create = true))
+        val refused = PushKeys(file, seal, sealing, launch = "later").key(host, owner = true, create = true)
+        assertNotNull("refused in a later launch too, it's replaced", refused)
         assertFalse(key.contentEquals(refused))
         seal.failure = KeyPermanentlyInvalidatedException()
         val invalidated = keys.key(host, owner = true, create = true)
@@ -2472,6 +2474,37 @@ class PushKeySealTests {
             assertArrayEquals("the saved key still opens", chores, keys.key("chores.example.ts.net", owner = true, create = false))
         } finally {
             file.delete()
+        }
+    }
+
+    /**
+     * Below 13, where Keystore can't say a refusal may pass, a seal refused in one launch keeps
+     * the key every other push key is sealed under, and one refused in a later launch too gives
+     * way to a new one (opens: testAKeyThatFailsToOpenOnceIsNotReplaced).
+     */
+    @Test
+    @Config(sdk = [30])
+    fun testOneLaunchsRefusalsBelowAndroid13KeepTheKeys() {
+        val file = File.createTempFile("push-keys", ".json").also { it.delete() }
+        try {
+            val seal = FlakySeal()
+            val first = PushKeys(file, seal, FakeSealing(), launch = "first")
+            val chores = first.key("chores.example.ts.net", owner = true, create = true)!!
+            seal.sealFailure = InvalidKeyException("Keystore operation failed")
+            assertNull("no key for now", first.key("guide.other.ts.net", owner = false, create = true))
+            seal.sealFailure = null
+            assertArrayEquals("the saved key still opens", chores, first.key("chores.example.ts.net", owner = true, create = false))
+            seal.sealFailure = InvalidKeyException("Keystore operation failed")
+            assertNull("refused again after it worked", first.key("guide.other.ts.net", owner = false, create = true))
+            val later = PushKeys(file, seal, FakeSealing(), launch = "later")
+            seal.sealFailure = InvalidKeyException("Keystore operation failed")
+            assertNull(later.key("guide.other.ts.net", owner = false, create = true))
+            seal.sealFailure = null
+            assertNotNull(later.key("guide.other.ts.net", owner = false, create = true))
+            assertNull("the keys sealed under the old one open no more", later.key("chores.example.ts.net", owner = true, create = false))
+        } finally {
+            file.delete()
+            File("${file.path}.refused").delete()
         }
     }
 
