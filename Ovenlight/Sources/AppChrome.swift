@@ -322,12 +322,17 @@ private struct PullsDown: ViewModifier {
             }, including: reduceMotion ? .all : .none)
     }
 
-    /// The cover's pulls on the views that hold `view`: its pans, and its pinch, which has no
-    /// public class to match.
-    static func isCoverPull(_ other: UIGestureRecognizer, over view: UIView) -> Bool {
-        guard let holder = other.view, !(holder is UIWindow), view.isDescendant(of: holder) else { return false }
-        return other is UIPanGestureRecognizer || String(describing: type(of: other)).contains("Transform")
+    /// Whether `other` could start the cover's pull from a touch on `view`: it sits on a view
+    /// that holds `view`, short of the window. Rather than naming the pull's recognizers, it
+    /// counts every one there but SwiftUI's own, which run the views' gestures, and this
+    /// file's, so a pull iOS adds or renames stays off the page too.
+    static func mayPull(_ other: UIGestureRecognizer, over view: UIView) -> Bool {
+        guard let holder = other.view, !(holder is UIWindow), view.isDescendant(of: holder),
+              !(other is Downward.Recognizer) else { return false }
+        return Bundle(for: type(of: other)) != swiftUI
     }
+
+    private static let swiftUI = Bundle(for: UIHostingController<EmptyView>.self)
 
     /// Fails once one finger has gone down, freeing the cover's pulls that wait on it, and
     /// succeeds once it has gone any other way, or a second finger lands, which fails them.
@@ -372,7 +377,7 @@ private struct PullsDown: ViewModifier {
 
             override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
                 guard let view else { return false }
-                return PullsDown.isCoverPull(other, over: view)
+                return PullsDown.mayPull(other, over: view)
             }
         }
     }
@@ -406,8 +411,9 @@ private struct PullsDown: ViewModifier {
         override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
         override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
-            guard let page else { return false }
-            return PullsDown.isCoverPull(other, over: page)
+            // The page's own recognizers, and those in it, are the page's.
+            guard let holding = page?.superview else { return false }
+            return PullsDown.mayPull(other, over: holding)
         }
     }
 }
