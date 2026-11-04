@@ -73,7 +73,7 @@ func guardedLoopback(s *tsnet.Server) (addr, proxyCred, localAPICred string, err
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		phone: phoneNetworks,
+		phone: ownPrefixes,
 	}
 	socksLn, httpLn := proxymux.SplitSOCKSAndHTTP(ln)
 	srv := &socks5.Server{Logf: logger.WithPrefix(logf, "socks5: "), Dialer: p.dial, Username: "tsnet", Password: g.cred}
@@ -193,7 +193,7 @@ type upstream interface {
 type proxy struct {
 	n      upstream
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
-	phone  func() []netip.Prefix // the phone's own networks
+	phone  func() ([]netip.Prefix, error) // the phone's own networks, read now
 }
 
 const holdPoll = 200 * time.Millisecond
@@ -371,14 +371,19 @@ var wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
 // unwraps the network's own NAT64 prefix, which iOS doesn't tell Go). Nothing inside a network the phone is on passes, so its own
 // public addresses and its neighbors' global IPv6 addresses are refused too, and
 // neither does an endpoint of the node, so the home's public IPv4 behind NAT,
-// where many routers answer, is refused. isPeer has just refreshed the node's
-// status, and the node is running.
+// where many routers answer, is refused. While the phone's networks can't be read,
+// nothing but a peer passes. isPeer has just refreshed the node's status, and the
+// node is running.
 func (p *proxy) allowed(ctx context.Context, ip netip.Addr, port uint16) (netip.AddrPort, error) {
 	ip = ip.Unmap().WithZone("")
 	if p.n.isPeer(ctx, ip) {
 		return netip.AddrPortFrom(ip, port), nil
 	}
-	own := append(slices.Clip(p.phone()), p.n.endpoints()...)
+	own, err := p.phone()
+	if err != nil {
+		return netip.AddrPort{}, errRefused
+	}
+	own = append(slices.Clip(own), p.n.endpoints()...)
 	check := []netip.Addr{ip}
 	if wellKnownNAT64.Contains(ip) {
 		b := ip.As16()
@@ -425,31 +430,15 @@ func internet(ip netip.Addr) bool {
 	return true
 }
 
-// phone caches the phone's own networks for the proxy's refusals, read again once
-// they are phoneNetsFresh old.
-var phone struct {
-	sync.Mutex
-	own []netip.Prefix
-	at  time.Time
-}
-
-const phoneNetsFresh = 2 * time.Second
-
-func phoneNetworks() []netip.Prefix {
-	phone.Lock()
-	defer phone.Unlock()
-	if time.Since(phone.at) >= phoneNetsFresh {
-		if own, err := ownPrefixes(); err == nil {
-			phone.own, phone.at = own, time.Now()
-		}
-	}
-	return phone.own
-}
+// interfaceAddrs lists the phone's interface addresses. Tests stand in for it.
+var interfaceAddrs = net.InterfaceAddrs
 
 // ownPrefixes lists every interface's address with its prefix: the phone itself
-// and the networks it is on. An empty list is an error, since loopback is always there.
+// and the networks it is on. It reads them on each call, a sysctl, so a dial just
+// after a network change never decides on the last network's list. A list with
+// nothing beyond loopback is an error.
 func ownPrefixes() ([]netip.Prefix, error) {
-	addrs, err := net.InterfaceAddrs()
+	addrs, err := interfaceAddrs()
 	if err != nil {
 		return nil, err
 	}
@@ -470,8 +459,8 @@ func ownPrefixes() ([]netip.Prefix, error) {
 		}
 		own = append(own, widen(ip, bits))
 	}
-	if len(own) == 0 {
-		return nil, errors.New("no interface addresses")
+	if !slices.ContainsFunc(own, func(p netip.Prefix) bool { return !p.Addr().IsLoopback() }) {
+		return nil, errors.New("no interface addresses beyond loopback")
 	}
 	return own, nil
 }

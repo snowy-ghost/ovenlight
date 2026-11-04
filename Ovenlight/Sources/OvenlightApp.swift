@@ -202,6 +202,17 @@ final class Router: ObservableObject {
         openApp = nil
     }
 
+    /// Closes the open app for good once `apps` no longer lists it, and drops one opening
+    /// behind a closing sheet: either would show a blank cover with no way out (a starter
+    /// whose claim finally failed, an app removed elsewhere).
+    func closeIfGone(from apps: [WebApp]) {
+        if let app = opening, !apps.contains(where: { $0.id == app.id }) {
+            opening = nil
+            showNext = nil
+        }
+        if let app = openApp, !apps.contains(where: { $0.id == app.id }) { closeForGood() }
+    }
+
     /// The app the launcher is back from, for the rating prompt: nil while another app or a
     /// sheet takes its place, or after `closeForGood`.
     var cameBackFrom: UUID? { isClear ? shownApp : nil }
@@ -511,6 +522,9 @@ struct RootView: View {
             }
         }
         .onChange(of: registry.apps) { _, apps in
+            // Here, not in appsChanged: held links and notifications replay that with the
+            // list they captured.
+            router.closeIfGone(from: apps)
             router.appsChanged(apps)
             Task { await guests.collectOrphans() }
             // An app discovered or shared after its computer answered registers now, not at
@@ -527,9 +541,12 @@ struct RootView: View {
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))
             await registry.sweepUnusedDataStores()
-            // Not in the test host, whose sweep would take the keys the tests make.
-            if !NodeManager.isRunningTests, registry.readInFull, node.memberships.readInFull {
-                PushRegistration.shared.sweep(keeping: registry.apps, memberships: node.memberships.memberships)
+            // Not in the test host, whose sweeps would take the keys the tests make.
+            if !NodeManager.isRunningTests {
+                CopyCertificate.sweepLeftovers()
+                if registry.readInFull, node.memberships.readInFull {
+                    PushRegistration.shared.sweep(keeping: registry.apps, memberships: node.memberships.memberships)
+                }
             }
         }
         .sheet(item: $router.sheet, onDismiss: router.sheetDismissed) { sheet in

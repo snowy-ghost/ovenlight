@@ -659,6 +659,25 @@ final class CopyCertificateTests: XCTestCase {
         }
     }
 
+    /// The launch sweep takes a key and certificate an open left, and leaves the push keys.
+    func testTheLaunchSweepTakesOnlyALeftoverKeyAndCertificate() throws {
+        let host = "swept.tailabc123.ts.net"
+        XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
+        defer { PushKeys.delete(host: host) }
+        let key = try XCTUnwrap(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256] as CFDictionary, nil))
+        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, try CopyCertificate.identity(for: appHost).certificate as CFData))
+        let left: [(CFString, Any)] = [(kSecClassKey, key), (kSecClassCertificate, certificate)]
+        defer { left.forEach { SecItemDelete([kSecClass: $0.0, kSecAttrLabel: "left"] as CFDictionary) } }
+        for (kind, value) in left {
+            XCTAssertEqual(SecItemAdd([kSecClass: kind, kSecValueRef: value, kSecAttrLabel: "left"] as CFDictionary, nil), errSecSuccess)
+        }
+        CopyCertificate.sweepLeftovers()
+        for (kind, _) in left {
+            XCTAssertEqual(SecItemCopyMatching([kSecClass: kind, kSecAttrLabel: "left"] as CFDictionary, nil), errSecItemNotFound, "\(kind)")
+        }
+        XCTAssertTrue(try XCTUnwrap(PushKeys.all()).contains { $0.account == PushKeys.account(host) }, "a push key swept")
+    }
+
     /// Made for one host at the same moment, as two opens can, each identity comes with the
     /// certificate it serves.
     func testEachIdentityWithTheCertificateItServes() throws {

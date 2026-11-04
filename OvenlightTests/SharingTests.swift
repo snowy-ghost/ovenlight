@@ -2520,6 +2520,31 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(router.openApp?.id, app.id)
     }
 
+    /// An app the list loses while it's open (a starter whose claim finally failed) closes
+    /// for good rather than leave a blank cover, and so does one opening behind a sheet.
+    func testAnOpenAppRemovedFromTheListClosesItsCover() {
+        let router = Router()
+        let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.com/")!)
+        let photos = WebApp(name: "Photos", startURL: URL(string: "https://photos.example.com/")!)
+        defer { WebViewPool.shared.discard(notes.id) }
+        router.open(notes)
+        router.appAppeared(notes)
+        router.closeIfGone(from: [notes, photos])
+        XCTAssertEqual(router.openApp?.id, notes.id, "still listed")
+        router.closeIfGone(from: [photos])
+        XCTAssertNil(router.openApp)
+        router.appDismissed()
+        XCTAssertNil(router.cameBackFrom, "nothing to rate")
+
+        router.present(.settings)
+        router.sheetAppeared()
+        router.open(notes)
+        router.closeIfGone(from: [photos])
+        XCTAssertNil(router.openOrOpening)
+        router.sheetDismissed()
+        XCTAssertNil(router.openApp, "the app opening behind the sheet went")
+    }
+
     func testAppReplacedByAppStaysOnScreen() {
         let router = Router()
         router.open(WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!))

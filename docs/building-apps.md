@@ -373,8 +373,9 @@ page with a fixed bottom bar needs `viewport-fit=cover`.
 top center, just below the status bar, with the way home and the app's menu (Reload and
 Send Feedback among them). It tucks up under the status bar the moment your page appears,
 leaving a small handle above your page. Pulling down at the top of the page or tapping the
-handle brings it back, and scrolling down or tapping the page tucks it away again. It
-stays out while its one-time tip shows, and always while VoiceOver or TalkBack is on.
+handle brings it back, and scrolling down or tapping the page tucks it away again. On
+iPhone, pulling down on the handle itself goes home. The pill stays out while its
+one-time tip shows, and always while VoiceOver or TalkBack is on.
 While Ovenlight shows a copy of the app ([below](#when-the-computer-is-away)), the pill
 also says when the copy was made, and the handle becomes a small tag that says so. So:
 
@@ -385,7 +386,8 @@ also says when the copy was made, and the handle becomes a small tag that says s
   (`overscroll-behavior: none` on the page): pulling down is how people reach the menu,
   and Reload is in it.
 - Put no controls in the top center of the page (120 by 28 points): taps there can go to
-  the handle.
+  the handle, and on iPhone, while the phone is on its side, so can a drag down, which
+  goes home.
 
 **Navigation.** Back goes back: a swipe from the left edge on iPhone, as in Safari, and
 the back gesture (from either edge) or button on Android. Give each screen a real history

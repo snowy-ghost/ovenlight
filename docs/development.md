@@ -556,8 +556,12 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   leaving its handle in the band (the first time, it shows with a one-time tip about the
   handle until the tip is closed). Before the app has loaded, its sign-in, approval and
   error screens each have Back to Apps. Tapping the band or pulling down at the top of the
-  page brings it back. With no status bar above the band (a phone on its side, the iPhone
-  Duo's cover), the handle's tap reaches 44 points down at its middle. Tapping the status
+  page brings it back. Pulling down on the band or on All Apps goes back to the launcher
+  (`PullsDown`): on iOS 26 the app follows the finger, and before iOS 26 or with Reduce
+  Motion a swipe down sends it back without following the finger. A pull that starts in
+  the page only brings the chrome back. With no status bar above the band (a phone on its
+  side, the iPhone Duo's cover), the handle's tap and pull reach 44 points down at its
+  middle. Tapping the status
   bar scrolls the page to the top, as iOS does, and leaves the chrome alone. Ovenlight
   removes WebRTC and WebTransport from the page in every frame
   (`WebViewPool.noDirectConnections`), with the gaps that security.md names. Over a Keep
