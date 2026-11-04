@@ -1891,6 +1891,24 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(relay.requests.count, 1, "a claim at every look")
     }
 
+    /// A rebind while no computer was heard, as in the background, registers each app again: a
+    /// connector may have dropped the address when the relay lost the row, with nothing to see
+    /// in the registration, which is the same as before.
+    func testARebindRegistersAgain() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let body = try XCTUnwrap(registration.due(Self.chores)?.body)
+        registration.answered(.registered(notifies: true), for: Self.chores.host, body: body, misses: nil)
+        XCTAssertNil(registration.due(Self.chores), "sent already")
+        // The relay lost the row: the next PUT gets a 401, and the claim's challenge is answered.
+        relay.answer = { $0.method == "PUT" && $0.body["c"] == nil ? (401, "{}") : StubRelay.honest($0) }
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertNil(registration.binding?.secret)
+        await registration.answer("c2").value
+        XCTAssertNotNil(registration.binding?.secret, "not bound again")
+        XCTAssertEqual(try XCTUnwrap(registration.due(Self.chores)?.body), body, "the same registration")
+    }
+
     /// A new token unbinds the old address with its secret, and claims the new one.
     func testANewTokenUnbindsTheOldAddressAndClaimsTheNew() async throws {
         let registration = try registration()

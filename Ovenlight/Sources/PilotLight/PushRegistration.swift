@@ -776,6 +776,9 @@ final class PushRegistration: NSObject, ObservableObject {
         switch await relay("PUT", fields, session: session) {
         case let (200, seq)?:
             binding = Binding(token: held.token, secret: secret, seq: seq ?? held.seq + 1, grants: grants, confirmed: .now, retired: held.retired)
+            // Each app registers again: a connector may have dropped the address when the relay
+            // lost the row, and the registration is the same as before.
+            sent = [:]
             NodeManager.shared.registerForNotifications()
             onBound()
         case (401, _)?:
