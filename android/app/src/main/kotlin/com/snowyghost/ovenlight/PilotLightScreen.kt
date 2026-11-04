@@ -117,9 +117,8 @@ data class PilotLightScreenState(
     val name: (slug: String, host: String) -> String = { slug, _ -> slug },
     val problem: String? = null,
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
-    val restore: () -> Unit = {},
-    /** What the last Restore purchases they started found, when nothing else on the screen says. */
-    val restoreOutcome: RestoreOutcome? = null,
+    /** Asks Play again, then calls its argument with what it found to say when nothing else on the screen does. */
+    val restore: (found: (String?) -> Unit) -> Unit = { it(null) },
     val manage: () -> Unit = {},
     /** Opens a message to the team in the mail app; the draft when the phone has none. */
     val tellUs: () -> MailDraft? = { null },
@@ -147,7 +146,6 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
-    val restoreOutcome by store.restoreOutcome.collectAsState()
     LaunchedEffect(Unit) {
         model.pilotLightOpened()
         model.pilotLightOpen()
@@ -168,8 +166,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         },
         problem = problem,
         buy = store::buy,
-        restore = { model.pilotLightRestore() },
-        restoreOutcome = restoreOutcome,
+        restore = model::pilotLightRestore,
         manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).copy(subject = PilotLightCopy.CHANNEL).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
@@ -186,10 +183,10 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
     val restore by rememberUpdatedState(state.restore)
     var shown by remember { mutableStateOf(false) }
-    // A return from elsewhere restores too: only a tap on Restore purchases says what Play found.
-    var restoreTapped by remember { mutableStateOf(false) }
+    // What Restore purchases found, for this visit: a return from elsewhere restores too, and says nothing.
+    var restored by remember { mutableStateOf<String?>(null) }
     LifecycleResumeEffect(Unit) {
-        if (shown) restore() else shown = true
+        if (shown) restore {} else shown = true
         onPauseOrDispose {}
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
@@ -213,7 +210,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                             Warning(PilotLightCopy.NOTIFICATIONS_OFF, Modifier.padding(horizontal = 16.dp))
                             TextButton(onClick = state.openNotificationSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
                         }
-                    } else if (!state.sleepAlertShows) {
+                    } else if (!state.sleepAlertShows && state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.sleepAlert?.on == true }) {
+                        // Only while some computer's alert is on: one turned off, or none to have, is the person's choice.
                         Column {
                             Warning(PilotLightCopy.SLEEP_ALERT_BLOCKED, Modifier.padding(horizontal = 16.dp))
                             TextButton(onClick = state.openSleepAlertSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
@@ -236,12 +234,12 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 // Set not to renew: the one way to hear why, with no accounts.
                 if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
                 TextButton(onClick = {
-                    restoreTapped = true
-                    state.restore()
+                    restored = null
+                    state.restore { restored = it }
                 }) { Text(PilotLightCopy.RESTORE) }
-                state.restoreOutcome?.takeIf { restoreTapped }?.let {
+                restored?.let {
                     Text(
-                        it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }

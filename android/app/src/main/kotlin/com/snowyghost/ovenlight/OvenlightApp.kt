@@ -354,9 +354,9 @@ class AppModel(context: Context) {
         scope.launch { pilotLight.changeAlert(host, wanted) }
     }
 
-    /** Restore purchases. */
-    fun pilotLightRestore() {
-        scope.launch { pilotLight.restore(asking = true) }
+    /** Restore purchases, then [found] with what it found to say, if anything. */
+    fun pilotLightRestore(found: (String?) -> Unit) {
+        scope.launch { found(pilotLight.restoreStarted()) }
     }
 
     /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */

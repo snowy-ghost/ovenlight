@@ -216,14 +216,17 @@ class PilotLightScreenTests {
     /** A Restore purchases they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
     @Test
     fun testARestoreTheyTappedSaysWhatPlayFound() {
-        var state by mutableStateOf(PilotLightScreenState(plans = listOf(yearly, monthly), restoreOutcome = RestoreOutcome.NoneFound))
-        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        var found: String? = PilotLightCopy.RESTORE_NONE
+        composeRule.setContent { PilotLightScreen(PilotLightScreenState(plans = listOf(yearly, monthly), restore = { it(found) }), onBack = {}) }
         assertLacks(PilotLightCopy.RESTORE_NONE)
         composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
         assertShows(PilotLightCopy.RESTORE_NONE)
-        state = state.copy(restoreOutcome = RestoreOutcome.NotReachable)
+        found = BillingProblem.Offline.message
+        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
         assertShows(BillingProblem.Offline.message)
-        state = state.copy(restoreOutcome = null)
+        assertLacks(PilotLightCopy.RESTORE_NONE)
+        found = null
+        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
         assertLacks(BillingProblem.Offline.message)
     }
 
@@ -345,6 +348,22 @@ class PilotLightScreenTests {
         state = state.copy(notificationsOff = false, sleepAlertShows = true)
         assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED, "Open settings")
         assertShows(PilotLightCopy.ALERT_NOT_WATCHED)
+    }
+
+    /** Android's setting blocks nothing the person wants when no computer's sleep alert is on: off on purpose, too old to have one, or none answered. */
+    @Test
+    fun testTheBlockedSleepAlertWarningWaitsForAnAlertThatIsOn() {
+        var state by mutableStateOf(
+            PilotLightScreenState(active = true, boughtHere = true, computers = alerting(SleepAlert(on = false), checkedIn = null), sleepAlertShows = false),
+        )
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = alerting(null))
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = emptyMap())
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = alerting(SleepAlert(on = true), checkedIn = null))
+        assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED)
     }
 
     /** On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it. */

@@ -1350,7 +1350,8 @@ class PilotLightTests {
     /**
      * A subscription that ended and came back outside Ovenlight, with a resubscribe in the Play
      * Store, is found and acknowledged at a return to the app while no computer answers, as Play
-     * refunds one not acknowledged in 3 days. A month after this phone's purchase went, no return
+     * refunds one not acknowledged in 3 days. For a month after this phone's purchase went, each
+     * launch asks Play once and a return within it at most every four hours; after that, no return
      * asks Play (rule 6).
      */
     @Test
@@ -1376,6 +1377,9 @@ class PilotLightTests {
         clock += 10 * 60_000L
         store.cameToFront()
         assertEquals("asked again within four hours", asked, billing!!.restores)
+        val launches = billingsMade
+        store(FakeComputers()).cameToFront()
+        assertEquals("a new launch in the month asks Play once", launches + 1, billingsMade)
         clock += 31L * 86_400_000L
         val made = billingsMade
         store(FakeComputers()).cameToFront()
@@ -1387,21 +1391,11 @@ class PilotLightTests {
     fun testARestoreTheyStartedSaysWhatPlayFound() = runTest {
         val store = store(FakeComputers())
         owned = null
-        store.restore(asking = true)
-        assertEquals(RestoreOutcome.NotReachable, store.restoreOutcome.value)
+        assertEquals(BillingProblem.Offline.message, store.restoreStarted())
         owned = emptyList()
-        store.restore(asking = true)
-        assertEquals(RestoreOutcome.NoneFound, store.restoreOutcome.value)
+        assertEquals(PilotLightCopy.RESTORE_NONE, store.restoreStarted())
         owned = listOf(purchase("t1"))
-        store.restore(asking = true)
-        assertNull("the screen says it's on", store.restoreOutcome.value)
-        owned = emptyList()
-        store.restore(asking = false)
-        assertNull("only a restore they started says", store.restoreOutcome.value)
-        owned = null
-        store.restore(asking = true)
-        store.opened(emptyList())
-        assertNull("gone as the screen opens again", store.restoreOutcome.value)
+        assertNull("the screen says it's on", store.restoreStarted())
     }
 
     /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */

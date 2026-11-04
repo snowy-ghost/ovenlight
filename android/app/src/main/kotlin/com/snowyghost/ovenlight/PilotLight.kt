@@ -349,12 +349,6 @@ sealed interface PurchaseUpdate {
     data class Failed(val problem: BillingProblem) : PurchaseUpdate
 }
 
-/** What a Restore purchases the person started found, said when nothing else on the screen changes for it. */
-enum class RestoreOutcome(val message: String) {
-    NoneFound(PilotLightCopy.RESTORE_NONE),
-    NotReachable(BillingProblem.Offline.message),
-}
-
 /** Why Play couldn't, in the words the purchase screen shows. */
 enum class BillingProblem(val message: String) {
     Unavailable("Google Play can’t take payments on your phone right now."),
@@ -473,11 +467,6 @@ class PilotLightStore(
      * from before, and their settings can't change, since the connector holds them.
      */
     val away: StateFlow<Set<String>> = mutableAway
-
-    private val mutableRestoreOutcome = MutableStateFlow<RestoreOutcome?>(null)
-
-    /** What the last Restore purchases the person started found, until the screen opens again. */
-    val restoreOutcome: StateFlow<RestoreOutcome?> = mutableRestoreOutcome
 
     private val mutableProblem = MutableStateFlow<String?>(null)
 
@@ -625,7 +614,6 @@ class PilotLightStore(
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
         openedAt = now()
-        mutableRestoreOutcome.value = null
         lookingChanged()
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
@@ -650,19 +638,20 @@ class PilotLightStore(
     suspend fun restore(asking: Boolean): Boolean {
         lastRestore = now()
         val purchases = billing().purchases()
-        if (purchases == null) {
-            if (asking) mutableRestoreOutcome.value = RestoreOutcome.NotReachable
-            return false
-        }
+        if (purchases == null) return false
         take(purchases)
         forward()
         testPurchase(asking)
-        if (mutablePurchase.value != null || mutablePending.value || mutableOnHold.value) {
-            mutableRestoreOutcome.value = null
-        } else if (asking) {
-            mutableRestoreOutcome.value = RestoreOutcome.NoneFound
-        }
         return true
+    }
+
+    /**
+     * Restore purchases as the person started it: what Play found when nothing else on the
+     * screen changes for it, for the visit that asked to show (null when it found one).
+     */
+    suspend fun restoreStarted(): String? {
+        if (!restore(asking = true)) return BillingProblem.Offline.message
+        return PilotLightCopy.RESTORE_NONE.takeIf { mutablePurchase.value == null && !mutablePending.value && !mutableOnHold.value }
     }
 
     /** Shows Play's purchase sheet. */
@@ -756,8 +745,9 @@ class PilotLightStore(
         if (bought != null && leftOut) sent.clear()
         leftOut = bought == null
         // A launch asks Play only while it holds one of ours: a payment that comes through
-        // while Ovenlight is closed is found then, and once the subscription ends, or the phone
-        // is on another Play account, no launch starts billing.
+        // while Ovenlight is closed is found then. Once the subscription ends, or the phone is
+        // on another Play account, none does, but for the month after this phone's purchase went
+        // (see [cameToFront]).
         // An acknowledgment Play didn't take stays owed through one answer with no purchase: Play
         // refunds one not acknowledged in 3 days, and the job that asks again ends once it's taken.
         val owed = bought == null && token.let { it != null && acknowledged != it } && !heardNone
@@ -794,9 +784,10 @@ class PilotLightStore(
      * phone's purchase is acknowledged, since Play refunds one not acknowledged in 3 days. That
      * covers an acknowledgment Play didn't take, a payment that cleared while Ovenlight was
      * closed, and a purchase whose sheet outlived Ovenlight's process. Billing started for each
-     * already (rule 6). For a month after this phone's purchase went, Play is asked at most
-     * every four hours too: a resubscribe in the Play Store is acknowledged though no computer
-     * answers.
+     * already (rule 6). For a month after this phone's purchase went, Play is asked too: each
+     * launch asks once, and a return within a launch at most every four hours, since the time of
+     * the last ask is kept in memory. A resubscribe in the Play Store is acknowledged though no
+     * computer answers.
      */
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
