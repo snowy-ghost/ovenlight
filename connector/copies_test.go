@@ -28,7 +28,7 @@ type copyApp struct {
 	live      []http.Header     // and of every other
 	noStore   atomic.Bool       // / answers with no-store
 	rootMoved atomic.Bool       // / redirects to /home, which greets
-	relRef    atomic.Value      // when set, / redirects to this relative Location, or the page names its script by it
+	relRef    atomic.Value      // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
 	down      atomic.Bool       // every path answers 503
 	refuses   string            // the user whose start page is 403
 	fails     string            // the user every path answers 500
@@ -85,6 +85,10 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Location", ref)
 			w.WriteHeader(http.StatusFound)
 			return
+		} else if strings.HasPrefix(ref, "<") {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>" + ref))
+			return
 		} else if ref != "" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + `</h1><script src="` + ref + `"></script>`))
@@ -112,13 +116,19 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/site.webmanifest":
 		w.Write([]byte(`{"share_target": {"action": "/notes/share?from=phone", "params": {"text": "text"}}}`))
-	case "/app.js":
+	case "/app.js", "/app(1).js", "/@vite/client", "/_next/static/chunks/app/(group)/page-abc.js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte(`fetch("/data.json").then(start)`))
+	case "/js/app.js":
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Write([]byte(`fetch("data.json").then(start)`))
+	case "/static/app.webmanifest":
+		w.Header().Set("Content-Type", "application/manifest+json")
+		w.Write([]byte(`{"icons": [{"src": "icons/192.png", "sizes": "192x192"}]}`))
 	case "/assets/style.css":
 		w.Header().Set("Content-Type", "text/css")
 		w.Write([]byte(`body { background: url(photo.png) }`))
-	case "/assets/photo.png", "/photo.png":
+	case "/assets/photo.png", "/photo.png", "/img/logo@2x.png", "/small.png", "/large.png", "/static/icons/192.png", "/icons/192.png":
 		w.Header().Set("Content-Type", "image/png")
 		w.Write([]byte("the same for everyone"))
 	case "/api/me":

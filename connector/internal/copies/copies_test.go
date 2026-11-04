@@ -65,7 +65,7 @@ func TestKeepable(t *testing.T) {
 		{"an ordinary name that holds sig", "GET", "/tasks?assignee=sam", nil, 200, html, true},
 		{"a query that can't be read", "GET", "/x?a=%zz", nil, 200, nil, false},
 		{"an ordinary query", "GET", "/search?q=soup&page=2", nil, 200, html, true},
-		{"a path too long to keep", "GET", "/search?q=" + strings.Repeat("a", maxPath), nil, 200, html, false},
+		{"a path too long to keep", "GET", "/search?q=" + strings.Repeat("a", MaxPath), nil, 200, html, false},
 		{"an Accept too long to keep", "GET", "/", http.Header{"Accept": {strings.Repeat("a", maxAccept+1)}}, 200, html, false},
 	}
 	for _, c := range cases {

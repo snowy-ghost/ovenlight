@@ -2119,7 +2119,7 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		if j.err != nil {
 			return
 		}
-		_, leads := starterPaths(j)
+		_, leads := starterPaths(j, offered)
 		grew := false
 		for _, req := range offered {
 			if !asked[req.Path] && leads(req.Path) {
@@ -2170,7 +2170,7 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	if j.man == nil || err != nil {
 		return nil
 	}
-	keep, _ := starterPaths(j)
+	keep, _ := starterPaths(j, nil)
 	same := *j.man
 	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool { return !keep[e.Path] })
 	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
@@ -2274,11 +2274,13 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 // starterPaths are the paths of a starter's built copy it keeps: the start page, where it
 // redirects, and, taken from there, each answer that isn't a page, answers the person
 // invited exactly as it answers the owner, and is named in a body already kept. leads
-// reports whether a path is the start page's redirect or named in a kept body, whatever
-// it answers. A reference resolves as a browser resolves it: a redirect against the start
-// page, and a name in a body against that body's path, or for a script or its data also
-// against the page a browser shows, where its fetches resolve. A <base href> isn't followed.
-func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
+// reports whether a path of the copy's, or of asking, is the start page's redirect or
+// named in a kept body, whatever it answers. A body names a path written whole, or a
+// reference that resolves to it as a browser resolves it (see names): a redirect against
+// the start page, and a name in a body against that body's path, or for a script or its
+// data also against the page a browser shows, where its fetches resolve. A <base href>
+// isn't followed.
+func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads func(path string) bool) {
 	keep = map[string]bool{"/": true}
 	origin, page := &url.URL{Scheme: "https", Host: j.host, Path: "/"}, "/"
 	for _, e := range j.man.Entries {
@@ -2288,6 +2290,13 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 		}
 	}
 	start := maps.Clone(keep)
+	want := map[string]bool{}
+	for _, e := range j.man.Entries {
+		want[e.Path] = true
+	}
+	for _, req := range asking {
+		want[req.Path] = true
+	}
 	named := map[string]bool{}
 	read := func(e copies.Entry) {
 		file, ok := j.n.copies.Body(j.userID, e.Body)
@@ -2296,10 +2305,10 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 			return
 		}
 		bases := []string{e.Path}
-		if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json") {
+		if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); t != "application/manifest+json" && (strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json")) {
 			bases = append(bases, page)
 		}
-		maps.Copy(named, names(string(body), j.host, bases))
+		maps.Copy(named, names(string(body), j.host, bases, want))
 	}
 	for _, e := range j.man.Entries {
 		if start[e.Path] {
@@ -2322,17 +2331,57 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	return keep, leads
 }
 
-// names are the escaped paths on host that body names, each reference resolved against
-// each of bases: a run of path bytes that starts with "/" after any other byte, as in
-// src="/app.js" or fetch('/data.json?x=1'), or right after a quote, "(" or "=", as in
-// src="app.js" or url(../img.png), unless a scheme follows it.
-func names(body, host string, bases []string) map[string]bool {
-	pathByte := func(c byte) bool {
-		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
+// names are the escaped paths of want that body names, by either of two rules. One is a
+// path written whole (see namesPath). The other is a reference resolved against each of
+// bases as a browser resolves it: a run of path bytes that starts with "/" after any other
+// byte, or right after a quote, "(" or "=", as in src="app.js" or url(../img.png), unless
+// a scheme follows it; a quoted or parenthesized one read whole, the bytes a path keeps raw
+// included, as in src="logo@2x.png"; and each candidate in a quoted srcset. Only a
+// reference no longer than a recorded path, whose last segment is a dot segment or that of
+// a path in want, is resolved, so what can't name one costs nothing.
+func names(body, host string, bases []string, want map[string]bool) map[string]bool {
+	hits := map[string]bool{}
+	last := map[string]bool{}
+	for path := range want {
+		if !readsWhole(path, host) && namesPath(body, path) {
+			hits[path] = true
+		}
+		last[path[strings.LastIndexByte(path, '/')+1:]] = true
 	}
-	refs := map[string]bool{}
+	var from []*url.URL
+	for _, b := range bases {
+		if base, err := (&url.URL{Scheme: "https", Host: host}).Parse(b); err == nil {
+			from = append(from, base)
+		}
+	}
+	resolve := func(ref string) {
+		seg := ref[strings.LastIndexByte(ref, '/')+1:]
+		if len(ref) > copies.MaxPath || !last[seg] && seg != "." && seg != ".." {
+			return
+		}
+		for _, base := range from {
+			if u, err := base.Parse(ref); err == nil && u.Host == host && want[u.EscapedPath()] {
+				hits[u.EscapedPath()] = true
+			}
+		}
+	}
+	set, long := byte(0), 0 // the quote that ends the srcset being read, and where the last reference read whole ended
 	for i := range len(body) {
-		if i > 0 && pathByte(body[i-1]) || body[i] != '/' && (i == 0 || strings.IndexByte("\"'`(=", body[i-1]) < 0) {
+		prev := byte(0)
+		if i > 0 {
+			prev = body[i-1]
+		}
+		if pathByte(prev) {
+			continue
+		}
+		switch {
+		case set != 0 && prev == set:
+			set = 0
+		case set == 0 && strings.IndexByte("\"'`", prev) >= 0 && srcsetBefore(body[:i-1]):
+			set = prev
+		}
+		opens := strings.IndexByte("\"'`(=", prev) >= 0 || set != 0 && strings.IndexByte(", \t\n\f\r", prev) >= 0
+		if body[i] != '/' && !opens {
 			continue
 		}
 		end := i
@@ -2340,22 +2389,72 @@ func names(body, host string, bases []string) map[string]bool {
 			end++
 		}
 		if end > i && (body[i] == '/' || end == len(body) || body[end] != ':') {
-			refs[body[i:end]] = true
+			resolve(body[i:end])
 		}
-	}
-	paths := map[string]bool{}
-	for _, b := range bases {
-		base, err := (&url.URL{Scheme: "https", Host: host}).Parse(b)
-		if err != nil {
+		closer := byte(0)
+		switch prev {
+		case '"', '\'', '`':
+			closer = prev
+		case '(':
+			closer = ')'
+		}
+		if closer == 0 || end == i || i < long {
 			continue
 		}
-		for ref := range refs {
-			if u, err := base.Parse(ref); err == nil && u.Host == host {
-				paths[u.EscapedPath()] = true
-			}
+		for long = end; long < len(body) && body[long] != closer && (pathByte(body[long]) || strings.IndexByte(subDelims, body[long]) >= 0); long++ {
+		}
+		if long > end && long < len(body) && body[long] == closer {
+			resolve(body[i:long])
 		}
 	}
-	return paths
+	return hits
+}
+
+// subDelims are the bytes besides path bytes that a path keeps raw.
+const subDelims = "!$&'()*,;=:@[]"
+
+func pathByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
+}
+
+// readsWhole reports whether names' runs of path bytes read path whole wherever a body
+// writes it whole: path bytes alone, resolving to itself. namesPath matches the others.
+func readsWhole(path, host string) bool {
+	for i := range len(path) {
+		if !pathByte(path[i]) {
+			return false
+		}
+	}
+	u, err := (&url.URL{Scheme: "https", Host: host, Path: "/"}).Parse(path)
+	return len(path) <= copies.MaxPath && err == nil && u.Host == host && u.EscapedPath() == path
+}
+
+// srcsetBefore reports whether s ends where a srcset's quoted value starts, as in
+// srcset=" or img.srcset = ', in any case.
+func srcsetBefore(s string) bool {
+	s = strings.TrimRight(s, " \t\n\f\r")
+	if !strings.HasSuffix(s, "=") && !strings.HasSuffix(s, ":") {
+		return false
+	}
+	s = strings.TrimRight(s[:len(s)-1], " \t\n\f\r")
+	return len(s) >= 6 && strings.EqualFold(s[len(s)-6:], "srcset")
+}
+
+// namesPath reports whether body names path whole, as in src="/app.js" or
+// fetch('/data.json?x=1'), and not as part of a longer path.
+func namesPath(body, path string) bool {
+	for i := 0; ; {
+		at := strings.Index(body[i:], path)
+		if at < 0 {
+			return false
+		}
+		at += i
+		end := at + len(path)
+		if (at == 0 || !pathByte(body[at-1])) && (end == len(body) || !pathByte(body[end])) {
+			return true
+		}
+		i = at + 1
+	}
 }
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.

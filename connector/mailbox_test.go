@@ -5944,10 +5944,11 @@ func claimWaited(t *testing.T, d *daemon, who Identity, key string, waited int64
 }
 
 // A body names a path only whole: not inside a longer one, nor as its prefix. A reference
-// right after a quote, "(" or "=" resolves against the base as a browser resolves it,
-// never one in running text.
+// right after a quote, "(" or "=", or in a srcset, resolves against the base as a browser
+// resolves it, never one in running text. Whatever path is asked about too, each body
+// names every path it writes whole, as namesPath reads it.
 func TestNames(t *testing.T) {
-	for _, c := range []struct {
+	cases := []struct {
 		body, path, base string
 		want             bool
 	}{
@@ -5974,25 +5975,98 @@ func TestNames(t *testing.T) {
 		{`<img src="//elsewhere.example/a.png">`, "/a.png", "/", false},
 		{`<a href="mailto:a.png">`, "/mailto", "/", false},
 		{`<a href="/my%20list">`, "/my%20list", "/", true},
-	} {
-		if got := names(c.body, "coach.tail1.ts.net", []string{c.base})[c.path]; got != c.want {
-			t.Errorf("%s names %s from %s: %v", c.body, c.path, c.base, got)
+		{`href="./%61pp.js"`, "/%61pp.js", "/", true},
+		{`href="sub/.."`, "/", "/x", true},
+		// The bytes a path keeps raw, as a Next.js route group, Vite's client or a
+		// retina image has them.
+		{`<script src="/_next/static/chunks/app/(main)/page-1.js" async="">`, "/_next/static/chunks/app/(main)/page-1.js", "/", true},
+		{`<script src="/chunks/pages/[slug]-abc.js">`, "/chunks/pages/[slug]-abc.js", "/", true},
+		{`<script src="/assets/a;b.js">`, "/assets/a;b.js", "/", true},
+		{`<script type="module" src="/@vite/client">`, "/@vite/client", "/", true},
+		{`import React from "/npm/react@18.3.1"`, "/npm/react@18.3.1", "/", true},
+		{`<img src="/cdn-cgi/image/width=200,quality=75/hero.jpg">`, "/cdn-cgi/image/width=200,quality=75/hero.jpg", "/", true},
+		{`<img srcset="/img/a.png 1x, /img/a@2x.png 2x">`, "/img/a@2x.png", "/", true},
+		{`body { background: url(/img/bg@2x.png) }`, "/img/bg@2x.png", "/css/site.css", true},
+		{`see /docs/a@b here`, "/docs/a@b", "/", true},
+		{`<img src="logo@2x.png">`, "/logo@2x.png", "/", true},
+		{`import("./logo@2x-abc123.png")`, "/assets/logo@2x-abc123.png", "/assets/index.js", true},
+		{`<a href="javascript:go(1)">`, "/go(1)", "/", false},
+		{`<a href="/app(1).jsx">`, "/app(1).js", "/", false},
+		// Each of a srcset's candidates, and nothing in running text.
+		{`<img srcset="small.png 1x, large.png 2x">`, "/gallery/large.png", "/gallery/", true},
+		{`<img srcset="small.png, large.png 2x">`, "/gallery/large.png", "/gallery/", true},
+		{`<source srcset="a-480.jpg 480w, a-960.jpg 960w">`, "/a-960.jpg", "/", true},
+		{`img.srcset = 's.png 1x, l.png 2x'`, "/l.png", "/", true},
+		{`<img srcset="small.png 1x, large.png 2x" alt="a b.png">`, "/b.png", "/", false},
+		{`see small.png, large.png here`, "/large.png", "/", false},
+	}
+	want := map[string]bool{}
+	for _, c := range cases {
+		want[c.path] = true
+	}
+	for _, c := range cases {
+		got := names(c.body, "coach.tail1.ts.net", []string{c.base}, want)
+		if got[c.path] != c.want {
+			t.Errorf("%s names %s from %s: %v", c.body, c.path, c.base, got[c.path])
+		}
+		for path := range want {
+			if namesPath(c.body, path) && !got[path] {
+				t.Errorf("%s writes %s whole, but doesn't name it", c.body, path)
+			}
 		}
 	}
 }
 
-// What a kept body names is read in one pass, however many paths are asked about: here
-// 256 against a 2 MB minified script.
-func BenchmarkNames(b *testing.B) {
+// What a body names is kept only for the paths asked about: a body of distinct quoted
+// strings, none of them asked for, costs no memory however much it says.
+func TestNamesKeepsOnlyWhatIsAsked(t *testing.T) {
 	var body strings.Builder
-	for i := 0; body.Len() < 2<<20; i++ {
-		fmt.Fprintf(&body, `function f%d(e){return fetch("/api/items/%d?q="+e).then(r=>r.json())}var a%d=document.createElement("img");a%d.src="img/icon-%d.png";`, i, i, i, i, i)
+	for i := 0; body.Len() < 8<<20; i++ {
+		fmt.Fprintf(&body, `"%07x",`, i)
 	}
-	for b.Loop() {
-		named := names(body.String(), "coach.tail1.ts.net", []string{"/js/app.js", "/"})
-		for i := range 256 {
-			_ = named[fmt.Sprintf("/static/chunk-%d.js", i)]
+	body.WriteString(`<script src="app.js"></script><script>fetch("data.json")</script>`)
+	text, want := body.String(), map[string]bool{"/js/app.js": true, "/data.json": true}
+	for i := range 254 {
+		want[fmt.Sprintf("/static/chunk-%d.js", i)] = true
+	}
+	call := func() map[string]bool { return names(text, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want) }
+	if got := call(); !(got["/js/app.js"] && got["/data.json"] && len(got) == 2) {
+		t.Errorf("names %d paths, want /js/app.js and /data.json", len(got))
+	}
+	if n := testing.Benchmark(func(b *testing.B) {
+		for b.Loop() {
+			call()
 		}
+	}).AllocedBytesPerOp(); n > 1<<20 {
+		t.Errorf("a call allocates %d bytes", n)
+	}
+}
+
+// What a kept body names is read in one pass, whatever 256 paths are asked about, one in
+// 16 of them with bytes the runs of path bytes stop at: against a 2 MB minified script, a
+// 256 KB list of quoted paths, and 64 KB of "(/".
+func BenchmarkNames(b *testing.B) {
+	var script, quoted strings.Builder
+	for i := 0; script.Len() < 2<<20; i++ {
+		fmt.Fprintf(&script, `function f%d(e){return fetch("/api/items/%d?q="+e).then(r=>r.json())}var a%d=document.createElement("img");a%d.src="img/icon-%d.png";`, i, i, i, i, i)
+	}
+	for i := 0; quoted.Len() < 256<<10; i++ {
+		fmt.Fprintf(&quoted, `'/static/chunk-%d.js',`, i)
+	}
+	want := map[string]bool{}
+	for i := range 256 {
+		path := fmt.Sprintf("/static/chunk-%d.js", i)
+		if i%16 == 0 {
+			path = fmt.Sprintf("/_next/static/chunks/app/(group)/page-%d.js", i)
+		}
+		want[path] = true
+	}
+	for _, c := range []struct{ name, body string }{{"script", script.String()}, {"quoted", quoted.String()}, {"parens", strings.Repeat("(/", 32<<10)}} {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				names(c.body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want)
+			}
+		})
 	}
 }
 
@@ -6151,9 +6225,10 @@ func TestInviteUnsignedWithoutItsName(t *testing.T) {
 	}
 }
 
-// A starter follows a start page's relative references as a browser resolves them: a
-// relative redirect, a script named relative to the page, and a stylesheet's image
-// relative to the stylesheet.
+// A starter follows a start page's references as a browser resolves them: a relative
+// redirect, a script named relative to the page or with the bytes a path keeps raw, each
+// of a srcset's candidates, a stylesheet's image relative to the stylesheet, a script's
+// fetch relative to the page, and a web app manifest's icon relative to the manifest.
 func TestStarterRelativeRefs(t *testing.T) {
 	for _, c := range []struct {
 		ref   string
@@ -6168,6 +6243,18 @@ func TestStarterRelativeRefs(t *testing.T) {
 		// The stylesheet's url(photo.png) is /assets/photo.png, never /photo.png, though
 		// the owner opened both and both answer everyone alike.
 		{"/assets/style.css", []string{"/", "/assets/style.css", "/assets/photo.png", "/photo.png"}, []string{"/", "/assets/photo.png", "/assets/style.css"}},
+		// A script named with the bytes a path keeps raw, as a Next.js route group's chunk
+		// or Vite's client is.
+		{"/app(1).js", []string{"/", "/app(1).js"}, []string{"/", "/app(1).js"}},
+		{"/@vite/client", []string{"/", "/@vite/client"}, []string{"/", "/@vite/client"}},
+		{"/_next/static/chunks/app/(group)/page-abc.js", []string{"/", "/_next/static/chunks/app/(group)/page-abc.js"}, []string{"/", "/_next/static/chunks/app/(group)/page-abc.js"}},
+		// A srcset's later candidate, the one a phone's screen picks.
+		{`<img srcset="/app.js 1x, /img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
+		{`<img srcset="small.png 1x, large.png 2x">`, []string{"/", "/large.png"}, []string{"/", "/large.png"}},
+		// A script's relative fetch resolves against the page, where a browser resolves it.
+		{"/js/app.js", []string{"/", "/js/app.js", "/data.json"}, []string{"/", "/data.json", "/js/app.js"}},
+		// A web app manifest's icons resolve against the manifest alone.
+		{"/static/app.webmanifest", []string{"/", "/static/app.webmanifest", "/static/icons/192.png", "/icons/192.png"}, []string{"/", "/static/app.webmanifest", "/static/icons/192.png"}},
 	} {
 		t.Run(c.ref, func(t *testing.T) {
 			s := newScene(t, "")
