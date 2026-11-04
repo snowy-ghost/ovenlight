@@ -554,19 +554,19 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   under it: iOS 26 and later choose it, and before that `StatusBarTone` sets it from the
   band. A page with `viewport-fit=cover` runs to the bottom and side edges, except a side
   the status bar runs down (the iPhone Duo's, `statusBarEdge`), which stays in the band's
-  color. Any other stays inside the side safe areas. The one piece of native chrome is a
-  small capsule at the top with the way home and the app's menu. It starts tucked up under
-  the status bar, leaving its handle in the band (the first time, it shows with a one-time
-  tip about the handle until the tip is closed). Before the app has loaded, its sign-in,
-  approval and error screens each have Back to Apps. Tapping the band or pulling down at
-  the top of the page brings it back. Pulling down on the band or on All Apps goes back to
-  the launcher (`PullsDown`): on iOS 26 the app follows the finger, and before iOS 26 or
-  with Reduce Motion a swipe down sends it back without following the finger. A pull that
-  starts in the page only brings the chrome back. With no status bar above the band (a
-  phone on its side, the iPhone Duo's cover), the handle's tap and pull reach 44 points
-  down at its middle. Tapping the status bar scrolls the page to the top, as iOS does, and
-  leaves the chrome alone. Ovenlight removes WebRTC and WebTransport from the page in every
-  frame
+  color. A page without `viewport-fit=cover` stays inside the side safe areas. The one
+  piece of native chrome is a small capsule at the top with the way home and the app's
+  menu. It starts tucked up under the status bar, leaving its handle in the band (the
+  first time, it shows with a one-time tip about the handle until the tip is closed).
+  Before the app has loaded, its sign-in, approval and error screens each have Back to
+  Apps. Tapping the band or pulling down at the top of the page brings it back. Pulling
+  down on the band or on All Apps goes back to the launcher (`PullsDown`): on iOS 26 the
+  app follows the finger, and before iOS 26 or with Reduce Motion a swipe down sends it
+  back without following the finger. A pull that starts in the page only brings the chrome
+  back. With no status bar above the band (a phone on its side, the iPhone Duo's cover),
+  the handle's tap and pull reach 44 points down at its middle. Tapping the status bar
+  scrolls the page to the top, as iOS does, and leaves the chrome alone. Ovenlight removes
+  WebRTC and WebTransport from the page in every frame
   (`WebViewPool.noDirectConnections`), with the gaps that security.md names. Over a Keep
   Warm copy the capsule says when the copy was made, and its handle is a tag that says so
   (`CopyLabel`).

@@ -388,8 +388,8 @@ also says when the copy was made, and the handle becomes a small tag that says s
   (`overscroll-behavior: none` on the page): pulling down is how people reach the menu,
   and Reload is in it.
 - Put no controls in the top center of the page (120 by 28 points): taps there can go to
-  the handle, and on iPhone, while the phone is on its side, so can a drag down, which
-  goes home.
+  the handle, and on iPhone, with no status bar above the page (a phone on its side, the
+  iPhone Duo's cover), so can a drag down, which goes home.
 
 **Navigation.** Back goes back: a swipe from the left edge on iPhone, as in Safari, and
 the back gesture (from either edge) or button on Android. Give each screen a real history
@@ -481,11 +481,11 @@ recipe, searching a list, a timer or a checklist in the page's storage all work 
 the copy holds, and what's in that storage is still there once the app is live. A timer
 runs only while the page is on screen.
 
-The computer can also go away while a page is open. Opening a page, reloading or sending
-a form then lands on the copy, or on Ovenlight's own screen when there's none. A fetch or
-WebSocket from the page already open fails as it would in any browser, with no answer, so
-catch it, keep what the person entered, and say in the page that it couldn't reach the
-computer.
+The computer can also go away while a page is open. Opening a page, reloading or sending a
+form then opens the copy if there is one. If not, Ovenlight says it can't reach the
+computer. A fetch or WebSocket from the page already open fails as it would in any
+browser, with no answer, so catch it, keep what the person entered, and say in the page
+that it couldn't reach the computer.
 
 ## Receive a share
 
