@@ -138,10 +138,9 @@ enum LightSource {
 
     @MainActor static var current: LightSource { LightSource(scene?.effectiveGeometry.interfaceOrientation) }
 
-    /// With no top inset and a wider one at one side, the status bar runs down that side.
+    /// The side a status bar runs down, if it does, with the layout left to right.
     static func statusBarSide(_ insets: EdgeInsets) -> LightSource? {
-        guard insets.top == 0, insets.leading != insets.trailing else { return nil }
-        return insets.trailing > insets.leading ? .right : .left
+        insets.statusBarEdge.map { $0 == .trailing ? .right : .left }
     }
 
     /// The scene's geometry is observable, and changes as soon as the interface turns.
@@ -151,6 +150,15 @@ enum LightSource {
             .map { LightSource($0.interfaceOrientation) }
             .removeDuplicates()
             .eraseToAnyPublisher()
+    }
+}
+
+extension EdgeInsets {
+    /// With no top inset and a wider one at one side, the status bar runs down that side (the
+    /// iPhone Duo's).
+    var statusBarEdge: Edge? {
+        guard top == 0, leading != trailing else { return nil }
+        return trailing > leading ? .trailing : .leading
     }
 }
 

@@ -5,7 +5,8 @@ import WebKit
 /// status bar and the chrome's handle, and its web view below, with the tuck-away chrome from
 /// `AppChrome` as the only thing Ovenlight draws over it. A page that asks for
 /// `viewport-fit=cover` runs to the bottom and side edges; one that doesn't stays inside the
-/// side safe areas.
+/// side safe areas. A status bar down one side (the iPhone Duo's) has the band's color under
+/// it, and no page runs there, whatever it asks for.
 struct AppHostView: View {
     let app: WebApp
     let onClose: () -> Void
@@ -66,6 +67,8 @@ private struct AppPage: View {
     @State private var refusals = 0
     @ObservedObject private var network = NetworkPath.shared
     @ObservedObject private var push = PushRegistration.shared
+    /// The side a status bar runs down, if it does.
+    @State private var statusBarEdge: Edge?
 
     init(app: WebApp, onClose: @escaping () -> Void, onLeave: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
@@ -81,7 +84,7 @@ private struct AppPage: View {
         let band = (coordinator.hasLoadedOnce ? coordinator.headerColor.map(Color.init) : StatusBarTint.color(for: app, in: colorScheme))
             ?? Color(.systemBackground)
         ZStack {
-            Color(uiColor: coordinator.underPageColor ?? .systemBackground)
+            (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 // No page runs under the status bar or the handle, which lives in this band.
@@ -98,7 +101,9 @@ private struct AppPage: View {
                         coordinator.appeared()
                         webView.becomeFirstResponder()
                     })
-                        .ignoresSafeArea(edges: coordinator.fitsCover ? [.bottom, .horizontal] : .bottom)
+                        .ignoresSafeArea(edges: coordinator.fitsCover
+                                         ? Edge.Set([.bottom, .horizontal]).subtracting(statusBarEdge.map(Edge.Set.init) ?? [])
+                                         : .bottom)
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
                         .allowsHitTesting(coordinator.hasLoadedOnce && nodeAction == nil)
@@ -221,6 +226,7 @@ private struct AppPage: View {
         .onChange(of: coordinator.hasLoadedOnce ? coordinator.headerColor : nil, initial: true) { _, header in
             if let header { StatusBarTint.remember(header, for: app, in: colorScheme) }
         }
+        .onGeometryChange(for: Edge?.self) { $0.safeAreaInsets.statusBarEdge } action: { statusBarEdge = $0 }
         .statusBarHidden(false)
         .background(StatusBarTone(over: band))
         .announcing(coverStatus)

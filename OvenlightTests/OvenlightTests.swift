@@ -1542,6 +1542,22 @@ final class CoverTests: XCTestCase {
     }
 }
 
+/// The safe areas as the simulators report them: the iPhone Duo's status bar runs down its
+/// trailing side, on the cover and open alike, and an iPhone's is above it upright and hidden
+/// on its side.
+final class StatusBarSideTests: XCTestCase {
+    private let duo = EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)
+    private let iPhone = EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+    private let iPhoneOnItsSide = EdgeInsets(top: 0, leading: 62, bottom: 20, trailing: 62)
+
+    func testOnlyABarDownOneSideHasAnEdge() {
+        XCTAssertEqual(duo.statusBarEdge, .trailing)
+        XCTAssertEqual(EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0).statusBarEdge, .leading)
+        XCTAssertNil(iPhone.statusBarEdge)
+        XCTAssertNil(iPhoneOnItsSide.statusBarEdge)
+    }
+}
+
 final class StatusBarTintTests: XCTestCase {
     /// A wide-gamut header color, past sRGB's range, is still remembered for the next launch.
     func testAWideGamutHeaderIsRemembered() {
