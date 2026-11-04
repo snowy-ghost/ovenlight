@@ -46,13 +46,16 @@ I made Ovenlight so you'd have an easy way to share it with the people who'd ben
 puts the app on your phone and on the phone of anyone you invite, and it opens wherever
 the phone is online, at home or away.
 
-Your computer is the server. The app and its data stay on it and off the public internet,
-except what you send through [Pilot Light](https://ovenlight.app/privacy#pilot-light), if you
-subscribe, sealed for the people it's meant for. Your apps open while it's on and awake. It can be your laptop or a computer at home
-that stays on. If you can't keep one at home, [a cloud server you rent](#where-your-apps-run)
-works too. You install Ovenlight's connector on it and sign up for a Tailscale account,
-which is free for personal use. The people you share with only install Ovenlight on their
-phone. They don't need a computer, the connector or a Tailscale account.
+Your computer is the server. The app and its data stay on it and off the public internet.
+The one exception is what you send through [Pilot
+Light](https://ovenlight.app/support#pilot-light) if you subscribe, which is sealed so
+only the phones it's meant for can open it (or, for a starter copy, anyone holding its
+invite link). Your apps open live while it's on and awake, and as a read-only copy while
+it's asleep or off. It can be your laptop or a computer at home that stays on. If you
+can't keep one at home, [a cloud server you rent](#where-your-apps-run) works too. You
+install Ovenlight's connector on it and sign up for a Tailscale account, which is free for
+personal use. The people you share with only install Ovenlight on their phone. They don't
+need a computer, the connector or a Tailscale account.
 
 Once your computer is [set up](#get-started) and your agent
 [connected](#with-a-coding-agent), ask it to put the app on your phone:
@@ -108,8 +111,8 @@ Once your computer is [set up](#get-started) and your agent
   the app off the public internet and turns away anyone you didn't invite.
 - **A hosting service** keeps the app up while your computer is off, but puts the app on
   the public internet. Ovenlight keeps it off the public internet, whether it runs on your
-  own computer or a [cloud server you rent](#where-your-apps-run). Either way, that computer has
-  to be on and awake while people use the app.
+  own computer or a [cloud server you rent](#where-your-apps-run). Either way, that
+  computer has to be on and awake while people use the app live.
 
 ## How it works
 
