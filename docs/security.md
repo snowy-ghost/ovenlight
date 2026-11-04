@@ -676,8 +676,8 @@ somewhere that isn't the owner's, so it is sealed like a message.
   invite, so a starter sealed again under another invite's key opens nowhere. A starter is
   built as the person invited, and the app is asked, as them, only for the start page,
   where it redirects, and the owner's paths without a query that the answers kept so far
-  name, as written or relative to the page or file that names them (a script the page
-  loads, data the script fetches). It keeps those
+  name, in full or relative to the page or file they appear in (a script the page loads,
+  data the script fetches). It keeps those
   that aren't pages (HTML, or of no declared type) and answer the person invited exactly
   as they answer the owner, status and headers included. So the owner's searches and
   personal pages never reach them, nor the path of any page the owner opened, nor an

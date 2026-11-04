@@ -473,7 +473,7 @@ sorts them by name.
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
 | `owner` | no | how the owner calls themself |
 | `name` | no | the app's name |
-| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite), and only once the relay holds the starter's name for this connector; without it the phone fetches no starter copy, nor on a link with `v=2` and `group=1`, whose `sign` it ignores. A link that went without `sign`, as a group link always does, may point at a name the connector doesn't hold, so whoever relays it can add a key of their own, a group link rewritten as `v=1` included ([Starter copies](#starter-copies)) |
+| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite), and only once the relay holds the starter's name for this connector; without it the phone fetches no starter copy, and it ignores `sign` on a link with `v=2` and `group=1`. A link that went without `sign`, as a group link always does, may point at a name the connector doesn't hold ([Starter copies](#starter-copies)), so whoever relays it can add a key of their own, rewriting a group link as `v=1` first. |
 | `to` | no | the name the owner gave the person invited; never on a group invite |
 | `group` | with `v=2` | `1`: a group invite, where each person joining types their name |
 
