@@ -6037,6 +6037,10 @@ func TestNames(t *testing.T) {
 		{`<img src="café.png">`, "/gallery/caf%C3%A9.png", "/gallery/", true},
 		{`<img src="my logo.png">`, "/gallery/logo.png", "/gallery/", false},
 		{`<img src="a\\b.png">`, "/a%5Cb.png", "/", false},
+		// A reference inside an escaped quote of a JSON or JS string has no backslash once parsed.
+		{`{"html":"<img src=\"uploads/photo.png\">"}`, "/uploads/photo.png", "/", true},
+		{`el.innerHTML="<img src=\"photo.png\">"`, "/photo.png", "/", true},
+		{`{"a":"x\\"}`, "/x", "/", false},
 	}
 	want := map[string]bool{}
 	for _, c := range cases {

@@ -2338,7 +2338,8 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 // attribute's "=", everything up to its closer (the same quote, ")", or whitespace or
 // ">"), on one line and no longer than a recorded path, spaces around it trimmed; in a
 // quoted srcset, each candidate's first word. A reference is read without its query or
-// fragment, never with a backslash, and is resolved only when its last segment is a dot
+// fragment, never with a backslash (except the one escaping a quote's closer, as in JSON),
+// and is resolved only when its last segment is a dot
 // segment or that of a path in want. Only the second rule has a budget, a few times the
 // body's length in bytes read and allocated: past it no more references are read, so a
 // body costs time and memory in proportion to its length at most, plus the first rule's
@@ -2406,6 +2407,9 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			continue
 		}
 		ref := body[i+1 : end]
+		if k < 3 && body[end-1] == '\\' {
+			ref = ref[:len(ref)-1] // an escaped closing quote, as in JSON, leaves no backslash
+		}
 		if k > 2 || !srcsetBefore(body[:i]) {
 			resolve(ref)
 			continue
