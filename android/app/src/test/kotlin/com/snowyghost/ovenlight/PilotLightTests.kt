@@ -1333,6 +1333,23 @@ class PilotLightTests {
         testHeld?.complete(Unit)
     }
 
+    /** A process that ended while Android's notification question showed leaves the test owed: it goes at a later return, once notifications are allowed. */
+    @Test
+    fun testTheTestOutlivesTheProcessDuringTheNotificationQuestion() = runTest {
+        allowed = false
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", store.notificationQuestion.value)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val relaunched = store(FakeComputers("a.ts.net" to off))
+        allowed = true
+        relaunched.cameToFront()
+        runCurrent()
+        assertEquals(listOf("play:t1"), tests)
+    }
+
     /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */
     @Test
     fun testARefusedNotificationQuestionIsntAskedInALaterLaunch() = runTest {

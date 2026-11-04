@@ -705,6 +705,8 @@ class PilotLightStore(
     /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
     private suspend fun test(proof: String) = testing.withLock {
         testOwed = if (proof != ownProof || sendTest(proof)) null else proof
+        // Owed too, so a return sends it once notifications are allowed, though the process ends with the question.
+        testOwed = proof
     }
 
     /**
