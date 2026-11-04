@@ -2338,14 +2338,15 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 // invited exactly as it answers the owner and isn't a page.
 func names(body string, bases []string, path string) bool {
 	seg := path[strings.LastIndexByte(path, '/')+1:]
-	if !strings.Contains(body, seg) && !strings.Contains(body, browserForm(seg)) {
-		return false // every spelling of path ends in seg, or in seg as a browser leaves it
-	}
+	// Every spelling holds "/"+seg except a bare rel that is seg itself, a path in a base's
+	// own directory; without "/"+seg in body only that one can match.
+	slash := "/" + seg
+	spelledSlash := strings.Contains(body, slash) || strings.Contains(body, browserForm(slash))
 	spelled := func(s string) bool {
 		u := browserForm(s)
 		return namesPath(body, s) || u != s && namesPath(body, u)
 	}
-	if spelled(path) {
+	if spelledSlash && spelled(path) {
 		return true
 	}
 	for _, base := range bases {
@@ -2356,7 +2357,7 @@ func names(body string, bases []string, path string) bool {
 			}
 		}
 		rel := strings.Repeat("../", strings.Count(dir[common:], "/")) + path[common:]
-		if spelled("./"+rel) || strings.ContainsAny(rel, "./") && !strings.HasPrefix(rel, "/") && spelled(rel) {
+		if spelledSlash && spelled("./"+rel) || (spelledSlash || rel == seg) && strings.ContainsAny(rel, "./") && !strings.HasPrefix(rel, "/") && spelled(rel) {
 			return true
 		}
 	}

@@ -6160,33 +6160,41 @@ func TestNamesLinear(t *testing.T) {
 	}
 }
 
-// What leads costs on a kept body, for each of 256 paths, one in 16 of them with bytes
-// a run of path bytes stops at: against a 2 MB minified script, a 256 KB list of quoted
-// paths, 64 KB of "(/", 2 MB each of openers sharing one closer with a name asked about
-// before it, of "=" sharing one, and of quotes.
+// What leads costs on a kept body, for each of 256 paths, a quarter of them in the root
+// as the base is: against a 2 MB minified script, and against 8 MB of JSON records and 8
+// MB of hex, which hold few slashes. The release's rule, a path written whole as namesPath
+// reads it, costs the baseline each run.
 func BenchmarkNames(b *testing.B) {
-	var script, quoted strings.Builder
+	var script, records, hexes strings.Builder
 	for i := 0; script.Len() < 2<<20; i++ {
 		fmt.Fprintf(&script, `function f%d(e){return fetch("/api/items/%d?q="+e).then(r=>r.json())}var a%d=document.createElement("img");a%d.src="img/icon-%d.png";`, i, i, i, i, i)
 	}
-	for i := 0; quoted.Len() < 256<<10; i++ {
-		fmt.Fprintf(&quoted, `'/static/chunk-%d.js',`, i)
+	for i := 0; records.Len() < 8<<20; i++ {
+		fmt.Fprintf(&records, `{"id":"%08x","name":"Recipe number %d","minutes":%d,"vegan":false},`, i*2654435761, i, i%90)
+	}
+	for i := 0; hexes.Len() < 8<<20; i++ {
+		fmt.Fprintf(&hexes, "%016x", uint64(i)*0x9e3779b97f4a7c15)
 	}
 	var want []string
 	for i := range 256 {
-		path := fmt.Sprintf("/static/chunk-%d.js", i)
-		if i%16 == 0 {
-			path = fmt.Sprintf("/_next/static/chunks/app/(group)/page-%d.js", i)
+		dir := "/static/"
+		if i%4 == 0 {
+			dir = "/"
 		}
-		want = append(want, path)
+		want = append(want, fmt.Sprintf("%schunk-%d.js", dir, i))
 	}
-	nested := strings.Repeat(strings.Repeat("(", 2000)+"static/chunk-1.js)", 1000)
-	equals := strings.Repeat(strings.Repeat("=", 2000)+" ", 1000)
-	for _, c := range []struct{ name, body string }{{"script", script.String()}, {"quoted", quoted.String()}, {"parens", strings.Repeat("(/", 32<<10)}, {"nested", nested}, {"equals", equals}, {"quotes", strings.Repeat(`"`, 2<<20)}} {
+	for _, c := range []struct{ name, body string }{{"script", script.String()}, {"records", records.String()}, {"hex", hexes.String()}} {
 		b.Run(c.name, func(b *testing.B) {
 			for b.Loop() {
 				for _, path := range want {
 					names(c.body, []string{"/js/app.js", "/"}, path)
+				}
+			}
+		})
+		b.Run(c.name+"/release", func(b *testing.B) {
+			for b.Loop() {
+				for _, path := range want {
+					namesPath(c.body, path)
 				}
 			}
 		})
