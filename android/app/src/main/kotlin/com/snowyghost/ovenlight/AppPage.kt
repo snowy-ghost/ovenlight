@@ -231,8 +231,21 @@ class AppPage(
      */
     private var firstPage: String? = null
 
-    /** The address of the latest live page to load, where a page lost to a failed load goes back to (see [failed]). */
+    /** The address of the latest live page a GET loaded, where a page lost to a failed load goes back to (see [failed]). */
     private var livePage: String? = null
+
+    /** The latest main-frame request's method, which [Client.shouldInterceptRequest] sees off the main thread. */
+    @Volatile
+    private var mainFrameMethod: String? = null
+
+    /** A failed load's address, whose error page WebView keeps in history over the page it left (see [loadStart]). */
+    private var lostAt: String? = null
+
+    /** Loads lost over a page on screen since the person last tried again (see [failed]). */
+    private var lostLoads = 0
+
+    /** The next live page to finish is the one a lost load went back to, which doesn't start [lostLoads] over. */
+    private var backFromLoss = false
     private var copyLanding: String? = null
 
     /** The copy opening, which every call to show it meanwhile waits for (see [showCopy]). */
@@ -377,6 +390,7 @@ class AppPage(
     private fun restart() {
         failedLoads = 0
         appDownLoads = 0
+        lostLoads = 0
         error.value = null
         mutableNeverConnected.value = false
         if (copyMade.value != null) return lookAgain()
@@ -690,12 +704,21 @@ class AppPage(
         }
         val current = view.url?.takeIf { it != "about:blank" }
         val page = returnTo
+        val lost = lostAt
+        lostAt = null
         when {
             page != null -> scope.launch { loadAnew(page) }
             // Never the share again: the start page instead. A page to open comes first, since
             // the page on screen can be a failed load's (see [failed]).
             reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress -> view.reload()
-            else -> view.loadUrl(firstPage ?: app.startURL.toString())
+            else -> {
+                val next = firstPage ?: app.startURL.toString()
+                // Back to the page a failed load left, over its error page, so Back never lands there.
+                val history = view.copyBackForwardList()
+                val backToIt = lost != null && history.currentIndex > 0 && history.currentItem?.url == lost &&
+                    history.getItemAtIndex(history.currentIndex - 1)?.url == next
+                if (backToIt) view.goBack() else view.loadUrl(next)
+            }
         }
     }
 
@@ -808,12 +831,26 @@ class AppPage(
             unloads += 1
             if (copyMade.value == null) {
                 // The live app picks up where a load that couldn't reach the computer was going,
-                // else on the page it left: never a form's POST again.
-                firstPage = if (method == "GET" && code in retryableThroughNode) url else livePage
+                // else on the page it left: never a form's POST or the share again.
+                val next = if (method == "GET" && code in retryableThroughNode) url else livePage
+                firstPage = next?.takeIf { withoutFragment(it) != sharedAddress } ?: app.startURL.toString()
+                lostAt = url
+                backFromLoss = true
                 if (code in retryableThroughNode) {
+                    gateJob?.cancel()
+                    // A page that loses its load again once it's back, as a form it sends as it
+                    // opens does, would come and go for good: past two, the copy that doesn't
+                    // look by itself, or Can't Reach, until the person tries again.
+                    if (++lostLoads > MAX_FAILED_LOADS) {
+                        gateJob = scope.launch {
+                            if (showCopy(lookingForLive = false)) return@launch
+                            loadFailure = AppLoadGate.loadFailure(code, description)
+                            error.value = ConnectionCopy.cantReachDetail(app)
+                        }
+                        return
+                    }
                     // The node carried the load, so its computer is what didn't answer: the copy
                     // there when the copy holds that page, or Can't Reach, at once.
-                    gateJob?.cancel()
                     gateJob = scope.launch {
                         giveUp()
                         retryQuietly()
@@ -1153,8 +1190,10 @@ class AppPage(
     @SuppressLint("MissingOnRenderProcessGone")
     private inner class Client : WebViewClient() {
         /** The copy, while it shows: off the main thread, so the server is read as it is now. */
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            emptyPage(request) ?: (if (BuildConfig.DEBUG) testAnswers?.invoke(request) else null) ?: keepWarm?.server?.answer(request)
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame) mainFrameMethod = request.method
+            return emptyPage(request) ?: (if (BuildConfig.DEBUG) testAnswers?.invoke(request) else null) ?: keepWarm?.server?.answer(request)
+        }
 
         /**
          * The empty page of an opening that gave up on it finished after all: the page from
@@ -1245,6 +1284,7 @@ class AppPage(
                 view.clearHistory()
             }
             val unloads = unloads
+            val byGet = mainFrameMethod == "GET"
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
@@ -1268,7 +1308,9 @@ class AppPage(
                 failedLoads = 0
                 appDownLoads = 0
                 if (!inCopy) {
-                    livePage = url
+                    // A POST's own answer is no page to load again.
+                    if (byGet) livePage = url
+                    if (backFromLoss) backFromLoss = false else lostLoads = 0
                     if (returnTo != null) mutableLiveAfterCopy.value += 1
                     returnTo = null
                     firstPage = null
