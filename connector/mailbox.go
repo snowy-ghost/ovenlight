@@ -2291,20 +2291,27 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 // redirects, and, taken from there, each answer that isn't a page, answers the person
 // invited exactly as it answers the owner, and is named in a body already kept. leads
 // reports whether a path is the start page's redirect or named in a kept body, whatever
-// it answers.
+// it answers. A reference resolves as a browser resolves it: a redirect against the
+// start page, and a name in a body against the page it redirects to or the body's own
+// path.
 func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	keep = map[string]bool{"/": true}
+	base := &url.URL{Scheme: "https", Host: j.host, Path: "/"}
 	for _, e := range j.man.Entries {
 		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
-			keep[u.Path] = true
+			keep[base.ResolveReference(u).Path] = true // keptHeaders kept only one on j.host
 		}
 	}
 	start := maps.Clone(keep)
-	var bodies []string
+	type named struct {
+		body  string
+		bases []string
+	}
+	var bodies []named
 	read := func(e copies.Entry) {
 		if file, ok := j.n.copies.Body(j.userID, e.Body); ok {
 			if body, err := os.ReadFile(file); err == nil {
-				bodies = append(bodies, string(body))
+				bodies = append(bodies, named{string(body), append(slices.Collect(maps.Keys(start)), e.Path)})
 			}
 		}
 	}
@@ -2314,7 +2321,7 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 		}
 	}
 	leads = func(path string) bool {
-		return start[path] || slices.ContainsFunc(bodies, func(body string) bool { return namesPath(body, path) })
+		return start[path] || slices.ContainsFunc(bodies, func(b named) bool { return namesPath(b.body, path, b.bases) })
 	}
 	for grew := true; grew; {
 		grew = false
@@ -2331,24 +2338,37 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	return keep, leads
 }
 
-// namesPath reports whether body names path whole, as in src="/app.js" or
-// fetch('/data.json?x=1'), and not as part of a longer path.
-func namesPath(body, path string) bool {
+// namesPath reports whether body names path whole, and not as part of a longer path:
+// as in src="/app.js" or fetch('/data.json?x=1'), or relative to the folder of one of
+// bases, as in src="app.js" or url(./img.png), right after a quote, "(" or "=".
+func namesPath(body, path string, bases []string) bool {
 	pathByte := func(c byte) bool {
 		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
 	}
-	for i := 0; ; {
-		at := strings.Index(body[i:], path)
-		if at < 0 {
-			return false
+	names := func(ref string, opens func(at int) bool) bool {
+		for i := 0; ; {
+			at := strings.Index(body[i:], ref)
+			if at < 0 {
+				return false
+			}
+			at += i
+			end := at + len(ref)
+			if opens(at) && (end == len(body) || !pathByte(body[end])) {
+				return true
+			}
+			i = at + 1
 		}
-		at += i
-		end := at + len(path)
-		if (at == 0 || !pathByte(body[at-1])) && (end == len(body) || !pathByte(body[end])) {
+	}
+	if names(path, func(at int) bool { return at == 0 || !pathByte(body[at-1]) }) {
+		return true
+	}
+	quoted := func(at int) bool { return at > 0 && strings.IndexByte("\"'`(=", body[at-1]) >= 0 }
+	for _, base := range bases {
+		if rel, ok := strings.CutPrefix(path, base[:strings.LastIndexByte(base, '/')+1]); ok && rel != "" && (names(rel, quoted) || names("./"+rel, quoted)) {
 			return true
 		}
-		i = at + 1
 	}
+	return false
 }
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.

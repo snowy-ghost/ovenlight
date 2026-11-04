@@ -5939,19 +5939,31 @@ func claimWaited(t *testing.T, d *daemon, who Identity, key string, waited int64
 	}
 }
 
-// A body names a path only whole: not inside a longer one, nor as its prefix.
+// A body names a path only whole: not inside a longer one, nor as its prefix. Relative to
+// a base's folder it names it right after a quote, "(" or "=", never in running text.
 func TestNamesPath(t *testing.T) {
-	for body, want := range map[string]bool{
-		`<script src="/app.js"></script>`:  true,
-		`fetch('/app.js?v=2')`:             true,
-		`/app.js`:                          true,
-		`<script src="/static/app.js">`:    false,
-		`<script src="/app.jsx">`:          false,
-		`<a href="/app.js/">`:              false,
-		`see /app.json and then "/app.js"`: true,
+	for _, c := range []struct {
+		body, path, base string
+		want             bool
+	}{
+		{`<script src="/app.js"></script>`, "/app.js", "/", true},
+		{`fetch('/app.js?v=2')`, "/app.js", "/", true},
+		{`/app.js`, "/app.js", "/", true},
+		{`<script src="/static/app.js">`, "/app.js", "/", false},
+		{`<script src="/app.jsx">`, "/app.js", "/", false},
+		{`<a href="/app.js/">`, "/app.js", "/", false},
+		{`see /app.json and then "/app.js"`, "/app.js", "/", true},
+		{`<script src="app.js">`, "/app.js", "/", true},
+		{`<script src='./app.js'>`, "/app.js", "/home", true},
+		{`<script src=app.js>`, "/app.js", "/", true},
+		{`<script src="static/app.js">`, "/app.js", "/", false},
+		{`<script src="app.js?v=2">`, "/static/app.js", "/static/", true},
+		{`<script src="app.js">`, "/static/app.js", "/", false},
+		{`see app.js here`, "/app.js", "/", false},
+		{`body { background: url(img.png) }`, "/css/img.png", "/css/style.css", true},
 	} {
-		if got := namesPath(body, "/app.js"); got != want {
-			t.Errorf("%s: %v", body, got)
+		if got := namesPath(c.body, c.path, []string{c.base}); got != c.want {
+			t.Errorf("%s names %s from %s: %v", c.body, c.path, c.base, got)
 		}
 	}
 }
@@ -6108,6 +6120,41 @@ func TestInviteUnsignedWithoutItsName(t *testing.T) {
 	}
 	for key := range box.ledger.Read().Slots {
 		t.Errorf("the ledger holds %s", key)
+	}
+}
+
+// A starter follows a start page's relative references as a browser resolves them: a
+// relative redirect, and a script named relative to the page.
+func TestStarterRelativeRefs(t *testing.T) {
+	for _, c := range []struct {
+		ref   string
+		paths []string
+		want  []string
+	}{
+		{"home", []string{"/", "/home", "/app.js"}, []string{"/", "/app.js", "/home"}},
+		{"app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
+		{"./app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
+		{"/app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
+	} {
+		t.Run(c.ref, func(t *testing.T) {
+			s := newScene(t, "")
+			s.apps["coach"].relRef.Store(c.ref)
+			n := s.d.nodes["coach"]
+			for _, p := range c.paths {
+				getAs(n, ownerID, p)
+			}
+			sam := s.invite("coach", "Sam")
+			s.round(0)
+			man := s.starterOf(sam)
+			if man == nil {
+				t.Fatal("no starter")
+			}
+			if got := entryPaths(*man); !slices.Equal(got, c.want) {
+				t.Errorf("the starter holds %v, want %v", got, c.want)
+			}
+			sam.gone = true
+			s.d.cancelInvite(sam.invite.ID)
+		})
 	}
 }
 
