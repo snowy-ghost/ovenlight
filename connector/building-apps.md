@@ -479,6 +479,12 @@ recipe, searching a list, a timer or a checklist in the page's storage all work 
 the copy holds, and what's in that storage is still there once the app is live. A timer
 runs only while the page is on screen.
 
+The computer can also go away while a page is open. Opening a page, reloading or sending
+a form then lands on the copy, or on Ovenlight's own screen when there's none. A fetch or
+WebSocket from the page already open fails as it would in any browser, with no answer, so
+catch it, keep what the person entered, and say in the page that it couldn't reach the
+computer.
+
 ## Receive a share
 
 To let people share links and text from other apps on their phone into your app, declare
