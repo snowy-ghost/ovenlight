@@ -68,8 +68,7 @@ private struct AppPage: View {
     @State private var refusals = 0
     @ObservedObject private var network = NetworkPath.shared
     @ObservedObject private var push = PushRegistration.shared
-    /// The side a status bar runs down, if it does.
-    @State private var statusBarEdge: Edge?
+    @State private var safeArea = EdgeInsets()
 
     init(app: WebApp, onClose: @escaping () -> Void, onLeave: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
@@ -84,6 +83,9 @@ private struct AppPage: View {
         // The page's header once it has loaded, and the one from its last load until then.
         let band = (coordinator.hasLoadedOnce ? coordinator.headerColor.map(Color.init) : StatusBarTint.color(for: app, in: colorScheme))
             ?? Color(.systemBackground)
+        // The side a status bar runs down, if it does.
+        let statusBarEdge = safeArea.statusBarEdge
+        let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, copy: copyLabel != nil)
         ZStack {
             (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
                 .ignoresSafeArea()
@@ -91,7 +93,7 @@ private struct AppPage: View {
                 // No page runs under the status bar or the handle, which lives in this band.
                 band
                     .ignoresSafeArea(edges: [.top, .horizontal])
-                    .frame(height: AppChrome.handleHeight)
+                    .frame(height: bandBelowSafeArea)
                 ZStack {
                     // Files that finished while the person was back in the launcher, once the
                     // page is in a window to present over (it isn't yet as the view appears).
@@ -169,7 +171,8 @@ private struct AppPage: View {
                     aboutCopy: { aboutCopy = true },
                     notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
-                copy: copyLabel
+                copy: copyLabel,
+                band: bandBelowSafeArea
             )
             .zIndex(2)
             .alert(ConnectionCopy.copyTitle, isPresented: $aboutCopy, presenting: coordinator.copyMade) { _ in
@@ -227,7 +230,10 @@ private struct AppPage: View {
         .onChange(of: coordinator.hasLoadedOnce ? coordinator.headerColor : nil, initial: true) { _, header in
             if let header { StatusBarTint.remember(header, for: app, in: colorScheme) }
         }
-        .onGeometryChange(for: Edge?.self) { $0.safeAreaInsets.statusBarEdge } action: { statusBarEdge = $0 }
+        // All but the bottom, which the keyboard moves.
+        .onGeometryChange(for: EdgeInsets.self) {
+            EdgeInsets(top: $0.safeAreaInsets.top, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing)
+        } action: { safeArea = $0 }
         .statusBarHidden(false)
         .background(StatusBarTone(over: band))
         .announcing(coverStatus)
