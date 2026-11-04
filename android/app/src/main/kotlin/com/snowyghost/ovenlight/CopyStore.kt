@@ -532,11 +532,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * The store's computer takes this phone for [person] now, as its whoami says (see [person]).
      * True when it took it for someone else before, as after a move: the copy here is theirs.
      */
-    fun see(person: String, storeID: UUID): Boolean {
+    fun see(person: String, storeID: UUID): Boolean = locked(storeID) {
         val before = person(storeID)
         if (before == person) return false
         runCatching { write(personFile(storeID), person.toByteArray()) }.onSuccess { persons[storeID] = person }
-        return before != null
+        before != null
     }
 
     /** Deletes whom the store's computer took this phone for, as its app goes (see [person]). */
@@ -557,7 +557,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         listOf(root, people).flatMap { it.listFiles().orEmpty().asList() }.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
             if (id == null) {
-                folder.deleteRecursively()
+                // A record's write under way is under its store's lock: only one a crash left goes.
+                val store = runCatching { UUID.fromString(folder.name.substringBefore('.')) }.getOrNull()
+                if (store == null) folder.deleteRecursively() else locked(store) { folder.deleteRecursively() }
             } else if (id !in keeping && id !in made) {
                 locked(id) {
                     folder.deleteRecursively()

@@ -13,8 +13,10 @@ import java.security.InvalidKeyException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
@@ -390,6 +392,28 @@ class KeepWarmTests {
         store.remove(kept)
         assertNull(store.copy(kept))
         assertEquals("whom its computer took the phone for went with the copy", "guest:p-sam", store.person(kept))
+    }
+
+    /** The launch sweep never cuts off a whoami's record mid-write, and a write a crash left half done still goes. */
+    @Test
+    fun testTheSweepNeverCutsOffAWhoamisRecord() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store)
+        val record = File(store.root.parentFile, "people/${id.toString().uppercase()}")
+        val leftover = File(record.parentFile, "${record.name}.${UUID.randomUUID()}.new").apply { writeText("guest:p-annie") }
+        val sweeping = AtomicBoolean(true)
+        val sweeper = thread { while (sweeping.get()) store.sweep(setOf(id)) }
+        try {
+            repeat(2_000) { n ->
+                val person = if (n % 2 == 0) "guest:p-annie" else "guest:p-sam"
+                store.see(person, id)
+                assertEquals("the move to $person was lost", person, record.readText())
+            }
+        } finally {
+            sweeping.set(false)
+            sweeper.join()
+        }
+        assertFalse(leftover.exists())
     }
 
     /** Each look asks whom a copy's computer takes the phone for on the main thread, so it reads no file once warm has. */
