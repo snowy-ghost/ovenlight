@@ -372,7 +372,7 @@ class SharingViewTests {
 
     /** The share footer tells both kinds of invite apart once the connector offers group links. */
     @Test
-    fun testTheShareFooterNamesGroupLinksWhereTheConnectorCan() {
+    fun testTheShareFooterNamesGroupLinks() {
         val personal = "Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app."
         val machines = MutableStateFlow(listOf(machine))
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))

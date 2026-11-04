@@ -1386,10 +1386,16 @@ class PilotLightTests {
         assertEquals("billing started a month after it went", made, billingsMade)
     }
 
-    /** A restore the person started says when Google Play has no subscription for the account, or can't be reached: nothing else on the screen changes then. */
+    /**
+     * A restore the person started says when Google Play has no subscription for the account, or
+     * can't be reached, even while a computer's Pilot Light covers: nothing else on the screen
+     * changes then.
+     */
     @Test
-    fun testARestoreTheyStartedSaysWhatPlayFound() = runTest {
-        val store = store(FakeComputers())
+    fun testARestoreThatFindsNothingSaysSo() = runTest {
+        val store = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = wall.plusSeconds(30 * 86_400))))
+        store.computersAnswered(emptyList())
+        assertEquals(Coverage.Elsewhere, store.coverage())
         owned = null
         assertEquals(BillingProblem.Offline.message, store.restoreStarted())
         owned = emptyList()

@@ -2439,6 +2439,31 @@ class PushTests {
             assertNotNull(keys.binding().getOrThrow()!!.secret)
         }
     }
+
+    /**
+     * A launch that knows which computers want the address, with no key or binding, as when
+     * their files are gone: the first look makes the key and claims the address, with no return
+     * to the front, and a later look waits for the claim's challenge.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARestoredPhoneClaimsAtItsFirstLook() = runTest {
+        val relay = FakeRelay()
+        val preferences = MemoryStore()
+        preferences.putString(PushRegistration.ADDRESS_KEY, FakeAddress.fid(1))
+        preferences.putString(PushRegistration.WANTED_KEY, """["${chores.host}"]""")
+        preferences.putString(PushRegistration.NOTIFIES_KEY, """["${chores.host}"]""")
+        val push = granting(relay, preferences)
+        relay.challenge = {}
+        runCurrent()
+        assertEquals("a claim with no grant to hold", emptyList<String>(), relay.requests())
+        assertNotNull(push.due(chores))
+        runCurrent()
+        assertEquals(listOf("POST /v1/phone/claim"), relay.requests())
+        assertNotNull("the claim's challenge hasn't come", push.due(chores))
+        runCurrent()
+        assertEquals("a claim at every look", 1, relay.calls.size)
+    }
 }
 
 /** A seal whose open fails with [failure] for the names [failing] picks, and whose seal with [sealFailure], while each is set. */
