@@ -91,7 +91,7 @@ class PushRegistration(
     /** Android shows Ovenlight's notifications at all, as it said at the last return or change. */
     val notificationsEnabled: StateFlow<Boolean> = enabled
 
-    private val sleepShows = MutableStateFlow(notices.enabled && notices.allows(PushChannels.COMPUTERS))
+    private val sleepShows = MutableStateFlow(sleep())
 
     /** Android shows the sleep alert ([sleep]), as it said at the last return or change. */
     val sleepAlertShows: StateFlow<Boolean> = sleepShows
