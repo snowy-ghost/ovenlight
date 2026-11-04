@@ -1617,11 +1617,13 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	beat, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, quietUntil, down, heard)
 	watching, held := beat.Watching, beat.Refused
 	// The down messages whose phone doesn't allow their grant: the relay doesn't watch
-	// them, and their registrations go without the address.
+	// them, and their registrations go without the address. The next check-in goes at the
+	// relay's floor, with another grant the phone may hold for an app here.
 	answers := make([]push.Result, len(down))
 	for _, i := range beat.NotAllowed {
 		if err == nil && i >= 0 && i < len(down) {
 			answers[i].Status = push.StatusNotAllowed
+			p.pokeHeartbeat()
 		}
 	}
 	if err := p.reg.Refused(down, answers); err != nil {
