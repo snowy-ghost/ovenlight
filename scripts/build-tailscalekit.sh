@@ -54,8 +54,9 @@ TAILSCALE_VERSION="$(awk '$1 == "tailscale.com" { print $2 }' "$root/android/cor
 out="$root/Frameworks/TailscaleKit.xcframework"
 stamp="$root/Frameworks/.tailscalekit-pin"
 src="$root/build/libtailscale"
-# A change to the settings above, the notices script or the patch rebuilds the framework.
-inputs_sum="$(cat "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
+# A change to this script, the tailscale.com pin, the notices script or the patch rebuilds
+# the framework.
+inputs_sum="$(cat "$0" "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
 want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $GO_UPGRADES $NO_LOGS_FILE $NOTICES $inputs_sum"
 
 if [ "${1:-}" != "--force" ] && [ -d "$out" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
