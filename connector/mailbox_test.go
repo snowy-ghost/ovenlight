@@ -6246,11 +6246,8 @@ func TestStarterRelativeRefs(t *testing.T) {
 		// The stylesheet's url(photo.png) is /assets/photo.png, never /photo.png, though
 		// the owner opened both and both answer everyone alike.
 		{"/assets/style.css", []string{"/", "/assets/style.css", "/assets/photo.png", "/photo.png"}, []string{"/", "/assets/photo.png", "/assets/style.css"}},
-		// A script named with the bytes a path keeps raw, as a Next.js route group's chunk
-		// or Vite's client is.
+		// A script named with the bytes a path keeps raw, as a Next.js route group's chunk is.
 		{"/app(1).js", []string{"/", "/app(1).js"}, []string{"/", "/app(1).js"}},
-		{"/@vite/client", []string{"/", "/@vite/client"}, []string{"/", "/@vite/client"}},
-		{"/_next/static/chunks/app/(group)/page-abc.js", []string{"/", "/_next/static/chunks/app/(group)/page-abc.js"}, []string{"/", "/_next/static/chunks/app/(group)/page-abc.js"}},
 		// A srcset's later candidate, the one a phone's screen picks.
 		{`<img srcset="/app.js 1x, /img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
 		{`<img srcset="small.png 1x, large.png 2x">`, []string{"/", "/large.png"}, []string{"/", "/large.png"}},

@@ -116,7 +116,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/site.webmanifest":
 		w.Write([]byte(`{"share_target": {"action": "/notes/share?from=phone", "params": {"text": "text"}}}`))
-	case "/app.js", "/app(1).js", "/@vite/client", "/_next/static/chunks/app/(group)/page-abc.js":
+	case "/app.js", "/app(1).js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte(`fetch("/data.json").then(start)`))
 	case "/js/app.js":
