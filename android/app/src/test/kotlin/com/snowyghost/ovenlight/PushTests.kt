@@ -1925,6 +1925,40 @@ class PushTests {
         assertEquals("one claim for this return to the front", 2, relay.calls.size - before)
     }
 
+    /**
+     * A rebind while no computer was heard, as in the background, registers each app again: a
+     * connector may have dropped the address when the relay lost the row, with nothing to see
+     * in the registration, which is the same as before.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARebindRegistersAgain() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        val posted = mutableListOf<JsonObject>()
+        val send: Send = { request ->
+            posted += json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+        }
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        val registered = posted.single()
+        // The relay lost the row: the next PUT gets a 401, and the claim's challenge is answered.
+        var lost = true
+        relay.answer = { if (it.method == "PUT" && it.body["secret"] != null && lost) FetchResponse(401, "{}".toByteArray()).also { lost = false } else relay.honest(it) }
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals(listOf("PUT /v1/phone", "POST /v1/phone/claim", "PUT /v1/phone"), relay.requests().takeLast(3))
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertEquals("registered again", 2, posted.size)
+        assertEquals("with the address, as before", registered, posted.last())
+    }
+
     /** A new address (Firebase's token or installation ID) unbinds the old one with its secret, best effort, and claims the new one. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
