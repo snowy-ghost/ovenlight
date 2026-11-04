@@ -116,10 +116,9 @@ data class PilotLightStatus(
             return PilotLightStatus(
                 flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
                 expires = runCatching { fields.date("expires") }.getOrNull(),
-                // A connector from before the settings could change sends `alerts` without `alertsDefault`: it has none.
                 sleepAlert = bool("alerts")?.let { on ->
                     SleepAlert(
-                        on, byDefault = bool("alertsDefault") ?: return@let null, quiet = QuietHours.decode(fields["quiet"]),
+                        on, byDefault = bool("alertsDefault") ?: false, quiet = QuietHours.decode(fields["quiet"]),
                         // Within a day either way, in minutes: another can't be a zone, and the zone label prints it.
                         utcOffset = runCatching { fields.int("utcOffset")?.takeIf { it in -1440..1440 }?.toInt() }.getOrNull(),
                     )

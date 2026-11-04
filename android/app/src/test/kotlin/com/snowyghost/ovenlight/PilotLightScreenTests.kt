@@ -283,10 +283,6 @@ class PilotLightScreenTests {
         assertEquals("riley-mini", view.computer)
         assertEquals("a quiet window of no length is none", null, PilotLightStatus.decode("""{"alerts": true, "quiet": {"from": "07:00", "to": "07:00"}}""".toByteArray()).sleepAlert?.quiet)
         assertEquals("a view without alerts has none", null, PilotLightStatus.decode("""{"active": true}""".toByteArray()).sleepAlert)
-        assertEquals(
-            "nor does an older connector's, without alertsDefault",
-            null, PilotLightStatus.decode("""{"active": true, "alerts": true}""".toByteArray()).sleepAlert,
-        )
 
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(view))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
