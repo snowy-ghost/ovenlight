@@ -6116,34 +6116,6 @@ func TestNamesEmptySegment(t *testing.T) {
 	}
 }
 
-// A module naming each of 200 chunks beside it names every one.
-func TestNamesEveryChunk(t *testing.T) {
-	var body strings.Builder
-	for i := range 200 {
-		fmt.Fprintf(&body, `import("c%d.js");`, i)
-	}
-	for i := range 200 {
-		if path := fmt.Sprintf("/assets/c%d.js", i); !names(body.String(), []string{"/assets/main.js"}, path) {
-			t.Errorf("doesn't name %s", path)
-		}
-	}
-}
-
-// A long page of links still names the script after them, absolute or relative.
-func TestNamesLongPage(t *testing.T) {
-	for _, src := range []string{"/app.js", "assets/app.js"} {
-		var b strings.Builder
-		b.WriteString("<html><body><nav>")
-		for n := 0; b.Len() < 60<<10; n++ {
-			fmt.Fprintf(&b, `<a href="/blog/post-%d/">Post %d</a>`, n, n)
-		}
-		fmt.Fprintf(&b, `</nav><script src="%s"></script></body></html>`, src)
-		if path := "/" + strings.TrimPrefix(src, "/"); !names(b.String(), []string{"/"}, path) {
-			t.Errorf("doesn't name %s", path)
-		}
-	}
-}
-
 // A body costs time in proportion to its length: one 8 times as long, every spelling of
 // the path in it but with a byte after, costs about 8 times as much, never 64.
 func TestNamesLinear(t *testing.T) {

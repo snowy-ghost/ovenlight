@@ -52,11 +52,9 @@ const (
 	buildTimeout = 30 * time.Second
 	saveDelay    = 30 * time.Second // recorded paths are saved this long after the first change
 	refusalGrace = 10 * time.Minute // a start page refused this long apart ends the copy, not a moment's refusal
+	maxPath      = 2048             // longer paths, queries included, aren't recorded
 	maxAccept    = 256
 )
-
-// MaxPath is the longest path recorded, query included.
-const MaxPath = 2048
 
 // entryExtra is what the mailbox adds to each entry of a copy's manifest, as JSON: its
 // body's chunk name and key (see mailbox.Entry).
@@ -179,7 +177,7 @@ func Keepable(method string, u *url.URL, req http.Header, status int, resp http.
 		return false
 	case !ownPath(u.Path), strings.HasPrefix(u.Path, "/__ovenlight/"):
 		return false
-	case len(u.RequestURI()) > MaxPath, len(req.Get("Accept")) > maxAccept:
+	case len(u.RequestURI()) > maxPath, len(req.Get("Accept")) > maxAccept:
 		return false
 	case !keptStatus(status) && status != http.StatusNotModified, isStream(resp):
 		return false
