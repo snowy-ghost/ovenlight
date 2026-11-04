@@ -28,6 +28,7 @@ type copyApp struct {
 	live      []http.Header     // and of every other
 	noStore   atomic.Bool       // / answers with no-store
 	rootMoved atomic.Bool       // / redirects to /home, which greets
+	relRef    atomic.Value      // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
 	down      atomic.Bool       // every path answers 503
 	refuses   string            // the user whose start page is 403
 	fails     string            // the user every path answers 500
@@ -80,12 +81,28 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/":
+		if ref, _ := a.relRef.Load().(string); ref == "home" || ref == "my%20list" || ref == "chain" || strings.HasPrefix(ref, "/home?") {
+			if ref == "chain" {
+				ref = "/app" // then /app redirects to /app/, which names app.js
+			}
+			w.Header().Set("Location", ref)
+			w.WriteHeader(http.StatusFound)
+			return
+		} else if strings.HasPrefix(ref, "<") {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>" + ref))
+			return
+		} else if ref != "" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + `</h1><script src="` + ref + `"></script>`))
+			return
+		}
 		if a.rootMoved.Load() {
 			http.Redirect(w, r, "/home", http.StatusFound)
 			return
 		}
 		fallthrough
-	case "/home":
+	case "/home", "/my list":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if a.noStore.Load() {
 			w.Header().Set("Cache-Control", "no-store")
@@ -100,11 +117,32 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.nonce.Load() {
 			fmt.Fprintf(w, "<!-- %d -->", a.answers.Add(1))
 		}
+	case "/app":
+		w.Header().Set("Location", "/app/")
+		w.WriteHeader(http.StatusMovedPermanently)
+	case "/app/":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<script src="app.js"></script>`))
+	case "/app/app.js":
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Write([]byte(`start()`))
 	case "/site.webmanifest":
 		w.Write([]byte(`{"share_target": {"action": "/notes/share?from=phone", "params": {"text": "text"}}}`))
-	case "/app.js":
+	case "/app.js", "/app(1).js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte(`fetch("/data.json").then(start)`))
+	case "/js/app.js":
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Write([]byte(`fetch("data.json").then(start)`))
+	case "/static/app.webmanifest":
+		w.Header().Set("Content-Type", "application/manifest+json")
+		w.Write([]byte(`{"icons": [{"src": "icons/192.png", "sizes": "192x192"}]}`))
+	case "/assets/style.css":
+		w.Header().Set("Content-Type", "text/css")
+		w.Write([]byte(`body { background: url(photo.png) }`))
+	case "/assets/photo.png", "/photo.png", "/img/logo@2x.png", "/small.png", "/large.png", "/static/icons/192.png", "/icons/192.png":
+		w.Header().Set("Content-Type", "image/png")
+		w.Write([]byte("the same for everyone"))
 	case "/api/me":
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(r.Header.Get("Ovenlight-User-Id")))
@@ -119,6 +157,14 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`[{"name":"Soup","by":"` + r.Header.Get("Ovenlight-User-Id") + `"}]`))
 	default:
+		var k int
+		if _, err := fmt.Sscanf(r.URL.Path, "/deep/%d.js", &k); err == nil { // each imports the next, up to /deep/5.js
+			w.Header().Set("Content-Type", "text/javascript")
+			if k < 5 {
+				fmt.Fprintf(w, `import("/deep/%d.js")`, k+1)
+			}
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/notes/") {
 			w.Header().Set("Content-Type", "text/html")
 			if csp != "" {

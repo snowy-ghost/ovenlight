@@ -1009,8 +1009,11 @@ func (s *Store) loadLocked() {
 }
 
 // collect deletes the bodies no member's copy names and no member's build under way
-// wrote. No body is written meanwhile.
+// wrote, and the temporary member files a crash left mid-write. No body or member file
+// is written meanwhile.
 func (s *Store) collect() {
+	s.files.Lock()
+	defer s.files.Unlock()
 	s.bodies.Lock()
 	defer s.bodies.Unlock()
 	s.mu.Lock()
@@ -1036,6 +1039,12 @@ func (s *Store) collect() {
 	for _, e := range entries {
 		if !named[e.Name()] {
 			jsonfile.Remove(filepath.Join(s.dir, "bodies", e.Name()))
+		}
+	}
+	entries, _ = os.ReadDir(filepath.Join(s.dir, "members"))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			jsonfile.Remove(filepath.Join(s.dir, "members", e.Name()))
 		}
 	}
 }

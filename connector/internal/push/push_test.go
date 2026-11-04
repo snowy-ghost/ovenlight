@@ -285,7 +285,7 @@ func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
 	if err != nil || len(again.For("chores", func(Registration) bool { return true })) != 3 {
 		t.Fatalf("reopened: %v", err)
 	}
-	if err := again.DropAddresses([]Address{*apns("02")}); err != nil {
+	if err := again.Refused([]Outgoing{{To: *apns("02")}}, []Result{{Status: StatusGone}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, rest := again.Owners(), again.For("chores", func(r Registration) bool { return r.To == nil }); len(got) != 0 || len(rest) != 3 {
@@ -377,14 +377,14 @@ func TestOwnersBySleep(t *testing.T) {
 	if got := r.Owners(); len(got) != 2 || got[1].Key != "k5" || got[1].To.ID() != pixel.ID() {
 		t.Fatalf("owners with an FCM phone = %+v", got)
 	}
-	if err := r.DropAddresses([]Address{*pixel}); err != nil || len(r.Owners()) != 1 {
+	if err := r.Refused([]Outgoing{{To: *pixel}}, []Result{{Status: StatusGone}}); err != nil || len(r.Owners()) != 1 {
 		t.Fatalf("dropping the FCM address: %v, %+v", err, r.Owners())
 	}
 }
 
 // A grant the relay refused takes the address from the registrations at that address
 // holding it alone, which keep their keys, and from disk too.
-func TestDropGrants(t *testing.T) {
+func TestRefusedGrants(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "push.json")
 	r, err := OpenRegistry(path)
 	if err != nil {
@@ -394,7 +394,8 @@ func TestDropGrants(t *testing.T) {
 	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: g1, Key: "k1", Alerts: true})
 	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: g2, Key: "k2", Alerts: true})
 	r.Set(Registration{App: "chores", Device: "tablet", UserID: "guest:kim", Key: "k3"})
-	if err := r.DropGrants([]Outgoing{{To: *apns("01"), Grant: g1}, {To: *apns("02"), Grant: g2}, {To: *apns("01")}}); err != nil {
+	notAllowed := Result{Status: StatusNotAllowed}
+	if err := r.Refused([]Outgoing{{To: *apns("01"), Grant: g1}, {To: *apns("02"), Grant: g2}, {To: *apns("01")}}, []Result{notAllowed, notAllowed, notAllowed}); err != nil {
 		t.Fatal(err)
 	}
 	again, err := OpenRegistry(path)
@@ -408,7 +409,7 @@ func TestDropGrants(t *testing.T) {
 }
 
 // A registration saved with an address and no grant loads without the address, as
-// DropGrants leaves one: the relay would refuse every push sent beside it. So does one
+// Refused leaves one: the relay would refuse every push sent beside it. So does one
 // whose grant isn't as base64url writes 16 bytes, such as one with a line break in it,
 // which decoding alone lets through.
 func TestRegistryLoadsNoAddressWithoutAGrant(t *testing.T) {

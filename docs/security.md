@@ -379,10 +379,11 @@ left, 30 days at most.
 - **Cross-site requests** get 403, except top-level link navigations
   ([app-contract.md](app-contract.md#cross-site-requests) has the exact rule).
 - **Headers.** Every incoming identity and forwarding header (app-contract.md lists the
-  [identity](app-contract.md#identity-headers) and [forwarding](app-contract.md#forwarding-headers)
-  ones) is dropped, spelled with any punctuation for a hyphen too, because some frameworks
-  map an underscore or a dot to the same variable. The connector then sets identity and
-  forwarding headers itself.
+  [identity](app-contract.md#identity-headers) and
+  [forwarding](app-contract.md#forwarding-headers) ones) is dropped, spelled with any
+  punctuation for a hyphen too, because some frameworks map an underscore or a dot to the
+  same variable as the hyphen. The connector then sets identity and forwarding headers
+  itself.
 - **Upgrades.** Only WebSocket upgrades pass; any other gets 400, since a protocol such as
   h2c would carry requests past these checks.
 - **Bodies.** A request with a body goes to the app with `Connection: close`, so an app

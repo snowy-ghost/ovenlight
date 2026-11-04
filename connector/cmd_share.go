@@ -222,9 +222,10 @@ func printInvite(res *shareResult) {
 
 // joinPageHint is for a phone where the link opens the join page instead of Ovenlight.
 // On Android the page's button hands the invite over as an intent: link naming Ovenlight's
-// package, and on iPhone the guest copies and pastes it, so the terminal never prints the
-// ovenlight:// form: any app on the phone may claim the scheme, and the link carries the key.
-const joinPageHint = "If the link opens a web page instead of Ovenlight, install Ovenlight if it isn't yet, then open the link again. If the page still opens, tap Open in Ovenlight there. On iPhone, tap Copy Invite there, then Paste in Ovenlight's Join with Invite."
+// package, and on iPhone it goes through open.ovenlight.app, with Copy Invite and a paste
+// in Ovenlight as the fallback, so the terminal never prints the ovenlight:// form: any app
+// on the phone may claim the scheme, and the link carries the key.
+const joinPageHint = "If the link opens a web page instead of Ovenlight, install Ovenlight if it isn't yet, then open the link again. If the page still opens, tap Open in Ovenlight there. On iPhone, if that opens the page again, tap Copy Invite, then Paste in Ovenlight's Join with Invite."
 
 // inviteMessage is what the owner sends, in a terminal or from Ovenlight's Send Invite.
 func inviteMessage(res *shareResult) string {

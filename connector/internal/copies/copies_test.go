@@ -1025,6 +1025,25 @@ func TestSameOrigin(t *testing.T) {
 	}
 }
 
+// A member's file a crash left half written goes at the next collection, and the saved
+// files stay.
+func TestCollectRemovesHalfWrittenMemberFiles(t *testing.T) {
+	s, _ := storeIn(t)
+	opens(t, s, "alex@example.com", "/app.js", "")
+	s.Flush()
+	left := filepath.Join(s.dir, "members", "."+filepath.Base(s.memberPath("sam"))+"-123456")
+	if err := os.WriteFile(left, []byte(`{"user`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.collect()
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Errorf("the half-written file: %v", err)
+	}
+	if _, err := os.Stat(s.memberPath("alex@example.com")); err != nil {
+		t.Errorf("alex's file: %v", err)
+	}
+}
+
 func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	s, c := storeIn(t)
 	a := newApp(t, recipes)

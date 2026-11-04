@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1989,15 +1990,9 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 		copies, err = p.relay.Wake(ctx, r.proof, conn, devices[k:])
 		results = append(results, copies...)
 	}
-	var gone []push.Address
-	var denied []push.Outgoing
+	sent := make([]push.Outgoing, len(devices))
 	for i, res := range results {
-		switch res.Status {
-		case push.StatusGone:
-			gone = append(gone, devices[i].To)
-		case push.StatusNotAllowed:
-			denied = append(denied, push.Outgoing{To: devices[i].To, Grant: devices[i].Grant})
-		}
+		sent[i] = push.Outgoing{To: devices[i].To, Grant: devices[i].Grant}
 		switch {
 		case owed[i] == "":
 		case res.Status == push.StatusPaced:
@@ -2011,15 +2006,8 @@ func (r *boxRound) wake(ctx context.Context, conn string) {
 			done[owed[i]] = devices[i].Record
 		}
 	}
-	if len(gone) > 0 {
-		if err := p.reg.DropAddresses(gone); err != nil {
-			log.Printf("Pilot Light: forgetting phones their push service no longer takes: %v", err)
-		}
-	}
-	if len(denied) > 0 {
-		if err := p.reg.DropGrants(denied); err != nil {
-			log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow wakes: %v", err)
-		}
+	if err := p.reg.Refused(sent, results); err != nil {
+		log.Printf("Pilot Light: forgetting the addresses of phones that no longer take wakes: %v", err)
 	}
 	if err != nil {
 		log.Printf("Pilot Light: waking phones for their new copies: %v", err)
@@ -2183,23 +2171,20 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	if j.man == nil || err != nil {
 		return nil
 	}
-	hash, _ := hex.DecodeString(j.inv.KeyHash) // starterKey checked it
-	_, key := seal.Starter([32]byte(hash), j.host)
 	keep, _ := starterPaths(j)
 	same := *j.man
 	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool { return !keep[e.Path] })
 	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
 		return nil
 	}
-	expires := j.inv.Expires.Add(claimGrace).UTC()
 	hold := r.rec.Slots[j.key].Hold
 	if hold.IsZero() {
 		hold = starterHold(*j.inv, r.d.pilot.relayTime(r.now))
 	}
-	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: hold, as: j.as, job: j,
-		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Invite: j.inv.ID, Whoami: j.man.Whoami,
-			Entries: r.entries(&same, j.n.copies, j.userID)},
-		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(key, signer, plain) }}
+	t := emptyStarter(j.key, j.n.App().Slug, j.host, *j.inv, hold, signer)
+	t.as, t.job = j.as, j
+	t.man.Made, t.man.Whoami, t.man.Entries = j.man.Made, j.man.Whoami, r.entries(&same, j.n.copies, j.userID)
+	return t
 }
 
 // emptyStarter is a starter for the invite with no entries, which a phone opens as none:
@@ -2287,24 +2272,46 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 	return true
 }
 
-// starterPaths are the paths of a starter's built copy it keeps: the start page, where it
-// redirects, and, taken from there, each answer that isn't a page, answers the person
-// invited exactly as it answers the owner, and is named in a body already kept. leads
-// reports whether a path is the start page's redirect or named in a kept body, whatever
-// it answers.
+// maxHops is how many redirects of the start page starterPaths follows.
+const maxHops = 5
+
+// starterPaths are the paths of a starter's built copy it keeps: the start page, where
+// it redirects hop by hop, query and all, and, taken from there, each answer that isn't
+// a page, answers the person invited exactly as it answers the owner, and is named in a
+// body already kept. leads reports whether a path is a redirect of the start page or
+// named in a kept body (see names), whatever it answers. A body's relative names resolve
+// against its own path, and for a script or its data also against the page a browser
+// shows, where its fetches resolve. A <base href> isn't followed.
 func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	keep = map[string]bool{"/": true}
-	for _, e := range j.man.Entries {
-		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
-			keep[u.Path] = true
+	at, page := &url.URL{Scheme: "https", Host: j.host, Path: "/"}, "/"
+	for range maxHops {
+		i := slices.IndexFunc(j.man.Entries, func(e copies.Entry) bool { return e.Path == at.RequestURI() })
+		if i < 0 {
+			break
 		}
+		u, err := url.Parse(j.man.Entries[i].Headers["Location"])
+		if err != nil || u.Path == "" {
+			break
+		}
+		at = at.ResolveReference(u) // keptHeaders kept only one on j.host
+		page = at.EscapedPath()
+		keep[at.RequestURI()] = true // as copies records a path, query included
 	}
 	start := maps.Clone(keep)
-	var bodies []string
+	type kept struct {
+		body  string
+		bases []string
+	}
+	var bodies []kept
 	read := func(e copies.Entry) {
 		if file, ok := j.n.copies.Body(j.userID, e.Body); ok {
 			if body, err := os.ReadFile(file); err == nil {
-				bodies = append(bodies, string(body))
+				bases := []string{e.Path}
+				if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); t != "application/manifest+json" && (strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json")) {
+					bases = append(bases, page)
+				}
+				bodies = append(bodies, kept{string(body), bases})
 			}
 		}
 	}
@@ -2314,7 +2321,7 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 		}
 	}
 	leads = func(path string) bool {
-		return start[path] || slices.ContainsFunc(bodies, func(body string) bool { return namesPath(body, path) })
+		return start[path] || slices.ContainsFunc(bodies, func(b kept) bool { return names(b.body, b.bases, path) })
 	}
 	for grew := true; grew; {
 		grew = false
@@ -2329,6 +2336,62 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 		}
 	}
 	return keep, leads
+}
+
+// names reports whether body names path whole (see namesPath), written absolute or
+// relative to one of bases: from the base's directory, "../" for each of its segments
+// path doesn't share, then the rest of path, after "./" or alone when it holds a "." or
+// "/" and doesn't start with one (a bare word names nothing), each as written or as a
+// browser leaves it raw (see browserForm), as in "my logo.png". A name counts wherever
+// it stands, in prose or another URL's query too: what it admits answers the person
+// invited exactly as it answers the owner and isn't a page.
+func names(body string, bases []string, path string) bool {
+	seg := path[strings.LastIndexByte(path, '/')+1:]
+	// Every spelling holds "/"+seg except a bare rel that is seg itself, a path in a base's
+	// own directory; without "/"+seg in body only that one can match.
+	slash := "/" + seg
+	spelledSlash := strings.Contains(body, slash) || strings.Contains(body, browserForm(slash))
+	spelled := func(s string) bool {
+		u := browserForm(s)
+		return namesPath(body, s) || u != s && namesPath(body, u)
+	}
+	if spelledSlash && spelled(path) {
+		return true
+	}
+	for _, base := range bases {
+		dir, common := base[:strings.LastIndexByte(base, '/')+1], 0
+		for i := 0; i < len(dir) && i < len(path) && dir[i] == path[i]; i++ {
+			if dir[i] == '/' {
+				common = i + 1
+			}
+		}
+		rel := strings.Repeat("../", strings.Count(dir[common:], "/")) + path[common:]
+		if spelledSlash && spelled("./"+rel) || (spelledSlash || rel == seg) && strings.ContainsAny(rel, "./") && !strings.HasPrefix(rel, "/") && spelled(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// browserForm is s as a browser leaves it raw in a path: a space inside it and any byte
+// of 0x80 or more, undone from their escapes. Any other escape stays: decoded, a slash,
+// query, fragment, percent, backslash or quote is another path or a delimiter.
+func browserForm(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+3 <= len(s) {
+			if c, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil && (c >= 0x80 || c == ' ' && i > 0 && i+3 < len(s)) {
+				out.WriteByte(byte(c))
+				i += 2
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
 }
 
 // namesPath reports whether body names path whole, as in src="/app.js" or

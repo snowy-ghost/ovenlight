@@ -557,7 +557,7 @@ Unpublishing an app before the new release serves it again also makes the connec
 back. On Windows, so does running Stop or Restart from [Start and stop](#start-and-stop)
 in those 10 minutes, or shutting down or signing out of a work, school or domain account.
 A restart of your computer in those 10 minutes starts the 10 minutes over. A release before
-group links (1.1.3 and earlier) doesn't know a group link made in those 10 minutes: it
+group links (1.1.4 and earlier) doesn't know a group link made in those 10 minutes: it
 can't be claimed or stopped until the update comes back the next night, and anyone who opens it meanwhile is
 turned away. Share group links after the update has settled. A failed update, whether it
 went back or its download broke off, is tried again at the start of the next night, busy

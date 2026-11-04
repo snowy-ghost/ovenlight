@@ -2209,6 +2209,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if len(sam.signer) != ed25519.PublicKeySize {
 				t.Fatalf("the link's signing key: %x", sam.signer)
 			}
+			held := s.heldStarter(sam)
 			a := s.apps["coach"]
 			a.mu.Lock()
 			a.copied = nil
@@ -2221,6 +2222,9 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			if !s.starterCurrent(sam) {
 				t.Errorf("the starter's start page: %q", bodyOf(t, s.relay, man.Entries[0]))
+			}
+			if held == nil || len(held.Entries) != 0 || held.Expires == nil || !held.Expires.Equal(*man.Expires) || held.Host != man.Host {
+				t.Errorf("the name's empty starter %+v, the full one %+v", held, man)
 			}
 			a.mu.Lock()
 			var asSam int
@@ -2329,6 +2333,25 @@ func TestMailboxScenarios(t *testing.T) {
 			if slices.Contains(a.asked, "Sam /api/search/divorce-lawyer") || !slices.Contains(a.asked, "Sam /app.js") {
 				t.Errorf("asked, a pace later: %v", a.asked)
 			}
+		}},
+		{"17 starter deeper than one build's walk", func(t *testing.T, s *scene) {
+			// A chain of imports longer than one walk reaches the starter at the next
+			// rebuild, which starts from the paths the last one reached.
+			n := s.d.nodes["coach"]
+			s.apps["coach"].relRef.Store("/deep/1.js")
+			chain := []string{"/", "/deep/1.js", "/deep/2.js", "/deep/3.js", "/deep/4.js", "/deep/5.js"}
+			for _, p := range chain {
+				getAs(n, ownerID, p)
+			}
+			sam := s.invite("coach", "Sam")
+			s.round(0)
+			s.write("coach")
+			s.round(mailboxPace)
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), chain) {
+				t.Errorf("the starter: %+v", man)
+			}
+			sam.gone = true
+			s.d.cancelInvite(sam.invite.ID)
 		}},
 		{"17 starter shared data", func(t *testing.T, s *scene) {
 			// Data the app answers everyone alike, named by the script the start page names,
@@ -5939,20 +5962,214 @@ func claimWaited(t *testing.T, d *daemon, who Identity, key string, waited int64
 	}
 }
 
-// A body names a path only whole: not inside a longer one, nor as its prefix.
-func TestNamesPath(t *testing.T) {
-	for body, want := range map[string]bool{
-		`<script src="/app.js"></script>`:  true,
-		`fetch('/app.js?v=2')`:             true,
-		`/app.js`:                          true,
-		`<script src="/static/app.js">`:    false,
-		`<script src="/app.jsx">`:          false,
-		`<a href="/app.js/">`:              false,
-		`see /app.json and then "/app.js"`: true,
-	} {
-		if got := namesPath(body, "/app.js"); got != want {
-			t.Errorf("%s: %v", body, got)
+// A body names a path only whole: not inside a longer one, nor as its prefix, written
+// absolute or relative to the body's base, as a browser resolves it. A bare word names
+// nothing. A spelling is matched wherever it stands, in prose or another URL's query
+// too: what it admits answers the person invited exactly as it answers the owner and
+// isn't a page. Whatever the base, each body names every path it writes whole, as
+// namesPath reads it.
+func TestNames(t *testing.T) {
+	var long strings.Builder // a srcset longer than any recorded path
+	long.WriteString(`<img srcset="`)
+	for i := range 12 {
+		fmt.Fprintf(&long, "images/%s-%d.jpg %dw, ", strings.Repeat("a", 175), i, i+1)
+	}
+	long.WriteString(`images/hero.jpg 2000w">`)
+	cases := []struct {
+		body, path, base string
+		want             bool
+	}{
+		{`<script src="/app.js"></script>`, "/app.js", "/", true},
+		{`fetch('/app.js?v=2')`, "/app.js", "/", true},
+		{`/app.js`, "/app.js", "/", true},
+		{`<script src="/static/app.js">`, "/app.js", "/", false},
+		{`<script src="/app.jsx">`, "/app.js", "/", false},
+		{`<a href="/app.js/">`, "/app.js", "/", false},
+		{`see /app.json and then "/app.js"`, "/app.js", "/", true},
+		{`<script src="app.js">`, "/app.js", "/", true},
+		{`<script src='./app.js'>`, "/app.js", "/home", true},
+		{`<script src=app.js>`, "/app.js", "/", true},
+		{`<script src="static/app.js">`, "/app.js", "/", false},
+		{`<script src="app.js?v=2">`, "/static/app.js", "/static/", true},
+		{`<script src="app.js">`, "/static/app.js", "/", false},
+		{`body { background: url(img.png) }`, "/css/img.png", "/css/style.css", true},
+		{`body { background: url(../img/bg.png) }`, "/img/bg.png", "/css/site.css", true},
+		{`body { background: url(../img/bg.png) }`, "/css/img/bg.png", "/css/site.css", false},
+		{`import { x } from "../lib/util.js"`, "/lib/util.js", "/js/app.js", true},
+		{`import("./c0.js")`, "/assets/c0.js", "/assets/main.js", true},
+		{`<img src="https://elsewhere.example/a.png">`, "/a.png", "/", false},
+		{`<img src="//elsewhere.example/a.png">`, "/a.png", "/", false},
+		{`<a href="ftp://coach.tail1.ts.net/a.png">`, "/a.png", "/", false},
+		{`<a href="mailto:a.png">`, "/mailto", "/", false},
+		{`<a href="/my%20list">`, "/my%20list", "/", true},
+		{`href="./%61pp.js"`, "/%61pp.js", "/", true},
+		{`<a href="./">`, "/blog/", "/blog/post", true},
+		{`<a href="blog/">`, "/blog/", "/", true},
+		// The bytes a path keeps raw, as a Next.js route group, Vite's client or a
+		// retina image has them.
+		{`<script src="/_next/static/chunks/app/(main)/page-1.js" async="">`, "/_next/static/chunks/app/(main)/page-1.js", "/", true},
+		{`<script src="/chunks/pages/[slug]-abc.js">`, "/chunks/pages/[slug]-abc.js", "/", true},
+		{`<script src="/assets/a;b.js">`, "/assets/a;b.js", "/", true},
+		{`<script type="module" src="/@vite/client">`, "/@vite/client", "/", true},
+		{`import React from "/npm/react@18.3.1"`, "/npm/react@18.3.1", "/", true},
+		{`<img src="/cdn-cgi/image/width=200,quality=75/hero.jpg">`, "/cdn-cgi/image/width=200,quality=75/hero.jpg", "/", true},
+		{`<img srcset="/img/a.png 1x, /img/a@2x.png 2x">`, "/img/a@2x.png", "/", true},
+		{`body { background: url(/img/bg@2x.png) }`, "/img/bg@2x.png", "/css/site.css", true},
+		{`see /docs/a@b here`, "/docs/a@b", "/", true},
+		{`<img src="logo@2x.png">`, "/logo@2x.png", "/", true},
+		{`import("./logo@2x-abc123.png")`, "/assets/logo@2x-abc123.png", "/assets/index.js", true},
+		{`<a href="javascript:go(1)">`, "/go(1)", "/", false},
+		{`<a href="/app(1).jsx">`, "/app(1).js", "/", false},
+		// Each of a srcset's candidates, however long the srcset.
+		{`<img srcset="small.png 1x, large.png 2x">`, "/gallery/large.png", "/gallery/", true},
+		{`<img srcset="small.png, large.png 2x">`, "/gallery/large.png", "/gallery/", true},
+		{`<source srcset="a-480.jpg 480w, a-960.jpg 960w">`, "/a-960.jpg", "/", true},
+		{`img.srcset = 's.png 1x, l.png 2x'`, "/l.png", "/", true},
+		{`<img srcset="small.png 1x, logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
+		{`<img srcset="logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
+		{long.String(), "/gallery/images/hero.jpg", "/gallery/", true},
+		// A srcset's descriptors are bare words.
+		{`<img srcset="a.png 2x">`, "/2x", "/", false},
+		{`<source srcset="a-480.jpg 480w">`, "/480w", "/", false},
+		// A reference opened inside another one.
+		{`.a{background:image-set(url(logo@1x.png) 1x,url(logo@2x.png) 2x)}`, "/css/logo@1x.png", "/css/site.css", true},
+		{`f(e,'logo@2x.png')`, "/logo@2x.png", "/", true},
+		// Past spaces and a query, and as a browser escapes it.
+		{`body { background: url( photo.png ) }`, "/gallery/photo.png", "/gallery/", true},
+		{`<img src=" photo.png">`, "/photo.png", "/", true},
+		{`<img src="logo@2x.png?v=1">`, "/gallery/logo@2x.png", "/gallery/", true},
+		{`<img src="@2x.png">`, "/gallery/@2x.png", "/gallery/", true},
+		{`<img src="my logo.png">`, "/gallery/my%20logo.png", "/gallery/", true},
+		{`<img src="café.png">`, "/gallery/caf%C3%A9.png", "/gallery/", true},
+		{`<img src="/gallery/my logo.png">`, "/gallery/my%20logo.png", "/", true},
+		{`fetch("/data/café.json")`, "/data/caf%C3%A9.json", "/js/app.js", true},
+		{`<img src="a\\b.png">`, "/a%5Cb.png", "/", false},
+		// Inside an escaped quote of a JSON or JS string.
+		{`{"html":"<img src=\"uploads/photo.png\">"}`, "/uploads/photo.png", "/", true},
+		{`el.innerHTML="<img src=\"photo.png\">"`, "/photo.png", "/", true},
+		{`{"a":"x\\"}`, "/x", "/", false},
+		// With commas in it.
+		{`<img srcset="a.png?x=1,2 1x">`, "/2", "/", false},
+		{`<img srcset="image/upload/w_400,h_300/photo.jpg 400w">`, "/gallery/image/upload/w_400,h_300/photo.jpg", "/gallery/", true},
+		{`<img srcset="a.png,b.png, c.png 2x">`, "/c.png", "/", true},
+		// Across lines, as Prettier prints a srcset.
+		{"<img srcset=\"\n  small.png 1x,\n  large.png 2x\n\">", "/gallery/large.png", "/gallery/", true},
+		{"<img\n  srcset=\"\n    images/logo.png    1x,\n    images/logo@2x.png 2x\n  \"\n/>", "/images/logo@2x.png", "/", true},
+		{"<source srcset=\"\n  a-480.jpg 480w,\n  a-960.jpg 960w\n\">", "/a-960.jpg", "/", true},
+		{"<img data-srcset=\"\n  a.png 1x,\n  b.png 2x\n\">", "/b.png", "/", true},
+		{"<img srcset=\"\r\n  small.png 1x,\r\n  large.png 2x\r\n\">", "/gallery/large.png", "/gallery/", true},
+		{"<img srcset=\"\n  a.png 2x\n\">", "/2x", "/", false},
+		// Matched wherever it stands.
+		{`see app.js here`, "/app.js", "/", true},
+		{`<img src="my logo.png">`, "/gallery/logo.png", "/gallery/", true},
+		{`<a href="https://elsewhere.example/?file=uploads/photo.png">`, "/uploads/photo.png", "/", true},
+	}
+	for _, c := range cases {
+		if got := names(c.body, []string{c.base}, c.path); got != c.want {
+			t.Errorf("%s names %s from %s: %v", c.body, c.path, c.base, got)
 		}
+		for _, other := range cases {
+			if namesPath(c.body, other.path) && !names(c.body, []string{c.base}, other.path) {
+				t.Errorf("%s writes %s whole, but doesn't name it", c.body, other.path)
+			}
+		}
+	}
+}
+
+// Only the escapes a browser adds to a raw byte of a path are undone: a space inside the
+// spelling and a byte of 0x80 or more. Any other, a slash, query, fragment, percent,
+// backslash or quote among them, is a different path once decoded.
+func TestNamesUnescapesOnlyWhatABrowserEscapes(t *testing.T) {
+	for _, c := range []struct{ body, path string }{
+		{`<img src="photos/me.jpg">`, "/photos%2Fme.jpg"},
+		{`<a href="./search?q=1">`, "/search%3Fq=1"},
+		{`<a href="./notes#x">`, "/notes%23x"},
+		{`<img src="./x%41.png">`, "/x%2541.png"},
+		{`<img src="x.png">`, "/x.png%22"},
+		{`<img src="./a\\b.png">`, "/a%5Cb.png"},
+	} {
+		if names(c.body, []string{"/"}, c.path) {
+			t.Errorf("%s names %s", c.body, c.path)
+		}
+	}
+	for _, c := range []struct{ body, path string }{
+		{`<img src="my logo.png">`, "/my%20logo.png"},
+		{`<img src="café.png">`, "/caf%C3%A9.png"},
+	} {
+		if !names(c.body, []string{"/"}, c.path) {
+			t.Errorf("%s doesn't name %s", c.body, c.path)
+		}
+	}
+}
+
+// A path with an empty segment is spelled from a base only with the segment: "/b.json"
+// is the absolute /b.json, and "//cdn.example/x.png" another host.
+func TestNamesEmptySegment(t *testing.T) {
+	if names(`fetch("/b.json")`, []string{"/a/x.js"}, "/a//b.json") {
+		t.Error(`"/b.json" names /a//b.json`)
+	}
+	if names(`<img src="//cdn.example/x.png">`, []string{"/a/x.js"}, "/a///cdn.example/x.png") {
+		t.Error(`"//cdn.example/x.png" names /a///cdn.example/x.png`)
+	}
+	if !names(`fetch(".//b.json")`, []string{"/a/x.js"}, "/a//b.json") {
+		t.Error(`".//b.json" doesn't name /a//b.json`)
+	}
+}
+
+// A body costs time in proportion to its length: one 8 times as long, every spelling of
+// the path in it but with a byte after, costs about 8 times as much, never 64.
+func TestNamesLinear(t *testing.T) {
+	cost := func(n int) int64 {
+		body := strings.Repeat(`"../app.jsx",`, n/13)
+		return testing.Benchmark(func(b *testing.B) {
+			for b.Loop() {
+				names(body, []string{"/js/deep/app.js", "/"}, "/js/app.js")
+			}
+		}).NsPerOp()
+	}
+	if small, large := cost(1<<20), cost(8<<20); large > 24*small {
+		t.Errorf("1 MB costs %d ns, 8 MB %d", small, large)
+	}
+}
+
+// What leads costs on a kept body, for each of 256 paths, a quarter of them in the root
+// as the base is: against a 2 MB minified script, and against 8 MB of JSON records and 8
+// MB of hex, which hold few slashes. The release's rule, a path written whole as namesPath
+// reads it, costs the baseline each run.
+func BenchmarkNames(b *testing.B) {
+	var script, records, hexes strings.Builder
+	for i := 0; script.Len() < 2<<20; i++ {
+		fmt.Fprintf(&script, `function f%d(e){return fetch("/api/items/%d?q="+e).then(r=>r.json())}var a%d=document.createElement("img");a%d.src="img/icon-%d.png";`, i, i, i, i, i)
+	}
+	for i := 0; records.Len() < 8<<20; i++ {
+		fmt.Fprintf(&records, `{"id":"%08x","name":"Recipe number %d","minutes":%d,"vegan":false},`, i*2654435761, i, i%90)
+	}
+	for i := 0; hexes.Len() < 8<<20; i++ {
+		fmt.Fprintf(&hexes, "%016x", uint64(i)*0x9e3779b97f4a7c15)
+	}
+	var want []string
+	for i := range 256 {
+		dir := "/static/"
+		if i%4 == 0 {
+			dir = "/"
+		}
+		want = append(want, fmt.Sprintf("%schunk-%d.js", dir, i))
+	}
+	for _, c := range []struct{ name, body string }{{"script", script.String()}, {"records", records.String()}, {"hex", hexes.String()}} {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				for _, path := range want {
+					names(c.body, []string{"/js/app.js", "/"}, path)
+				}
+			}
+		})
+		b.Run(c.name+"/release", func(b *testing.B) {
+			for b.Loop() {
+				for _, path := range want {
+					namesPath(c.body, path)
+				}
+			}
+		})
 	}
 }
 
@@ -6108,6 +6325,62 @@ func TestInviteUnsignedWithoutItsName(t *testing.T) {
 	}
 	for key := range box.ledger.Read().Slots {
 		t.Errorf("the ledger holds %s", key)
+	}
+}
+
+// A starter follows a start page's references as a browser resolves them: a relative
+// redirect, a script named relative to the page or with the bytes a path keeps raw, each
+// of a srcset's candidates, a stylesheet's image relative to the stylesheet, a script's
+// fetch relative to the page, and a web app manifest's icon relative to the manifest.
+func TestStarterRelativeRefs(t *testing.T) {
+	for _, c := range []struct {
+		ref   string
+		paths []string
+		want  []string
+	}{
+		{"home", []string{"/", "/home", "/app.js"}, []string{"/", "/app.js", "/home"}},
+		{"app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
+		{"./app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
+		{"/app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
+		{"my%20list", []string{"/", "/my%20list"}, []string{"/", "/my%20list"}},
+		// A redirect with a query: its sibling without one, a page the owner opened, isn't
+		// where it redirects.
+		{"/home?view=public", []string{"/", "/home", "/app.js"}, []string{"/"}},
+		// A redirect to a redirect: the chain's last page is where a browser shows the app.
+		{"chain", []string{"/", "/app", "/app/", "/app/app.js"}, []string{"/", "/app", "/app/", "/app/app.js"}},
+		// The stylesheet's url(photo.png) is /assets/photo.png, never /photo.png, though
+		// the owner opened both and both answer everyone alike.
+		{"/assets/style.css", []string{"/", "/assets/style.css", "/assets/photo.png", "/photo.png"}, []string{"/", "/assets/photo.png", "/assets/style.css"}},
+		// A script named with the bytes a path keeps raw, as a Next.js route group's chunk is.
+		{"/app(1).js", []string{"/", "/app(1).js"}, []string{"/", "/app(1).js"}},
+		// A srcset's later candidate, the one a phone's screen picks.
+		{`<img srcset="/app.js 1x, /img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
+		{`<img srcset="small.png 1x, large.png 2x">`, []string{"/", "/large.png"}, []string{"/", "/large.png"}},
+		{`<img srcset="small.png 1x, img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
+		// A script's relative fetch resolves against the page, where a browser resolves it.
+		{"/js/app.js", []string{"/", "/js/app.js", "/data.json"}, []string{"/", "/data.json", "/js/app.js"}},
+		// A web app manifest's icons resolve against the manifest alone.
+		{"/static/app.webmanifest", []string{"/", "/static/app.webmanifest", "/static/icons/192.png", "/icons/192.png"}, []string{"/", "/static/app.webmanifest", "/static/icons/192.png"}},
+	} {
+		t.Run(c.ref, func(t *testing.T) {
+			s := newScene(t, "")
+			s.apps["coach"].relRef.Store(c.ref)
+			n := s.d.nodes["coach"]
+			for _, p := range c.paths {
+				getAs(n, ownerID, p)
+			}
+			sam := s.invite("coach", "Sam")
+			s.round(0)
+			man := s.starterOf(sam)
+			if man == nil {
+				t.Fatal("no starter")
+			}
+			if got := entryPaths(*man); !slices.Equal(got, c.want) {
+				t.Errorf("the starter holds %v, want %v", got, c.want)
+			}
+			sam.gone = true
+			s.d.cancelInvite(sam.invite.ID)
+		})
 	}
 }
 

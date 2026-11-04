@@ -76,9 +76,9 @@ replaced by the laptop's.
 ### Identity headers
 
 Every incoming `Tailscale-*`, `Ovenlight-*` and `X-Ovenlight-*` header is dropped,
-spellings with any punctuation for a hyphen included, and then set by the connector from Tailscale's WhoIs for
-the calling device. Only the owner and invited guests reach the app; everyone else gets
-403 from the connector.
+spelled with any punctuation for a hyphen too, and then set by the connector from
+Tailscale's WhoIs for the calling device. Only the owner and invited guests reach the app;
+everyone else gets 403 from the connector.
 
 | Header | Owner | Guest |
 | --- | --- | --- |
@@ -110,10 +110,11 @@ only device and moves to someone new, which renames that person; otherwise it ch
 
 Incoming `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
 `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` are
-dropped (spellings with any punctuation for a hyphen too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
-`X-Forwarded-Proto`, except on Keep Warm's requests for a copy, which carry no
-`X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request carries the app's
-tailnet name as `Host` (`<slug>.<tailnet>.ts.net`), however the caller spelled it.
+dropped (spelled with any punctuation for a hyphen too), and the connector sets
+`X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto`, except on Keep Warm's
+requests for a copy, which carry no `X-Forwarded-For` ([Keep Warm
+copies](#keep-warm-copies)). The request carries the app's tailnet name as `Host`
+(`<slug>.<tailnet>.ts.net`), however the caller spelled it.
 
 ### HTTPS, streaming and WebSockets
 

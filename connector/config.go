@@ -87,7 +87,7 @@ func commandsPath(configPath string) string { return besideConfig(configPath, "c
 func keepWarmPath(configPath string) string { return besideConfig(configPath, "keep-warm.json") }
 
 // keepWarmEntry is an app's Keep Warm setting, as the Keep Warm file keeps it by slug,
-// with the name and port of the app it was set for. A connector rolled back to 1.1.3
+// with the name and port of the app it was set for. A connector rolled back to 1.1.4
 // leaves the file alone while apps are unpublished and others published under their slug,
 // so a setting applies only to the app it was set for.
 type keepWarmEntry struct {

@@ -829,6 +829,50 @@ func TestNotAllowedDropsOnlyItsGrant(t *testing.T) {
 	}
 }
 
+// A check-in's not_allowed for one of a phone's grants brings the next check-in at the
+// relay's one-a-minute floor, with the phone's other grant, though another phone keeps
+// the watch armed: the phone isn't left off the sleep watch until the regular check-in.
+func TestCheckInNotAllowedTriesThePhonesOtherGrant(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+	d.nodes["notes"].setOwner(d.cfg.Owner)
+	viaIPad := ownerID
+	viaIPad.DeviceID = "nIPad"
+	phoneB, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	phoneA := phoneB
+	phoneA.grant = newDevice(t, "c3").grant
+	register(d.nodes["coach"], ownerID, phoneB.body(true))
+	register(d.nodes["coach"], viaIPad, tablet.body(true))
+	clock.add(time.Minute)
+	notes := d.nodes["notes"]
+	whoIsAs(notes, ownerID)
+	rec := httptest.NewRecorder()
+	notes.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://notes.tail1.ts.net"+pushPath, strings.NewReader(phoneA.body(true)))) // the phone's latest
+	if rec.Code != 200 {
+		t.Fatalf("notes: %d %s", rec.Code, rec.Body)
+	}
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	relay.mu.Lock()
+	relay.notAllowed[phoneA.grant] = true
+	relay.mu.Unlock()
+	d.heartbeat()
+	clock.add(61 * time.Second)
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if len(beats) != 2 {
+		t.Fatalf("%d check-ins a minute on", len(beats))
+	}
+	var grants []string
+	for _, m := range beats[1].Body["down"].([]any) {
+		if tokenOf(m) == phoneB.token {
+			grants = append(grants, grantOf(m))
+		}
+	}
+	if !slices.Equal(grants, []string{phoneB.grant}) {
+		t.Errorf("the second check-in's grants for the phone: %q", grants)
+	}
+}
+
 // The registration's answer says whether the phone's address would be used: Pilot Light
 // on this computer, and an alert or a wake for this registration.
 func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
