@@ -1026,9 +1026,6 @@ class PilotLightTests {
         assertNull(preferences.getString(PilotLightStore.TOKEN_KEY))
 
         owned = listOf(purchase("t2"))
-        billingsMade = 0
-        store(computers).cameToFront()
-        assertEquals("a return alone asks nothing", 0, billingsMade)
         store(computers).computersAnswered(emptyList())
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
         assertEquals("a.ts.net" to "play:t2", computers.puts.last())
@@ -1348,6 +1345,41 @@ class PilotLightTests {
         relaunched.cameToFront()
         runCurrent()
         assertEquals(listOf("play:t1"), tests)
+    }
+
+    /**
+     * A subscription that ended and came back outside Ovenlight, with a resubscribe in the Play
+     * Store, is found and acknowledged at a return to the app while no computer answers, as Play
+     * refunds one not acknowledged in 3 days. A month after this phone's purchase went, no return
+     * asks Play (rule 6).
+     */
+    @Test
+    fun testAResubscribeInThePlayStoreIsAcknowledgedAtAReturn() = runTest {
+        val store = store(FakeComputers())
+        owned = listOf(purchase("t1"))
+        store.restore(asking = false)
+        owned = emptyList()
+        clock += 5 * 3_600_000L
+        store.restore(asking = false)
+        assertNull("ended", store.ownProof)
+        owned = listOf(purchase("t2"))
+        clock += 5 * 3_600_000L
+        store.cameToFront()
+        assertEquals("play:t2", store.ownProof)
+        assertEquals(listOf("t1", "t2"), billing!!.acknowledged.map { it.first })
+
+        owned = emptyList()
+        clock += 5 * 3_600_000L
+        store.restore(asking = false)
+        assertNull(store.ownProof)
+        val asked = billing!!.restores
+        clock += 10 * 60_000L
+        store.cameToFront()
+        assertEquals("asked again within four hours", asked, billing!!.restores)
+        clock += 31L * 86_400_000L
+        val made = billingsMade
+        store(FakeComputers()).cameToFront()
+        assertEquals("billing started a month after it went", made, billingsMade)
     }
 
     /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */

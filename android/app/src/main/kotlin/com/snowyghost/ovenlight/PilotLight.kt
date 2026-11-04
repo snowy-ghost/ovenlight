@@ -519,7 +519,12 @@ class PilotLightStore(
     /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
     private var token: String?
         get() = preferences.getString(TOKEN_KEY)
-        set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+        set(value) {
+            // When a purchase this phone held went: for a month after, a return asks Play for a resubscribe (see [cameToFront]).
+            if (value == null && preferences.getString(TOKEN_KEY) != null) preferences.putString(LAPSED_KEY, now().toString())
+            if (value != null) preferences.remove(LAPSED_KEY)
+            if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+        }
 
     /**
      * The tokens of every Play purchase of ours this phone's account has shown, whatever its
@@ -755,6 +760,10 @@ class PilotLightStore(
         if (unsettled) settleLater()
     }
 
+    /** This phone's purchase went less than a month ago. */
+    private fun lapsedRecently(): Boolean =
+        preferences.getString(LAPSED_KEY)?.toLongOrNull()?.let { now() - it < LAPSED_ASKS.toMillis() } == true
+
     /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
     private fun testPurchase(asking: Boolean) {
         if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it, asking) } }
@@ -765,12 +774,15 @@ class PilotLightStore(
      * phone's purchase is acknowledged, since Play refunds one not acknowledged in 3 days. That
      * covers an acknowledgment Play didn't take, a payment that cleared while Ovenlight was
      * closed, and a purchase whose sheet outlived Ovenlight's process. Billing started for each
-     * already (rule 6).
+     * already (rule 6). For a month after this phone's purchase went, Play is asked at most
+     * every four hours too: a resubscribe in the Play Store is acknowledged though no computer
+     * answers.
      */
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
         // One held or paused may have been resumed or paid in Google Play meanwhile.
-        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value)) restore(asking = false)
+        val lapsed = token == null && lapsedRecently() && lastRestore?.let { now() - it < RESTORE_EVERY } != true
+        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value) || lapsed) restore(asking = false)
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
         // A test the relay couldn't get to this phone goes again, once a return.
@@ -1051,6 +1063,7 @@ class PilotLightStore(
         const val BUYING_KEY = "pilotLight.playBuying"
         const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
+        const val LAPSED_KEY = "pilotLight.playLapsed"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
 
         /** The purchase Android's notification question was asked for. */
@@ -1083,6 +1096,9 @@ class PilotLightStore(
         private const val LOOK_EVERY = 60_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
         private const val RESTORE_EVERY = 4 * 3_600_000L
+
+        /** How long after this phone's purchase went a return still asks Play (see [cameToFront]). */
+        private val LAPSED_ASKS = Duration.ofDays(30)
 
         /**
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
