@@ -532,7 +532,7 @@ class AppModel(context: Context) {
         push.cameToFront()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
-        // Only while Play hasn't heard a purchase was taken does this start Play's billing (rule 6).
+        // Starts Play's billing only while this phone's purchase isn't settled, or for the month after it went (rule 6, see PilotLightStore.cameToFront).
         scope.launch { pilotLight.cameToFront() }
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.
