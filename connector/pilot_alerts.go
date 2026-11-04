@@ -473,7 +473,9 @@ func (d *daemon) allClear(ctx context.Context) {
 	var again []string
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
 	for i, out := range outs {
-		if i >= len(results) || results[i].Status == push.StatusFailed && results[i].Passing {
+		// A not_allowed clears that registration (Refused below), so the retry takes the
+		// address's next registration, or waits within its day for one.
+		if i >= len(results) || results[i].Status == push.StatusFailed && results[i].Passing || results[i].Status == push.StatusNotAllowed {
 			again = append(again, out.To.ID())
 		}
 	}

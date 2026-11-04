@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
@@ -1231,6 +1232,51 @@ func TestAllClearResumesForThePhonesOwed(t *testing.T) {
 	}
 	if msgs := sends[1].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != pixel.token {
 		t.Fatalf("the resumed all-clear went to %v", msgs)
+	}
+}
+
+// An all-clear the relay answers not_allowed for one of a phone's grants goes again
+// with the phone's other grant: the phone isn't left showing this computer asleep.
+func TestAllClearNotAllowedTriesThePhonesOtherGrant(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+	d.nodes["notes"].setOwner(d.cfg.Owner)
+	phoneB := newDevice(t, "a1")
+	phoneA := phoneB
+	phoneA.grant = newDevice(t, "c3").grant
+	register(d.nodes["coach"], ownerID, phoneB.body(true))
+	clock.add(time.Minute)
+	notes := d.nodes["notes"]
+	whoIsAs(notes, ownerID)
+	rec := httptest.NewRecorder()
+	notes.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://notes.tail1.ts.net"+pushPath, strings.NewReader(phoneA.body(true)))) // the phone's latest
+	if rec.Code != 200 {
+		t.Fatalf("notes: %d %s", rec.Code, rec.Body)
+	}
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.alertedAt = wireT0.Unix() + 600
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.notAllowed[phoneA.grant] = true
+	relay.mu.Unlock()
+	d.allClear(ctx)
+	clock.add(allClearWait + time.Second)
+	d.allClear(ctx)
+	var grants []string
+	for _, send := range relay.calls("/v1/send") {
+		for _, m := range send.Body["messages"].([]any) {
+			if tokenOf(m) == phoneB.token {
+				grants = append(grants, grantOf(m))
+			}
+		}
+	}
+	if !slices.Equal(grants, []string{phoneA.grant, phoneB.grant}) || d.pilot.st.AllClear != nil {
+		t.Errorf("the all-clear's grants for the phone: %q, still owed %v", grants, d.pilot.st.AllClear)
 	}
 }
 
