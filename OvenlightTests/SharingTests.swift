@@ -224,6 +224,15 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertFalse(try parse(connectorLink).isGroup)
     }
 
+    /// The connector writes no starter for a group invite, so a sign someone added to a group
+    /// link is dropped and no starter opens for it.
+    func testAGroupLinkCarriesNoSign() throws {
+        let sign = "&sign=tvnueX3C7jpU8KK3qvBfQ666-HH8gQTTXRYK_-rs_jE"
+        XCTAssertNil(try parse(groupLink.replacingOccurrences(of: "&group=1", with: sign + "&group=1")).sign)
+        XCTAssertEqual(try parse(connectorLink.replacingOccurrences(of: "&to=", with: sign + "&to=")).sign,
+                       "tvnueX3C7jpU8KK3qvBfQ666-HH8gQTTXRYK_-rs_jE", "a personal link keeps it")
+    }
+
     func testVersion2IsReadOnlyAsAGroup() {
         XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1&", with: "")), .unsupportedVersion)
         XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1", with: "group=0")), .unsupportedVersion)
