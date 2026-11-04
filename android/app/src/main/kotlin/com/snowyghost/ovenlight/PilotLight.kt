@@ -519,7 +519,12 @@ class PilotLightStore(
     /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
     private var token: String?
         get() = preferences.getString(TOKEN_KEY)
-        set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+        set(value) {
+            // When a purchase this phone held went: for a month after, a return asks Play for a resubscribe (see [cameToFront]).
+            if (value == null && preferences.getString(TOKEN_KEY) != null) preferences.putString(LAPSED_KEY, now().toString())
+            if (value != null) preferences.remove(LAPSED_KEY)
+            if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+        }
 
     /**
      * The tokens of every Play purchase of ours this phone's account has shown, whatever its
@@ -765,16 +770,23 @@ class PilotLightStore(
      * phone's purchase is acknowledged, since Play refunds one not acknowledged in 3 days. That
      * covers an acknowledgment Play didn't take, a payment that cleared while Ovenlight was
      * closed, and a purchase whose sheet outlived Ovenlight's process. Billing started for each
-     * already (rule 6).
+     * already (rule 6). For a month after this phone's purchase went, Play is asked at most
+     * every four hours too: a resubscribe in the Play Store is acknowledged though no computer
+     * answers.
      */
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
         // One held or paused may have been resumed or paid in Google Play meanwhile.
-        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value)) restore(asking = false)
+        val lapsed = token == null && lapsedRecently() && lastRestore?.let { now() - it < RESTORE_EVERY } != true
+        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value) || lapsed) restore(asking = false)
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
         // A test the relay couldn't get to this phone goes again, once a return.
         testOwed?.let { test(it) }
+    /** This phone's purchase went less than a month ago. */
+    private fun lapsedRecently(): Boolean =
+        preferences.getString(LAPSED_KEY)?.toLongOrNull()?.let { now() - it < LAPSED_ASKS.toMillis() } == true
+
     }
 
     /**
@@ -1071,6 +1083,7 @@ class PilotLightStore(
         private fun remembered(saved: String?, now: Instant): Map<String, PilotLightComputer> =
             saved.orEmpty().split(' ').filter { it.isNotEmpty() }.associate { entry ->
                 val parts = entry.split('=')
+        const val LAPSED_KEY = "pilotLight.playLapsed"
                 val expires = parts.getOrNull(1)?.toLongOrNull()?.let(Instant::ofEpochSecond) ?: now
                 parts[0] to PilotLightComputer.Status(PilotLightStatus(active = true, expires = expires, store = parts.getOrNull(2)?.takeIf { it.isNotEmpty() }))
             }.filterValues { !lapsed(it, now) }
@@ -1104,6 +1117,9 @@ class PilotLightStore(
         /**
          * This phone's purchase renews while a computer read this launch holds another store's
          * active subscription: a remembered computer carries no proof. Two `play:` proofs say
+        /** How long after this phone's purchase went a return still asks Play (see [cameToFront]). */
+        private val LAPSED_ASKS = Duration.ofDays(30)
+
          * nothing, since a plan switch issues a new token that the computer takes only later.
          */
         fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Boolean =
