@@ -2332,22 +2332,22 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 	return keep, leads
 }
 
-// names are the escaped paths of want that body names, by either of two rules. One is a
-// path written whole (see namesPath). The other is a reference resolved against each of
-// bases as a browser resolves it: a run of path bytes that starts with "/" after any other
-// byte, and, after a quote, "(" or an unquoted attribute's "=", everything up to its closer
-// (the same quote, ")", or whitespace or ">"), on one line and no longer than a recorded
-// path, spaces around it trimmed; in a quoted srcset, each candidate's first word. A
-// reference is read without its query or fragment, never with a backslash, and is resolved
-// only when its last segment is a dot segment or that of a path in want. Past a budget of
-// a few times the body's length in bytes read and allocated, the second rule reads no
-// further, so a body costs time and memory in proportion to its length at most, and none
-// for what it says that can't name a path in want.
+// names are the escaped paths of want that body names, by either of two rules. One is
+// namesPath, the release's rule: a path written whole. The other is a reference resolved
+// against each of bases as a browser resolves it: after a quote, "(" or an unquoted
+// attribute's "=", everything up to its closer (the same quote, ")", or whitespace or
+// ">"), on one line and no longer than a recorded path, spaces around it trimmed; in a
+// quoted srcset, each candidate's first word. A reference is read without its query or
+// fragment, never with a backslash, and is resolved only when its last segment is a dot
+// segment or that of a path in want. Only the second rule has a budget, a few times the
+// body's length in bytes read and allocated: past it no more references are read, so a
+// body costs time and memory in proportion to its length at most, plus the first rule's
+// for each path in want.
 func names(body, host string, bases []string, want map[string]bool) map[string]bool {
 	hits := map[string]bool{}
 	last := map[string]bool{}
 	for path := range want {
-		if !readsWhole(path, host) && namesPath(body, path) {
+		if namesPath(body, path) {
 			hits[path] = true
 		}
 		last[unescaped(path[strings.LastIndexByte(path, '/')+1:])] = true
@@ -2390,13 +2390,6 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 		return stops[k]
 	}
 	for i := 0; i < len(body) && budget >= 0; i++ {
-		if body[i] == '/' && (i == 0 || !pathByte(body[i-1])) {
-			end := i + 1
-			for end < len(body) && pathByte(body[end]) {
-				end++
-			}
-			resolve(body[i:end])
-		}
 		k := strings.IndexByte("\"'`(=", body[i])
 		if k < 0 {
 			continue
@@ -2436,22 +2429,6 @@ func unescaped(seg string) string {
 	return seg
 }
 
-func pathByte(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
-}
-
-// readsWhole reports whether names' runs of path bytes read path whole wherever a body
-// writes it whole: path bytes alone, resolving to itself. namesPath matches the others.
-func readsWhole(path, host string) bool {
-	for i := range len(path) {
-		if !pathByte(path[i]) {
-			return false
-		}
-	}
-	u, err := (&url.URL{Scheme: "https", Host: host, Path: "/"}).Parse(path)
-	return len(path) <= copies.MaxPath && err == nil && u.Host == host && u.EscapedPath() == path
-}
-
 // srcsetBefore reports whether s ends where a srcset's quoted value starts, as in
 // srcset=" or img.srcset = ', in any case.
 func srcsetBefore(s string) bool {
@@ -2473,6 +2450,9 @@ func space(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\f'
 // namesPath reports whether body names path whole, as in src="/app.js" or
 // fetch('/data.json?x=1'), and not as part of a longer path.
 func namesPath(body, path string) bool {
+	pathByte := func(c byte) bool {
+		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
+	}
 	for i := 0; ; {
 		at := strings.Index(body[i:], path)
 		if at < 0 {

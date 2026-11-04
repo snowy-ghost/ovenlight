@@ -6053,6 +6053,15 @@ func TestNames(t *testing.T) {
 			}
 		}
 	}
+	// The same holds past the budget, where the second rule has stopped reading.
+	want["/a/chunk-1.js"] = true
+	past := strings.Repeat(`"/a/chunk-1.js"`, 64<<10) + ` <script src="/app.js"> /my%20list /app(1).js`
+	got := names(past, "coach.tail1.ts.net", []string{"/"}, want)
+	for path := range want {
+		if namesPath(past, path) && !got[path] {
+			t.Errorf("a body past the budget writes %s whole, but doesn't name it", path)
+		}
+	}
 }
 
 // What a body names is kept only for the paths asked about: a body of distinct quoted
@@ -6080,13 +6089,32 @@ func TestNamesKeepsOnlyWhatIsAsked(t *testing.T) {
 	}
 }
 
-// Past its budget, a body names nothing more by a reference, but a path written whole that
-// a run of path bytes can't read still names itself.
+// Past its budget, a body names nothing more by a reference, but each path written whole
+// still names itself, whether or not a run of path bytes can read it.
 func TestNamesBudget(t *testing.T) {
 	body := strings.Repeat(`"/a/chunk-1.js"`, 64<<10) + `<img src="logo.png"> /app.js /app(1).js`
 	want := map[string]bool{"/a/chunk-1.js": true, "/logo.png": true, "/app.js": true, "/app(1).js": true}
-	if got := names(body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want); got["/logo.png"] || got["/app.js"] || !got["/app(1).js"] || !got["/a/chunk-1.js"] {
+	if got := names(body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want); got["/logo.png"] || !got["/app.js"] || !got["/app(1).js"] || !got["/a/chunk-1.js"] {
 		t.Errorf("names %v", got)
+	}
+}
+
+// A page of links past the budget still names a script written whole after them, as the
+// release's rule does: the start page "/" is always asked about, so every link ending in
+// "/" is read.
+func TestNamesBudgetKeepsWholePaths(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("<html><body><nav>")
+	for n := 0; b.Len() < 60<<10; n++ {
+		fmt.Fprintf(&b, `<a href="/blog/post-%d/">Post %d</a>`, n, n)
+	}
+	b.WriteString(`</nav><script src="/app.js"></script></body></html>`)
+	body, want := b.String(), map[string]bool{"/": true, "/app.js": true}
+	if !namesPath(body, "/app.js") {
+		t.Fatal("the release's rule doesn't name /app.js")
+	}
+	if got := names(body, "coach.tail1.ts.net", []string{"/"}, want); !got["/app.js"] {
+		t.Errorf("names %v, want /app.js", got)
 	}
 }
 
