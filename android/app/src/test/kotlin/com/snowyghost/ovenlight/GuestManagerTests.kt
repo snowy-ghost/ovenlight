@@ -1318,6 +1318,26 @@ class GuestManagerTests {
         assertTrue("its membership leaves with it", s.nodes.memberships.memberships.isEmpty())
     }
 
+    /** A starter on screen whose claim fails for good closes, as the app model's registry collector closes it, and then says why. */
+    @Test
+    fun testAStarterOnScreenWhoseClaimFailsForGoodClosesAndSaysWhy() = runTest {
+        val s = setup()
+        FakeStarters().also { s.guests.starters = it }.starter = Mailbox.Starter(UUID.randomUUID(), Instant.now().plusSeconds(3600))
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
+        s.guests.accept(signedInvite)
+        s.router.open(s.registry.apps.single())
+        s.router.appAppeared()
+
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(403, """{"error":"not invited","code":"not_invited"}""") else null }
+        s.guests.retry(signedInvite.invite)
+        s.router.closeIfGone(s.registry.apps)
+        assertNull("the starter closes", s.router.openApp.value)
+        assertNull("the notice waits for it to go", s.guests.notice.value)
+        s.router.appDismissed()
+        assertEquals(JoinError.NotInvited.title(signedInvite.owner, signedInvite.name), s.guests.notice.value?.title)
+    }
+
     /**
      * Two invites for one host, the first with its starter copy open: the second's claim landing
      * makes the starter the app, and the first's expiry or withdrawal leaves that app and its copy

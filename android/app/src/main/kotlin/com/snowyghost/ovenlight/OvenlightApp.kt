@@ -414,6 +414,7 @@ class AppModel(context: Context) {
         }
         scope.launch {
             registry.appsFlow.drop(1).collect { apps ->
+                router.closeIfGone(apps)
                 router.appsChanged(apps)
                 launch { guests.collectOrphans() }
                 // An app discovered or shared after its computer answered registers now, not at the next look.
@@ -773,6 +774,20 @@ class Router(
             else -> return
         }
         appsChanged(apps)
+    }
+
+    /**
+     * The registry's apps changed: an open app no longer listed closes (a starter whose claim
+     * failed for good), and one opening behind a closing screen no longer opens, since either
+     * would be a blank page with no way out. Not part of [appsChanged], which links and
+     * notifications replay with the list they captured.
+     */
+    fun closeIfGone(apps: List<WebApp>) {
+        openApp.value?.let { open -> if (apps.none { it.id == open.id }) openApp.value = null }
+        val app = opening ?: return
+        if (apps.any { it.id == app.id }) return
+        opening = null
+        showNext = null
     }
 
     /** Also called on unlock, for an app a link asked for while locked. */
