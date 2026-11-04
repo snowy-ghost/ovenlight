@@ -188,7 +188,7 @@ internal fun ShareConfirmation(app: WebApp, onDismiss: () -> Unit, onSend: () ->
             DialogText(ShareCopy.confirmMessage(app))
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(ShareCopy.dontSend) } },
-        confirmButton = { TextButton(onClick = onSend) { Text(ShareCopy.send) } },
+        confirmButton = { UnobscuredButton(ShareCopy.send, onSend) },
     )
 }
 
