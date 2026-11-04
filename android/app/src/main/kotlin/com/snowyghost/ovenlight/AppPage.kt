@@ -703,12 +703,14 @@ class AppPage(
             return
         }
         val current = view.url?.takeIf { it != "about:blank" }
+        // The share's by the address it was asked at, which a redirect leaves behind.
+        val asked = view.copyBackForwardList().currentItem?.originalUrl?.let(::withoutFragment)
         val page = returnTo
         when {
             page != null -> scope.launch { loadAnew(page) }
             // Never the share again: the start page instead. A page to open comes first, since
             // the page on screen can be a failed load's (see [failed]).
-            reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress -> view.reload()
+            reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress && asked != sharedAddress -> view.reload()
             else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
     }
@@ -1279,7 +1281,9 @@ class AppPage(
                 view.clearHistory()
             }
             val unloads = unloads
-            val byGet = loadedByGet(mainFrameRequest, url, view.copyBackForwardList().currentItem?.originalUrl)
+            // The history item's own, unless a next page has already taken its place.
+            val item = view.copyBackForwardList().currentItem?.takeIf { url != null && withoutFragment(it.url) == withoutFragment(url) }
+            val byGet = loadedByGet(mainFrameRequest, url, item?.originalUrl, sharedAddress)
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
@@ -1394,14 +1398,16 @@ class AppPage(
             !loaded && !rendererStopped && (unreachable || error != null)
 
         /**
-         * See [livePage]: whether a GET loaded the page that finished at [url], from the latest
-         * main-frame [request] WebView asked about, which can be the next page's already. WebView
-         * asks nothing of a redirect's hops, so a page a GET was redirected to matches by its
-         * history item's [originalUrl]: a GET's redirects stay GETs.
+         * See [livePage]: whether a GET other than the share at [shared] loaded the page that
+         * finished at [url], from the latest main-frame [request] WebView asked about, which can
+         * be the next page's already. WebView asks nothing of a redirect's hops, so a page a GET
+         * was redirected to matches by its history item's [originalUrl]: a GET's redirects stay
+         * GETs, and a share's page is the share's wherever it was redirected.
          */
-        fun loadedByGet(request: Pair<String, String>?, url: String?, originalUrl: String?): Boolean {
+        fun loadedByGet(request: Pair<String, String>?, url: String?, originalUrl: String?, shared: String?): Boolean {
             val (address, method) = request ?: return false
-            return method == "GET" && (address == url?.let(::withoutFragment) || address == originalUrl?.let(::withoutFragment))
+            if (method != "GET" || address == shared) return false
+            return address == url?.let(::withoutFragment) || address == originalUrl?.let(::withoutFragment)
         }
 
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */

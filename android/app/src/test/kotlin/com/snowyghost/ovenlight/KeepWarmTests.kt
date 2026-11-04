@@ -157,17 +157,22 @@ class KeepWarmTests {
     /**
      * Android only: the page a lost load goes back to is one a GET loaded, followed through its
      * redirects (`/notes` to `/notes/`), which WebView never asks about. Never a POST's answer or
-     * where it redirects, nor a page the latest request isn't for.
+     * where it redirects, a page the latest request isn't for, or the share's page, wherever
+     * it was redirected.
      */
     @Test
     fun testOnlyAPageAGetLoadedIsOneToGoBackTo() {
         val notes = "https://laptop.tailabc123.ts.net/notes"
-        assertTrue("a GET", AppPage.loadedByGet(notes to "GET", "$notes#top", notes))
-        assertTrue("redirected", AppPage.loadedByGet(notes to "GET", "$notes/", notes))
-        assertFalse("a POST's answer", AppPage.loadedByGet(notes to "POST", notes, notes))
-        assertFalse("a POST's redirect, its first request a POST", AppPage.loadedByGet(notes to "POST", "$notes/", notes))
-        assertFalse("the next page's request", AppPage.loadedByGet("${notes}2" to "GET", notes, notes))
-        assertFalse("nothing asked", AppPage.loadedByGet(null, notes, notes))
+        val share = "https://laptop.tailabc123.ts.net/share?text=Soup"
+        fun byGet(request: Pair<String, String>?, url: String, originalUrl: String?) = AppPage.loadedByGet(request, url, originalUrl, share)
+        assertTrue("a GET", byGet(notes to "GET", "$notes#top", null))
+        assertTrue("redirected", byGet(notes to "GET", "$notes/", notes))
+        assertFalse("a POST's answer", byGet(notes to "POST", notes, notes))
+        assertFalse("a POST's redirect, its first request a POST", byGet(notes to "POST", "$notes/", notes))
+        assertFalse("the next page's request", byGet("${notes}2" to "GET", notes, notes))
+        assertFalse("nothing asked", byGet(null, notes, notes))
+        assertFalse("the share's page", byGet(share to "GET", share, share))
+        assertFalse("the share's page, redirected", byGet(share to "GET", "https://laptop.tailabc123.ts.net/share/?text=Soup", share))
     }
 
     @Test
