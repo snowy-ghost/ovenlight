@@ -81,8 +81,8 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/":
-		if ref, _ := a.relRef.Load().(string); ref == "home" {
-			w.Header().Set("Location", "home")
+		if ref, _ := a.relRef.Load().(string); ref == "home" || ref == "my%20list" {
+			w.Header().Set("Location", ref)
 			w.WriteHeader(http.StatusFound)
 			return
 		} else if ref != "" {
@@ -95,7 +95,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fallthrough
-	case "/home":
+	case "/home", "/my list":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if a.noStore.Load() {
 			w.Header().Set("Cache-Control", "no-store")
@@ -115,6 +115,12 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/app.js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte(`fetch("/data.json").then(start)`))
+	case "/assets/style.css":
+		w.Header().Set("Content-Type", "text/css")
+		w.Write([]byte(`body { background: url(photo.png) }`))
+	case "/assets/photo.png", "/photo.png":
+		w.Header().Set("Content-Type", "image/png")
+		w.Write([]byte("the same for everyone"))
 	case "/api/me":
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(r.Header.Get("Ovenlight-User-Id")))

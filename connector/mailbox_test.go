@@ -5943,9 +5943,10 @@ func claimWaited(t *testing.T, d *daemon, who Identity, key string, waited int64
 	}
 }
 
-// A body names a path only whole: not inside a longer one, nor as its prefix. Relative to
-// a base's folder it names it right after a quote, "(" or "=", never in running text.
-func TestNamesPath(t *testing.T) {
+// A body names a path only whole: not inside a longer one, nor as its prefix. A reference
+// right after a quote, "(" or "=" resolves against the base as a browser resolves it,
+// never one in running text.
+func TestNames(t *testing.T) {
 	for _, c := range []struct {
 		body, path, base string
 		want             bool
@@ -5965,9 +5966,32 @@ func TestNamesPath(t *testing.T) {
 		{`<script src="app.js">`, "/static/app.js", "/", false},
 		{`see app.js here`, "/app.js", "/", false},
 		{`body { background: url(img.png) }`, "/css/img.png", "/css/style.css", true},
+		{`body { background: url(../img/bg.png) }`, "/img/bg.png", "/css/site.css", true},
+		{`body { background: url(../img/bg.png) }`, "/css/img/bg.png", "/css/site.css", false},
+		{`import { x } from "../lib/util.js"`, "/lib/util.js", "/js/app.js", true},
+		{`<img src="https://coach.tail1.ts.net/a.png">`, "/a.png", "/", true},
+		{`<img src="https://elsewhere.example/a.png">`, "/a.png", "/", false},
+		{`<img src="//elsewhere.example/a.png">`, "/a.png", "/", false},
+		{`<a href="mailto:a.png">`, "/mailto", "/", false},
+		{`<a href="/my%20list">`, "/my%20list", "/", true},
 	} {
-		if got := namesPath(c.body, c.path, []string{c.base}); got != c.want {
+		if got := names(c.body, "coach.tail1.ts.net", []string{c.base})[c.path]; got != c.want {
 			t.Errorf("%s names %s from %s: %v", c.body, c.path, c.base, got)
+		}
+	}
+}
+
+// What a kept body names is read in one pass, however many paths are asked about: here
+// 256 against a 2 MB minified script.
+func BenchmarkNames(b *testing.B) {
+	var body strings.Builder
+	for i := 0; body.Len() < 2<<20; i++ {
+		fmt.Fprintf(&body, `function f%d(e){return fetch("/api/items/%d?q="+e).then(r=>r.json())}var a%d=document.createElement("img");a%d.src="img/icon-%d.png";`, i, i, i, i, i)
+	}
+	for b.Loop() {
+		named := names(body.String(), "coach.tail1.ts.net", []string{"/js/app.js", "/"})
+		for i := range 256 {
+			_ = named[fmt.Sprintf("/static/chunk-%d.js", i)]
 		}
 	}
 }
@@ -6128,7 +6152,8 @@ func TestInviteUnsignedWithoutItsName(t *testing.T) {
 }
 
 // A starter follows a start page's relative references as a browser resolves them: a
-// relative redirect, and a script named relative to the page.
+// relative redirect, a script named relative to the page, and a stylesheet's image
+// relative to the stylesheet.
 func TestStarterRelativeRefs(t *testing.T) {
 	for _, c := range []struct {
 		ref   string
@@ -6139,6 +6164,10 @@ func TestStarterRelativeRefs(t *testing.T) {
 		{"app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
 		{"./app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
 		{"/app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
+		{"my%20list", []string{"/", "/my%20list"}, []string{"/", "/my%20list"}},
+		// The stylesheet's url(photo.png) is /assets/photo.png, never /photo.png, though
+		// the owner opened both and both answer everyone alike.
+		{"/assets/style.css", []string{"/", "/assets/style.css", "/assets/photo.png", "/photo.png"}, []string{"/", "/assets/photo.png", "/assets/style.css"}},
 	} {
 		t.Run(c.ref, func(t *testing.T) {
 			s := newScene(t, "")

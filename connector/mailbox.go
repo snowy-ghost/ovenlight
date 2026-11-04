@@ -2275,38 +2275,38 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 // redirects, and, taken from there, each answer that isn't a page, answers the person
 // invited exactly as it answers the owner, and is named in a body already kept. leads
 // reports whether a path is the start page's redirect or named in a kept body, whatever
-// it answers. A reference resolves as a browser resolves it: a redirect against the
-// start page, and a name in a body against the page it redirects to or the body's own
-// path.
+// it answers. A reference resolves as a browser resolves it: a redirect against the start
+// page, and a name in a body against that body's path, or for a script or its data also
+// against the page a browser shows, where its fetches resolve. A <base href> isn't followed.
 func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	keep = map[string]bool{"/": true}
-	base := &url.URL{Scheme: "https", Host: j.host, Path: "/"}
+	origin, page := &url.URL{Scheme: "https", Host: j.host, Path: "/"}, "/"
 	for _, e := range j.man.Entries {
 		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
-			keep[base.ResolveReference(u).Path] = true // keptHeaders kept only one on j.host
+			page = origin.ResolveReference(u).EscapedPath() // keptHeaders kept only one on j.host
+			keep[page] = true
 		}
 	}
 	start := maps.Clone(keep)
-	type named struct {
-		body  string
-		bases []string
-	}
-	var bodies []named
+	named := map[string]bool{}
 	read := func(e copies.Entry) {
-		if file, ok := j.n.copies.Body(j.userID, e.Body); ok {
-			if body, err := os.ReadFile(file); err == nil {
-				bodies = append(bodies, named{string(body), append(slices.Collect(maps.Keys(start)), e.Path)})
-			}
+		file, ok := j.n.copies.Body(j.userID, e.Body)
+		body, err := os.ReadFile(file)
+		if !ok || err != nil {
+			return
 		}
+		bases := []string{e.Path}
+		if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json") {
+			bases = append(bases, page)
+		}
+		maps.Copy(named, names(string(body), j.host, bases))
 	}
 	for _, e := range j.man.Entries {
 		if start[e.Path] {
 			read(e)
 		}
 	}
-	leads = func(path string) bool {
-		return start[path] || slices.ContainsFunc(bodies, func(b named) bool { return namesPath(b.body, path, b.bases) })
-	}
+	leads = func(path string) bool { return start[path] || named[path] }
 	for grew := true; grew; {
 		grew = false
 		for _, e := range j.man.Entries {
@@ -2322,37 +2322,40 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	return keep, leads
 }
 
-// namesPath reports whether body names path whole, and not as part of a longer path:
-// as in src="/app.js" or fetch('/data.json?x=1'), or relative to the folder of one of
-// bases, as in src="app.js" or url(./img.png), right after a quote, "(" or "=".
-func namesPath(body, path string, bases []string) bool {
+// names are the escaped paths on host that body names, each reference resolved against
+// each of bases: a run of path bytes that starts with "/" after any other byte, as in
+// src="/app.js" or fetch('/data.json?x=1'), or right after a quote, "(" or "=", as in
+// src="app.js" or url(../img.png), unless a scheme follows it.
+func names(body, host string, bases []string) map[string]bool {
 	pathByte := func(c byte) bool {
 		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
 	}
-	names := func(ref string, opens func(at int) bool) bool {
-		for i := 0; ; {
-			at := strings.Index(body[i:], ref)
-			if at < 0 {
-				return false
-			}
-			at += i
-			end := at + len(ref)
-			if opens(at) && (end == len(body) || !pathByte(body[end])) {
-				return true
-			}
-			i = at + 1
+	refs := map[string]bool{}
+	for i := range len(body) {
+		if i > 0 && pathByte(body[i-1]) || body[i] != '/' && (i == 0 || strings.IndexByte("\"'`(=", body[i-1]) < 0) {
+			continue
+		}
+		end := i
+		for end < len(body) && pathByte(body[end]) {
+			end++
+		}
+		if end > i && (body[i] == '/' || end == len(body) || body[end] != ':') {
+			refs[body[i:end]] = true
 		}
 	}
-	if names(path, func(at int) bool { return at == 0 || !pathByte(body[at-1]) }) {
-		return true
-	}
-	quoted := func(at int) bool { return at > 0 && strings.IndexByte("\"'`(=", body[at-1]) >= 0 }
-	for _, base := range bases {
-		if rel, ok := strings.CutPrefix(path, base[:strings.LastIndexByte(base, '/')+1]); ok && rel != "" && (names(rel, quoted) || names("./"+rel, quoted)) {
-			return true
+	paths := map[string]bool{}
+	for _, b := range bases {
+		base, err := (&url.URL{Scheme: "https", Host: host}).Parse(b)
+		if err != nil {
+			continue
+		}
+		for ref := range refs {
+			if u, err := base.Parse(ref); err == nil && u.Host == host {
+				paths[u.EscapedPath()] = true
+			}
 		}
 	}
-	return false
+	return paths
 }
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.
