@@ -431,8 +431,8 @@ needed only after editing `project.yml`: then run `xcodegen generate`.
 
 `scripts/build-tailscalekit.sh` builds `Frameworks/TailscaleKit.xcframework` from
 `tailscale/libtailscale` at a pinned commit. Run it once before building in Xcode. The
-output is gitignored and cached; `--force` rebuilds. It needs Go, and fetches the
-`go1.27.3` toolchain itself. On top of upstream it:
+output is gitignored and cached; `--force` rebuilds. It needs Go, and fetches the Go
+release on `android/core/go.mod`'s `go` line itself. On top of upstream it:
 
 - builds with the `ts_omit_debug` tag, which drops the node's debug LocalAPI, pprof and
   debug HTTP handlers, with `ts_omit_peerapiserver` and `ts_omit_cachenetmap` (the script
@@ -763,9 +763,9 @@ android/gradlew -p android :app:assembleDebug
 
 ### The Android Tailscale library
 
-`android/core` is a Go module over Tailscale's tsnet, with Tailscale pinned in its
-`go.mod` and Go in `scripts/build-android-core.sh`. It runs one node per network, as the
-iPhone app does, and the local proxy that every page and every native request goes through.
+`android/core` is a Go module over Tailscale's tsnet, with Tailscale and Go pinned in its
+`go.mod`. It runs one node per network, as the iPhone app does, and the local proxy that
+every page and every native request goes through.
 `scripts/build-android-core.sh` binds it with gomobile into
 `android/app/libs/ovenlight-core.aar`, gitignored and cached (`--force` rebuilds), with
 the licenses of what it links beside it for Acknowledgements. Gradle runs the script

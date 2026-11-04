@@ -10,9 +10,6 @@
 # set. --force rebuilds.
 set -euo pipefail
 
-# tailscale.com and Go move only together with iOS (scripts/build-tailscalekit.sh):
-# android/core/go.mod pins tailscale.com, and this the toolchain.
-GO_TOOLCHAIN=go1.27.3
 # -trimpath keeps the build machine's file paths out of the compiled code (passed to gomobile
 # below). The build info still names android/core's folder, which gomobile's module replaces it
 # with, so a library built elsewhere differs in that one path.
@@ -28,6 +25,11 @@ JAVA_PACKAGE=com.snowyghost.ovenlight
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 core="$root/android/core"
+# Go is the release on core/go.mod's go line, which also pins tailscale.com, and iOS builds
+# with both (scripts/build-tailscalekit.sh). Keep it at the latest 1.27 patch release: it
+# carries the standard library's security fixes.
+GO_TOOLCHAIN="$(awk '$1 == "go" { print "go" $2 }' "$core/go.mod")"
+[ -n "$GO_TOOLCHAIN" ] || { echo "no go line in android/core/go.mod" >&2; exit 1; }
 libs="$root/android/app/libs"
 out="$libs/ovenlight-core.aar"
 notices="$libs/THIRD_PARTY_NOTICES.txt"
