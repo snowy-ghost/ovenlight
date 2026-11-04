@@ -297,6 +297,7 @@ class AppModel(context: Context) {
 
     /** Android shows Ovenlight's notifications at all, as it last said. */
     val notificationsEnabled: StateFlow<Boolean> get() = push.notificationsEnabled
+    val sleepAlertShows: StateFlow<Boolean> get() = push.sleepAlertShows
 
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
     fun notificationsChanged() = push.registerAgain()

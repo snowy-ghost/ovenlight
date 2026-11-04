@@ -235,6 +235,20 @@ class PushTests {
         assertTrue(registration.notificationsEnabled.value)
     }
 
+    /** The sleep alert's channel turned off in Android's settings is published as notifications are, for the Pilot Light screen to name. */
+    @Test
+    fun testASleepAlertBlockedInSettingsIsPublished() {
+        val registration = registration()
+        assertTrue(registration.sleepAlertShows.value)
+        notices.blocked += PushChannels.COMPUTERS
+        registration.cameToFront()
+        assertTrue(registration.notificationsEnabled.value)
+        assertFalse("the screen says why the alert won't come", registration.sleepAlertShows.value)
+        notices.blocked -= PushChannels.COMPUTERS
+        registration.registerAgain()
+        assertTrue(registration.sleepAlertShows.value)
+    }
+
     @Test
     fun testEachAppGetsAKeyOfItsOwn() {
         assertNull("none made unasked", keys.key("chores.example.ts.net", owner = true, create = false))

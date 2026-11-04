@@ -94,6 +94,10 @@ data class PilotLightScreenState(
     val notificationsOff: Boolean = false,
     /** Ovenlight's notification settings in the phone's Settings. */
     val openNotificationSettings: () -> Unit = {},
+    /** Android shows the sleep alert: not blocked with the rest, nor its channel alone. */
+    val sleepAlertShows: Boolean = true,
+    /** The sleep alert's channel in the phone's Settings. */
+    val openSleepAlertSettings: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The computers that didn't answer: their sleep alert shows read-only, since the connector holds it. */
     val away: Set<String> = emptySet(),
@@ -140,6 +144,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val alertsWanted by store.alertsWanted.collectAsState()
     val alertProblems by store.alertProblems.collectAsState()
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
+    val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
     val restoreOutcome by store.restoreOutcome.collectAsState()
@@ -155,6 +160,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
+        sleepAlertShows = sleepAlertShows, openSleepAlertSettings = { RuntimePermissions.openNotificationSettings(context, PushChannels.COMPUTERS) },
         appsOn = { host -> machines.firstOrNull { host in it.hosts }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
             machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name
@@ -206,6 +212,11 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                         Column {
                             Warning(PilotLightCopy.NOTIFICATIONS_OFF, Modifier.padding(horizontal = 16.dp))
                             TextButton(onClick = state.openNotificationSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
+                        }
+                    } else if (!state.sleepAlertShows) {
+                        Column {
+                            Warning(PilotLightCopy.SLEEP_ALERT_BLOCKED, Modifier.padding(horizontal = 16.dp))
+                            TextButton(onClick = state.openSleepAlertSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
                         }
                     }
                 }
@@ -301,7 +312,7 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                         SettingsGroup(header = PilotLightCopy.computerFirst(computer.status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }) {
                             row { shape ->
                                 SettingsRow(
-                                    shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = computer.status.watched), icon = R.drawable.ic_notifications,
+                                    shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = computer.status.watched, shows = state.sleepAlertShows), icon = R.drawable.ic_notifications,
                                     onClick = { sheetFor = host },
                                 )
                             }

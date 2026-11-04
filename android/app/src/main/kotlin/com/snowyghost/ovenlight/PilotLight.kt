@@ -1395,6 +1395,8 @@ object PilotLightCopy {
     const val ALERT_ON = "On"
     const val ALERT_OFF = "Off"
     const val ALERT_NOT_WATCHED = "On, not watching yet"
+    const val ALERT_BLOCKED = "Off in Android’s settings"
+    const val SLEEP_ALERT_BLOCKED = "The sleep alert is off in Android’s settings."
     const val QUIET_HOURS = "Quiet hours"
     const val FROM = "From"
     const val TO = "To"
@@ -1421,9 +1423,13 @@ object PilotLightCopy {
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
 
-    /** The Sleep alert row's value: while it's on and the relay isn't [watched], that it isn't yet. */
-    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean, watched: Boolean): String = when {
+    /**
+     * The Sleep alert row's value: while it's on, that Android doesn't [shows] it, or that the
+     * relay isn't [watched] yet, which it won't be while Android doesn't.
+     */
+    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean, watched: Boolean, shows: Boolean): String = when {
         !alert.on -> ALERT_OFF
+        !shows -> ALERT_BLOCKED
         !watched -> ALERT_NOT_WATCHED
         alert.quiet != null -> "Quiet ${time(alert.quiet.from, is24Hour)} to ${time(alert.quiet.to, is24Hour)}"
         else -> ALERT_ON

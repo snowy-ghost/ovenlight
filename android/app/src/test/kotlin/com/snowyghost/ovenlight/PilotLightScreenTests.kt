@@ -321,6 +321,32 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.SLEEP_ALERT)
     }
 
+    /**
+     * Android only: with the sleep alert's channel turned off in Android's settings, and the
+     * app's on, the screen says so with the way to it, and the row doesn't wait to be watched.
+     */
+    @Test
+    fun testASleepAlertBlockedInSettingsIsNamed() {
+        var opened = 0
+        var state by mutableStateOf(
+            PilotLightScreenState(
+                active = true, boughtHere = true, computers = alerting(SleepAlert(on = true), checkedIn = null),
+                sleepAlertShows = false, openSleepAlertSettings = { opened++ },
+            ),
+        )
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED, "Open settings", PilotLightCopy.ALERT_BLOCKED)
+        assertLacks(PilotLightCopy.ALERT_NOT_WATCHED)
+        composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
+        assertEquals(1, opened)
+        state = state.copy(notificationsOff = true)
+        assertShows(PilotLightCopy.NOTIFICATIONS_OFF)
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(notificationsOff = false, sleepAlertShows = true)
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED, "Open settings")
+        assertShows(PilotLightCopy.ALERT_NOT_WATCHED)
+    }
+
     /** On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it. */
     @Test
     fun testTheSleepAlertRowSaysWhenTheRelayIsntWatching() {
