@@ -2339,9 +2339,10 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 // (the same quote, ")", or whitespace or ">"), on one line and no longer than a recorded
 // path, spaces around it trimmed; in a quoted srcset, each candidate's first word. A
 // reference is read without its query or fragment, never with a backslash, and is resolved
-// only when its last segment is a dot segment or that of a path in want. What follows an
-// opener is read only until a few times the body's length has been read, so a body costs
-// time in proportion to its length and no memory for what it says.
+// only when its last segment is a dot segment or that of a path in want. Past a budget of
+// a few times the body's length in bytes read and allocated, the second rule reads no
+// further, so a body costs time and memory in proportion to its length at most, and none
+// for what it says that can't name a path in want.
 func names(body, host string, bases []string, want map[string]bool) map[string]bool {
 	hits := map[string]bool{}
 	last := map[string]bool{}
@@ -2357,7 +2358,7 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			from = append(from, base)
 		}
 	}
-	budget := 4*len(body) + 64<<10
+	budget := 4*len(body) + 64<<10 // bytes read, and 256 for each parse's allocations
 	resolve := func(ref string) {
 		budget -= len(ref)
 		ref, _, _ = strings.Cut(ref, "?")
@@ -2368,7 +2369,7 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			return
 		}
 		for _, base := range from {
-			budget -= len(ref)
+			budget -= len(ref) + 256
 			if u, err := base.Parse(ref); err == nil && u.Host == host && want[u.EscapedPath()] {
 				hits[u.EscapedPath()] = true
 			}
@@ -2388,7 +2389,7 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 		}
 		return stops[k]
 	}
-	for i := range len(body) {
+	for i := 0; i < len(body) && budget >= 0; i++ {
 		if body[i] == '/' && (i == 0 || !pathByte(body[i-1])) {
 			end := i + 1
 			for end < len(body) && pathByte(body[end]) {
@@ -2397,7 +2398,7 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			resolve(body[i:end])
 		}
 		k := strings.IndexByte("\"'`(=", body[i])
-		if k < 0 || budget < 0 {
+		if k < 0 {
 			continue
 		}
 		end := next(k, i+1)

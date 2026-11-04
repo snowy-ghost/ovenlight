@@ -6061,12 +6061,12 @@ func TestNamesKeepsOnlyWhatIsAsked(t *testing.T) {
 	}
 }
 
-// Past its budget, a body's openers are read no more, but a path written whole still names
-// itself.
+// Past its budget, a body names nothing more by a reference, but a path written whole that
+// a run of path bytes can't read still names itself.
 func TestNamesBudget(t *testing.T) {
 	body := strings.Repeat(`"/a/chunk-1.js"`, 64<<10) + `<img src="logo.png"> /app.js /app(1).js`
 	want := map[string]bool{"/a/chunk-1.js": true, "/logo.png": true, "/app.js": true, "/app(1).js": true}
-	if got := names(body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want); got["/logo.png"] || !got["/app.js"] || !got["/app(1).js"] {
+	if got := names(body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want); got["/logo.png"] || got["/app.js"] || !got["/app(1).js"] || !got["/a/chunk-1.js"] {
 		t.Errorf("names %v", got)
 	}
 }
