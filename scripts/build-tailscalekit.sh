@@ -4,7 +4,7 @@
 # same pin does nothing. Pass --force to rebuild.
 set -euo pipefail
 
-# Pinned upstream commit (libtailscale 0.2.0, with tailscale.com v1.104.1). Bump
+# Pinned upstream commit (libtailscale 0.2.0). Bump
 # deliberately: rerun, then test the embedded node end to end before shipping.
 LIBTAILSCALE_REPO=https://github.com/tailscale/libtailscale.git
 LIBTAILSCALE_COMMIT=d1dc45d039edb7759ecbee6ba2aea0c4bca884b8
@@ -17,9 +17,9 @@ TAILSCALE_VERSION=v1.104.5
 GO_TOOLCHAIN=go1.27.3
 # -trimpath keeps the build machine's file paths, such as /Users/<name>/go, out of the binary.
 GO_FLAGS=-trimpath
-# Modules raised past libtailscale's go.mod for security fixes (govulncheck). Drop an
-# entry once the pinned go.mod reaches it: go get would otherwise move it back down.
-GO_UPGRADES="golang.org/x/net@v0.60.0"
+# Modules raised past what TAILSCALE_VERSION requires, for security fixes (govulncheck). Drop
+# an entry once it requires that version: go get would otherwise move it back down.
+GO_UPGRADES=""
 # ts_omit_debug drops the node's debug LocalAPI, pprof and debug HTTP handlers, which
 # Ovenlight never calls. ts_omit_peerapiserver drops the server other nodes reach the phone
 # through: nothing uses it, and its DNS endpoint answers any untagged node of the same user,

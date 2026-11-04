@@ -374,7 +374,7 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
  * The light's falloff as gradient stops: [near] at the lamp, [middle] at [at] and nothing at the
  * end, as a power law through both, warming from the core's color to nine tenths of the glow's by
  * [at]. A gradient of straight runs has a corner at each stop, which the eye reads as a band, and
- * a power law has none: it is one curve, finely sampled, that falls ever more gently to nothing.
+ * a power law has none: it is one curve, finely sampled, with no corner along it.
  */
 private fun falloff(oven: OvenColors, near: Float, middle: Float, at: Float): Array<Pair<Float, Color>> {
     val power = ln(max(middle, 1e-3f) / max(near, 1e-3f)) / ln(1 - at)
@@ -395,7 +395,7 @@ private const val FALLOFF_STOPS = 17
 
 /**
  * How a blur fades an edge, from transparent 2.5 sigmas outside it to opaque 2.5 inside:
- * smootherstep, within 1.2% of a gaussian's integral and flat at both ends, finely sampled so no
+ * smootherstep, within 1.5% of a gaussian's integral and flat at both ends, finely sampled so no
  * corner shows.
  */
 private val SoftEdge = Array(17) { i -> (i / 16f).let { t -> t to Color.Black.copy(alpha = t * t * t * (t * (6 * t - 15) + 10)) } }
