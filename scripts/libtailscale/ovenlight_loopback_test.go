@@ -122,7 +122,7 @@ func newProxy(t *testing.T) (*proxy, *fakeNode, *atomic.Int32) {
 	}}
 	own.up.Store(true)
 	var lookups atomic.Int32
-	p := &proxy{n: own, phone: func() []netip.Prefix { return nil }}
+	p := &proxy{n: own, phone: func() ([]netip.Prefix, error) { return nil, nil }}
 	p.lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
 		lookups.Add(1)
 		switch host {
@@ -217,7 +217,7 @@ func TestOvenlightRefusesThePhoneItsNetworkAndOtherTailnets(t *testing.T) {
 
 func TestOvenlightRefusesThePhonesOwnNetworks(t *testing.T) {
 	p, own, _ := newProxy(t)
-	p.phone = func() []netip.Prefix {
+	p.phone = func() ([]netip.Prefix, error) {
 		return []netip.Prefix{
 			netip.MustParsePrefix("192.168.1.20/24"),                 // Wi-Fi
 			widen(netip.MustParseAddr("2a02:1810:4d00:1234::7"), 64), // Wi-Fi's global IPv6
@@ -225,7 +225,7 @@ func TestOvenlightRefusesThePhonesOwnNetworks(t *testing.T) {
 			netip.MustParsePrefix("2607:fb90:1234:5678::2/64"),       // the carrier's IPv6
 			netip.MustParsePrefix("100.64.0.0/10"),                   // another VPN's tailnet
 			netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
-		}
+		}, nil
 	}
 	lookup := p.lookup
 	p.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -255,6 +255,51 @@ func TestOvenlightRefusesThePhonesOwnNetworks(t *testing.T) {
 	}
 	if got := own.lastDial(); got != netip.MustParseAddrPort("100.101.102.103:443") {
 		t.Errorf("the peer was dialed at %v", got)
+	}
+}
+
+// A dial decides on the phone's networks as they are now. Just after a switch from
+// cellular to Wi-Fi, the cellular list would pass the new network's neighbors, and a
+// read that fails or finds nothing beyond loopback refuses all but peers, as Android's
+// TestAFailedReadAfterANetworkChangeRefusesAllButPeers does.
+func TestOvenlightDecidesOnThePhonesNetworksAsTheyAreNow(t *testing.T) {
+	old := interfaceAddrs
+	defer func() { interfaceAddrs = old }()
+	p, _, _ := newProxy(t)
+	p.phone = ownPrefixes
+	list := func(cidrs ...string) func() ([]net.Addr, error) {
+		return func() ([]net.Addr, error) {
+			var addrs []net.Addr
+			for _, c := range append([]string{"127.0.0.1/8", "::1/128"}, cidrs...) {
+				ip, ipn, err := net.ParseCIDR(c)
+				if err != nil {
+					return nil, err
+				}
+				addrs = append(addrs, &net.IPNet{IP: ip, Mask: ipn.Mask})
+			}
+			return addrs, nil
+		}
+	}
+	neighbor := "[2a02:1810:4d00:1234::1]:443"
+	interfaceAddrs = list("2607:fb90:1234:5678::2/64")
+	if !opens(t, p, neighbor) {
+		t.Fatal("on cellular, an internet address was refused")
+	}
+	for _, tc := range []struct {
+		name string
+		read func() ([]net.Addr, error)
+	}{
+		{"Wi-Fi", list("192.168.1.20/24", "2a02:1810:4d00:1234::7/64")},
+		{"loopback only", list()},
+		{"a failed read", func() ([]net.Addr, error) { return nil, errors.New("route sysctl failed") }},
+	} {
+		interfaceAddrs = tc.read
+		if opens(t, p, neighbor) {
+			t.Errorf("%s: a Wi-Fi neighbor's global IPv6 opened", tc.name)
+		}
+		if !opens(t, p, "recipe-box.tailabc123.ts.net:443") {
+			t.Errorf("%s: a peer was refused", tc.name)
+		}
 	}
 }
 
