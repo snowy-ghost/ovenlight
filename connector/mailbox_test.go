@@ -6041,6 +6041,11 @@ func TestNames(t *testing.T) {
 		{`{"html":"<img src=\"uploads/photo.png\">"}`, "/uploads/photo.png", "/", true},
 		{`el.innerHTML="<img src=\"photo.png\">"`, "/photo.png", "/", true},
 		{`{"a":"x\\"}`, "/x", "/", false},
+		// Text between two quoted strings, and a Unicode space a browser keeps, are no reference.
+		{`"a" photo.png "b"`, "/photo.png", "/", false},
+		{`He said 'hi' photo.png 'bye'`, "/gallery/photo.png", "/gallery/", false},
+		{"<img src=\" photo.png\">", "/photo.png", "/", false},
+		{"<img src=\"photo.png\u3000\">", "/gallery/photo.png", "/gallery/", false},
 	}
 	want := map[string]bool{}
 	for _, c := range cases {

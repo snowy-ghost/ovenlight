@@ -2336,7 +2336,7 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 // namesPath, the release's rule: a path written whole. The other is a reference resolved
 // against each of bases as a browser resolves it: after a quote, "(" or an unquoted
 // attribute's "=", everything up to its closer (the same quote, ")", or whitespace or
-// ">"), on one line and no longer than a recorded path, spaces around it trimmed; in a
+// ">"), on one line and no longer than a recorded path, a "(" 's spaces trimmed; in a
 // quoted srcset, each candidate's first word. A reference is read without its query or
 // fragment, never with a backslash (except the one escaping a quote's closer, as in JSON),
 // and is resolved only when its last segment is a dot
@@ -2364,7 +2364,6 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 		budget -= len(ref)
 		ref, _, _ = strings.Cut(ref, "?")
 		ref, _, _ = strings.Cut(ref, "#")
-		ref = strings.TrimSpace(ref)
 		seg := ref[strings.LastIndexByte(ref, '/')+1:]
 		if ref == "" || !last[unescaped(seg)] && seg != "." && seg != ".." || strings.IndexByte(ref, '\\') >= 0 {
 			return
@@ -2407,6 +2406,9 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			continue
 		}
 		ref := body[i+1 : end]
+		if k == 3 {
+			ref = strings.Trim(ref, " \t\n\f\r")
+		}
 		if k < 3 && body[end-1] == '\\' {
 			ref = ref[:len(ref)-1] // an escaped closing quote, as in JSON, leaves no backslash
 		}
