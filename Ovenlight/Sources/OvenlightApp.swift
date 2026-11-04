@@ -421,8 +421,7 @@ struct RootView: View {
                         .launchDestination(for: app, in: launch)
                         // The launcher under it leaves VoiceOver's reach.
                         .accessibilityAddTraits(.isModal)
-                        // Pulling down or pinching would fight the page's own gestures.
-                        .interactiveDismissDisabled()
+                        // The pull back to the launcher starts only on the app's chrome (`AppChrome`).
                         .onAppear { router.appAppeared(app) }
                 }
         }

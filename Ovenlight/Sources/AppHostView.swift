@@ -38,6 +38,7 @@ struct AppHostView: View {
         } else {
             Color(.systemBackground)
                 .ignoresSafeArea()
+                .interactiveDismissDisabled()
         }
     }
 }

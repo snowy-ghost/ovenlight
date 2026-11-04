@@ -29,8 +29,8 @@ struct AppChromeActions {
 /// and the app's menu. An app opens with it tucked up under the status bar, leaving a small
 /// handle in the band just below it. While its one-time tip about the handle is due, it
 /// shows with the tip until the tip is closed. Tapping the handle or pulling down at the top
-/// of the page brings it back; scrolling down or touching the page hides it again. With
-/// VoiceOver on it stays put.
+/// of the page brings it back; scrolling down or touching the page hides it again. Pulling
+/// down on the handle or the capsule goes back to the launcher. With VoiceOver on it stays put.
 struct AppChrome: View {
     /// The handle's height, which the band at the top of the open app holds below the status
     /// bar (`AppPage`).
@@ -79,8 +79,12 @@ struct AppChrome: View {
             if !isShown && !voiceOver {
                 ChromeHandle(header: header, reachesBelow: noTopInset, copyTag: copy?.tag) { reveal() }
                     .transition(.opacity)
+                    .modifier(PullsDown(back: actions.home))
             }
         }
+        // The cover's pull starts only on the chrome (`PullsDown`). With Reduce Motion on, a
+        // swipe there goes back with a fade instead.
+        .interactiveDismissDisabled(reduceMotion)
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.top == 0 } action: { noTopInset = $0 }
         .background(
             WebViewObserver(webView: webView,
@@ -184,6 +188,8 @@ struct AppChrome: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("\(app.name) options")
+            // The swipe down on the capsule, for VoiceOver.
+            .accessibilityAction(named: "All Apps", actions.home)
             // The name alone: the viewer would draw the app's icon as a flat silhouette.
             .accessibilityShowsLargeContentViewer { Text(app.name) }
 
@@ -195,6 +201,7 @@ struct AppChrome: View {
         .foregroundStyle(.primary)
         .ovenlightGlass(in: Capsule(), interactive: true)
         .simultaneousGesture(TapGesture().onEnded { autoHides = false })
+        .modifier(PullsDown(back: actions.home))
         // Stops growing where the system's bars do. The tip, outside the cap, keeps the
         // reader's size.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -296,29 +303,150 @@ extension Color {
     }
 }
 
+/// Pulling down from this view goes back to the launcher, the app following the finger and
+/// shrinking into its icon: the cover's own pulls wait to see which way the finger goes, and
+/// start only when it goes down. With Reduce Motion on, a swipe down calls `back` instead, and
+/// the app fades out. None of it takes a touch from anything else.
+private struct PullsDown: ViewModifier {
+    let back: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(Downward())
+            .simultaneousGesture(DragGesture(minimumDistance: Downward.slop).onEnded { drag in
+                // Far enough, or flicked: where the finger would come to rest.
+                let rest = drag.predictedEndTranslation
+                if rest.height > abs(rest.width), rest.height > 120 { back() }
+            }, including: reduceMotion ? .all : .none)
+    }
+
+    /// The cover's pulls on the views that hold `view`: its pans, and its pinch, which has no
+    /// public class to match.
+    static func isCoverPull(_ other: UIGestureRecognizer, over view: UIView) -> Bool {
+        guard let holder = other.view, !(holder is UIWindow), view.isDescendant(of: holder) else { return false }
+        return other is UIPanGestureRecognizer || String(describing: type(of: other)).contains("Transform")
+    }
+
+    /// Fails once one finger has gone down, freeing the cover's pulls that wait on it, and
+    /// succeeds once it has gone any other way, or a second finger lands, which fails them.
+    struct Downward: UIGestureRecognizerRepresentable {
+        /// Points the finger travels before its way counts.
+        static let slop: CGFloat = 10
+
+        func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
+
+        final class Recognizer: UIGestureRecognizer {
+            private var start: CGPoint?
+
+            override init(target: Any?, action: Selector?) {
+                super.init(target: target, action: action)
+                cancelsTouchesInView = false
+                delaysTouchesEnded = false
+            }
+
+            override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+                if start == nil, numberOfTouches == 1 { start = location(in: nil) } else { state = .ended }
+            }
+
+            override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+                guard let start else { return }
+                let now = location(in: nil)
+                let dx = now.x - start.x, dy = now.y - start.y
+                guard dx * dx + dy * dy >= Downward.slop * Downward.slop else { return }
+                state = dy > abs(dx) ? .failed : .ended
+            }
+
+            override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+                state = .failed
+            }
+
+            override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+                state = .failed
+            }
+
+            override func reset() { start = nil }
+            override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+            override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+            override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+                guard let view else { return false }
+                return PullsDown.isCoverPull(other, over: view)
+            }
+        }
+    }
+
+    /// Sees every touch in the window the page is in, and succeeds at once on any that misses
+    /// the views pulling down goes back from, which fails the cover's pulls: the page keeps its
+    /// own gestures. On those views it fails, leaving the touch to their `Downward`.
+    final class Gate: UIGestureRecognizer {
+        weak var page: UIView?
+
+        override init(target: Any?, action: Selector?) {
+            super.init(target: target, action: action)
+            cancelsTouchesInView = false
+            delaysTouchesEnded = false
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            let pullsDown = touches.allSatisfy { $0.gestureRecognizers?.contains { $0 is Downward.Recognizer } == true }
+            state = pullsDown ? .failed : .ended
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            state = .failed
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            state = .failed
+        }
+
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+        override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+            guard let page else { return false }
+            return PullsDown.isCoverPull(other, over: page)
+        }
+    }
+}
+
 /// Watches the web view without taking it over: scrolling through key-value observation,
 /// and touches through a recognizer that never claims them. Scrolling up leaves the chrome
-/// as it is.
+/// as it is. It also keeps the cover's pulls off the page (`PullsDown.Gate`).
 private struct WebViewObserver: UIViewRepresentable {
     let webView: WKWebView
     let onPull: () -> Void
     let onScrollDown: () -> Void
     let onTouch: () -> Void
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> GateHolder {
+        let view = GateHolder()
         view.isUserInteractionEnabled = false
+        view.gate.page = webView
         context.coordinator.attach(to: webView)
         return view
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
+    /// Puts the gate on the window it is in.
+    final class GateHolder: UIView {
+        let gate = PullsDown.Gate()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            gate.view?.removeGestureRecognizer(gate)
+            window?.addGestureRecognizer(gate)
+        }
+    }
+
+    func updateUIView(_ uiView: GateHolder, context: Context) {
         context.coordinator.onPull = onPull
         context.coordinator.onScrollDown = onScrollDown
         context.coordinator.onTouch = onTouch
     }
 
-    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+    static func dismantleUIView(_ uiView: GateHolder, coordinator: Coordinator) {
         coordinator.detach()
     }
 
