@@ -27,14 +27,33 @@ struct AppChromeActions {
 
 /// The open app's only native chrome: a small glass capsule at the top with the way home
 /// and the app's menu. An app opens with it tucked up under the status bar, leaving a small
-/// handle in the band just below it. While its one-time tip about the handle is due, it
+/// handle in the band at the top. While its one-time tip about the handle is due, it
 /// shows with the tip until the tip is closed. Tapping the handle or pulling down at the top
 /// of the page brings it back; scrolling down or touching the page hides it again. Pulling
 /// down on the handle or All Apps goes back to the launcher. With VoiceOver on it stays put.
 struct AppChrome: View {
-    /// The handle's height, which the band at the top of the open app holds below the status
-    /// bar (`AppPage`).
+    /// The handle's height, where the band at the top of the open app (`AppPage`) holds it
+    /// below the top safe area.
     static let handleHeight: CGFloat = 20
+    /// The classic status bar's height. iOS keeps this much of the screen's top for the status
+    /// bar's taps, which scroll the page to the top, even where the bar runs down a side (the
+    /// iPhone Duo's), so the handle can't sit there.
+    static let statusBarTaps: CGFloat = 20
+
+    /// How far the band reaches below the top safe area. Under a status bar with an island or
+    /// a notch, the handle fits in the bar's area below it, so the page starts right under the
+    /// bar. A copy's tag doesn't fit there. Beside a status bar down one side, the band holds
+    /// the handle below the top the status bar keeps.
+    static func bandBelowSafeArea(_ insets: EdgeInsets, copy: Bool) -> CGFloat {
+        if insets.statusBarEdge != nil { return statusBarTaps + handleHeight }
+        return insets.top > statusBarTaps && !copy ? 0 : handleHeight
+    }
+
+    /// Whether the handle reaches into the page: where the band isn't wholly below a status bar
+    /// at the top, which would take its taps or pulls (`ChromeHandle`).
+    static func reachesIntoPage(_ insets: EdgeInsets, band: CGFloat) -> Bool {
+        insets.top == 0 || band != handleHeight
+    }
 
     let app: WebApp
     let icon: UIImage?
@@ -45,6 +64,9 @@ struct AppChrome: View {
     let actions: AppChromeActions
     /// What the chrome says of a copy on screen, if one is.
     var copy: CopyLabel?
+    /// `bandBelowSafeArea` and `reachesIntoPage`, for the handle.
+    let band: CGFloat
+    let reachesIntoPage: Bool
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -59,15 +81,14 @@ struct AppChrome: View {
     /// pill out for the rest of the session.
     @State private var tipPresented = false
     @State private var revealCount = 0
-    /// No status bar above the band: a phone on its side, or the iPhone Duo's cover.
-    @State private var noTopInset = false
     private let tip = ChromeTip()
 
     var body: some View {
         VStack {
             if isShown || voiceOver {
                 pill
-                    .padding(.top, 4)
+                    // Below the top the status bar keeps, where there is one (`statusBarTaps`).
+                    .padding(.top, 4 + max(0, band - AppChrome.handleHeight))
                     .transition(reduceMotion
                                 ? .opacity
                                 : .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.6, anchor: .top)))
@@ -77,7 +98,7 @@ struct AppChrome: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
             if !isShown && !voiceOver {
-                ChromeHandle(header: header, reachesBelow: noTopInset, copyTag: copy?.tag) { reveal() }
+                ChromeHandle(header: header, band: band, reachesIntoPage: reachesIntoPage, copyTag: copy?.tag) { reveal() }
                     .transition(.opacity)
                     .modifier(PullsDown(back: actions.home))
             }
@@ -85,7 +106,6 @@ struct AppChrome: View {
         // The cover's pull starts only on the chrome (`PullsDown`). Where it fades instead, the
         // cover's own pulls stay off.
         .interactiveDismissDisabled(PullsDown.fades(reduceMotion: reduceMotion))
-        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.top == 0 } action: { noTopInset = $0 }
         .background(
             WebViewObserver(webView: webView,
                             gates: !PullsDown.fades(reduceMotion: reduceMotion),
@@ -243,18 +263,20 @@ struct ChromeTip: Tip {
     var image: Image? { Image(systemName: "hand.tap") }
 }
 
-/// What stays of the chrome while it's tucked away: a small handle at the top center, in the
-/// band just below the top safe area, the band's whole width taking the tap, since the status
-/// bar takes the taps inside that area (to scroll the page to the top). It works on any page,
-/// however the page scrolls. A phone on its side has no top safe area, so there the band is
-/// the handle's alone. Over a copy, the handle is the copy's tag.
+/// What stays of the chrome while it's tucked away: a small handle at the top center, at the
+/// foot of the band, its whole width taking the tap. It works on any page, however the page
+/// scrolls. Over a copy, the handle is the copy's tag.
+///
+/// The status bar takes the taps on it (to scroll the page to the top), up to the handle's
+/// mark under an island, and a pull from the screen's top edge opens Notification Center, so
+/// there the handle also takes touches a little way into the page: 28 points below the band,
+/// 120 wide, leaving the rest of the page's top row its own.
 private struct ChromeHandle: View {
     let header: Color
-    /// With no top safe area the band is the screen's top edge, where taps may not reach
-    /// Ovenlight (on the iPhone Duo's cover they don't), so the handle also takes them a little
-    /// way into the page: 44 points from the top, 120 wide, leaving the rest of the page's top
-    /// row its own.
-    let reachesBelow: Bool
+    /// The band's height below the top safe area (`AppChrome.bandBelowSafeArea`). With none,
+    /// the mark sits at the foot of the status bar's area, under the island or notch.
+    let band: CGFloat
+    let reachesIntoPage: Bool
     let copyTag: String?
     let reveal: () -> Void
 
@@ -272,20 +294,22 @@ private struct ChromeHandle: View {
                         Capsule()
                             .fill((header.isLight(in: environment) ? Color.black : .white).opacity(0.7))
                             .frame(width: 36, height: 5)
+                            .padding(.bottom, band == 0 ? 3 : 0)
                     }
                 }
                 // The band's whole width takes the tap.
                 .frame(maxWidth: .infinity)
-                .frame(height: AppChrome.handleHeight)
+                .frame(height: AppChrome.handleHeight, alignment: band == 0 ? .bottom : .center)
                 .contentShape(Rectangle())
-                if reachesBelow {
+                if reachesIntoPage {
                     Color.clear
-                        .frame(width: 120, height: 44 - AppChrome.handleHeight)
+                        .frame(width: 120, height: 28)
                         .contentShape(Rectangle())
                 }
             }
         }
         .buttonStyle(.plain)
+        .offset(y: band - AppChrome.handleHeight)
         .accessibilityLabel(copyTag.map { "\($0). Show App Menu" } ?? "Show App Menu")
         .accessibilityShowsLargeContentViewer {
             if let copyTag { Label(copyTag, systemImage: CopyLabel.symbol) } else { Text("Show App Menu") }

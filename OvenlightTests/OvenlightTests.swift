@@ -1640,6 +1640,23 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(LightSource.statusBarSide(iPhoneOnItsSide)), .left, "the island's side")
         XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(LightSource.statusBarSide(iPhoneOnItsSide)), .right)
     }
+
+    /// The band under the status bar: none under an island, the handle's height where the bar
+    /// has no room for it, and the top the bar keeps as well beside a bar down one side.
+    func testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom() {
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, copy: false), 0)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, copy: true), 20, "a copy's tag")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), copy: false), 20,
+                       "a Home button's status bar")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, copy: false), 20)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, copy: false), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, copy: true), 40)
+        // The handle reaches into the page only where the status bar takes touches over it.
+        for (insets, copy, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true), (duo, false, true),
+                                        (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), false, false)] {
+            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, copy: copy)), reaches, "\(insets) copy \(copy)")
+        }
+    }
 }
 
 final class StatusBarTintTests: XCTestCase {
