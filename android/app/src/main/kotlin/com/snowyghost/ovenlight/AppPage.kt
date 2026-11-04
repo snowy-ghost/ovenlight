@@ -847,7 +847,9 @@ class AppPage(
                         return
                     }
                     // The node carried the load, so its computer is what didn't answer: the copy
-                    // there when the copy holds that page, or Can't Reach, at once.
+                    // there when the copy holds that page, or Can't Reach, at once. The gate
+                    // leaves Ready first, as for a first page that failed, or it can't give up.
+                    advance(AppLoadGate.Event.LoadFailed)
                     gateJob = scope.launch {
                         giveUp()
                         retryQuietly()
