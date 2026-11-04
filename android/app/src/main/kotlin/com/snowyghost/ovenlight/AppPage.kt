@@ -202,7 +202,7 @@ class AppPage(
     /** The navigation under way failed, so its finished page doesn't count as loaded. */
     private var navigationFailed = false
 
-    /** An app-down page was shown, so history is cleared once the real page loads. */
+    /** An app-down page or a lost load's error page was shown, so history is cleared once the real page loads. */
     private var clearHistoryOnLoad = false
 
     private val navigations = PageNavigations()
@@ -234,18 +234,15 @@ class AppPage(
     /** The address of the latest live page a GET loaded, where a page lost to a failed load goes back to (see [failed]). */
     private var livePage: String? = null
 
-    /** The latest main-frame request's method, which [Client.shouldInterceptRequest] sees off the main thread. */
+    /** The latest main-frame request's address and method, which [Client.shouldInterceptRequest] sees off the main thread. */
     @Volatile
-    private var mainFrameMethod: String? = null
+    private var mainFrameRequest: Pair<String, String>? = null
 
-    /** A failed load's address, whose error page WebView keeps in history over the page it left (see [loadStart]). */
-    private var lostAt: String? = null
-
-    /** Loads lost over a page on screen since the person last tried again (see [failed]). */
+    /** Loads lost over a page on screen, each soon after the page came back from the one before (see [failed]). */
     private var lostLoads = 0
 
-    /** The next live page to finish is the one a lost load went back to, which doesn't start [lostLoads] over. */
-    private var backFromLoss = false
+    /** When the live page came back from its latest lost load. */
+    private var cameBack: TimeMark? = null
     private var copyLanding: String? = null
 
     /** The copy opening, which every call to show it meanwhile waits for (see [showCopy]). */
@@ -391,6 +388,7 @@ class AppPage(
         failedLoads = 0
         appDownLoads = 0
         lostLoads = 0
+        cameBack = null
         error.value = null
         mutableNeverConnected.value = false
         if (copyMade.value != null) return lookAgain()
@@ -699,26 +697,19 @@ class AppPage(
             shareStarted = true
             sharedAddress = withoutFragment(request.url)
             shareCommitted = false
+            lostLoads = 0
+            cameBack = null
             if (request.body != null) view.postUrl(request.url, request.body) else view.loadUrl(request.url, request.headers)
             return
         }
         val current = view.url?.takeIf { it != "about:blank" }
         val page = returnTo
-        val lost = lostAt
-        lostAt = null
         when {
             page != null -> scope.launch { loadAnew(page) }
             // Never the share again: the start page instead. A page to open comes first, since
             // the page on screen can be a failed load's (see [failed]).
             reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress -> view.reload()
-            else -> {
-                val next = firstPage ?: app.startURL.toString()
-                // Back to the page a failed load left, over its error page, so Back never lands there.
-                val history = view.copyBackForwardList()
-                val backToIt = lost != null && history.currentIndex > 0 && history.currentItem?.url == lost &&
-                    history.getItemAtIndex(history.currentIndex - 1)?.url == next
-                if (backToIt) view.goBack() else view.loadUrl(next)
-            }
+            else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
     }
 
@@ -834,14 +825,18 @@ class AppPage(
                 // else on the page it left: never a form's POST or the share again.
                 val next = if (method == "GET" && code in retryableThroughNode) url else livePage
                 firstPage = next?.takeIf { withoutFragment(it) != sharedAddress } ?: app.startURL.toString()
-                lostAt = url
-                backFromLoss = true
+                // History keeps the error page, and maybe a POST's answer that only fails again:
+                // the page that comes back starts it over, so Back leaves the app, as from a page
+                // opened fresh.
+                clearHistoryOnLoad = true
                 if (code in retryableThroughNode) {
                     gateJob?.cancel()
-                    // A page that loses its load again once it's back, as a form it sends as it
-                    // opens does, would come and go for good: past two, the copy that doesn't
-                    // look by itself, or Can't Reach, until the person tries again.
-                    if (++lostLoads > MAX_FAILED_LOADS) {
+                    // A page that loses its load again soon after it's back, as a form it sends
+                    // as it opens does, would come and go for good: past two, the copy that
+                    // doesn't look by itself, or Can't Reach, until the person tries again.
+                    lostLoads = if (cameBack?.let { it.elapsedNow() < lossesTogether } == true) lostLoads + 1 else 1
+                    cameBack = null
+                    if (lostLoads > MAX_FAILED_LOADS) {
                         gateJob = scope.launch {
                             if (showCopy(lookingForLive = false)) return@launch
                             loadFailure = AppLoadGate.loadFailure(code, description)
@@ -1191,7 +1186,7 @@ class AppPage(
     private inner class Client : WebViewClient() {
         /** The copy, while it shows: off the main thread, so the server is read as it is now. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (request.isForMainFrame) mainFrameMethod = request.method
+            if (request.isForMainFrame) mainFrameRequest = withoutFragment(request.url.toString()) to request.method
             return emptyPage(request) ?: (if (BuildConfig.DEBUG) testAnswers?.invoke(request) else null) ?: keepWarm?.server?.answer(request)
         }
 
@@ -1279,12 +1274,13 @@ class AppPage(
                 return
             }
             if (!loaded.value && clearHistoryOnLoad) {
-                // The app-down page never counts, and Back never returns to it.
+                // The app-down page, or a lost load's error page, never counts, and Back never returns to it.
                 clearHistoryOnLoad = false
                 view.clearHistory()
             }
             val unloads = unloads
-            val byGet = mainFrameMethod == "GET"
+            // The latest request can be the next page's already.
+            val byGet = mainFrameRequest?.let { (address, method) -> method == "GET" && address == url?.let(::withoutFragment) } == true
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
@@ -1310,7 +1306,7 @@ class AppPage(
                 if (!inCopy) {
                     // A POST's own answer is no page to load again.
                     if (byGet) livePage = url
-                    if (backFromLoss) backFromLoss = false else lostLoads = 0
+                    if (lostLoads > 0 && cameBack == null) cameBack = TimeSource.Monotonic.markNow()
                     if (returnTo != null) mutableLiveAfterCopy.value += 1
                     returnTo = null
                     firstPage = null
@@ -1386,6 +1382,9 @@ class AppPage(
 
     companion object {
         private const val MAX_FAILED_LOADS = 2
+
+        /** Lost loads this close to the page's coming back count together (see [failed]). */
+        private val lossesTogether = 60.seconds
 
         /** See [opened]: a loaded page counts only live, never as a Keep Warm copy, an error or Can't Reach. */
         fun opened(loaded: Boolean, copyMade: Instant?, error: String?, cantReach: Boolean): Boolean =

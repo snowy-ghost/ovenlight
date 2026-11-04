@@ -1254,8 +1254,9 @@ class WebViewPoolTests {
     }
 
     /**
-     * The live page at [path] of an app with no copy, a form posting to /save when [path] is
-     * asked for, on screen past its live check. [loads] counts that page's loads.
+     * The live page at [path] of an app with no copy, on screen past its live check. Asked for
+     * at [path], by GET or POST, the app answers with a form posting back there, `#again`, and
+     * one posting to /delete, `#gone`. [loads] counts that page's loads.
      */
     private fun formPage(path: String, loads: AtomicInteger = AtomicInteger()): LiveNotes {
         val app = recipes()
@@ -1268,7 +1269,8 @@ class WebViewPoolTests {
                 !reachable.get() -> null
                 request.url.path == path -> WebResourceResponse(
                     "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
-                    "<!doctype html><title>Form</title><form method='post' action='/save'><button>Save</button></form>".byteInputStream(),
+                    ("<!doctype html><title>Form</title><form id='again' method='post'><button>Save</button></form>" +
+                        "<form id='gone' method='post' action='/delete'><button>Delete</button></form>").byteInputStream(),
                 ).also { loads.incrementAndGet() }
                 else -> live()
             }
@@ -1279,15 +1281,19 @@ class WebViewPoolTests {
         return LiveNotes(app, page, reachable)
     }
 
-    /** Sends the form with the computer away, then brings the computer back once Can't Reach shows. */
+    /**
+     * Sends `#gone` with the computer away, then brings the computer back once Can't Reach shows,
+     * and waits for the live app, with no error.
+     */
     private fun formLostAndBack(form: LiveNotes) {
         val page = form.page
         waitFor("the form") { evaluate(page.view, "document.title") == "Form" }
         form.reachable.set(false)
-        evaluate(page.view, "document.querySelector('form').submit()")
+        evaluate(page.view, "document.getElementById('gone').submit()")
         waitFor("Can't Reach", 20_000) { onMain { page.gate.value == AppLoadGate.Unreachable && !page.hasLoadedOnce.value } }
         form.reachable.set(true)
-        waitFor("the live app, by itself", 20_000) { onMain { page.hasLoadedOnce.value } }
+        waitFor("the live app, by itself", 20_000) { onMain { page.hasLoadedOnce.value || page.loadError.value != null } }
+        assertNull(onMain { page.loadError.value })
     }
 
     /**
@@ -1310,22 +1316,32 @@ class WebViewPoolTests {
     }
 
     /**
-     * Android only: WebView keeps a failed load's error page in history. The live app goes back
-     * over it to the page the load left, so Back from there goes to the page before, never to
-     * the error page.
+     * Android only: WebView keeps a failed load's error page in history, and a form's POST answer
+     * can sit below it, which Back would only load from the cache that never kept it. The page
+     * that comes back holds the history alone, as a page opened fresh does, after a plain page
+     * and after one that first posted its own form.
      */
     @Test
     fun testBackAfterALostLoadNeverLandsOnItsErrorPage() {
-        val form = formPage("/notes")
-        val notes = "${form.app.startURL}notes"
-        onMain { form.page.view.loadUrl(notes) }
-        formLostAndBack(form)
-        val history = onMain { form.page.view.copyBackForwardList().let { list -> (0..list.currentIndex).map { list.getItemAtIndex(it).url } } }
-        assertEquals(listOf(form.app.startURL.toString(), notes), history.takeLast(2))
-        assertFalse("the error page is in Back's history: $history", history.any { it.endsWith("/save") })
-        onMain {
-            pool.onScreen = null
-            pool.discard(form.app.id)
+        for (postedFirst in listOf(false, true)) {
+            val form = formPage("/notes")
+            val page = form.page
+            val notes = "${form.app.startURL}notes"
+            onMain { page.view.loadUrl(notes) }
+            waitFor("the live notes page") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.title") == "Form" }
+            if (postedFirst) {
+                evaluate(page.view, "window.kept = 'yes'")
+                evaluate(page.view, "document.getElementById('again').submit()")
+                waitFor("the form's answer") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "String(window.kept)") != "yes" }
+            }
+            formLostAndBack(form)
+            assertEquals("posted first: $postedFirst", notes, onMain { page.view.url })
+            val history = onMain { page.view.copyBackForwardList().let { list -> (0 until list.size).map { list.getItemAtIndex(it).url } } }
+            assertEquals("posted first: $postedFirst", listOf(notes), history)
+            onMain {
+                pool.onScreen = null
+                pool.discard(form.app.id)
+            }
         }
     }
 
