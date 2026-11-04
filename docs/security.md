@@ -510,20 +510,20 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 - **What the relay, Apple and Google see:** device tokens, sizes and times. To Apple, a
   generic alert ("Ovenlight", "New notification") that the iPhone replaces once it opens
   the message. To Google, only the sealed message as data, which the Android phone opens
-  and shows itself.
-  Never an app's name or the text. The relay knows which computer sent it, by its random
-  ID, the purchase that pays for it, and the push grant it carries (below), which tells
-  a phone's apps apart without naming them. After a purchase, or a restore that finds one,
-  the owner's phone itself sends the relay a test notification request, again until one
-  reaches the phone, with the purchase and its push address, from the phone's own IP
-  address. It also keeps, for 30 days, a
-  hash of each address a connector sent alerts to, to hold its notifications to 15 phones,
-  with 5 more places kept for the owner's sleep alerts. A guest's device can use up the 15
-  by registering new addresses, but not the 5, and only addresses whose phones allow that
-  app take one. An address keeps its place for 30 days after its last alert, the owner's
-  own phones included. The connector sends the owner's registrations first, and the
-  relay frees an address that its push service answers is gone, or whose phone no longer
-  allows the grant, but someone holding enough real addresses, each bound at the relay,
+  and shows itself. Never an app's name or the text. The relay knows which computer sent
+  it, by its random ID, the purchase that pays for it, and the push grant it carries
+  (below), which tells a phone's apps apart without naming them. After a purchase, or a
+  restore that finds one, the owner's phone itself sends the relay a test notification
+  request, again until one reaches the phone, with the purchase and its push address, from
+  the phone's own IP address. It also keeps, for 30 days, a hash of each address a
+  connector sent alerts to, to hold its notifications to 15 phones, with 5 more places
+  kept for the owner's sleep alerts. A guest's device can use up the 15 by registering new
+  addresses, but not the 5, and only addresses whose phones allow that app take one. An
+  address keeps its place for 30 days after its last alert, the owner's own phones
+  included. The connector sends the owner's registrations first, and the relay frees an
+  address that its push service answers is gone, or whose phone allows nothing (no
+  binding, or no grant left). A phone that takes back one app's grant but still allows
+  another keeps its place. Someone holding enough real addresses, each bound at the relay,
   can still fill the rest. Phones past the line get no alerts until a place frees, and
   `ovenlight pilot-light` counts the alerts not delivered.
 - **Push grants.** A token alone gets nothing through the relay: it sends to an address
