@@ -2,7 +2,7 @@
   "name": "ovenlight",
   "displayName": "Ovenlight",
   "description": "Put the web apps you build with Claude Code on your phone, served from your own computer, and share them with family and friends, who only install the Ovenlight app. Claude publishes and checks each app and reads the feedback people send from their phones. It needs a Tailscale account and the Ovenlight connector on your computer.",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "icon": "./.claude-plugin/icon.png",
   "author": {
     "name": "Snowy Ghost",

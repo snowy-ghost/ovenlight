@@ -473,7 +473,7 @@ sorts them by name.
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
 | `owner` | no | how the owner calls themself |
 | `name` | no | the app's name |
-| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite), and only once the relay holds the starter's name for this connector; without it the phone fetches no starter copy ([Starter copies](#starter-copies)) |
+| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm not off, not a group invite), and only once the relay holds the starter's name for this connector; without it the phone fetches no starter copy, and it ignores `sign` on a link with `v=2` and `group=1`. A link that went without `sign`, as a group link always does, may point at a name the connector doesn't hold ([Starter copies](#starter-copies)), so whoever relays it can add a key of their own, rewriting a group link as `v=1` first. |
 | `to` | no | the name the owner gave the person invited; never on a group invite |
 | `group` | with `v=2` | `1`: a group invite, where each person joining types their name |
 
@@ -665,7 +665,8 @@ one someone shared, when its host is a `ts.net` name:
   `collapse`, so APNs and the phone put it in the alert's place, whether the alert is
   still on or not. A phone the relay's answer didn't reach, or that the push service
   failed for in a way that may pass, gets the same all-clear again 5 minutes on and
-  doubling, for a day. The tries wait while the relay refuses the stored purchase, and go
+  doubling, for a day. So does a phone whose grant the relay refused (`not_allowed`),
+  through another of its registrations once it has one. The tries wait while the relay refuses the stored purchase, and go
   at once when a phone hands one on. `at`, `until` and `quietUntil` go by the relay's
   time, as its answers' `Date` header puts it, at most a day ahead of the computer's clock (the
   computer's own clock until the first answer since the connector started), and each `at`
