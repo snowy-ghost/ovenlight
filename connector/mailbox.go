@@ -2272,22 +2272,31 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 	return true
 }
 
-// starterPaths are the paths of a starter's built copy it keeps: the start page, where it
-// redirects, query and all, and, taken from there, each answer that isn't a page, answers the person
-// invited exactly as it answers the owner, and is named in a body already kept. leads
-// reports whether a path is the start page's redirect or named in a kept body (see
-// names), whatever it answers. A body's relative names resolve against its own path,
-// and for a script or its data also against the page a browser shows, where its fetches
-// resolve. A <base href> isn't followed.
+// maxHops is how many redirects of the start page starterPaths follows.
+const maxHops = 5
+
+// starterPaths are the paths of a starter's built copy it keeps: the start page, where
+// it redirects hop by hop, query and all, and, taken from there, each answer that isn't
+// a page, answers the person invited exactly as it answers the owner, and is named in a
+// body already kept. leads reports whether a path is a redirect of the start page or
+// named in a kept body (see names), whatever it answers. A body's relative names resolve
+// against its own path, and for a script or its data also against the page a browser
+// shows, where its fetches resolve. A <base href> isn't followed.
 func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 	keep = map[string]bool{"/": true}
-	origin, page := &url.URL{Scheme: "https", Host: j.host, Path: "/"}, "/"
-	for _, e := range j.man.Entries {
-		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
-			target := origin.ResolveReference(u) // keptHeaders kept only one on j.host
-			page = target.EscapedPath()
-			keep[target.RequestURI()] = true // as copies records a path, query included
+	at, page := &url.URL{Scheme: "https", Host: j.host, Path: "/"}, "/"
+	for range maxHops {
+		i := slices.IndexFunc(j.man.Entries, func(e copies.Entry) bool { return e.Path == at.RequestURI() })
+		if i < 0 {
+			break
 		}
+		u, err := url.Parse(j.man.Entries[i].Headers["Location"])
+		if err != nil || u.Path == "" {
+			break
+		}
+		at = at.ResolveReference(u) // keptHeaders kept only one on j.host
+		page = at.EscapedPath()
+		keep[at.RequestURI()] = true // as copies records a path, query included
 	}
 	start := maps.Clone(keep)
 	type kept struct {

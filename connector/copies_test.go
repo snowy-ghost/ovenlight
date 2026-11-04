@@ -81,7 +81,10 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/":
-		if ref, _ := a.relRef.Load().(string); ref == "home" || ref == "my%20list" || strings.HasPrefix(ref, "/home?") {
+		if ref, _ := a.relRef.Load().(string); ref == "home" || ref == "my%20list" || ref == "chain" || strings.HasPrefix(ref, "/home?") {
+			if ref == "chain" {
+				ref = "/app" // then /app redirects to /app/, which names app.js
+			}
 			w.Header().Set("Location", ref)
 			w.WriteHeader(http.StatusFound)
 			return
@@ -114,6 +117,15 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.nonce.Load() {
 			fmt.Fprintf(w, "<!-- %d -->", a.answers.Add(1))
 		}
+	case "/app":
+		w.Header().Set("Location", "/app/")
+		w.WriteHeader(http.StatusMovedPermanently)
+	case "/app/":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<script src="app.js"></script>`))
+	case "/app/app.js":
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Write([]byte(`start()`))
 	case "/site.webmanifest":
 		w.Write([]byte(`{"share_target": {"action": "/notes/share?from=phone", "params": {"text": "text"}}}`))
 	case "/app.js", "/app(1).js":
