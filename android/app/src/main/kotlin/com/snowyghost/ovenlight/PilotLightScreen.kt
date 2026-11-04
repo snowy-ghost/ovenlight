@@ -205,18 +205,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                     if (state.twoSubscriptions) Footer(PilotLightCopy.TWO_SUBSCRIPTIONS)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
-                    if (state.notificationsOff) {
-                        Column {
-                            Warning(PilotLightCopy.NOTIFICATIONS_OFF, Modifier.padding(horizontal = 16.dp))
-                            TextButton(onClick = state.openNotificationSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
-                        }
-                    } else if (!state.sleepAlertShows && state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }) {
-                        // Only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
-                        Column {
-                            Warning(PilotLightCopy.SLEEP_ALERT_BLOCKED, Modifier.padding(horizontal = 16.dp))
-                            TextButton(onClick = state.openSleepAlertSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
-                        }
-                    }
+                    // The sleep alert's channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
+                    NotificationsBlocked(state, alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true })
                 }
                 // Off only once the computers have answered: another purchase may still cover.
                 state.onHold -> if (!state.looking) Footer(PilotLightCopy.ON_HOLD)
@@ -360,6 +350,7 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
             SleepAlertSheet(
                 PilotLightCopy.computer(status.computer, state.appsOn(host)), PilotLightCopy.computerFirst(status.computer, state.appsOn(host)),
                 state.alertsWanted[host] ?: alert, state.alertProblems[host], away = host in state.away, phoneOffset = state.phoneOffset, is24Hour = is24Hour,
+                blocked = { NotificationsBlocked(state, alertOn = (state.alertsWanted[host] ?: alert).on) },
                 take = { state.changeAlert(host, it) },
             )
         }
@@ -367,16 +358,34 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
 }
 
 /**
+ * Notifications off for Ovenlight in Android's settings, or the sleep alert's channel while
+ * [alertOn], with the way to turn them on.
+ */
+@Composable
+private fun NotificationsBlocked(state: PilotLightScreenState, alertOn: Boolean) {
+    val (warning, open) = when {
+        state.notificationsOff -> PilotLightCopy.NOTIFICATIONS_OFF to state.openNotificationSettings
+        !state.sleepAlertShows && alertOn -> PilotLightCopy.SLEEP_ALERT_BLOCKED to state.openSleepAlertSettings
+        else -> return
+    }
+    Column {
+        Warning(warning, Modifier.padding(horizontal = 16.dp))
+        TextButton(onClick = open, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
+    }
+}
+
+/**
  * A computer's sleep alert: the switch, with why it's on or off while the owner never set it,
  * and while it's on, quiet hours, in the computer's own time. [shown]: as changed here, ahead
  * of the computer's answer, and [problem]: why the last change didn't take. Read-only while
- * the computer can't be reached, since its connector holds them.
+ * the computer can't be reached, since its connector holds them, though [blocked], notifications
+ * turned off with the way to Android's settings, stays on.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SleepAlertSheet(
     computer: String, computerFirst: String, shown: SleepAlert, problem: AlertProblem?, away: Boolean, phoneOffset: Int, is24Hour: Boolean,
-    take: (SleepAlert) -> Unit,
+    blocked: @Composable () -> Unit, take: (SleepAlert) -> Unit,
 ) {
     // The end of the window being picked: true for From.
     var picking by remember { mutableStateOf<Boolean?>(null) }
@@ -389,6 +398,7 @@ private fun SleepAlertSheet(
             Text(PilotLightCopy.SLEEP_ALERT, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
             if (away && problem != AlertProblem.Unanswered) Footer(PilotLightCopy.changeWhileOnline(computer))
         }
+        blocked()
         when (problem) {
             is AlertProblem.Refused -> SharingError(problem.message)
             AlertProblem.Unanswered -> SharingError(PilotLightCopy.changeWhileOnline(computer))

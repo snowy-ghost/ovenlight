@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -348,6 +349,37 @@ class PilotLightScreenTests {
         state = state.copy(notificationsOff = false, sleepAlertShows = true)
         assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED, "Open settings")
         assertShows(PilotLightCopy.ALERT_NOT_WATCHED)
+    }
+
+    /**
+     * With notifications off, the sheet says so with the way to Android's settings, as the Pilot
+     * Light screen does, though the computer is away and its own settings can't change. So does
+     * the sleep alert's channel turned off, while the alert is on.
+     */
+    @Test
+    fun testTheSleepAlertSheetOpensSettingsWhileNotificationsAreOff() {
+        var opened = 0
+        var channelOpened = 0
+        var state by mutableStateOf(
+            PilotLightScreenState(
+                active = true, computers = alerting(SleepAlert(on = true)), away = setOf(mac), appsOn = { listOf("Recipes") },
+                notificationsOff = true, openNotificationSettings = { opened++ }, openSleepAlertSettings = { channelOpened++ },
+            ),
+        )
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        openSheet()
+        // The screen's, then the sheet's.
+        composeRule.onAllNodesWithText(PilotLightCopy.NOTIFICATIONS_OFF).assertCountEquals(2)
+        composeRule.onAllNodesWithText("Open settings").assertCountEquals(2)[1].performScrollTo().assertIsEnabled().performClick()
+        assertEquals(1, opened)
+        composeRule.onNodeWithText(PilotLightCopy.alertSwitch(computer)).performScrollTo().assertIsNotEnabled()
+
+        state = state.copy(notificationsOff = false, sleepAlertShows = false)
+        composeRule.onAllNodesWithText(PilotLightCopy.SLEEP_ALERT_BLOCKED).assertCountEquals(2)
+        composeRule.onAllNodesWithText("Open settings").assertCountEquals(2)[1].performScrollTo().performClick()
+        assertEquals(1, channelOpened)
+        state = state.copy(sleepAlertShows = true)
+        composeRule.onAllNodesWithText("Open settings").assertCountEquals(0)
     }
 
     /** Android's setting blocks nothing the person wants when no computer's sleep alert is on: off on purpose, answered too old to have one, or none there. A computer not heard from this launch may have it on. */
