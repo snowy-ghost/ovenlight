@@ -312,7 +312,9 @@ final class AppRegistry: ObservableObject {
         let old = apps[index].dataStoreID
         WebViewPool.shared.discard(id)
         WebViewPool.shared.dropWaitingDownloads(of: id)
-        apps[index].dataStoreID = UUID()
+        let new = UUID()
+        CopyStore.shared.carryPerson(from: old, to: new)
+        apps[index].dataStoreID = new
         save()
         await Self.removeDataStore(old)
     }
