@@ -1262,7 +1262,7 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
-    const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google account."
+    const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
