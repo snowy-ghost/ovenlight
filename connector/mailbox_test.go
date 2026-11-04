@@ -2209,6 +2209,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if len(sam.signer) != ed25519.PublicKeySize {
 				t.Fatalf("the link's signing key: %x", sam.signer)
 			}
+			held := s.heldStarter(sam)
 			a := s.apps["coach"]
 			a.mu.Lock()
 			a.copied = nil
@@ -2221,6 +2222,9 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			if !s.starterCurrent(sam) {
 				t.Errorf("the starter's start page: %q", bodyOf(t, s.relay, man.Entries[0]))
+			}
+			if held == nil || len(held.Entries) != 0 || held.Expires == nil || !held.Expires.Equal(*man.Expires) || held.Host != man.Host {
+				t.Errorf("the name's empty starter %+v, the full one %+v", held, man)
 			}
 			a.mu.Lock()
 			var asSam int

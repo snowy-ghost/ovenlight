@@ -2170,23 +2170,20 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	if j.man == nil || err != nil {
 		return nil
 	}
-	hash, _ := hex.DecodeString(j.inv.KeyHash) // starterKey checked it
-	_, key := seal.Starter([32]byte(hash), j.host)
 	keep, _ := starterPaths(j)
 	same := *j.man
 	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool { return !keep[e.Path] })
 	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
 		return nil
 	}
-	expires := j.inv.Expires.Add(claimGrace).UTC()
 	hold := r.rec.Slots[j.key].Hold
 	if hold.IsZero() {
 		hold = starterHold(*j.inv, r.d.pilot.relayTime(r.now))
 	}
-	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: hold, as: j.as, job: j,
-		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Invite: j.inv.ID, Whoami: j.man.Whoami,
-			Entries: r.entries(&same, j.n.copies, j.userID)},
-		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(key, signer, plain) }}
+	t := emptyStarter(j.key, j.n.App().Slug, j.host, *j.inv, hold, signer)
+	t.as, t.job = j.as, j
+	t.man.Made, t.man.Whoami, t.man.Entries = j.man.Made, j.man.Whoami, r.entries(&same, j.n.copies, j.userID)
+	return t
 }
 
 // emptyStarter is a starter for the invite with no entries, which a phone opens as none:
