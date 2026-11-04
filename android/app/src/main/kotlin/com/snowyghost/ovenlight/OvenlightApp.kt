@@ -151,9 +151,11 @@ class AppModel(context: Context) {
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
     private val relay = PilotLightRelay.url(preferences, BuildConfig.DEBUG)
+    // One client for every call to the relay, so they share its connections.
+    private val relaySession = PilotLightRelay.session(relay)
     val push = PushRegistration(
         pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull },
-        log = { OvenlightLog.i(it) }, relay = relay, relaySession = PilotLightRelay.session(relay),
+        log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession,
     )
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim) { record ->
         mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
@@ -162,7 +164,7 @@ class AppModel(context: Context) {
     /** The line before Android's notification question, while it shows (see [askForNotifications]). */
     val notificationPrompt = MutableStateFlow<String?>(null)
     private val ledger = MailboxLedger(File(pilotLightFiles, "mailbox.json"))
-    private val box = Mailbox(relay, PilotLightRelay.session(relay), CopyStore.shared, ledger, File(pilotLightFiles, "mailbox"), Sealing.GoCore)
+    private val box = Mailbox(relay, relaySession, CopyStore.shared, ledger, File(pilotLightFiles, "mailbox"), Sealing.GoCore)
 
     val registry: AppRegistry = AppRegistry(
         ovenlight, session = nodes::fetch,
@@ -194,7 +196,7 @@ class AppModel(context: Context) {
             PilotLightTest.sendIfDue(
                 proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences, shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) },
                 confirmed = push::confirmed,
-            ) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
+            ) { PilotLightTest.post(relay, relaySession, it) }
         },
         forgetTestKey = { if (withContext(Dispatchers.IO) { pushKeys.delete(PushKeys.SELF_HOST) }) push.updateGrants() },
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
