@@ -3269,6 +3269,22 @@ final class NodeManagerTests: XCTestCase {
         let answer = try? await session.data(from: URL(string: "https://app.tail0000.ts.net/")!)
         XCTAssertNil(answer, "the node is gone")
     }
+
+    /// The work ending first wins and cancels the wait, and a wait that ends first loses.
+    func testFirstResultEndsAtTheWorkAndCancelsTheWait() async {
+        let waited = FirstResult<Bool>()
+        let won = await FirstResult<Bool>.ended(Task {}) {
+            try? await Task.sleep(for: .seconds(30))
+            waited.offer(Task.isCancelled)
+        }
+        XCTAssertTrue(won)
+        let cancelled = await waited.value
+        XCTAssertTrue(cancelled, "the wait went on")
+        let stuck = FirstResult<Void>()
+        let lost = await FirstResult<Bool>.ended(Task { await stuck.value }) {}
+        XCTAssertFalse(lost)
+        stuck.offer(())
+    }
 }
 
 /// iOS dials loopback, link-local and the phone's own addresses past the node's proxy, so a node

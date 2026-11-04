@@ -266,18 +266,11 @@ final class PushRegistration: NSObject, ObservableObject {
             }
         }
         let grants = syncRelay()
-        let ended = FirstResult<Void>()
-        Task {
+        let work = Task {
             await grants.value
             for attempt in tries { await attempt.value }
-            ended.offer(())
         }
-        let limit = Task { [removalsWait] in
-            try? await Task.sleep(for: removalsWait, clock: .suspending)
-            ended.offer(())
-        }
-        await ended.value
-        limit.cancel()
+        _ = await FirstResult<Bool>.ended(work) { [removalsWait] in try? await Task.sleep(for: removalsWait, clock: .suspending) }
         // The logout would cut off what's still on its way, which stays owed.
         for (attempt, slot) in zip(tries, owed) {
             attempt.cancel()
@@ -1059,17 +1052,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 // Once bound, a challenge is to someone else's claim on this address.
                 guard registration.binding.map({ $0.secret == nil }) == true else { return done(.noData) }
                 // Within iOS's time, as the relay's other steps may be ahead of it.
-                let ended = FirstResult<Void>(), answer = registration.answer(challenge)
-                Task {
-                    await answer.value
-                    ended.offer(())
-                }
-                let limit = Task {
+                _ = await FirstResult<Bool>.ended(registration.answer(challenge)) {
                     try? await Task.sleep(for: MailboxRefresh.backgroundLimit, clock: .suspending)
-                    ended.offer(())
                 }
-                await ended.value
-                limit.cancel()
                 done(registration.binding?.secret != nil ? .newData : .failed)
             }
             return
