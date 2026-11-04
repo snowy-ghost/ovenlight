@@ -547,8 +547,12 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   connector answers but the app itself isn't running (a 502 with the code
   `unavailable`), the first page is tried a few more times, then Ovenlight says the app
   isn't responding rather than showing the connector's text.
-- **The open app** starts below a band at the top, the status bar's height plus the
-  handle's 20 points (`AppChrome.handleHeight`), painted in the page's header color: its
+- **The open app** starts below a band at the top (`AppChrome.bandBelowSafeArea`), the
+  status bar's height under an island or notch, where the handle sits below the cutout.
+  The band adds the handle's 20 points (`AppChrome.handleHeight`) under a Home button's
+  status bar, over a copy, on a phone on its side, and on the iPhone Duo below the top 20
+  points iOS keeps for the status bar there though the bar runs down a side
+  (`AppChrome.statusBarTaps`). It is painted in the page's header color: its
   `theme-color`, else its background, and before the first load the one remembered from
   the last (`StatusBarTint`). The status bar's text takes the tone that reads on what is
   under it: iOS 26 and later choose it, and before that `StatusBarTone` sets it from the
@@ -563,13 +567,13 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   down on the band or on All Apps goes back to the launcher (`PullsDown`): on iOS 26 the
   app follows the finger, and before iOS 26 or with Reduce Motion a swipe down sends it
   back without following the finger. A pull that starts in the page only brings the chrome
-  back. With no status bar above the band (a phone on its side, the iPhone Duo's cover),
-  the handle's tap and pull reach 44 points down at its middle. Tapping the status bar
-  scrolls the page to the top, as iOS does, and leaves the chrome alone. Ovenlight removes
-  WebRTC and WebTransport from the page in every frame
-  (`WebViewPool.noDirectConnections`), with the gaps that security.md names. Over a Keep
-  Warm copy the capsule says when the copy was made, and its handle is a tag that says so
-  (`CopyLabel`).
+  back. The status bar takes the taps on it, and a pull from the screen's top edge opens
+  Notification Center, so the handle's tap and pull also reach 28 points into the page at
+  its middle, 120 wide. Tapping the status bar scrolls the page to the top, as iOS does,
+  and leaves the chrome alone. Ovenlight removes WebRTC and WebTransport from the page in
+  every frame (`WebViewPool.noDirectConnections`), with the gaps that security.md names.
+  Over a Keep Warm copy the capsule says when the copy was made, and its handle is a tag
+  that says so (`CopyLabel`).
 - **Lock.** What locking holds back is in [security.md](security.md#on-the-phone).
   `WebViewPool.stopCapture` ends the microphone and camera streams already running.
 - **Permissions.** Besides the camera (scanning invite codes, and pages when allowed) and
