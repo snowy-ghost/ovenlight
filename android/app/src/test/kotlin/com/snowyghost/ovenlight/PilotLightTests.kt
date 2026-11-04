@@ -43,8 +43,8 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * Google Play as a test sets it: never contacted. [owned] is what a restore finds (null when
- * Play can't be reached), and [acknowledged] each token acknowledged, with whether it had been
- * saved for handing on first.
+ * Play can't say, for [purchasesProblem]), and [acknowledged] each token acknowledged, with
+ * whether it had been saved for handing on first.
  */
 internal class FakeBilling(
     private val preferences: KeyValueStore,
@@ -63,11 +63,14 @@ internal class FakeBilling(
     var acknowledgeGate: CompletableDeferred<Unit>? = null
     var restores = 0
 
+    /** Why Play can't say what this account has, while [owned] gives null. */
+    var purchasesProblem = BillingProblem.Offline
+
     override suspend fun plans() = plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
 
-    override suspend fun purchases(): List<PlayPurchase>? {
+    override suspend fun purchases(): PlayPurchases {
         restores++
-        return owned()
+        return owned()?.let(PlayPurchases::Found) ?: PlayPurchases.Failed(purchasesProblem)
     }
 
     override fun buy(plan: PilotLightPlan, activity: Activity?) = problem.also { if (it == null) bought += plan }
@@ -1399,9 +1402,9 @@ class PilotLightTests {
     }
 
     /**
-     * A restore the person started says when Google Play has no subscription for the account, or
-     * can't be reached, even while a computer's Pilot Light covers: nothing else on the screen
-     * changes then.
+     * A restore the person started says when Google Play has no subscription for the account,
+     * can't be reached, or can't take payments, even while a computer's Pilot Light covers:
+     * nothing else on the screen changes then.
      */
     @Test
     fun testARestoreThatFindsNothingSaysSo() = runTest {
@@ -1410,6 +1413,9 @@ class PilotLightTests {
         assertEquals(Coverage.Elsewhere, store.coverage())
         owned = null
         assertEquals(BillingProblem.Offline.message, store.restoreStarted())
+        // A connection won't help where Play can't take payments.
+        billing!!.purchasesProblem = BillingProblem.Unavailable
+        assertEquals(PilotLightCopy.RESTORE_UNAVAILABLE, store.restoreStarted())
         owned = emptyList()
         assertEquals(PilotLightCopy.RESTORE_NONE, store.restoreStarted())
         owned = listOf(purchase("t1"))

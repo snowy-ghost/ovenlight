@@ -67,13 +67,15 @@ class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Uni
         )
     }
 
-    override suspend fun purchases(): List<PlayPurchase>? {
-        if (connected() != null) return null
-        val answer = CompletableDeferred<List<PlayPurchase>?>()
+    override suspend fun purchases(): PlayPurchases {
+        connected()?.let { return PlayPurchases.Failed(it) }
+        val answer = CompletableDeferred<PlayPurchases>()
         // With one on account hold, which Play leaves out otherwise, so the screen can say to fix its payment.
         val params = QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).includeSuspendedSubscriptions(true).build()
         client.queryPurchasesAsync(params) { result, purchases ->
-            answer.complete(purchases.map(::purchase).takeIf { result.responseCode == BillingResponseCode.OK })
+            answer.complete(
+                if (result.responseCode == BillingResponseCode.OK) PlayPurchases.Found(purchases.map(::purchase)) else PlayPurchases.Failed(problem(result.responseCode)),
+            )
         }
         return answer.await()
     }

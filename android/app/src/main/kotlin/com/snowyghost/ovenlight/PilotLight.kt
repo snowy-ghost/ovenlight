@@ -365,6 +365,13 @@ sealed interface PlayPlans {
     data class Failed(val problem: BillingProblem) : PlayPlans
 }
 
+/** The subscriptions this Play account has, or why Play couldn't say. */
+sealed interface PlayPurchases {
+    data class Found(val purchases: List<PlayPurchase>) : PlayPurchases
+
+    data class Failed(val problem: BillingProblem) : PlayPurchases
+}
+
 /**
  * Google Play's billing, behind a seam the JVM tests fake (PlayBilling is the phone's). Made only
  * when the person opens Pilot Light or Ovenlight restores (rule 6), and connected on first use.
@@ -373,8 +380,8 @@ interface Billing {
     /** The plans for Pilot Light, yearly first. */
     suspend fun plans(): PlayPlans
 
-    /** The subscriptions this Play account has; null when Play can't be reached. */
-    suspend fun purchases(): List<PlayPurchase>?
+    /** The subscriptions this Play account has, or why Play couldn't say. */
+    suspend fun purchases(): PlayPurchases
 
     /** Shows Play's purchase sheet over [activity]: null once it shows, and what it buys comes as a [PurchaseUpdate]. */
     fun buy(plan: PilotLightPlan, activity: Activity?): BillingProblem?
@@ -634,15 +641,17 @@ class PilotLightStore(
      * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
      * a restore the person started may raise Android's notification question ([asking]): one the
      * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
+     * Why Play couldn't say, or null once it did.
      */
-    suspend fun restore(asking: Boolean): Boolean {
+    suspend fun restore(asking: Boolean): BillingProblem? {
         lastRestore = now()
-        val purchases = billing().purchases()
-        if (purchases == null) return false
-        take(purchases)
+        when (val purchases = billing().purchases()) {
+            is PlayPurchases.Failed -> return purchases.problem
+            is PlayPurchases.Found -> take(purchases.purchases)
+        }
         forward()
         testPurchase(asking)
-        return true
+        return null
     }
 
     /**
@@ -650,7 +659,8 @@ class PilotLightStore(
      * screen changes for it, for the visit that asked to show (null when it found one).
      */
     suspend fun restoreStarted(): String? {
-        if (!restore(asking = true)) return BillingProblem.Offline.message
+        // A connection won't help where Play itself can't take payments, as the screen's own line says.
+        restore(asking = true)?.let { return if (it == BillingProblem.Unavailable) PilotLightCopy.RESTORE_UNAVAILABLE else BillingProblem.Offline.message }
         return PilotLightCopy.RESTORE_NONE.takeIf { mutablePurchase.value == null && !mutablePending.value && !mutableOnHold.value }
     }
 
@@ -676,7 +686,7 @@ class PilotLightStore(
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours that counts: on account
             // hold, say. Play's page for it is where the payment is fixed.
-            PurchaseUpdate.Owned -> if (restore(asking = true) && mutablePurchase.value == null && !mutablePending.value) openManage()
+            PurchaseUpdate.Owned -> if (restore(asking = true) == null && mutablePurchase.value == null && !mutablePending.value) openManage()
             PurchaseUpdate.Canceled -> {}
         }
     }
@@ -1254,6 +1264,9 @@ object PilotLightCopy {
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
     const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
+
+    /** PLACEHOLDER copy, until app review approves it: Restore purchases where Google Play can't take payments ([BillingProblem.Unavailable]). */
+    const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored here."
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."

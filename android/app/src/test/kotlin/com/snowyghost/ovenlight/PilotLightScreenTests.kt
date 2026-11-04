@@ -217,6 +217,28 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.UNAVAILABLE, BillingProblem.Offline.message, "Try again")
     }
 
+    /** Android only: back from fixing Google Play, plans it couldn't give are asked for again, and plans it gave aren't. */
+    @Test
+    fun testComingBackAsksAgainForPlansPlayCouldNotGive() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle get() = registry
+        }
+        fun comeBack() = composeRule.runOnIdle {
+            owner.registry.currentState = Lifecycle.State.STARTED
+            owner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        var retried = 0
+        val state = mutableStateOf(PilotLightScreenState(plansProblem = BillingProblem.Unavailable, retry = { retried++ }))
+        composeRule.setContent { CompositionLocalProvider(LocalLifecycleOwner provides owner) { PilotLightScreen(state.value, onBack = {}) } }
+        composeRule.runOnIdle { assertEquals("opening asked already", 0, retried) }
+        comeBack()
+        composeRule.runOnIdle { assertEquals(1, retried) }
+        state.value = state.value.copy(plansProblem = null, plans = listOf(yearly))
+        comeBack()
+        composeRule.runOnIdle { assertEquals(1, retried) }
+    }
+
     /** A Restore purchases they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
     @Test
     fun testARestoreTheyTappedSaysWhatPlayFound() {

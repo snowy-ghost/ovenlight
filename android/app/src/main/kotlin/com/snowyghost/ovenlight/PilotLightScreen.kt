@@ -182,11 +182,19 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
     // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
     val restore by rememberUpdatedState(state.restore)
+    // Back from fixing Google Play, say: plans it couldn't give are asked for again.
+    val plansProblem by rememberUpdatedState(state.plansProblem)
+    val retry by rememberUpdatedState(state.retry)
     var shown by remember { mutableStateOf(false) }
     // What Restore purchases found, for this visit: a return from elsewhere restores too, and says nothing.
     var restored by remember { mutableStateOf<String?>(null) }
     LifecycleResumeEffect(Unit) {
-        if (shown) restore {} else shown = true
+        if (shown) {
+            restore {}
+            if (plansProblem != null) retry()
+        } else {
+            shown = true
+        }
         onPauseOrDispose {}
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
