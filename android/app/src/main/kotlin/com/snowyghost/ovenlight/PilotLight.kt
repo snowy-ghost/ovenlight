@@ -1264,9 +1264,8 @@ object PilotLightCopy {
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
     const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
-
-    /** PLACEHOLDER copy, until app review approves it: Restore purchases where Google Play can't take payments ([BillingProblem.Unavailable]). */
-    const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored here."
+    /** Restore purchases where Google Play can't take payments ([BillingProblem.Unavailable]). */
+    const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored."
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
