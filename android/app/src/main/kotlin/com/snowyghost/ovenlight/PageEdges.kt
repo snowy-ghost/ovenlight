@@ -1150,25 +1150,36 @@ internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
  */
 @Composable
 internal fun UnobscuredButton(label: String, onClick: () -> Unit) {
-    val context = LocalContext.current
-    var obscured by remember { mutableStateOf(false) }
-    TextButton(
-        onClick = {
-            if (obscured) Toast.makeText(context, R.string.page_obscured_tap, Toast.LENGTH_LONG).show() else onClick()
-            // A press with no touch, from TalkBack say, counts.
-            obscured = false
-        },
-        modifier = Modifier.pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.type == PointerEventType.Press) {
-                        obscured = Build.VERSION.SDK_INT < 31 && event.motionEvent?.let { it.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 } == true
-                    }
+    val guard = rememberOverlayGuard()
+    TextButton(onClick = guard.tap(onClick), modifier = guard.modifier) { Text(label) }
+}
+
+/** What [UnobscuredButton] does, for a button of another look: its [modifier] on the button, and its click through [tap]. */
+internal class OverlayGuard(private val context: Context) {
+    private var obscured = false
+
+    val modifier = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Press) {
+                    obscured = Build.VERSION.SDK_INT < 31 && event.motionEvent?.let { it.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 } == true
                 }
             }
-        },
-    ) { Text(label) }
+        }
+    }
+
+    fun tap(onClick: () -> Unit): () -> Unit = {
+        if (obscured) Toast.makeText(context, R.string.page_obscured_tap, Toast.LENGTH_LONG).show() else onClick()
+        // A press with no touch, from TalkBack say, counts.
+        obscured = false
+    }
+}
+
+@Composable
+internal fun rememberOverlayGuard(): OverlayGuard {
+    val context = LocalContext.current
+    return remember { OverlayGuard(context) }
 }
 
 /** Chrome's way out of a page's dialog loop, on each dialog in its run ([PageEdges.nextInRun], [PageEdges.quietDialogs]). */

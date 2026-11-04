@@ -50,6 +50,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 /**
  * The join screen in each state it has, in light, dark and at twice the text size, with every
@@ -255,6 +256,39 @@ class JoinViewsTests {
         assertEquals(listOf(invite), accepted)
         tap("Not now")
         assertEquals(1, closed)
+    }
+
+    /** Below 12 the window takes taps through another app's overlay, so Join, and Join on a taken name, drop such a tap and say why. Not now takes it. */
+    @Test
+    @Config(sdk = [30])
+    fun testJoinDropsATapThroughAnOverlayOnAndroid11() {
+        val accepted = mutableListOf<InviteLink>()
+        val renamed = mutableListOf<String>()
+        val group = invite.copy(to = "", group = true)
+        state = JoinState(accept = { invite, _ -> accepted += invite }, rename = { _, name -> renamed += name }, knownName = { "Annie" })
+        show(JoinRequest(Result.success(group)))
+        val root = (composeRule.onNodeWithText("Join").fetchSemanticsNode().root as ViewRootForTest).view.rootView
+        composeRule.tap(root, "Join", obscured = true)
+        assertEquals("a tap through an overlay doesn't join", emptyList<InviteLink>(), accepted)
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.tap(root, "Join", obscured = false)
+        assertEquals(listOf(group), accepted)
+
+        state = state.copy(phases = mapOf("i1" to JoinPhase.NameTaken("Annie")))
+        composeRule.waitForIdle()
+        composeRule.tap(root, "Join", obscured = true)
+        assertEquals("nor does it rename", emptyList<String>(), renamed)
+        composeRule.tap(root, "Join", obscured = false)
+        assertEquals(listOf("Annie"), renamed)
+
+        // An app already added asks to join again.
+        accepted.clear()
+        state = JoinState(preflight = { Preflight.AlreadyAdded(echo) }, accept = { invite, _ -> accepted += invite })
+        composeRule.waitForIdle()
+        composeRule.tap(root, "Join again", obscured = true)
+        assertEquals(emptyList<InviteLink>(), accepted)
+        composeRule.tap(root, "Join again", obscured = false)
+        assertEquals(listOf(group), accepted)
     }
 
     /** Any app can send the link, so while the question asks, its window drops touches through another app's overlay. */
