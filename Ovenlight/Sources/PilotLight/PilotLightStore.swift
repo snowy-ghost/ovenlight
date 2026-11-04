@@ -27,6 +27,12 @@ final class PilotLightStore: ObservableObject {
     /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
     /// purchase in billing retry, so Settings doesn't say On.
     @Published private(set) var isLapsing = false
+    /// A purchase waiting for approval, as Ask to Buy holds one: the plans say so until the App
+    /// Store delivers it.
+    @Published private(set) var purchaseAwaitingApproval = false
+    /// Restore Subscription under way on the Pilot Light Is On screen, and then what it found.
+    @Published private(set) var restoring = false
+    @Published private(set) var restored: String?
     /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
     @Published private(set) var computers: [String: Computer] = [:] {
         didSet { remember() }
@@ -252,6 +258,46 @@ final class PilotLightStore: ObservableObject {
         }
     }
 
+    /// A purchase's end on the store screen: the failure to show, if any.
+    func purchased(_ result: Result<Product.PurchaseResult, any Error>, apps: [WebApp]) async -> String? {
+        switch result {
+        case .success(.success(.verified(let transaction))):
+            await transaction.finish()
+            // Asked at once, so the test that refresh sends arrives as alerts will.
+            await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
+            await refresh()
+            await loadComputers(apps: apps)
+        case .success(.success(.unverified(_, let error))):
+            return error.localizedDescription
+        case .failure(let error):
+            return error.localizedDescription
+        case .success(.pending):
+            purchaseAwaitingApproval = true
+        default:
+            break // cancelled
+        }
+        return nil
+    }
+
+    /// Restore Subscription where a computer covers: says what it found, unless the person
+    /// cancelled the sign-in.
+    func restore(sync: () async throws -> Void = { try await AppStore.sync() }) async {
+        guard !restoring else { return }
+        restoring = true
+        restored = nil
+        defer { restoring = false }
+        var problem: String?
+        do {
+            try await sync()
+        } catch StoreKitError.userCancelled {
+            return
+        } catch {
+            problem = error.localizedDescription
+        }
+        await refresh()
+        restored = problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
+    }
+
     /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this
     /// iPhone holds no purchase.
     func sweepTestKey() {
@@ -273,6 +319,7 @@ final class PilotLightStore: ObservableObject {
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
+        if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
@@ -811,16 +858,25 @@ struct PilotLightView: View {
                         notificationsOff
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
-                        Button(PilotLightCopy.restore) {
-                            Task {
-                                try? await AppStore.sync()
-                                await store.refresh()
+                        Button { Task { await store.restore() } } label: {
+                            HStack(spacing: 8) {
+                                if store.restoring { ProgressView() }
+                                Text(PilotLightCopy.restore)
                             }
                         }
                         .buttonStyle(.bordered)
+                        .disabled(store.restoring)
+                        if let restored = store.restored {
+                            Text(restored)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.secondaryText)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+                        }
                         PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
+                .announcing(store.restored)
             } else {
                 subscriptionStore
             }
@@ -852,6 +908,11 @@ struct PilotLightView: View {
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
+                if store.purchaseAwaitingApproval, store.shownCoverage == .none {
+                    Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondaryText)
+                }
                 switch store.offer(purchasing: purchasing) {
                 case .own(anotherSubscription: true):
                     ProblemLabel(PilotLightCopy.anotherSubscription)
@@ -898,21 +959,9 @@ struct PilotLightView: View {
         .onInAppPurchaseStart { _ in purchasing = true }
         .onInAppPurchaseCompletion { _, result in
             defer { purchasing = false }
-            switch result {
-            case .success(.success(.verified(let transaction))):
-                await transaction.finish()
-                // Asked at once, so the test that refresh sends arrives as alerts will.
-                await PilotLightStore.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
-                await store.refresh()
-                await store.loadComputers(apps: registry.apps)
-            case .success(.success(.unverified(_, let error))):
-                failure = error.localizedDescription
-            case .failure(let error):
-                failure = error.localizedDescription
-            default:
-                break // cancelled, or waiting for approval (Ask to Buy)
-            }
+            failure = await store.purchased(result, apps: registry.apps)
         }
+        .announcing(store.purchaseAwaitingApproval ? PilotLightCopy.awaitingApproval : nil)
         .alert("Couldn’t Subscribe", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -1158,6 +1207,8 @@ enum PilotLightCopy {
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     static let openSettings = "Open Settings"
+    static let awaitingApproval = "Waiting for approval. Pilot Light turns on once it’s approved."
+    static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = isOn
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."

@@ -2297,6 +2297,34 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(pending)
     }
 
+    /// A purchase that waits for approval, as Ask to Buy holds one, says so over the plans.
+    @MainActor
+    func testAPurchaseWaitingForApprovalSaysSo() async {
+        let store = PilotLightStore.shared
+        let failure = await store.purchased(.success(.pending), apps: [])
+        XCTAssertNil(failure)
+        XCTAssertTrue(store.purchaseAwaitingApproval)
+    }
+
+    /// Restore where a computer covers says what it found: nothing of this Apple Account's, or
+    /// why the App Store couldn't be asked. A cancelled sign-in says nothing.
+    @MainActor
+    func testARestoreThatFindsNothingSaysSo() async throws {
+        let pilot = PilotLightStore.shared
+        let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        pilot.took(["restore.tailabc123.ts.net": .status(covering)], proof: "play:token", asked: pilot.alertAnswers)
+        defer { pilot.ownerForgotten() }
+        XCTAssertEqual(pilot.coverage, .elsewhere)
+        await pilot.restore(sync: {})
+        XCTAssertEqual(pilot.restored, PilotLightCopy.noneToRestore)
+        XCTAssertFalse(pilot.restoring)
+        let offline = URLError(.notConnectedToInternet)
+        await pilot.restore(sync: { throw offline })
+        XCTAssertEqual(pilot.restored, offline.localizedDescription)
+        await pilot.restore(sync: { throw StoreKitError.userCancelled })
+        XCTAssertNil(pilot.restored, "the person cancelled")
+    }
+
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
