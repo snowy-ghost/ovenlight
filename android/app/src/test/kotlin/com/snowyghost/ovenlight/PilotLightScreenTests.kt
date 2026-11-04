@@ -14,6 +14,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -368,15 +371,18 @@ class PilotLightScreenTests {
         )
         composeRule.setContent { PilotLightScreen(state, onBack = {}) }
         openSheet()
-        // The screen's, then the sheet's.
+        // The screen's and the sheet's.
         composeRule.onAllNodesWithText(PilotLightCopy.NOTIFICATIONS_OFF).assertCountEquals(2)
-        composeRule.onAllNodesWithText("Open settings").assertCountEquals(2)[1].performScrollTo().assertIsEnabled().performClick()
+        composeRule.onAllNodesWithText("Open settings").assertCountEquals(2)
+        val inSheet = hasText("Open settings") and hasAnyAncestor(isDialog())
+        composeRule.onNode(inSheet).performScrollTo().assertIsEnabled().performClick()
         assertEquals(1, opened)
         composeRule.onNodeWithText(PilotLightCopy.alertSwitch(computer)).performScrollTo().assertIsNotEnabled()
 
         state = state.copy(notificationsOff = false, sleepAlertShows = false)
         composeRule.onAllNodesWithText(PilotLightCopy.SLEEP_ALERT_BLOCKED).assertCountEquals(2)
-        composeRule.onAllNodesWithText("Open settings").assertCountEquals(2)[1].performScrollTo().performClick()
+        composeRule.onAllNodesWithText("Open settings").assertCountEquals(2)
+        composeRule.onNode(inSheet).performScrollTo().performClick()
         assertEquals(1, channelOpened)
         state = state.copy(sleepAlertShows = true)
         composeRule.onAllNodesWithText("Open settings").assertCountEquals(0)

@@ -132,12 +132,11 @@ testTheExtensionsDoneWaitsForTheOutcome  # iPhone only: the share extension's Do
 testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 testTheExtensionsDoneWaitsForTheWayBack  # iPhone only, as testTheExtensionsDoneWaitsForTheOutcome: Android's ShareActivity opens Ovenlight itself, with no notification to queue
 testAStopDuringAStartLeavesTheFrontProxyStopped  # iPhone only: no front proxy. Android's one proxy routes each view by its key to its node (AppPage, Core.setRoute)
-testALogoutKeepsTheFrontProxyStopped  # iPhone only, as above
+testALogoutKeepsTheFrontProxyStopped  # iPhone only, as above. Android's logout drops its views at the start and again at the end (testLoggingOutDropsTheViewsMadeMeanwhile), and a view made between the two may load through the node on its way out on purpose, since its membership is still live
 testALogoutBetweenTheCheckAndTheStartKeepsTheFrontProxyStopped  # iPhone only, as above
 testFirstResultEndsAtTheWorkAndCancelsTheWait  # iPhone only: Swift's FirstResult race. Android's step races its limit with select, which cancels the limit once the step ends (MembershipNode.inOrder)
 testNoSectionTakesABareTitle  # SwiftUI only: a title handed to Section takes the system's color. Android's group headers are SettingsGroup's own, in the theme's primary
 testOvenlightAsksForNoBadge  # iPhone only: APNs's badge, which iOS shows only with its authorization. Android draws each notification itself, with no number, and drops one Firebase would draw (testFirebaseDrawsNoNotificationItself)
-testAPurchaseWaitingForApprovalSaysSo  # iPhone only by name: Android's pending purchase shows as pending, which the screen says, in testAPendingPurchaseHandsNothingOver
 EOF
 }
 

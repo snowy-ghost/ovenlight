@@ -652,6 +652,18 @@ class PilotLightTests {
         assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true))), wall, held = emptySet()))
     }
 
+    /** A purchase that waits for approval, as a family's purchase approval holds one, says so over the plans, with no problem to show. */
+    @Test
+    fun testAPurchaseWaitingForApprovalSaysSo() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        store.buy(store.plans.value!!.first(), activity = null)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+        runCurrent()
+        assertNull(store.problem.value)
+        assertTrue(store.pending.value)
+    }
+
     /** A purchase waiting for its payment shows as pending and hands nothing over, until Play confirms it. */
     @Test
     fun testAPendingPurchaseHandsNothingOver() = runTest {
