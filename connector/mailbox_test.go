@@ -5999,6 +5999,25 @@ func TestNames(t *testing.T) {
 		{`img.srcset = 's.png 1x, l.png 2x'`, "/l.png", "/", true},
 		{`<img srcset="small.png 1x, large.png 2x" alt="a b.png">`, "/b.png", "/", false},
 		{`see small.png, large.png here`, "/large.png", "/", false},
+		{`<img srcset="logo.png 1x, logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
+		{`<img srcset="small.png 1x, logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
+		{`<img srcset="logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
+		{`<img srcset="a.png 1x,b@3x.png 3x">`, "/gallery/b@3x.png", "/gallery/", true},
+		{`<img srcset="hero@2x.png 2x" src="hero.png">`, "/gallery/hero@2x.png", "/gallery/", true},
+		// A srcset's descriptors are never references.
+		{`<img srcset="a.png 2x">`, "/2x", "/", false},
+		{`<source srcset="a-480.jpg 480w">`, "/480w", "/", false},
+		// A reference opened inside another one is read whole too.
+		{`.a{background:image-set(url(logo@1x.png) 1x,url(logo@2x.png) 2x)}`, "/css/logo@1x.png", "/css/site.css", true},
+		{`f(e,'logo@2x.png')`, "/logo@2x.png", "/", true},
+		// Each reference read to its closer, past its query, with what a browser escapes.
+		{`body { background: url( photo.png ) }`, "/gallery/photo.png", "/gallery/", true},
+		{`<img src="logo@2x.png?v=1">`, "/gallery/logo@2x.png", "/gallery/", true},
+		{`<img src="@2x.png">`, "/gallery/@2x.png", "/gallery/", true},
+		{`<img src="my logo.png">`, "/gallery/my%20logo.png", "/gallery/", true},
+		{`<img src="café.png">`, "/gallery/caf%C3%A9.png", "/gallery/", true},
+		{`<img src="my logo.png">`, "/gallery/logo.png", "/gallery/", false},
+		{`<img src="a\\b.png">`, "/a%5Cb.png", "/", false},
 	}
 	want := map[string]bool{}
 	for _, c := range cases {
@@ -6042,9 +6061,20 @@ func TestNamesKeepsOnlyWhatIsAsked(t *testing.T) {
 	}
 }
 
+// Past its budget, a body's openers are read no more, but a path written whole still names
+// itself.
+func TestNamesBudget(t *testing.T) {
+	body := strings.Repeat(`"/a/chunk-1.js"`, 64<<10) + `<img src="logo.png"> /app.js /app(1).js`
+	want := map[string]bool{"/a/chunk-1.js": true, "/logo.png": true, "/app.js": true, "/app(1).js": true}
+	if got := names(body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want); got["/logo.png"] || !got["/app.js"] || !got["/app(1).js"] {
+		t.Errorf("names %v", got)
+	}
+}
+
 // What a kept body names is read in one pass, whatever 256 paths are asked about, one in
 // 16 of them with bytes the runs of path bytes stop at: against a 2 MB minified script, a
-// 256 KB list of quoted paths, and 64 KB of "(/".
+// 256 KB list of quoted paths, 64 KB of "(/", and 2 MB each of openers sharing one closer
+// with a name asked about before it, of "=" sharing one, and of quotes.
 func BenchmarkNames(b *testing.B) {
 	var script, quoted strings.Builder
 	for i := 0; script.Len() < 2<<20; i++ {
@@ -6061,7 +6091,9 @@ func BenchmarkNames(b *testing.B) {
 		}
 		want[path] = true
 	}
-	for _, c := range []struct{ name, body string }{{"script", script.String()}, {"quoted", quoted.String()}, {"parens", strings.Repeat("(/", 32<<10)}} {
+	nested := strings.Repeat(strings.Repeat("(", 2000)+"static/chunk-1.js)", 1000)
+	equals := strings.Repeat(strings.Repeat("=", 2000)+" ", 1000)
+	for _, c := range []struct{ name, body string }{{"script", script.String()}, {"quoted", quoted.String()}, {"parens", strings.Repeat("(/", 32<<10)}, {"nested", nested}, {"equals", equals}, {"quotes", strings.Repeat(`"`, 2<<20)}} {
 		b.Run(c.name, func(b *testing.B) {
 			for b.Loop() {
 				names(c.body, "coach.tail1.ts.net", []string{"/js/app.js", "/"}, want)
@@ -6251,6 +6283,7 @@ func TestStarterRelativeRefs(t *testing.T) {
 		// A srcset's later candidate, the one a phone's screen picks.
 		{`<img srcset="/app.js 1x, /img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
 		{`<img srcset="small.png 1x, large.png 2x">`, []string{"/", "/large.png"}, []string{"/", "/large.png"}},
+		{`<img srcset="small.png 1x, img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
 		// A script's relative fetch resolves against the page, where a browser resolves it.
 		{"/js/app.js", []string{"/", "/js/app.js", "/data.json"}, []string{"/", "/data.json", "/js/app.js"}},
 		// A web app manifest's icons resolve against the manifest alone.

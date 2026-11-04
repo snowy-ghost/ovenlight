@@ -2335,11 +2335,13 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 // names are the escaped paths of want that body names, by either of two rules. One is a
 // path written whole (see namesPath). The other is a reference resolved against each of
 // bases as a browser resolves it: a run of path bytes that starts with "/" after any other
-// byte, or right after a quote, "(" or "=", as in src="app.js" or url(../img.png), unless
-// a scheme follows it; a quoted or parenthesized one read whole, the bytes a path keeps raw
-// included, as in src="logo@2x.png"; and each candidate in a quoted srcset. Only a
-// reference no longer than a recorded path, whose last segment is a dot segment or that of
-// a path in want, is resolved, so what can't name one costs nothing.
+// byte, and, after a quote, "(" or an unquoted attribute's "=", everything up to its closer
+// (the same quote, ")", or whitespace or ">"), on one line and no longer than a recorded
+// path, spaces around it trimmed; in a quoted srcset, each candidate's first word. A
+// reference is read without its query or fragment, never with a backslash, and is resolved
+// only when its last segment is a dot segment or that of a path in want. What follows an
+// opener is read only until a few times the body's length has been read, so a body costs
+// time in proportion to its length and no memory for what it says.
 func names(body, host string, bases []string, want map[string]bool) map[string]bool {
 	hits := map[string]bool{}
 	last := map[string]bool{}
@@ -2347,7 +2349,7 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 		if !readsWhole(path, host) && namesPath(body, path) {
 			hits[path] = true
 		}
-		last[path[strings.LastIndexByte(path, '/')+1:]] = true
+		last[unescaped(path[strings.LastIndexByte(path, '/')+1:])] = true
 	}
 	var from []*url.URL
 	for _, b := range bases {
@@ -2355,64 +2357,83 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 			from = append(from, base)
 		}
 	}
+	budget := 4*len(body) + 64<<10
 	resolve := func(ref string) {
+		budget -= len(ref)
+		ref, _, _ = strings.Cut(ref, "?")
+		ref, _, _ = strings.Cut(ref, "#")
+		ref = strings.TrimSpace(ref)
 		seg := ref[strings.LastIndexByte(ref, '/')+1:]
-		if len(ref) > copies.MaxPath || !last[seg] && seg != "." && seg != ".." {
+		if ref == "" || !last[unescaped(seg)] && seg != "." && seg != ".." || strings.IndexByte(ref, '\\') >= 0 {
 			return
 		}
 		for _, base := range from {
+			budget -= len(ref)
 			if u, err := base.Parse(ref); err == nil && u.Host == host && want[u.EscapedPath()] {
 				hits[u.EscapedPath()] = true
 			}
 		}
 	}
-	set, long := byte(0), 0 // the quote that ends the srcset being read, and where the last reference read whole ended
+	// The next place of each opener's closer (a quote's own, ")", and whitespace or ">"
+	// for "="), of a newline, of "(" and "=", and of a query or fragment, from the last
+	// opener's on: openers come in order, so the body is read once for each.
+	seek := [...]string{`"`, "'", "`", ")", " \t\n\f\r>", "\n\r", "(", "=", "?#"}
+	stops := [len(seek)]int{-1, -1, -1, -1, -1, -1, -1, -1, -1}
+	next := func(k, i int) int {
+		if stops[k] < i {
+			stops[k] = len(body)
+			if at := strings.IndexAny(body[i:], seek[k]); at >= 0 {
+				stops[k] = i + at
+			}
+		}
+		return stops[k]
+	}
 	for i := range len(body) {
-		prev := byte(0)
-		if i > 0 {
-			prev = body[i-1]
-		}
-		if pathByte(prev) {
-			continue
-		}
-		switch {
-		case set != 0 && prev == set:
-			set = 0
-		case set == 0 && strings.IndexByte("\"'`", prev) >= 0 && srcsetBefore(body[:i-1]):
-			set = prev
-		}
-		opens := strings.IndexByte("\"'`(=", prev) >= 0 || set != 0 && strings.IndexByte(", \t\n\f\r", prev) >= 0
-		if body[i] != '/' && !opens {
-			continue
-		}
-		end := i
-		for end < len(body) && pathByte(body[end]) {
-			end++
-		}
-		if end > i && (body[i] == '/' || end == len(body) || body[end] != ':') {
+		if body[i] == '/' && (i == 0 || !pathByte(body[i-1])) {
+			end := i + 1
+			for end < len(body) && pathByte(body[end]) {
+				end++
+			}
 			resolve(body[i:end])
 		}
-		closer := byte(0)
-		switch prev {
-		case '"', '\'', '`':
-			closer = prev
-		case '(':
-			closer = ')'
-		}
-		if closer == 0 || end == i || i < long {
+		k := strings.IndexByte("\"'`(=", body[i])
+		if k < 0 || budget < 0 {
 			continue
 		}
-		for long = end; long < len(body) && body[long] != closer && (pathByte(body[long]) || strings.IndexByte(subDelims, body[long]) >= 0); long++ {
+		end := next(k, i+1)
+		switch {
+		case end == len(body) || end-i > copies.MaxPath:
+			continue
+		case k < 4 && next(5, i+1) < end: // a quote's or "("'s reference is on one line
+			continue
+		case k > 2 && next(k+3, i+1) < min(end, next(8, i+1)):
+			// The "(" or "=" before the closer (or the query) opens the reference that
+			// ends there: neither CSS's url() nor an unquoted attribute holds one.
+			continue
 		}
-		if long > end && long < len(body) && body[long] == closer {
-			resolve(body[i:long])
+		ref := body[i+1 : end]
+		if k > 2 || !srcsetBefore(body[:i]) {
+			resolve(ref)
+			continue
+		}
+		for c := range strings.SplitSeq(ref, ",") {
+			c = strings.TrimLeft(c, " \t\n\f\r")
+			if w := strings.IndexAny(c, " \t\n\f\r"); w >= 0 {
+				c = c[:w]
+			}
+			resolve(c)
 		}
 	}
 	return hits
 }
 
-// subDelims are the bytes besides path bytes that a path keeps raw.
-const subDelims = "!$&'()*,;=:@[]"
+// unescaped is seg with its escapes undone, or seg when it has a malformed one.
+func unescaped(seg string) string {
+	if s, err := url.PathUnescape(seg); err == nil {
+		return s
+	}
+	return seg
+}
 
 func pathByte(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
@@ -2433,13 +2454,20 @@ func readsWhole(path, host string) bool {
 // srcsetBefore reports whether s ends where a srcset's quoted value starts, as in
 // srcset=" or img.srcset = ', in any case.
 func srcsetBefore(s string) bool {
-	s = strings.TrimRight(s, " \t\n\f\r")
-	if !strings.HasSuffix(s, "=") && !strings.HasSuffix(s, ":") {
+	i := len(s)
+	for i > 0 && space(s[i-1]) {
+		i--
+	}
+	if i == 0 || s[i-1] != '=' && s[i-1] != ':' {
 		return false
 	}
-	s = strings.TrimRight(s[:len(s)-1], " \t\n\f\r")
-	return len(s) >= 6 && strings.EqualFold(s[len(s)-6:], "srcset")
+	for i--; i > 0 && space(s[i-1]); i-- {
+	}
+	return i >= 6 && strings.EqualFold(s[i-6:i], "srcset")
 }
+
+// space is HTML's ASCII whitespace.
+func space(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' }
 
 // namesPath reports whether body names path whole, as in src="/app.js" or
 // fetch('/data.json?x=1'), and not as part of a longer path.
