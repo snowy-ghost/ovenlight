@@ -238,7 +238,7 @@ struct ChromeTip: Tip {
     // With VoiceOver on, the bar stays put, so there's no handle to tell about.
     var message: Text? {
         UIAccessibility.isVoiceOverRunning ? nil
-            : Text("This bar tucks away while you use an app. Tap the handle at the top of the screen, or pull down at the top of the page, to bring it back.")
+            : Text("This bar tucks away while you use an app. Tap the handle at the top of the screen, or pull down at the top of the page, to bring it back. Pull down on the handle to go back to your apps.")
     }
     var image: Image? { Image(systemName: "hand.tap") }
 }
