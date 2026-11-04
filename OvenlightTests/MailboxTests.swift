@@ -2306,8 +2306,9 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(store.purchaseAwaitingApproval)
     }
 
-    /// Restore where a computer covers says what it found: nothing of this Apple Account's, or
-    /// why the App Store couldn't be asked. A cancelled sign-in says nothing.
+    /// Restore where a computer covers hands back what it found: nothing of this Apple
+    /// Account's, or why the App Store couldn't be asked. A cancelled sign-in says nothing. The
+    /// store keeps none of it, so it ends with the visit of the screen that asked.
     @MainActor
     func testARestoreThatFindsNothingSaysSo() async throws {
         let pilot = PilotLightStore.shared
@@ -2315,14 +2316,14 @@ final class PilotLightStoreKitTests: XCTestCase {
         pilot.took(["restore.tailabc123.ts.net": .status(covering)], proof: "play:token", asked: pilot.alertAnswers)
         defer { pilot.ownerForgotten() }
         XCTAssertEqual(pilot.coverage, .elsewhere)
-        await pilot.restore(sync: {})
-        XCTAssertEqual(pilot.restored, PilotLightCopy.noneToRestore)
+        let none = await pilot.restore(sync: {})
+        XCTAssertEqual(none, PilotLightCopy.noneToRestore)
         XCTAssertFalse(pilot.restoring)
         let offline = URLError(.notConnectedToInternet)
-        await pilot.restore(sync: { throw offline })
-        XCTAssertEqual(pilot.restored, offline.localizedDescription)
-        await pilot.restore(sync: { throw StoreKitError.userCancelled })
-        XCTAssertNil(pilot.restored, "the person cancelled")
+        let failed = await pilot.restore(sync: { throw offline })
+        XCTAssertEqual(failed, offline.localizedDescription)
+        let cancelled = await pilot.restore(sync: { throw StoreKitError.userCancelled })
+        XCTAssertNil(cancelled, "the person cancelled")
     }
 
     @MainActor

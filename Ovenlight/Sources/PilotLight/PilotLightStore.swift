@@ -30,9 +30,8 @@ final class PilotLightStore: ObservableObject {
     /// A purchase waiting for approval, as Ask to Buy holds one: the plans say so until the App
     /// Store delivers it.
     @Published private(set) var purchaseAwaitingApproval = false
-    /// Restore Subscription under way on the Pilot Light Is On screen, and then what it found.
+    /// Restore Subscription under way on the Pilot Light Is On screen.
     @Published private(set) var restoring = false
-    @Published private(set) var restored: String?
     /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
     @Published private(set) var computers: [String: Computer] = [:] {
         didSet { remember() }
@@ -279,23 +278,22 @@ final class PilotLightStore: ObservableObject {
         return nil
     }
 
-    /// Restore Subscription where a computer covers: says what it found, unless the person
-    /// cancelled the sign-in.
-    func restore(sync: () async throws -> Void = { try await AppStore.sync() }) async {
-        guard !restoring else { return }
+    /// Restore Subscription where a computer covers: what it found, for the screen that asked
+    /// to show for its visit, or nil when the person cancelled the sign-in.
+    func restore(sync: () async throws -> Void = { try await AppStore.sync() }) async -> String? {
+        guard !restoring else { return nil }
         restoring = true
-        restored = nil
         defer { restoring = false }
         var problem: String?
         do {
             try await sync()
         } catch StoreKitError.userCancelled {
-            return
+            return nil
         } catch {
             problem = error.localizedDescription
         }
         await refresh()
-        restored = problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
+        return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
     }
 
     /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this
@@ -837,6 +835,8 @@ struct PilotLightView: View {
     @State private var policy: URL?
     /// A purchase begun here hasn't completed. The view's own, so one it never hears end goes with it.
     @State private var purchasing = false
+    /// What Restore Subscription found, for this visit.
+    @State private var restored: String?
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
@@ -858,7 +858,7 @@ struct PilotLightView: View {
                         notificationsOff
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
-                        Button { Task { await store.restore() } } label: {
+                        Button { Task { restored = nil; restored = await store.restore() } } label: {
                             HStack(spacing: 8) {
                                 if store.restoring { ProgressView() }
                                 Text(PilotLightCopy.restore)
@@ -866,7 +866,7 @@ struct PilotLightView: View {
                         }
                         .buttonStyle(.bordered)
                         .disabled(store.restoring)
-                        if let restored = store.restored {
+                        if let restored {
                             Text(restored)
                                 .font(.subheadline)
                                 .foregroundStyle(Color.secondaryText)
@@ -876,7 +876,7 @@ struct PilotLightView: View {
                         PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
-                .announcing(store.restored)
+                .announcing(restored)
             } else {
                 subscriptionStore
             }
