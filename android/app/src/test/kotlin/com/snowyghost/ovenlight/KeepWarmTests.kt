@@ -954,6 +954,26 @@ class KeepWarmTests {
         assertNull("the record outlived the app's data store", shared.person(id))
     }
 
+    /**
+     * Clear App Data keeps the app and its notification key, so the computer takes this phone for
+     * the same person: the record moves to the new store, and the old one goes.
+     */
+    @Test
+    fun testClearingAnAppsDataKeepsItsPersonRecord() = runTest {
+        val folder = Files.createTempDirectory("clearing").toFile().also(roots::add)
+        val mailbox = Mailbox("https://relay.test/", { FetchResponse(404) }, shared, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), FakeSealing())
+        val webData = WebProfiles(ApplicationProvider.getApplicationContext(), discard = {}, mailbox = mailbox, forgetPush = {})
+        val registry = AppRegistry(File(folder, "apps"), session = { null }, webData = webData, iconPNG = { null }, scope = backgroundScope)
+        val app = registry.addShared("Recipe Box", appHost, "recipes", "m1", "Riley")!!
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        shared.see("guest:p-annie", app.dataStoreID)
+        registry.clearData(app.id)
+        val newID = registry.apps.first { it.id == app.id }.dataStoreID
+        assertNotEquals(app.dataStoreID, newID)
+        assertEquals("a mailbox copy for Sam would come in", "guest:p-annie", shared.person(newID))
+        assertNull(shared.person(app.dataStoreID))
+    }
+
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
 
     /**
