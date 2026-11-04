@@ -30,7 +30,7 @@ struct AppChromeActions {
 /// handle in the band just below it. While its one-time tip about the handle is due, it
 /// shows with the tip until the tip is closed. Tapping the handle or pulling down at the top
 /// of the page brings it back; scrolling down or touching the page hides it again. Pulling
-/// down on the handle or the capsule goes back to the launcher. With VoiceOver on it stays put.
+/// down on the handle or All Apps goes back to the launcher. With VoiceOver on it stays put.
 struct AppChrome: View {
     /// The handle's height, which the band at the top of the open app holds below the status
     /// bar (`AppPage`).
@@ -304,14 +304,14 @@ extension Color {
 /// Pulling down from this view goes back to the launcher, the app following the finger and
 /// shrinking into its icon: the cover's own pulls wait to see which way the finger goes, and
 /// start only when it goes down. With Reduce Motion on, or before iOS 26, a swipe down calls
-/// `back` instead, and the app fades out. That swipe takes the touch from the view's own tap,
-/// so a flick never does both.
+/// `back` instead, and the app leaves without following the finger. That swipe takes the
+/// touch from the view's own tap, so a flick never does both.
 private struct PullsDown: ViewModifier {
     let back: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Whether going back fades rather than follows the finger. The cover's pull follows it
+    /// Whether going back skips following the finger. The cover's pull follows it
     /// only where its recognizers are known to sit as `mayPull` expects: iOS 26 and later.
     static func fades(reduceMotion: Bool) -> Bool {
         if #available(iOS 26, *) { return reduceMotion }
