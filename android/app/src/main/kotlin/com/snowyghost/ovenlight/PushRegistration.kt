@@ -163,13 +163,20 @@ class PushRegistration(
      */
     private var failed: Boolean? = null
 
+    /**
+     * Firebase's registration is due its refresh, once after each return to the front while an
+     * address is held: with auto-init off, Firebase never runs the weekly check itself, so an
+     * address Google dropped would never be replaced (see [followWanted]).
+     */
+    private var refreshDue = false
+
     /** A reply said an app can send notifications (see [askFor]). */
     var onNotifies: () -> Unit = {}
 
     /** Firebase gave this phone an address, a first or a new one. */
     var onAddress: () -> Unit = {}
 
-    /** Firebase is starting or stopping. */
+    /** Firebase is starting, refreshing or stopping. */
     private var changingAddress = false
 
     /** A removal owed through a guest membership's node went, or was given up on (see [owes]). */
@@ -178,7 +185,8 @@ class PushRegistration(
     /**
      * Registers each app whose computer answered its node's last look, when due, and sends each
      * removal still owed. A start of Firebase that gave no address, or a deletion Google didn't
-     * confirm, is tried again first, once after each return to the front ([failed]).
+     * confirm, is tried again first, once after each return to the front ([failed]), as is the
+     * refresh of a registration held ([refreshDue]).
      */
     fun registerAll() {
         val apps = apps()
@@ -195,8 +203,8 @@ class PushRegistration(
 
     /**
      * Ovenlight came to the front: every app registers again at its computer's next answer (see
-     * [sent]), what Firebase last failed at is tried again ([failed]), and so is what the relay
-     * didn't take ([syncGrants]).
+     * [sent]), what Firebase last failed at is tried again ([failed]), Firebase's registration
+     * is refreshed ([refreshDue]), and what the relay didn't take goes again ([syncGrants]).
      */
     fun cameToFront() {
         // Back from Android's settings, say.
@@ -204,6 +212,7 @@ class PushRegistration(
         sleepShows.value = sleep()
         sent.clear()
         failed = null
+        refreshDue = true
         claimDue = true
         deleteDue = true
         refused = null
@@ -385,15 +394,18 @@ class PushRegistration(
      * deletes Firebase's registration when none has and a deletion is owed. A start that gives
      * no address in time takes the one Firebase hands over later ([addressChanged]), and a start
      * or deletion that doesn't go through is tried again after the next return to the front
-     * ([failed]), a deletion also by [retryDelete].
+     * ([failed]), a deletion also by [retryDelete]. With an address held, Firebase registers
+     * again once after each return ([refreshDue]): it answers from its own store unless its
+     * registration is a week old or the app updated, and a new address replaces the old.
      */
     private fun followWanted() {
         val want = wantsAddress
-        val due = if (want) fcmAddress == null else fcmAddress != null || deleteOwed
+        val due = if (want) fcmAddress == null || refreshDue else fcmAddress != null || deleteOwed
         if (changingAddress || !due || want == failed) return
         // Google Play services missing, or away while it updates: a start waits for the next reply, and an address here stays.
         if (want && !address.available) return
         changingAddress = true
+        if (want) refreshDue = false
         val before = fcmAddress
         scope.launch {
             try {
@@ -410,7 +422,12 @@ class PushRegistration(
                 changingAddress = false
             }
             failed = want.takeIf { if (want) fcmAddress == null else deleteOwed }
-            if (failed == null) log(if (want) "notifications: Firebase started" else "notifications: Firebase's registration deleted")
+            when {
+                failed != null -> {}
+                !want -> log("notifications: Firebase's registration deleted")
+                before == null -> log("notifications: Firebase started")
+                fcmAddress != before -> log("notifications: Firebase's refresh gave a new address")
+            }
             if (fcmAddress != before) {
                 registerAgain()
                 if (want) onAddress()
