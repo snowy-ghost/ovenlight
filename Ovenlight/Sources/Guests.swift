@@ -216,14 +216,20 @@ enum Claim {
         memberships.first { $0.matches(invite) }.flatMap { $0.guestName.isEmpty ? nil : $0.guestName }
     }
 
-    /// Whether a group invite's claim waits for one accepted before it in its membership: it
-    /// goes once that one lands, through the app this phone then holds, or once it ends. A
-    /// claim waiting for the computer is never dropped for a group link.
-    static func waits(_ inviteID: String, in membership: Membership?) -> Bool {
-        guard let claims = membership?.pendingClaims, let index = claims.firstIndex(where: { $0.invite.invite == inviteID }) else {
-            return false
+    /// The claims accepted before a group invite's in its membership that it waits for: it goes
+    /// once they land, through the app this phone then holds, or once they end. A claim waiting
+    /// for the computer is never dropped for a group link. Not one for an app already here, which
+    /// the node holds already: such a claim can wait for its computer for days.
+    static func ahead(_ inviteID: String, in membership: Membership?, apps: [WebApp]) -> [PendingClaim] {
+        guard let membership, let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }),
+              index > 0, membership.pendingClaims[index].invite.isGroup else { return [] }
+        return membership.pendingClaims.prefix(index).filter { claim in
+            !apps.contains { !$0.isStarter && $0.membershipID == membership.id && Discovery.normalizedHost($0.host) == Discovery.normalizedHost(claim.invite.host) }
         }
-        return index > 0 && claims[index].invite.isGroup
+    }
+
+    static func waits(_ inviteID: String, in membership: Membership?, apps: [WebApp]) -> Bool {
+        !ahead(inviteID, in: membership, apps: apps).isEmpty
     }
 
     /// Whether a group invite's claim registers the membership's node again, with the group's
@@ -507,9 +513,9 @@ final class GuestManager: ObservableObject {
     /// Runs the join, or, for a group invite's claim waiting for those before it, starts
     /// those: it follows them (see `run`), and one waiting for another name follows its rename.
     private func start(_ inviteID: String, in membershipID: String) async {
-        if let membership = store[membershipID], Claim.waits(inviteID, in: membership) {
+        let ahead = Claim.ahead(inviteID, in: store[membershipID], apps: registry?.apps ?? [])
+        if !ahead.isEmpty {
             phases[inviteID] = .joining
-            let ahead = membership.pendingClaims.prefix { $0.invite.invite != inviteID }
             let started = ahead.filter { resume($0.invite.invite, in: membershipID) }
             if !started.isEmpty || ahead.contains(where: { inFlight.contains($0.invite.invite) || $0.nameTaken == true }) { return }
         }
@@ -548,7 +554,7 @@ final class GuestManager: ObservableObject {
         if store[id] != nil, GuestCleanup.isRegistering(membership, with: inviteID) { await nodes.guestNode(id)?.stop() }
         // A group claim that waited for this one goes on.
         if membership.pendingClaims.first?.invite.invite == inviteID, let next = membership.pendingClaims.dropFirst().first,
-           Claim.waits(next.invite.invite, in: membership), store[id] != nil {
+           Claim.waits(next.invite.invite, in: membership, apps: registry?.apps ?? []), store[id] != nil {
             resume(next.invite.invite, in: id)
         }
     }
@@ -582,7 +588,7 @@ final class GuestManager: ObservableObject {
         phases[inviteID] = .joining
         await inOrder(in: membershipID) { await self.join(inviteID, in: membershipID) }
         // The group claims that waited for this one go on, or say why they still wait.
-        guard let membership = store[membershipID], !Claim.waits(inviteID, in: membership) else { return }
+        guard let membership = store[membershipID], !Claim.waits(inviteID, in: membership, apps: registry?.apps ?? []) else { return }
         for claim in membership.pendingClaims where claim.invite.isGroup && claim.invite.invite != inviteID {
             resume(claim.invite.invite, in: membershipID)
         }
@@ -600,9 +606,9 @@ final class GuestManager: ObservableObject {
     }
 
     private func join(_ inviteID: String, in membershipID: String) async {
-        if Claim.waits(inviteID, in: store[membershipID]), let node = nodes.guestNode(membershipID) {
+        let ahead = Claim.ahead(inviteID, in: store[membershipID], apps: registry?.apps ?? [])
+        if !ahead.isEmpty, let node = nodes.guestNode(membershipID) {
             // One ahead that ended name-taken carries this one on after its rename (see `start`).
-            let ahead = store[membershipID]?.pendingClaims.prefix { $0.invite.invite != inviteID } ?? []
             if ahead.contains(where: { $0.nameTaken == true }) { return }
             log.notice("invite \(inviteID, privacy: .private(mask: .hash)) waits for the claims before it")
             return await fail(inviteID, in: membershipID, .network, node: node)
