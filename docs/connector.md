@@ -314,7 +314,7 @@ phone.
 | Tool | Arguments | What it does |
 |---|---|---|
 | `guide` | none | The building guide, as `ovenlight guide` prints it |
-| `status` | none | Your apps, their addresses, whether each answers, sharing, feedback, updates, Keep Warm and Pilot Light, as `ovenlight status --json` shows them, without who waited for a starter copy |
+| `status` | none | Your apps, their addresses, whether each answers, sharing, feedback, updates, Keep Warm and Pilot Light, as `ovenlight status --json` shows them, except who waited for this computer to accept their invite, and when |
 | `doctor` | none | The checks `ovenlight doctor` runs, each problem with its fix |
 | `check_app` | `slug` | The checks `ovenlight check` runs: how one app will look and work on the phone |
 | `publish` | `name`, with `port` for a new app, and an existing app's `slug` to update it or change its name | Publishes an app or updates one, keeping the command the connector runs for it |
