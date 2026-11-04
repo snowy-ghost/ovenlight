@@ -379,7 +379,7 @@ class SharingViewTests {
         text(personal).assertIsDisplayed()
         machines.value = listOf(machine.copy(guests = machine.guests.copy(can = setOf("group"))))
         composeRule.waitForIdle()
-        text("A personal invite works once, on one phone, for 7 days, and a group link for up to 10 phones for 3 days. Guests reach only this app.").assertIsDisplayed()
+        text("A personal invite works once, on one phone, for 7 days. A group link lets up to 10 phones join within 3 days. Guests reach only this app.").assertIsDisplayed()
         composeRule.onNodeWithText(personal).assertDoesNotExist()
     }
 
