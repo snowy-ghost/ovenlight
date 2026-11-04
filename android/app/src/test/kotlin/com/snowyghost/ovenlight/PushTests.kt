@@ -50,6 +50,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
@@ -233,6 +234,20 @@ class PushTests {
         notices.enabled = true
         registration.registerAgain()
         assertTrue(registration.notificationsEnabled.value)
+    }
+
+    /** The sleep alert's channel turned off in Android's settings is published as notifications are, for the Pilot Light screen to name. */
+    @Test
+    fun testASleepAlertBlockedInSettingsIsPublished() {
+        val registration = registration()
+        assertTrue(registration.sleepAlertShows.value)
+        notices.blocked += PushChannels.COMPUTERS
+        registration.cameToFront()
+        assertTrue(registration.notificationsEnabled.value)
+        assertFalse("the screen says why the alert won't come", registration.sleepAlertShows.value)
+        notices.blocked -= PushChannels.COMPUTERS
+        registration.registerAgain()
+        assertTrue(registration.sleepAlertShows.value)
     }
 
     @Test
@@ -1283,12 +1298,12 @@ class PushTests {
         val bookmark = WebApp("Docs", URI("https://docs.example.com/"))
         apps = listOf(guide, bookmark)
         push.registerAll()
-        assertEquals("a guest gets no sleep alert", mapOf(PushChannels.app(guide.host) to "House Guide"), notices.made)
+        assertEquals("a guest gets no sleep alert", mapOf(PushChannels.app(guide.host) to "Riley’s House Guide"), notices.made)
         apps = listOf(chores, guide, bookmark)
         push.registerAll()
         assertEquals(
             mapOf(
-                PushChannels.app(chores.host) to "Chores", PushChannels.app(guide.host) to "House Guide", PushChannels.COMPUTERS to PushCopy.COMPUTERS_CHANNEL,
+                PushChannels.app(chores.host) to "Chores", PushChannels.app(guide.host) to "Riley’s House Guide", PushChannels.COMPUTERS to PushCopy.COMPUTERS_CHANNEL,
                 PushChannels.PILOT_LIGHT to "Pilot Light",
             ),
             notices.made,
@@ -1350,7 +1365,7 @@ class PushTests {
         val sealed = sealing.sealPush(app, key)
         delivery.receive(mapOf("s" to sealed), now)
         val shown = PushPresentation("Bins tonight", "Chores", "Green bin out by 8.", host, quiet = false)
-        assertEquals(listOf(FakeNotices.Posted(PushChannels.app(host), "a", shown, sealed)), notices.posted)
+        assertEquals(listOf(FakeNotices.Posted(PushChannels.app(host), "$host a", shown, sealed)), notices.posted)
         val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"id":"d","at":1760300000}"""
         delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
         assertEquals("the sleep alert, on its own channel, opening no app", PushChannels.COMPUTERS to null, notices.posted.last().let { it.channel to it.tap })
@@ -1370,6 +1385,29 @@ class PushTests {
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString("record".toByteArray())), now)
         assertEquals("nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
         assertEquals("each wake runs the mailbox, with its record", listOf(null, "record"), woken)
+    }
+
+    /** Android only: a shared app's channel names its owner, so Android's list tells it from the phone's own app of the same name. */
+    @Test
+    fun testASharedAppsChannelNamesItsOwner() {
+        val own = WebApp("Recipes", URI("https://recipes.tailabc123.ts.net/"), discovered = true)
+        val riley = WebApp("Recipes", URI("https://recipes.taildef456.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val channels = PushChannels.of(listOf(own, riley))
+        assertEquals("Recipes", channels[PushChannels.app(own.host)])
+        assertEquals("Riley’s Recipes", channels[PushChannels.app(riley.host)])
+    }
+
+    /** Two apps' messages with the same ID each show: one never replaces the other, or comes quietly as seen before. */
+    @Test
+    fun testTwoAppsMessagesWithTheSameIDBothShow() = runTest {
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore()), { true }) {}
+        val now = Instant.ofEpochSecond(1_760_300_060)
+        for (host in listOf("chores.example.ts.net", "guide.other.ts.net")) {
+            val key = keys.key(host, owner = false, create = true)!!
+            delivery.receive(mapOf("s" to sealing.sealPush("""{"v":1,"kind":"app","host":"$host","app":"A","title":"Hi","id":"a","at":1760300000}""", key)), now)
+        }
+        assertEquals(2, notices.posted.map { it.id }.toSet().size)
+        assertFalse("the second came as seen before", notices.posted.last().shown.quiet)
     }
 
     /** An app turned off in its menu shows nothing that arrives for it, though its connector hasn't heard yet and still sends. */
@@ -1442,7 +1480,7 @@ class PushTests {
      * Android only: a key that fails to open once is not missing: it waits for the next try
      * rather than being replaced, which would leave what was sealed to it unopenable. One the
      * Keystore key never sealed, a Keystore key that's gone or invalid, and one Keystore refuses
-     * without saying the refusal may pass are replaced.
+     * for good are replaced.
      */
     @Test
     fun testAKeyThatFailsToOpenOnceIsNotReplaced() {
@@ -1459,11 +1497,12 @@ class PushTests {
         assertArrayEquals("the next try opens it", key, keys.key(host, owner = true, create = true))
 
         // Keystore's refusals come as an InvalidKeyException. Before Android 13, which can't say
-        // whether one may pass, it's replaced, or a key blob KeyMint refuses for good would leave
-        // push silent (from 13: testAKeyKeystoreSaysMayPassWaits).
+        // whether one may pass, one launch's refusal waits and a later launch's replaces it, or a
+        // key blob KeyMint refuses for good would leave push silent (from 13: testAKeyKeystoreSaysMayPassWaits).
         seal.failure = InvalidKeyException("Keystore operation failed")
-        val refused = keys.key(host, owner = true, create = true)
-        assertNotNull("a key Keystore refuses with no word that it may pass is replaced", refused)
+        assertNull("a refusal in one launch waits", keys.key(host, owner = true, create = true))
+        val refused = PushKeys(file, seal, sealing, launch = "later").key(host, owner = true, create = true)
+        assertNotNull("refused in a later launch too, it's replaced", refused)
         assertFalse(key.contentEquals(refused))
         seal.failure = KeyPermanentlyInvalidatedException()
         val invalidated = keys.key(host, owner = true, create = true)
@@ -1884,6 +1923,40 @@ class PushTests {
         assertEquals("registered again", 2, posted.size)
         assertNull("without the address", posted.last()["to"])
         assertEquals("one claim for this return to the front", 2, relay.calls.size - before)
+    }
+
+    /**
+     * A rebind while no computer was heard, as in the background, registers each app again: a
+     * connector may have dropped the address when the relay lost the row, with nothing to see
+     * in the registration, which is the same as before.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARebindRegistersAgain() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        val posted = mutableListOf<JsonObject>()
+        val send: Send = { request ->
+            posted += json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+        }
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        val registered = posted.single()
+        // The relay lost the row: the next PUT gets a 401, and the claim's challenge is answered.
+        var lost = true
+        relay.answer = { if (it.method == "PUT" && it.body["secret"] != null && lost) FetchResponse(401, "{}".toByteArray()).also { lost = false } else relay.honest(it) }
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals(listOf("PUT /v1/phone", "POST /v1/phone/claim", "PUT /v1/phone"), relay.requests().takeLast(3))
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertEquals("registered again", 2, posted.size)
+        assertEquals("with the address, as before", registered, posted.last())
     }
 
     /** A new address (Firebase's token or installation ID) unbinds the old one with its secret, best effort, and claims the new one. */
@@ -2438,6 +2511,37 @@ class PushKeySealTests {
         }
     }
 
+    /**
+     * Below 13, where Keystore can't say a refusal may pass, a seal refused in one launch keeps
+     * the key every other push key is sealed under, and one refused in a later launch too gives
+     * way to a new one (opens: testAKeyThatFailsToOpenOnceIsNotReplaced).
+     */
+    @Test
+    @Config(sdk = [30])
+    fun testOneLaunchsRefusalsBelowAndroid13KeepTheKeys() {
+        val file = File.createTempFile("push-keys", ".json").also { it.delete() }
+        try {
+            val seal = FlakySeal()
+            val first = PushKeys(file, seal, FakeSealing(), launch = "first")
+            val chores = first.key("chores.example.ts.net", owner = true, create = true)!!
+            seal.sealFailure = InvalidKeyException("Keystore operation failed")
+            assertNull("no key for now", first.key("guide.other.ts.net", owner = false, create = true))
+            seal.sealFailure = null
+            assertArrayEquals("the saved key still opens", chores, first.key("chores.example.ts.net", owner = true, create = false))
+            seal.sealFailure = InvalidKeyException("Keystore operation failed")
+            assertNull("refused again after it worked", first.key("guide.other.ts.net", owner = false, create = true))
+            val later = PushKeys(file, seal, FakeSealing(), launch = "later")
+            seal.sealFailure = InvalidKeyException("Keystore operation failed")
+            assertNull(later.key("guide.other.ts.net", owner = false, create = true))
+            seal.sealFailure = null
+            assertNotNull(later.key("guide.other.ts.net", owner = false, create = true))
+            assertNull("the keys sealed under the old one open no more", later.key("chores.example.ts.net", owner = true, create = false))
+        } finally {
+            file.delete()
+            File("${file.path}.refused").delete()
+        }
+    }
+
     /** It has no lock limit, so a locked phone opens a wake's revocation, and it's made once there is none, under the alias phones have. */
     @Test
     fun testThePushKeysKeyWorksWhileLocked() = StandInKeystore().use { keystore ->
@@ -2548,7 +2652,7 @@ class PushMessageTests {
 
         delivery.receive(mapOf("s" to sealed), now.plusSeconds(5))
         val again = notices.posted.last()
-        assertEquals("under the same ID, so it replaces itself", "a1", again.id)
+        assertEquals("under the same ID, so it replaces itself", shown.id, again.id)
         assertTrue("the same message again comes quietly", again.shown.quiet)
 
         notices.posted.clear()

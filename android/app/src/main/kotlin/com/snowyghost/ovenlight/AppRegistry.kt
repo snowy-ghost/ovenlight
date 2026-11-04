@@ -47,6 +47,9 @@ class AppRegistry(
         /** Deletes the data store itself, now or, while a web view still uses it, at the next launch. */
         suspend fun delete(store: UUID)
 
+        /** Gives the store taking [from]'s place whom its computer takes this phone for, as the app stays. */
+        suspend fun carryPerson(from: UUID, to: UUID) {}
+
         /** Every data store there is. */
         suspend fun stores(): List<UUID>
 
@@ -283,7 +286,10 @@ class AppRegistry(
         val old = apps.firstOrNull { it.id == id }?.dataStoreID ?: return@withContext
         webData.discard(id)
         DownloadShelf.drop(id)
-        apps = apps.map { if (it.id == id) it.copy(dataStoreID = UUID.randomUUID()) else it }
+        // The app keeps its notification key, so its computer takes this phone for the same person.
+        val new = UUID.randomUUID()
+        webData.carryPerson(old, new)
+        apps = apps.map { if (it.id == id) it.copy(dataStoreID = new) else it }
         save()
         removeDataStore(old)
     }

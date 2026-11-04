@@ -490,7 +490,7 @@ func lowerASCII(s string) string {
 type phoneNets struct {
 	own    []netip.Prefix // each interface's address and prefix
 	nat64  netip.Prefix   // the default network's own NAT64 prefix, if it has one
-	unread bool           // no list of the interfaces has been read yet
+	unread bool           // no list of the interfaces has been read since the last network change
 }
 
 var wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
@@ -502,7 +502,7 @@ var wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
 // public addresses and its neighbors' global IPv6 addresses are refused too, and
 // neither does an endpoint of the route's node, so the home's public IPv4 behind
 // NAT, where many routers answer, is refused. Until the phone's networks have been
-// read, nothing but a peer passes. isPeer has just read a status at most
+// read since the last network change, nothing but a peer passes. isPeer has just read a status at most
 // peersFresh old, and the node is running.
 func (p *proxy) allowed(ctx context.Context, n upstream, ip netip.Addr, port uint16) (netip.AddrPort, error) {
 	ip = ip.Unmap().WithZone("")

@@ -94,6 +94,10 @@ data class PilotLightScreenState(
     val notificationsOff: Boolean = false,
     /** Ovenlight's notification settings in the phone's Settings. */
     val openNotificationSettings: () -> Unit = {},
+    /** Android shows the sleep alert: not blocked with the rest, nor its channel alone. */
+    val sleepAlertShows: Boolean = true,
+    /** The sleep alert's channel in the phone's Settings. */
+    val openSleepAlertSettings: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The computers that didn't answer: their sleep alert shows read-only, since the connector holds it. */
     val away: Set<String> = emptySet(),
@@ -113,7 +117,8 @@ data class PilotLightScreenState(
     val name: (slug: String, host: String) -> String = { slug, _ -> slug },
     val problem: String? = null,
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
-    val restore: () -> Unit = {},
+    /** Asks Play again, then calls its argument with what it found to say when nothing else on the screen does. */
+    val restore: (found: (String?) -> Unit) -> Unit = { it(null) },
     val manage: () -> Unit = {},
     /** Opens a message to the team in the mail app; the draft when the phone has none. */
     val tellUs: () -> MailDraft? = { null },
@@ -138,6 +143,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val alertsWanted by store.alertsWanted.collectAsState()
     val alertProblems by store.alertProblems.collectAsState()
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
+    val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
     LaunchedEffect(Unit) {
@@ -152,6 +158,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
+        sleepAlertShows = sleepAlertShows, openSleepAlertSettings = { RuntimePermissions.openNotificationSettings(context, PushChannels.COMPUTERS) },
         appsOn = { host -> machines.firstOrNull { host in it.hosts }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
             machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name
@@ -159,7 +166,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         },
         problem = problem,
         buy = store::buy,
-        restore = { model.pilotLightRestore() },
+        restore = model::pilotLightRestore,
         manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).copy(subject = PilotLightCopy.CHANNEL).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
@@ -176,8 +183,10 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
     val restore by rememberUpdatedState(state.restore)
     var shown by remember { mutableStateOf(false) }
+    // What Restore purchases found, for this visit: a return from elsewhere restores too, and says nothing.
+    var restored by remember { mutableStateOf<String?>(null) }
     LifecycleResumeEffect(Unit) {
-        if (shown) restore() else shown = true
+        if (shown) restore {} else shown = true
         onPauseOrDispose {}
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
@@ -201,6 +210,12 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                             Warning(PilotLightCopy.NOTIFICATIONS_OFF, Modifier.padding(horizontal = 16.dp))
                             TextButton(onClick = state.openNotificationSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
                         }
+                    } else if (!state.sleepAlertShows && state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }) {
+                        // Only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
+                        Column {
+                            Warning(PilotLightCopy.SLEEP_ALERT_BLOCKED, Modifier.padding(horizontal = 16.dp))
+                            TextButton(onClick = state.openSleepAlertSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
+                        }
                     }
                 }
                 // Off only once the computers have answered: another purchase may still cover.
@@ -218,7 +233,16 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
-                TextButton(onClick = state.restore) { Text(PilotLightCopy.RESTORE) }
+                TextButton(onClick = {
+                    restored = null
+                    state.restore { restored = it }
+                }) { Text(PilotLightCopy.RESTORE) }
+                restored?.let {
+                    Text(
+                        it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
                 TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
             }
             Computers(state, alertHost)
@@ -286,7 +310,7 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                         SettingsGroup(header = PilotLightCopy.computerFirst(computer.status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }) {
                             row { shape ->
                                 SettingsRow(
-                                    shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = computer.status.watched), icon = R.drawable.ic_notifications,
+                                    shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = computer.status.watched, shows = state.sleepAlertShows), icon = R.drawable.ic_notifications,
                                     onClick = { sheetFor = host },
                                 )
                             }

@@ -376,6 +376,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     val phase = state.phases[invite.invite]?.takeUnless { it is JoinPhase.Joined && state.apps.none { app -> app.id == it.app } }
     // Any app can send the link, so while the question asks, an overlay can't tap Join.
     if (phase == null || phase is JoinPhase.NameTaken) GuardedFromOverlays()
+    val guard = rememberOverlayGuard()
     val preflight = state.preflight(invite)
     // The invited app once it's on this phone, joined now or before. Its icon can't be fetched
     // until joining gives this phone access to its computer; adding the app fetches it, so the
@@ -426,8 +427,10 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     val actions: @Composable () -> Unit = {
         Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             @Composable
-            fun primary(label: String, enabled: Boolean = true, action: () -> Unit) = Button(
-                onClick = action, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            fun primary(label: String, enabled: Boolean = true, joins: Boolean = false, action: () -> Unit) = Button(
+                // Below Android 12 the guard can't hide overlays, so a tap through one doesn't join.
+                onClick = if (joins) guard.tap(action) else action, enabled = enabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (joins) guard.modifier else Modifier),
             ) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
             }
@@ -439,7 +442,9 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     primary(open) { state.open(preflight.app) }
                     // A new invite after the owner removed the app must reach its connector. A
                     // group link names the person, as this phone's claim answered or whoami says.
-                    TextButton(onClick = { state.accept(invite, if (invite.isGroup) state.knownName(invite) else null) }) { Text(stringResource(R.string.join_again)) }
+                    TextButton(
+                        onClick = guard.tap { state.accept(invite, if (invite.isGroup) state.knownName(invite) else null) }, modifier = guard.modifier,
+                    ) { Text(stringResource(R.string.join_again)) }
                 }
                 phase is JoinPhase.Failed && phase.error.isRetryable -> {
                     if (starter != null) {
@@ -453,7 +458,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     }
                 }
                 phase is JoinPhase.NameTaken -> {
-                    primary(stringResource(R.string.join_join), enabled = typed != null, action = join)
+                    primary(stringResource(R.string.join_join), enabled = typed != null, joins = true, action = join)
                     TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                         Text(stringResource(R.string.join_stop))
                     }
@@ -461,7 +466,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                 phase is JoinPhase.Failed || (phase == null && preflight is Preflight.Refused) -> primary(stringResource(R.string.join_done), action = close)
                 phase != null -> if (starter != null) primary(open) { state.open(starter) }
                 else -> {
-                    primary(stringResource(R.string.join_join), enabled = !invite.isGroup || typed != null, action = join)
+                    primary(stringResource(R.string.join_join), enabled = !invite.isGroup || typed != null, joins = true, action = join)
                     TextButton(onClick = close) { Text(stringResource(R.string.not_now)) }
                 }
             }

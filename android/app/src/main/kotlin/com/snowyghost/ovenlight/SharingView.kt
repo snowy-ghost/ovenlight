@@ -650,7 +650,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                         NotShareableFooter(app.slug)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Footer(stringResource(R.string.sharing_share_footer))
+                            Footer(stringResource(if (machine.guests.offersGroupInvites) R.string.sharing_share_footer_groups else R.string.sharing_share_footer))
                             if (app.guestsKeepCopies) {
                                 Footer(stringResource(R.string.sharing_guests_keep_copies_footer, app.name))
                             } else if (app.keepWarm == "owner") {

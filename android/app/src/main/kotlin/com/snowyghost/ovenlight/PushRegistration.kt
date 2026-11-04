@@ -91,6 +91,11 @@ class PushRegistration(
     /** Android shows Ovenlight's notifications at all, as it said at the last return or change. */
     val notificationsEnabled: StateFlow<Boolean> = enabled
 
+    private val sleepShows = MutableStateFlow(sleep())
+
+    /** Android shows the sleep alert ([sleep]), as it said at the last return or change. */
+    val sleepAlertShows: StateFlow<Boolean> = sleepShows
+
     /** The channels made, by ID, with their names, so a look makes none again. */
     private var channels: Map<String, String>? = null
 
@@ -196,6 +201,7 @@ class PushRegistration(
     fun cameToFront() {
         // Back from Android's settings, say.
         enabled.value = notices.enabled
+        sleepShows.value = sleep()
         sent.clear()
         failed = null
         claimDue = true
@@ -211,6 +217,7 @@ class PushRegistration(
      */
     fun registerAgain() {
         enabled.value = notices.enabled
+        sleepShows.value = sleep()
         sent.clear()
         stale += sending.keys
         registerAll()

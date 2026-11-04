@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -37,6 +38,21 @@ class ShareConfirmationTests {
 
     @Test
     fun testTheConfirmationGuardsItsWindowFromOverlays() = assertTrue(guarded())
+
+    /** Below 12, where the window takes taps through another app's overlay, Send alone drops one, and Don't send takes it. */
+    @Test
+    @Config(sdk = [30])
+    fun testSendDropsATapThroughAnOverlayOnAndroid11() {
+        val app = WebApp("Recipe Box", URI("https://recipebox.tail1.ts.net/"), membershipID = "m-Riley", sharedBy = "Riley")
+        val answers = mutableListOf<String>()
+        composeRule.setContent { ShareConfirmation(app, onDismiss = { answers += "dismiss" }, onSend = { answers += "send" }) }
+        val decor = (composeRule.onNodeWithText(ShareCopy.send).fetchSemanticsNode().root as ViewRootForTest).view.rootView
+        composeRule.tap(decor, ShareCopy.send, obscured = true)
+        assertEquals("a tap through an overlay doesn't send", emptyList<String>(), answers)
+        composeRule.tap(decor, ShareCopy.dontSend, obscured = true)
+        composeRule.tap(decor, ShareCopy.send, obscured = false)
+        assertEquals(listOf("dismiss", "send"), answers)
+    }
 
     /** As the join question: below 12 the guard would drop every tap under a screen-dimming app. */
     @Test

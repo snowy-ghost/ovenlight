@@ -213,6 +213,23 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.UNAVAILABLE, BillingProblem.Offline.message, "Try again")
     }
 
+    /** A Restore purchases they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
+    @Test
+    fun testARestoreTheyTappedSaysWhatPlayFound() {
+        var found: String? = PilotLightCopy.RESTORE_NONE
+        composeRule.setContent { PilotLightScreen(PilotLightScreenState(plans = listOf(yearly, monthly), restore = { it(found) }), onBack = {}) }
+        assertLacks(PilotLightCopy.RESTORE_NONE)
+        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        assertShows(PilotLightCopy.RESTORE_NONE)
+        found = BillingProblem.Offline.message
+        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        assertShows(BillingProblem.Offline.message)
+        assertLacks(PilotLightCopy.RESTORE_NONE)
+        found = null
+        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        assertLacks(BillingProblem.Offline.message)
+    }
+
     /**
      * Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the
      * way to its settings, and goes as they come back on. Each app's menu switch reads off
@@ -253,7 +270,7 @@ class PilotLightScreenTests {
     private val computer = PilotLightCopy.computer(null, listOf("Recipes"))
 
     private fun alerting(alert: SleepAlert?, name: String? = null, checkedIn: java.time.Instant? = java.time.Instant.EPOCH) =
-        mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name, checkedIn = checkedIn)))
+        mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name, checkedIn = checkedIn, answered = java.time.Instant.EPOCH)))
 
     private fun openSheet() = composeRule.onNodeWithText(PilotLightCopy.SLEEP_ALERT).performScrollTo().performClick()
 
@@ -283,10 +300,6 @@ class PilotLightScreenTests {
         assertEquals("riley-mini", view.computer)
         assertEquals("a quiet window of no length is none", null, PilotLightStatus.decode("""{"alerts": true, "quiet": {"from": "07:00", "to": "07:00"}}""".toByteArray()).sleepAlert?.quiet)
         assertEquals("a view without alerts has none", null, PilotLightStatus.decode("""{"active": true}""".toByteArray()).sleepAlert)
-        assertEquals(
-            "nor does an older connector's, without alertsDefault",
-            null, PilotLightStatus.decode("""{"active": true, "alerts": true}""".toByteArray()).sleepAlert,
-        )
 
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(view))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
@@ -309,6 +322,50 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.SLEEP_ALERT)
         state = state.copy(computers = alerting(SleepAlert(on = true)), active = false)
         assertLacks(PilotLightCopy.SLEEP_ALERT)
+    }
+
+    /**
+     * Android only: with the sleep alert's channel turned off in Android's settings, and the
+     * app's on, the screen says so with the way to it, and the row doesn't wait to be watched.
+     */
+    @Test
+    fun testASleepAlertBlockedInSettingsIsNamed() {
+        var opened = 0
+        var state by mutableStateOf(
+            PilotLightScreenState(
+                active = true, boughtHere = true, computers = alerting(SleepAlert(on = true), checkedIn = null),
+                sleepAlertShows = false, openSleepAlertSettings = { opened++ },
+            ),
+        )
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED, "Open settings", PilotLightCopy.ALERT_BLOCKED)
+        assertLacks(PilotLightCopy.ALERT_NOT_WATCHED)
+        composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
+        assertEquals(1, opened)
+        state = state.copy(notificationsOff = true)
+        assertShows(PilotLightCopy.NOTIFICATIONS_OFF)
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(notificationsOff = false, sleepAlertShows = true)
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED, "Open settings")
+        assertShows(PilotLightCopy.ALERT_NOT_WATCHED)
+    }
+
+    /** Android's setting blocks nothing the person wants when no computer's sleep alert is on: off on purpose, answered too old to have one, or none there. A computer not heard from this launch may have it on. */
+    @Test
+    fun testTheBlockedSleepAlertWarningWaitsForAnAlertThatIsOn() {
+        var state by mutableStateOf(
+            PilotLightScreenState(active = true, boughtHere = true, computers = alerting(SleepAlert(on = false), checkedIn = null), sleepAlertShows = false),
+        )
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = alerting(null))
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = emptyMap())
+        assertLacks(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, expires = java.time.Instant.EPOCH))))
+        assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED)
+        state = state.copy(computers = alerting(SleepAlert(on = true), checkedIn = null))
+        assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED)
     }
 
     /** On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it. */

@@ -62,6 +62,10 @@ class WebProfiles(
         if (!deleted) ProfileDeletions.enqueue(context, name)
     }
 
+    override suspend fun carryPerson(from: UUID, to: UUID) {
+        withContext(Dispatchers.IO) { CopyStore.shared.carryPerson(from, to) }
+    }
+
     override suspend fun sweepCopies(keeping: Set<UUID>) = withContext(Dispatchers.IO) {
         CopyStore.shared.sweep(keeping)
         mailbox.sweepStaged(keeping)

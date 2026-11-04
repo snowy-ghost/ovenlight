@@ -77,7 +77,9 @@ interface Sealing {
  * in noBackupFilesDir, each sealed by [seal] under its host: no backup brings them to another
  * phone, which makes and registers its own. Never logged.
  */
-class PushKeys(private val file: File, private val seal: CopySeal, private val sealing: Sealing) {
+class PushKeys(private val file: File, private val seal: CopySeal, private val sealing: Sealing, launch: String = THIS_LAUNCH) {
+    private val refusals = Refusals(File("${file.path}.refused"), launch)
+
     class AppKey(val host: String, val owner: Boolean, val key: ByteArray)
 
     /** A key as the file keeps it: sealed, in standard base64. */
@@ -90,7 +92,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
      * while Keystore refuses or the file can't be written, and while the saved one won't open
      * just now: what needs it waits for the next try. Only a key that's broken is replaced: one
      * its key never sealed, a Keystore key that's gone or invalid for good, or one Keystore
-     * refuses without saying the refusal may pass, as a key blob KeyMint refuses for good.
+     * refuses for good ([Refusals]), as a key blob KeyMint refuses after a firmware update.
      */
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
@@ -202,7 +204,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     fun binding(): Result<Binding?> = runCatching {
         if (!bindingFile.exists()) return@runCatching null
         try {
-            json.decodeFromString<Binding>(seal.open(bindingFile.readBytes(), BINDING).decodeToString())
+            json.decodeFromString<Binding>(unsealed(bindingFile.readBytes(), BINDING).decodeToString())
         } catch (e: Exception) {
             // One that doesn't parse is broken too: an IllegalArgumentException.
             if (e.broken()) null else throw e
@@ -213,30 +215,32 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     @Synchronized
     fun bind(binding: Binding): Boolean = runCatching { CopyStore.write(bindingFile, sealed(json.encodeToString(binding).toByteArray(), BINDING)) }.isSuccess
 
-    private fun open(host: String, saved: Saved): ByteArray = seal.open(Base64.getDecoder().decode(saved.key), host)
+    private fun open(host: String, saved: Saved): ByteArray = unsealed(Base64.getDecoder().decode(saved.key), host)
 
-    /** Broken for good: sealed under another key, one that's gone or invalid, or one Keystore refuses without saying it may pass, as a key blob KeyMint refuses for good. */
+    private fun unsealed(sealed: ByteArray, name: String): ByteArray = seal.open(sealed, name).also { refusals.worked() }
+
+    /** Broken for good: sealed under another key, one that's gone or invalid, or one Keystore refuses for good ([Refusals]). */
     private fun Exception.broken(): Boolean = this is AEADBadTagException || this is MissingKeyException || this is KeyPermanentlyInvalidatedException ||
-        this is IllegalArgumentException || (this is InvalidKeyException && !mayPass())
+        this is IllegalArgumentException || (this is InvalidKeyException && refusals.broken(this))
 
     private fun opened(host: String, saved: Saved): ByteArray? = runCatching { open(host, saved) }.getOrNull()
 
     /**
-     * [key] sealed under [host]. A key refused twice, and not with Keystore's word that the
-     * refusal may pass, is missing (as before the first key) or broken for good, so a new one
+     * [key] sealed under [host]. A key refused twice, and not by a refusal that may pass
+     * ([Refusals]), is missing (as before the first key) or broken for good, so a new one
      * takes its place: the keys sealed under the old one open no more, and each app makes and
      * registers a new key as it would a first.
      */
     private fun sealed(key: ByteArray, host: String): ByteArray {
         repeat(2) { tries ->
             try {
-                return seal.seal(key, host)
+                return seal.seal(key, host).also { refusals.worked() }
             } catch (refusal: GeneralSecurityException) {
-                if (tries == 1 && refusal.mayPass()) throw refusal
+                if (tries == 1 && !refusals.broken(refusal)) throw refusal
             }
         }
         seal.newKey()
-        return seal.seal(key, host)
+        return seal.seal(key, host).also { refusals.worked() }
     }
 
     /**

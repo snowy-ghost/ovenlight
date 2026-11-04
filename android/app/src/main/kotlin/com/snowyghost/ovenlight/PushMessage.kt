@@ -246,10 +246,13 @@ object PushChannels {
 
     fun app(host: String) = APP + Discovery.normalizedHost(host)
 
-    /** The channels [apps] want, by ID, with their names: the sleep alert's and Pilot Light's own only on an owner's phone. */
+    /**
+     * The channels [apps] want, by ID, with their names: a shared app's names whose it is, as its
+     * tile does. The sleep alert's and Pilot Light's own only on an owner's phone.
+     */
     fun of(apps: List<WebApp>): Map<String, String> {
         val connected = apps.filter { it.hasConnector }
-        val channels = connected.associate { app(it.host) to it.name }
+        val channels = connected.associate { app(it.host) to if (it.isShared && it.sharedBy != null) "${it.sharedBy}’s ${it.name}" else it.name }
         return if (connected.any { !it.isShared }) channels + (COMPUTERS to PushCopy.COMPUTERS_CHANNEL) + (PILOT_LIGHT to PilotLightCopy.CHANNEL) else channels
     }
 }
@@ -332,8 +335,10 @@ class PushDelivery(
         val key = message.key?.takeIf { it.isNotEmpty() && (message.kind == "down" || message.kind == "up") }
         // FCM may hand them over out of order: the older one shows nothing.
         if (key != null && seen.superseded(key, message.at, now, allClear = message.kind == "up")) return
-        val shown = PushPresentation.of(message, now, seen.note(message.id, message.at, message.until, now)) ?: return
-        notices.post(channel, key ?: message.id, shown, sealed.takeIf { message.kind == "app" })
+        // Another's message under the same ID neither replaces it nor comes quietly as seen: an app's is under its host.
+        val id = "${message.host?.let(Discovery::normalizedHost) ?: message.kind} ${message.id}"
+        val shown = PushPresentation.of(message, now, seen.note(id, message.at, message.until, now)) ?: return
+        notices.post(channel, key ?: id, shown, sealed.takeIf { message.kind == "app" })
         key?.let { seen.shown(it, message.at, now) }
     }
 }

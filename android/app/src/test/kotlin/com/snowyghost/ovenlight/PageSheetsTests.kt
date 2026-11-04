@@ -1,6 +1,9 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -10,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,6 +32,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowViewRootImpl
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.shadows.ShadowSystemClock
@@ -134,6 +139,29 @@ class PageSheetsTests {
     @Config(sdk = [30])
     fun testThePromptTakesTapsUnderADimmerOnAndroid11() = assertFalse(promptGuarded())
 
+    /**
+     * Android only: below 12, where the window takes taps through another app's overlay, Allow
+     * alone drops one and says why, while Don't allow takes it.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun testAllowDropsATapThroughAnOverlayOnAndroid11() {
+        val answers = mutableListOf<Boolean>()
+        var prompt by mutableStateOf(PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it }))
+        val window = showPrompt { prompt }
+        focus(window(), true)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
+        composeRule.tap(window(), "Allow", obscured = true)
+        assertEquals("a tap through an overlay doesn't allow", emptyList<Boolean>(), answers)
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.page_obscured_tap), ShadowToast.getTextOfLatestToast())
+        composeRule.tap(window(), "Allow", obscured = false)
+        assertEquals(listOf(true), answers)
+        prompt = PageCapture.Prompt(MediaCaptureType.Microphone, null, DialogAnswer(false) { answers += it })
+        composeRule.waitForIdle()
+        composeRule.tap(window(), "Don’t allow", obscured = true)
+        assertEquals(listOf(true, false), answers)
+    }
+
     /** Android only: a go-ahead counts once its window has focus and has waited since it showed or last took focus. */
     @Test
     fun testAGoAheadCountsAfterTheWaitWithFocus() {
@@ -188,4 +216,21 @@ class PageSheetsTests {
         }
         composeRule.waitForIdle()
     }
+}
+
+/** A finger's tap at [label]'s middle, sent to [root] as Android sends one, through another app's overlay when [obscured]. */
+internal fun ComposeTestRule.tap(root: View, label: String, obscured: Boolean) {
+    val at = onNodeWithText(label).fetchSemanticsNode().boundsInWindow.center
+    val start = SystemClock.uptimeMillis()
+    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+        val pointer = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        val coords = MotionEvent.PointerCoords().apply { x = at.x; y = at.y; pressure = 1f; size = 1f }
+        val event = MotionEvent.obtain(
+            start, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, if (obscured) MotionEvent.FLAG_WINDOW_IS_OBSCURED else 0,
+        )
+        runOnUiThread { root.dispatchTouchEvent(event) }
+        event.recycle()
+    }
+    waitForIdle()
 }

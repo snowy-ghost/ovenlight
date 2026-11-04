@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -20,6 +21,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -67,6 +69,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -1134,7 +1140,46 @@ internal fun goAheadCounts(focused: Boolean, sinceMillis: Long, nowMillis: Long)
 internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
     val focused = LocalWindowInfo.current.isWindowFocused
     val since = remember(prompt, focused) { SystemClock.uptimeMillis() }
-    TextButton(onClick = { if (goAheadCounts(focused, since, SystemClock.uptimeMillis())) onClick() }) { Text(label) }
+    UnobscuredButton(label) { if (goAheadCounts(focused, since, SystemClock.uptimeMillis())) onClick() }
+}
+
+/**
+ * A prompt's go-ahead, which below Android 12, where its window takes taps through another
+ * app's overlay (see [GuardedFromOverlays]), drops such a tap and says why, as Android's own
+ * permission prompts did. Everything else on the screen still takes taps under a screen dimmer.
+ */
+@Composable
+internal fun UnobscuredButton(label: String, onClick: () -> Unit) {
+    val guard = rememberOverlayGuard()
+    TextButton(onClick = guard.tap(onClick), modifier = guard.modifier) { Text(label) }
+}
+
+/** What [UnobscuredButton] does, for a button of another look: its [modifier] on the button, and its click through [tap]. */
+internal class OverlayGuard(private val context: Context) {
+    private var obscured = false
+
+    val modifier = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Press) {
+                    obscured = Build.VERSION.SDK_INT < 31 && event.motionEvent?.let { it.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 } == true
+                }
+            }
+        }
+    }
+
+    fun tap(onClick: () -> Unit): () -> Unit = {
+        if (obscured) Toast.makeText(context, R.string.page_obscured_tap, Toast.LENGTH_LONG).show() else onClick()
+        // A press with no touch, from TalkBack say, counts.
+        obscured = false
+    }
+}
+
+@Composable
+internal fun rememberOverlayGuard(): OverlayGuard {
+    val context = LocalContext.current
+    return remember { OverlayGuard(context) }
 }
 
 /** Chrome's way out of a page's dialog loop, on each dialog in its run ([PageEdges.nextInRun], [PageEdges.quietDialogs]). */

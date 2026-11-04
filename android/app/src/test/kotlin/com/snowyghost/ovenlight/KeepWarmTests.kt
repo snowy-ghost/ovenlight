@@ -13,8 +13,10 @@ import java.security.InvalidKeyException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
@@ -55,6 +57,20 @@ import org.robolectric.util.ReflectionHelpers
 private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
 
 private val CopyReply.text: String get() = body.decodeToString()
+
+/** A seal that refuses its next [refusals] seals with [refusal], as Keystore does below Android 13. */
+private class Refusing(key: SecretKey) : KeySeal(key) {
+    var refusals = 0
+    var refusal: () -> Exception = { InvalidKeyException() }
+
+    override fun seal(plain: ByteArray, name: String): ByteArray {
+        if (refusals > 0) {
+            refusals--
+            throw refusal()
+        }
+        return super.seal(plain, name)
+    }
+}
 
 /**
  * Keep Warm's copies, as `KeepWarmTests.swift` has them: the manifest, the store and its seal,
@@ -392,6 +408,28 @@ class KeepWarmTests {
         assertEquals("whom its computer took the phone for went with the copy", "guest:p-sam", store.person(kept))
     }
 
+    /** The launch sweep never cuts off a whoami's record mid-write, and a write a crash left half done still goes. */
+    @Test
+    fun testTheSweepNeverCutsOffAWhoamisRecord() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store)
+        val record = File(store.root.parentFile, "people/${id.toString().uppercase()}")
+        val leftover = File(record.parentFile, "${record.name}.${UUID.randomUUID()}.new").apply { writeText("guest:p-annie") }
+        val sweeping = AtomicBoolean(true)
+        val sweeper = thread { while (sweeping.get()) store.sweep(setOf(id)) }
+        try {
+            repeat(2_000) { n ->
+                val person = if (n % 2 == 0) "guest:p-annie" else "guest:p-sam"
+                store.see(person, id)
+                assertEquals("the move to $person was lost", person, record.readText())
+            }
+        } finally {
+            sweeping.set(false)
+            sweeper.join()
+        }
+        assertFalse(leftover.exists())
+    }
+
     /** Each look asks whom a copy's computer takes the phone for on the main thread, so it reads no file once warm has. */
     @Test
     fun testALookReadsNoRecordOnceWarmHasReadIt() {
@@ -562,6 +600,80 @@ class KeepWarmTests {
         saveCopy(recipeBox, store, id)
         val copy = store.copy(id)!!
         assertEquals(recipeBox[2].body, copy.body(copy.manifest.entries[2])?.decodeToString())
+    }
+
+    /**
+     * Android only: below 13, where Keystore can't say a refusal may pass, a key refused in one
+     * launch keeps every copy, and is replaced once a later launch is refused too, unless the
+     * key worked in between. A key that's missing is made at once, as for the first copy.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun testOneLaunchsRefusalsBelowAndroid13KeepTheCopies() {
+        val seal = Refusing(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val root = File(Files.createTempDirectory("copies").toFile().also(roots::add), "copies")
+        val first = CopyStore(root, seal, launch = "first")
+        val kept = saveCopy(recipeBox, first)
+        val id = UUID.randomUUID()
+        val body = recipeBox[0].body
+        seal.refusals = 4
+        repeat(2) { assertThrows(InvalidKeyException::class.java) { first.writeBody(body.toByteArray(), sha(body), id) } }
+        assertNotNull("one launch's refusals keep the copy", first.copy(kept))
+
+        first.writeBody(body.toByteArray(), sha(body), id)
+        val second = CopyStore(root, seal, launch = "second")
+        seal.refusals = 2
+        assertThrows("the key worked since, so this launch's refusal is the first", InvalidKeyException::class.java) {
+            second.writeBody(recipeBox[1].body.toByteArray(), sha(recipeBox[1].body), id)
+        }
+        assertTrue(second.exists(kept))
+
+        val third = CopyStore(root, seal, launch = "third")
+        seal.refusals = 2
+        third.writeBody(recipeBox[1].body.toByteArray(), sha(recipeBox[1].body), id)
+        assertFalse("refused in a later launch too, the key gives way", third.exists(kept) || third.hasBody(sha(body), id))
+        assertTrue(third.hasBody(sha(recipeBox[1].body), id))
+
+        seal.refusal = { MissingKeyException() }
+        seal.refusals = 2
+        third.writeBody(recipeBox[2].body.toByteArray(), sha(recipeBox[2].body), UUID.randomUUID())
+        assertFalse("a missing key is made in the same launch", third.hasBody(sha(recipeBox[1].body), id))
+    }
+
+    /** An open of a copy or one of its bodies is the key working, as a seal is: two passing faults in launches apart, with opens between, drop nothing. */
+    @Test
+    @Config(sdk = [30])
+    fun testAnOpenSinceARefusalKeepsTheKeyBelowAndroid13() {
+        for (viaBody in listOf(false, true)) {
+            val seal = Refusing(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+            val root = File(Files.createTempDirectory("copies").toFile().also(roots::add), "copies")
+            val first = CopyStore(root, seal, launch = "first")
+            val kept = saveCopy(recipeBox, first)
+            val body = recipeBox[0].body
+            // Read before the refusal, so only the body's own open can clear its marker.
+            val copy = first.copy(kept)!!
+            seal.refusals = 2
+            assertThrows(InvalidKeyException::class.java) { first.writeBody(body.toByteArray(), sha(body), UUID.randomUUID()) }
+
+            val second = CopyStore(root, seal, launch = "second")
+            if (viaBody) assertNotNull(copy.body(copy.manifest.entries[0])) else second.warm()
+            seal.refusals = 2
+            assertThrows(InvalidKeyException::class.java) { second.writeBody(body.toByteArray(), sha(body), UUID.randomUUID()) }
+            assertTrue("viaBody=$viaBody: the second launch's refusal is the first since the key worked", second.exists(kept))
+            assertNotNull("viaBody=$viaBody", second.copy(kept))
+        }
+    }
+
+    /** Clear App Data's record for the new store is a store made since launch, so a sweep from before the app names it keeps it. */
+    @Test
+    fun testACarriedPersonRecordOutlivesASweepFromBeforeItsApp() {
+        val store = temporaryStore()
+        val old = UUID.randomUUID()
+        val new = UUID.randomUUID()
+        store.see("guest:p-annie", old)
+        store.carryPerson(old, new)
+        store.sweep(setOf(old))
+        assertEquals("guest:p-annie", store.person(new))
     }
 
     /**
@@ -952,6 +1064,26 @@ class KeepWarmTests {
         assertEquals("the copy's removal keeps the record", "guest:p-sam", shared.person(id))
         WebProfiles(ApplicationProvider.getApplicationContext(), discard = {}, mailbox = mailbox, forgetPush = {}).delete(id)
         assertNull("the record outlived the app's data store", shared.person(id))
+    }
+
+    /**
+     * Clear App Data keeps the app and its notification key, so the computer takes this phone for
+     * the same person: the record moves to the new store, and the old one goes.
+     */
+    @Test
+    fun testClearingAnAppsDataKeepsItsPersonRecord() = runTest {
+        val folder = Files.createTempDirectory("clearing").toFile().also(roots::add)
+        val mailbox = Mailbox("https://relay.test/", { FetchResponse(404) }, shared, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), FakeSealing())
+        val webData = WebProfiles(ApplicationProvider.getApplicationContext(), discard = {}, mailbox = mailbox, forgetPush = {})
+        val registry = AppRegistry(File(folder, "apps"), session = { null }, webData = webData, iconPNG = { null }, scope = backgroundScope)
+        val app = registry.addShared("Recipe Box", appHost, "recipes", "m1", "Riley")!!
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        shared.see("guest:p-annie", app.dataStoreID)
+        registry.clearData(app.id)
+        val newID = registry.apps.first { it.id == app.id }.dataStoreID
+        assertNotEquals(app.dataStoreID, newID)
+        assertEquals("a mailbox copy for Sam would come in", "guest:p-annie", shared.person(newID))
+        assertNull(shared.person(app.dataStoreID))
     }
 
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)

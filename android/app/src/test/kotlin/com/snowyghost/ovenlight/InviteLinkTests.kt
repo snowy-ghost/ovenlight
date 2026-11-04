@@ -285,6 +285,16 @@ class InviteLinkTests {
         assertFalse(parse(connectorLink).isGroup)
     }
 
+    /** The connector writes no starter for a group invite, so a sign someone added to the link opens none. */
+    @Test
+    fun testAGroupLinkCarriesNoSign() {
+        val sign = "&sign=tvnueX3C7jpU8KK3qvBfQ666-HH8gQTTXRYK_-rs_jE"
+        val link = parse(groupLink + sign)
+        assertNull("the connector writes no starter for a group invite", link.sign)
+        assertNull(link.signingKey)
+        assertNotNull("a personal link keeps its sign", parse(connectorLink + sign).signingKey)
+    }
+
     @Test
     fun testVersion2IsReadOnlyAsAGroup() {
         assertEquals(InviteLink.ParseError.UnsupportedVersion, error(groupLink.replace("group=1&", "")))

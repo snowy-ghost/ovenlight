@@ -151,9 +151,11 @@ class AppModel(context: Context) {
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
     private val relay = PilotLightRelay.url(preferences, BuildConfig.DEBUG)
+    // One client for every call to the relay, so they share its connections.
+    private val relaySession = PilotLightRelay.session(relay)
     val push = PushRegistration(
         pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull },
-        log = { OvenlightLog.i(it) }, relay = relay, relaySession = PilotLightRelay.session(relay),
+        log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession,
     )
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim) { record ->
         mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
@@ -162,7 +164,7 @@ class AppModel(context: Context) {
     /** The line before Android's notification question, while it shows (see [askForNotifications]). */
     val notificationPrompt = MutableStateFlow<String?>(null)
     private val ledger = MailboxLedger(File(pilotLightFiles, "mailbox.json"))
-    private val box = Mailbox(relay, PilotLightRelay.session(relay), CopyStore.shared, ledger, File(pilotLightFiles, "mailbox"), Sealing.GoCore)
+    private val box = Mailbox(relay, relaySession, CopyStore.shared, ledger, File(pilotLightFiles, "mailbox"), Sealing.GoCore)
 
     val registry: AppRegistry = AppRegistry(
         ovenlight, session = nodes::fetch,
@@ -194,7 +196,7 @@ class AppModel(context: Context) {
             PilotLightTest.sendIfDue(
                 proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences, shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) },
                 confirmed = push::confirmed,
-            ) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
+            ) { PilotLightTest.post(relay, relaySession, it) }
         },
         forgetTestKey = { if (withContext(Dispatchers.IO) { pushKeys.delete(PushKeys.SELF_HOST) }) push.updateGrants() },
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
@@ -295,6 +297,7 @@ class AppModel(context: Context) {
 
     /** Android shows Ovenlight's notifications at all, as it last said. */
     val notificationsEnabled: StateFlow<Boolean> get() = push.notificationsEnabled
+    val sleepAlertShows: StateFlow<Boolean> get() = push.sleepAlertShows
 
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
     fun notificationsChanged() = push.registerAgain()
@@ -351,9 +354,9 @@ class AppModel(context: Context) {
         scope.launch { pilotLight.changeAlert(host, wanted) }
     }
 
-    /** Restore purchases. */
-    fun pilotLightRestore() {
-        scope.launch { pilotLight.restore(asking = true) }
+    /** Restore purchases, then [found] with what it found to say, if anything. */
+    fun pilotLightRestore(found: (String?) -> Unit) {
+        scope.launch { found(pilotLight.restoreStarted()) }
     }
 
     /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */
@@ -529,7 +532,7 @@ class AppModel(context: Context) {
         push.cameToFront()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
-        // Only while Play hasn't heard a purchase was taken does this start Play's billing (rule 6).
+        // Starts Play's billing only while this phone's purchase isn't settled, or for the month after it went (rule 6, see PilotLightStore.cameToFront).
         scope.launch { pilotLight.cameToFront() }
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.

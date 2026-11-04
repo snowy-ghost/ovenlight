@@ -116,10 +116,9 @@ data class PilotLightStatus(
             return PilotLightStatus(
                 flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
                 expires = runCatching { fields.date("expires") }.getOrNull(),
-                // A connector from before the settings could change sends `alerts` without `alertsDefault`: it has none.
                 sleepAlert = bool("alerts")?.let { on ->
                     SleepAlert(
-                        on, byDefault = bool("alertsDefault") ?: return@let null, quiet = QuietHours.decode(fields["quiet"]),
+                        on, byDefault = bool("alertsDefault") ?: false, quiet = QuietHours.decode(fields["quiet"]),
                         // Within a day either way, in minutes: another can't be a zone, and the zone label prints it.
                         utcOffset = runCatching { fields.int("utcOffset")?.takeIf { it in -1440..1440 }?.toInt() }.getOrNull(),
                     )
@@ -519,7 +518,12 @@ class PilotLightStore(
     /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
     private var token: String?
         get() = preferences.getString(TOKEN_KEY)
-        set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+        set(value) {
+            // When a purchase this phone held went: for a month after, a return asks Play for a resubscribe (see [cameToFront]).
+            if (value == null && preferences.getString(TOKEN_KEY) != null) preferences.putString(LAPSED_KEY, now().toString())
+            if (value != null) preferences.remove(LAPSED_KEY)
+            if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+        }
 
     /**
      * The tokens of every Play purchase of ours this phone's account has shown, whatever its
@@ -633,11 +637,21 @@ class PilotLightStore(
      */
     suspend fun restore(asking: Boolean): Boolean {
         lastRestore = now()
-        val purchases = billing().purchases() ?: return false
+        val purchases = billing().purchases()
+        if (purchases == null) return false
         take(purchases)
         forward()
         testPurchase(asking)
         return true
+    }
+
+    /**
+     * Restore purchases as the person started it: what Play found when nothing else on the
+     * screen changes for it, for the visit that asked to show (null when it found one).
+     */
+    suspend fun restoreStarted(): String? {
+        if (!restore(asking = true)) return BillingProblem.Offline.message
+        return PilotLightCopy.RESTORE_NONE.takeIf { mutablePurchase.value == null && !mutablePending.value && !mutableOnHold.value }
     }
 
     /** Shows Play's purchase sheet. */
@@ -680,6 +694,8 @@ class PilotLightStore(
         }
         // Once per purchase, ever: a refusal isn't asked again in a later launch.
         if (preferences.getString(ASKED_KEY) == proof) return
+        // Owed too, so a return sends it once notifications are allowed, though the process ends with the question.
+        testOwed = proof
         mutableNotificationQuestion.value = proof
     }
 
@@ -729,8 +745,9 @@ class PilotLightStore(
         if (bought != null && leftOut) sent.clear()
         leftOut = bought == null
         // A launch asks Play only while it holds one of ours: a payment that comes through
-        // while Ovenlight is closed is found then, and once the subscription ends, or the phone
-        // is on another Play account, no launch starts billing.
+        // while Ovenlight is closed is found then. Once the subscription ends, or the phone is
+        // on another Play account, none does, but for the month after this phone's purchase went
+        // (see [cameToFront]).
         // An acknowledgment Play didn't take stays owed through one answer with no purchase: Play
         // refunds one not acknowledged in 3 days, and the job that asks again ends once it's taken.
         val owed = bought == null && token.let { it != null && acknowledged != it } && !heardNone
@@ -753,6 +770,10 @@ class PilotLightStore(
         if (unsettled) settleLater()
     }
 
+    /** This phone's purchase went less than a month ago. */
+    private fun lapsedRecently(): Boolean =
+        preferences.getString(LAPSED_KEY)?.toLongOrNull()?.let { now() - it < LAPSED_ASKS.toMillis() } == true
+
     /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
     private fun testPurchase(asking: Boolean) {
         if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it, asking) } }
@@ -763,12 +784,16 @@ class PilotLightStore(
      * phone's purchase is acknowledged, since Play refunds one not acknowledged in 3 days. That
      * covers an acknowledgment Play didn't take, a payment that cleared while Ovenlight was
      * closed, and a purchase whose sheet outlived Ovenlight's process. Billing started for each
-     * already (rule 6).
+     * already (rule 6). For a month after this phone's purchase went, Play is asked too: each
+     * launch asks once, and a return within a launch at most every four hours, since the time of
+     * the last ask is kept in memory. A resubscribe in the Play Store is acknowledged though no
+     * computer answers.
      */
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
         // One held or paused may have been resumed or paid in Google Play meanwhile.
-        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value)) restore(asking = false)
+        val lapsed = token == null && lapsedRecently() && lastRestore?.let { now() - it < RESTORE_EVERY } != true
+        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value) || lapsed) restore(asking = false)
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
         // A test the relay couldn't get to this phone goes again, once a return.
@@ -1049,6 +1074,7 @@ class PilotLightStore(
         const val BUYING_KEY = "pilotLight.playBuying"
         const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
+        const val LAPSED_KEY = "pilotLight.playLapsed"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
 
         /** The purchase Android's notification question was asked for. */
@@ -1081,6 +1107,9 @@ class PilotLightStore(
         private const val LOOK_EVERY = 60_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
         private const val RESTORE_EVERY = 4 * 3_600_000L
+
+        /** How long after this phone's purchase went a return still asks Play (see [cameToFront]). */
+        private val LAPSED_ASKS = Duration.ofDays(30)
 
         /**
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
@@ -1224,6 +1253,7 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
+    const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
@@ -1356,6 +1386,8 @@ object PilotLightCopy {
     const val ALERT_ON = "On"
     const val ALERT_OFF = "Off"
     const val ALERT_NOT_WATCHED = "On, not watching yet"
+    const val ALERT_BLOCKED = "Off in Android’s settings"
+    const val SLEEP_ALERT_BLOCKED = "The sleep alert is off in Android’s settings."
     const val QUIET_HOURS = "Quiet hours"
     const val FROM = "From"
     const val TO = "To"
@@ -1382,9 +1414,13 @@ object PilotLightCopy {
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
 
-    /** The Sleep alert row's value: while it's on and the relay isn't [watched], that it isn't yet. */
-    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean, watched: Boolean): String = when {
+    /**
+     * The Sleep alert row's value: while it's on, that Android doesn't [shows] it, or that the
+     * relay isn't [watched] yet, which it won't be while Android doesn't.
+     */
+    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean, watched: Boolean, shows: Boolean): String = when {
         !alert.on -> ALERT_OFF
+        !shows -> ALERT_BLOCKED
         !watched -> ALERT_NOT_WATCHED
         alert.quiet != null -> "Quiet ${time(alert.quiet.from, is24Hour)} to ${time(alert.quiet.to, is24Hour)}"
         else -> ALERT_ON

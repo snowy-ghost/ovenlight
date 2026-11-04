@@ -1026,9 +1026,6 @@ class PilotLightTests {
         assertNull(preferences.getString(PilotLightStore.TOKEN_KEY))
 
         owned = listOf(purchase("t2"))
-        billingsMade = 0
-        store(computers).cameToFront()
-        assertEquals("a return alone asks nothing", 0, billingsMade)
         store(computers).computersAnswered(emptyList())
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
         assertEquals("a.ts.net" to "play:t2", computers.puts.last())
@@ -1331,6 +1328,74 @@ class PilotLightTests {
         assertTrue("the restore didn't wait for the test", restoring.isCompleted)
         assertEquals("play:t4", tests.last())
         testHeld?.complete(Unit)
+    }
+
+    /** A process that ended while Android's notification question showed leaves the test owed: it goes at a later return, once notifications are allowed. */
+    @Test
+    fun testTheTestOutlivesTheProcessDuringTheNotificationQuestion() = runTest {
+        allowed = false
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", store.notificationQuestion.value)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val relaunched = store(FakeComputers("a.ts.net" to off))
+        allowed = true
+        relaunched.cameToFront()
+        runCurrent()
+        assertEquals(listOf("play:t1"), tests)
+    }
+
+    /**
+     * A subscription that ended and came back outside Ovenlight, with a resubscribe in the Play
+     * Store, is found and acknowledged at a return to the app while no computer answers, as Play
+     * refunds one not acknowledged in 3 days. For a month after this phone's purchase went, each
+     * launch asks Play once and a return within it at most every four hours; after that, no return
+     * asks Play (rule 6).
+     */
+    @Test
+    fun testAResubscribeInThePlayStoreIsAcknowledgedAtAReturn() = runTest {
+        val store = store(FakeComputers())
+        owned = listOf(purchase("t1"))
+        store.restore(asking = false)
+        owned = emptyList()
+        clock += 5 * 3_600_000L
+        store.restore(asking = false)
+        assertNull("ended", store.ownProof)
+        owned = listOf(purchase("t2"))
+        clock += 5 * 3_600_000L
+        store.cameToFront()
+        assertEquals("play:t2", store.ownProof)
+        assertEquals(listOf("t1", "t2"), billing!!.acknowledged.map { it.first })
+
+        owned = emptyList()
+        clock += 5 * 3_600_000L
+        store.restore(asking = false)
+        assertNull(store.ownProof)
+        val asked = billing!!.restores
+        clock += 10 * 60_000L
+        store.cameToFront()
+        assertEquals("asked again within four hours", asked, billing!!.restores)
+        val launches = billingsMade
+        store(FakeComputers()).cameToFront()
+        assertEquals("a new launch in the month asks Play once", launches + 1, billingsMade)
+        clock += 31L * 86_400_000L
+        val made = billingsMade
+        store(FakeComputers()).cameToFront()
+        assertEquals("billing started a month after it went", made, billingsMade)
+    }
+
+    /** A restore the person started says when Google Play has no subscription for the account, or can't be reached: nothing else on the screen changes then. */
+    @Test
+    fun testARestoreTheyStartedSaysWhatPlayFound() = runTest {
+        val store = store(FakeComputers())
+        owned = null
+        assertEquals(BillingProblem.Offline.message, store.restoreStarted())
+        owned = emptyList()
+        assertEquals(PilotLightCopy.RESTORE_NONE, store.restoreStarted())
+        owned = listOf(purchase("t1"))
+        assertNull("the screen says it's on", store.restoreStarted())
     }
 
     /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */
