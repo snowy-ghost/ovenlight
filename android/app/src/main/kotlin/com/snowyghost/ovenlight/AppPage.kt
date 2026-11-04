@@ -241,8 +241,8 @@ class AppPage(
     /** Loads lost over a page on screen, each soon after the page came back from the one before (see [failed]). */
     private var lostLoads = 0
 
-    /** When the live page came back from its latest lost load. */
-    private var cameBack: TimeMark? = null
+    /** When the live page came back from its latest lost load, by the clock that runs while the phone sleeps. */
+    private var cameBack: Long? = null
     private var copyLanding: String? = null
 
     /** The copy opening, which every call to show it meanwhile waits for (see [showCopy]). */
@@ -834,7 +834,7 @@ class AppPage(
                     // A page that loses its load again soon after it's back, as a form it sends
                     // as it opens does, would come and go for good: past two, the copy that
                     // doesn't look by itself, or Can't Reach, until the person tries again.
-                    lostLoads = if (cameBack?.let { it.elapsedNow() < lossesTogether } == true) lostLoads + 1 else 1
+                    lostLoads = if (cameBack?.let { SystemClock.elapsedRealtime() - it < lossesTogether.inWholeMilliseconds } == true) lostLoads + 1 else 1
                     cameBack = null
                     if (lostLoads > MAX_FAILED_LOADS) {
                         gateJob = scope.launch {
@@ -1279,8 +1279,7 @@ class AppPage(
                 view.clearHistory()
             }
             val unloads = unloads
-            // The latest request can be the next page's already.
-            val byGet = mainFrameRequest?.let { (address, method) -> method == "GET" && address == url?.let(::withoutFragment) } == true
+            val byGet = loadedByGet(mainFrameRequest, url, view.copyBackForwardList().currentItem?.originalUrl)
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
@@ -1304,9 +1303,9 @@ class AppPage(
                 failedLoads = 0
                 appDownLoads = 0
                 if (!inCopy) {
-                    // A POST's own answer is no page to load again.
-                    if (byGet) livePage = url
-                    if (lostLoads > 0 && cameBack == null) cameBack = TimeSource.Monotonic.markNow()
+                    // A POST's own answer is no page to load again, nor the share's.
+                    if (byGet && landed == null) livePage = url
+                    if (lostLoads > 0 && cameBack == null) cameBack = SystemClock.elapsedRealtime()
                     if (returnTo != null) mutableLiveAfterCopy.value += 1
                     returnTo = null
                     firstPage = null
@@ -1393,6 +1392,17 @@ class AppPage(
         /** See [reopened]: a page that didn't load tries again, unless its renderer keeps ending. */
         fun retriesOnReopen(loaded: Boolean, unreachable: Boolean, error: String?, rendererStopped: Boolean): Boolean =
             !loaded && !rendererStopped && (unreachable || error != null)
+
+        /**
+         * See [livePage]: whether a GET loaded the page that finished at [url], from the latest
+         * main-frame [request] WebView asked about, which can be the next page's already. WebView
+         * asks nothing of a redirect's hops, so a page a GET was redirected to matches by its
+         * history item's [originalUrl]: a GET's redirects stay GETs.
+         */
+        fun loadedByGet(request: Pair<String, String>?, url: String?, originalUrl: String?): Boolean {
+            val (address, method) = request ?: return false
+            return method == "GET" && (address == url?.let(::withoutFragment) || address == originalUrl?.let(::withoutFragment))
+        }
 
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
         internal val CLEARING_WAIT = 5.seconds
