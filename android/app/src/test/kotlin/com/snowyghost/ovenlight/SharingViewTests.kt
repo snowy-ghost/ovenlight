@@ -370,6 +370,19 @@ class SharingViewTests {
         composeRule.onNodeWithText("People").assertDoesNotExist()
     }
 
+    /** The share footer tells both kinds of invite apart once the connector offers group links. */
+    @Test
+    fun testTheShareFooterNamesGroupLinksWhereTheConnectorCan() {
+        val personal = "Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app."
+        val machines = MutableStateFlow(listOf(machine))
+        show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
+        text(personal).assertIsDisplayed()
+        machines.value = listOf(machine.copy(guests = machine.guests.copy(can = setOf("group"))))
+        composeRule.waitForIdle()
+        text("A personal invite works once, on one phone, for 7 days, and a group link for up to 10 phones for 3 days. Guests reach only this app.").assertIsDisplayed()
+        composeRule.onNodeWithText(personal).assertDoesNotExist()
+    }
+
     /**
      * Android only: the share footer says how to let guests' phones keep a copy only while the
      * owner's alone does. Off is the owner's choice, which that command would undo.
