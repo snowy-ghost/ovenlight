@@ -196,8 +196,9 @@ data class InviteLink(
             val host = Discovery.normalizedHost(required("host"))
             if (!isDNSName(host)) throw ParseError.InvalidField("host")
 
-            // A key that isn't one only costs the starter copy.
-            val sign = value("sign")?.takeIf { decodeSigningKey(it) != null }
+            // A key that isn't one only costs the starter copy. The connector writes none for a group
+            // invite, so a sign on one is someone else's.
+            val sign = if (group) null else value("sign")?.takeIf { decodeSigningKey(it) != null }
             val link = InviteLink(
                 control = control, key = key, owner = label(value("owner")) ?: "Someone", app = app, invite = invite,
                 host = host, name = label(value("name")) ?: app, to = if (group) "" else label(value("to")) ?: "", sign = sign,
