@@ -76,15 +76,17 @@ struct AppIconView: View {
 
 /// The oven light: the Dynamic Island is the lamp, so nothing is drawn for it. A cone of
 /// warm light starts behind the island and falls across the screen, with a soft halo where
-/// it leaves. In landscape it pours sideways from whichever edge the island is on. The lock
-/// screen, the privacy cover and the launcher are the same room lit to different levels, so
-/// moving between them only brightens or dims the light.
+/// it leaves. A phone on its side pours it sideways from whichever edge the island is on. The
+/// lock screen, the privacy cover and the launcher are the same room lit to different levels,
+/// so moving between them only brightens or dims the light.
 ///
 /// iOS doesn't say where the island is, but the island, like the notch before it, sits at
 /// the center of the top edge. The light starts there and is soft at its source, so it
 /// needs no island measurements, and screenshots, which leave the island out, show only
-/// warm light. A screen whose status bar runs down one side instead (the iPhone Duo's cover)
-/// takes the light from that side.
+/// warm light. A screen whose status bar runs down one side instead (the iPhone Duo's) takes
+/// the light from that side when upright, as the Duo's cover is, and from the top when on its
+/// side, as the Duo is open. A phone with an island hides its status bar on its side, so the
+/// bar tells the two apart.
 struct LampLight: View {
     /// 0 is off, 1 is the lock screen asking for Face ID.
     var level: Double
@@ -100,7 +102,7 @@ struct LampLight: View {
         // the old shape, a hard edge of light, until the turn ends.
         GeometryReader { geo in
             let side = max(geo.size.width, geo.size.height)
-            LightCone(level: level, source: statusBarSide ?? source, visible: geo.size)
+            LightCone(level: level, source: source.besideStatusBar(statusBarSide), visible: geo.size)
                 .frame(width: side, height: side)
         }
         .ignoresSafeArea()
@@ -141,6 +143,12 @@ enum LightSource {
     /// The side a status bar runs down, if it does, with the layout left to right.
     static func statusBarSide(_ insets: EdgeInsets) -> LightSource? {
         insets.statusBarEdge.map { $0 == .trailing ? .right : .left }
+    }
+
+    /// Beside a status bar down one side: that side upright, the top on its side.
+    func besideStatusBar(_ side: LightSource?) -> LightSource {
+        guard let side else { return self }
+        return self == .top ? side : .top
     }
 
     /// The scene's geometry is observable, and changes as soon as the interface turns.

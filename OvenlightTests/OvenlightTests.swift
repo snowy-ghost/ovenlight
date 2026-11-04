@@ -1556,6 +1556,15 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertNil(iPhone.statusBarEdge)
         XCTAssertNil(iPhoneOnItsSide.statusBarEdge)
     }
+
+    func testTheLightTakesTheBarsSideUprightAndTheTopOnItsSide() {
+        let bar = LightSource.statusBarSide(duo)
+        XCTAssertEqual(LightSource(.portrait).besideStatusBar(bar), .right, "the Duo's cover")
+        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(bar), .top, "the Duo open")
+        XCTAssertEqual(LightSource(.portrait).besideStatusBar(LightSource.statusBarSide(iPhone)), .top)
+        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(LightSource.statusBarSide(iPhoneOnItsSide)), .left, "the island's side")
+        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(LightSource.statusBarSide(iPhoneOnItsSide)), .right)
+    }
 }
 
 final class StatusBarTintTests: XCTestCase {
