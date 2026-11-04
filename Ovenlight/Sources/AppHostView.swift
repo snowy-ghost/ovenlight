@@ -172,7 +172,8 @@ private struct AppPage: View {
                     notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
                 copy: copyLabel,
-                band: bandBelowSafeArea
+                band: bandBelowSafeArea,
+                reachesIntoPage: AppChrome.reachesIntoPage(safeArea, band: bandBelowSafeArea)
             )
             .zIndex(2)
             .alert(ConnectionCopy.copyTitle, isPresented: $aboutCopy, presenting: coordinator.copyMade) { _ in

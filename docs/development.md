@@ -568,12 +568,14 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   app follows the finger, and before iOS 26 or with Reduce Motion a swipe down sends it
   back without following the finger. A pull that starts in the page only brings the chrome
   back. The status bar takes the taps on it, and a pull from the screen's top edge opens
-  Notification Center, so the handle's tap and pull also reach 28 points into the page at
-  its middle, 120 wide. Tapping the status bar scrolls the page to the top, as iOS does,
-  and leaves the chrome alone. Ovenlight removes WebRTC and WebTransport from the page in
-  every frame (`WebViewPool.noDirectConnections`), with the gaps that security.md names.
-  Over a Keep Warm copy the capsule says when the copy was made, and its handle is a tag
-  that says so (`CopyLabel`).
+  Notification Center, so the handle's tap and pull also reach 28 points into the
+  page at its middle, 120 wide (`AppChrome.reachesIntoPage`). A band wholly below a status
+  bar at the top, a Home button's or over a copy, needs no reach. Tapping the status bar
+  scrolls the page to the top, as iOS does, and leaves the chrome alone. Ovenlight removes
+  WebRTC and WebTransport from the page in every frame
+  (`WebViewPool.noDirectConnections`), with the gaps that security.md names. Over a Keep
+  Warm copy the capsule says when the copy was made, and its handle is a tag that says so
+  (`CopyLabel`).
 - **Lock.** What locking holds back is in [security.md](security.md#on-the-phone).
   `WebViewPool.stopCapture` ends the microphone and camera streams already running.
 - **Permissions.** Besides the camera (scanning invite codes, and pages when allowed) and

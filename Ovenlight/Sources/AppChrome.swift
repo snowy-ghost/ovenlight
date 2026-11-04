@@ -49,6 +49,12 @@ struct AppChrome: View {
         return insets.top > statusBarTaps && !copy ? 0 : handleHeight
     }
 
+    /// Whether the handle reaches into the page: where the band isn't wholly below a status bar
+    /// at the top, which would take its taps or pulls (`ChromeHandle`).
+    static func reachesIntoPage(_ insets: EdgeInsets, band: CGFloat) -> Bool {
+        insets.top == 0 || band != handleHeight
+    }
+
     let app: WebApp
     let icon: UIImage?
     let webView: WKWebView
@@ -58,8 +64,9 @@ struct AppChrome: View {
     let actions: AppChromeActions
     /// What the chrome says of a copy on screen, if one is.
     var copy: CopyLabel?
-    /// `bandBelowSafeArea`, for the handle.
+    /// `bandBelowSafeArea` and `reachesIntoPage`, for the handle.
     let band: CGFloat
+    let reachesIntoPage: Bool
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,7 +98,7 @@ struct AppChrome: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
             if !isShown && !voiceOver {
-                ChromeHandle(header: header, band: band, copyTag: copy?.tag) { reveal() }
+                ChromeHandle(header: header, band: band, reachesIntoPage: reachesIntoPage, copyTag: copy?.tag) { reveal() }
                     .transition(.opacity)
                     .modifier(PullsDown(back: actions.home))
             }
@@ -262,13 +269,14 @@ struct ChromeTip: Tip {
 ///
 /// The status bar takes the taps on it (to scroll the page to the top), up to the handle's
 /// mark under an island, and a pull from the screen's top edge opens Notification Center, so
-/// the handle also takes touches a little way into the page: 28 points below the band, 120
-/// wide, leaving the rest of the page's top row its own.
+/// there the handle also takes touches a little way into the page: 28 points below the band,
+/// 120 wide, leaving the rest of the page's top row its own.
 private struct ChromeHandle: View {
     let header: Color
     /// The band's height below the top safe area (`AppChrome.bandBelowSafeArea`). With none,
     /// the mark sits at the foot of the status bar's area, under the island or notch.
     let band: CGFloat
+    let reachesIntoPage: Bool
     let copyTag: String?
     let reveal: () -> Void
 
@@ -293,9 +301,11 @@ private struct ChromeHandle: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: AppChrome.handleHeight, alignment: band == 0 ? .bottom : .center)
                 .contentShape(Rectangle())
-                Color.clear
-                    .frame(width: 120, height: 28)
-                    .contentShape(Rectangle())
+                if reachesIntoPage {
+                    Color.clear
+                        .frame(width: 120, height: 28)
+                        .contentShape(Rectangle())
+                }
             }
         }
         .buttonStyle(.plain)

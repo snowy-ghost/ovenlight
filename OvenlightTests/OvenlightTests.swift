@@ -1651,6 +1651,11 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, copy: false), 20)
         XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, copy: false), 40)
         XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, copy: true), 40)
+        // The handle reaches into the page only where the status bar takes touches over it.
+        for (insets, copy, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true), (duo, false, true),
+                                        (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), false, false)] {
+            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, copy: copy)), reaches, "\(insets) copy \(copy)")
+        }
     }
 }
 
