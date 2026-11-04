@@ -3292,6 +3292,7 @@ final class NodeManagerTests: XCTestCase {
     func testALogoutKeepsTheFrontProxyStopped() async throws {
         let id = UUID().uuidString
         let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "logout-test") }
+        node.stepLimit = .milliseconds(100)
         defer { try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id)) }
         await node.start()
         XCTAssertTrue(node.front.isRunning)
@@ -3305,6 +3306,26 @@ final class NodeManagerTests: XCTestCase {
         XCTAssertFalse(node.front.isRunning, "back on during the logout")
         released.offer(())
         await logout.value
+    }
+
+    /// A stop that overtakes a start under way leaves the front proxy stopped: the start
+    /// neither publishes its listener nor says the stores should be routed through it.
+    func testAStopDuringAStartLeavesTheFrontProxyStopped() async {
+        let front = FrontProxy()
+        let reached = FirstResult<Void>(), released = FirstResult<Void>()
+        front.afterListenerStart = { reached.offer(()); await released.value }
+        let start = Task { await front.ensureRunning() }
+        await reached.value
+        front.stop()
+        released.offer(())
+        let changed = await start.value
+        XCTAssertFalse(changed, "a start a stop overtook says it started")
+        XCTAssertFalse(front.isRunning, "back on after the stop")
+        XCTAssertNil(front.configuration(for: UUID()))
+        front.afterListenerStart = nil
+        let again = await front.ensureRunning()
+        XCTAssertTrue(again, "a start after the stop works")
+        front.stop()
     }
 }
 
