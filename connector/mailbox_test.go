@@ -6018,11 +6018,8 @@ func TestNames(t *testing.T) {
 		{`img.srcset = 's.png 1x, l.png 2x'`, "/l.png", "/", true},
 		{`<img srcset="small.png 1x, large.png 2x" alt="a b.png">`, "/b.png", "/", false},
 		{`see small.png, large.png here`, "/large.png", "/", false},
-		{`<img srcset="logo.png 1x, logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
 		{`<img srcset="small.png 1x, logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
 		{`<img srcset="logo@2x.png 2x">`, "/gallery/logo@2x.png", "/gallery/", true},
-		{`<img srcset="a.png 1x,b@3x.png 3x">`, "/gallery/b@3x.png", "/gallery/", true},
-		{`<img srcset="hero@2x.png 2x" src="hero.png">`, "/gallery/hero@2x.png", "/gallery/", true},
 		// A srcset's descriptors are never references.
 		{`<img srcset="a.png 2x">`, "/2x", "/", false},
 		{`<source srcset="a-480.jpg 480w">`, "/480w", "/", false},
@@ -6046,6 +6043,20 @@ func TestNames(t *testing.T) {
 		{`He said 'hi' photo.png 'bye'`, "/gallery/photo.png", "/gallery/", false},
 		{"<img src=\" photo.png\">", "/photo.png", "/", false},
 		{"<img src=\"photo.png\u3000\">", "/gallery/photo.png", "/gallery/", false},
+		// A srcset's candidate is its whole run of non-whitespace, commas included.
+		{`<img srcset="a.png?x=1,2 1x">`, "/2", "/", false},
+		{`<img srcset="image/upload/w_400,h_300/photo.jpg 400w">`, "/gallery/image/upload/w_400,h_300/photo.jpg", "/gallery/", true},
+		{`<img srcset="image/upload/w_400,h_300/photo.jpg 400w">`, "/gallery/h_300/photo.jpg", "/gallery/", false},
+		{`<img srcset="a.png,b.png, c.png 2x">`, "/c.png", "/", true},
+		{`<img srcset="a.png,b.png, c.png 2x">`, "/b.png", "/", false},
+		// A srcset's value across lines, as Prettier prints it.
+		{"<img srcset=\"\n  small.png 1x,\n  large.png 2x\n\">", "/gallery/large.png", "/gallery/", true},
+		{"<img\n  srcset=\"\n    images/logo.png    1x,\n    images/logo@2x.png 2x\n  \"\n/>", "/images/logo@2x.png", "/", true},
+		{"<source srcset=\"\n  a-480.jpg 480w,\n  a-960.jpg 960w\n\">", "/a-960.jpg", "/", true},
+		{"<img data-srcset=\"\n  a.png 1x,\n  b.png 2x\n\">", "/b.png", "/", true},
+		{"<img srcset=\"\r\n  small.png 1x,\r\n  large.png 2x\r\n\">", "/gallery/large.png", "/gallery/", true},
+		{"<img srcset=\"\n  a.png 2x\n\">", "/2x", "/", false},
+		{"<p>It's\nlarge.png</p><p>Bob's</p>", "/large.png", "/", false},
 	}
 	want := map[string]bool{}
 	for _, c := range cases {

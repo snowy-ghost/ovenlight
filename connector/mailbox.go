@@ -2336,14 +2336,14 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 // namesPath, the release's rule: a path written whole. The other is a reference resolved
 // against each of bases as a browser resolves it: after a quote, "(" or an unquoted
 // attribute's "=", everything up to its closer (the same quote, ")", or whitespace or
-// ">"), on one line and no longer than a recorded path, ASCII spaces inside a "(" trimmed; in a
-// quoted srcset, each candidate's first word. A reference is read without its query or
-// fragment, never with a backslash (except the one escaping a quote's closer, as in JSON),
-// and is resolved only when its last segment is a dot
-// segment or that of a path in want. Only the second rule has a budget, a few times the
-// body's length in bytes read and allocated: past it no more references are read, so a
-// body costs time and memory in proportion to its length at most, plus the first rule's
-// for each path in want.
+// ">"), no longer than a recorded path and on one line, except a srcset's value; ASCII
+// spaces inside a "(" trimmed; in a quoted srcset, each candidate's URL as HTML reads it.
+// A reference is read without its query or fragment, never with a backslash (except the
+// one escaping a quote's closer, as in JSON), and is resolved only when its last segment
+// is a dot segment or that of a path in want. Only the second rule has a budget, a few
+// times the body's length in bytes read and allocated: past it no more references are
+// read, so a body costs time and memory in proportion to its length at most, plus the
+// first rule's for each path in want.
 func names(body, host string, bases []string, want map[string]bool) map[string]bool {
 	hits := map[string]bool{}
 	last := map[string]bool{}
@@ -2394,11 +2394,12 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 		if k < 0 {
 			continue
 		}
+		set := k < 3 && srcsetBefore(body[:i])
 		end := next(k, i+1)
 		switch {
 		case end == len(body) || end-i > copies.MaxPath:
 			continue
-		case k < 4 && next(5, i+1) < end: // a quote's or "("'s reference is on one line
+		case k < 4 && !set && next(5, i+1) < end: // a quote's or "("'s reference is on one line, a srcset's value may not be
 			continue
 		case k > 2 && next(k+3, i+1) < min(end, next(8, i+1)):
 			// The "(" or "=" before the closer (or the query) opens the reference that
@@ -2412,16 +2413,30 @@ func names(body, host string, bases []string, want map[string]bool) map[string]b
 		if k < 3 && body[end-1] == '\\' {
 			ref = ref[:len(ref)-1] // an escaped closing quote, as in JSON, leaves no backslash
 		}
-		if k > 2 || !srcsetBefore(body[:i]) {
+		if !set {
 			resolve(ref)
 			continue
 		}
-		for c := range strings.SplitSeq(ref, ",") {
-			c = strings.TrimLeft(c, " \t\n\f\r")
-			if w := strings.IndexAny(c, " \t\n\f\r"); w >= 0 {
-				c = c[:w]
+		// A srcset's candidates, as HTML reads them: a candidate's URL is the run of
+		// non-whitespace after any whitespace and commas. One ending in commas ends the
+		// candidate there. Otherwise its descriptors run to the next comma.
+		for c := ref; ; {
+			c = strings.TrimLeft(c, " \t\n\f\r,")
+			if c == "" {
+				break
 			}
-			resolve(c)
+			w := strings.IndexAny(c, " \t\n\f\r")
+			if w < 0 {
+				w = len(c)
+			}
+			u := c[:w]
+			c = c[w:]
+			if t := strings.TrimRight(u, ","); t != u {
+				u = t
+			} else {
+				_, c, _ = strings.Cut(c, ",")
+			}
+			resolve(u)
 		}
 	}
 	return hits
@@ -2438,20 +2453,13 @@ func unescaped(seg string) string {
 // srcsetBefore reports whether s ends where a srcset's quoted value starts, as in
 // srcset=" or img.srcset = ', in any case.
 func srcsetBefore(s string) bool {
-	i := len(s)
-	for i > 0 && space(s[i-1]) {
-		i--
-	}
-	if i == 0 || s[i-1] != '=' && s[i-1] != ':' {
+	s = strings.TrimRight(s, " \t\n\f\r")
+	if !strings.HasSuffix(s, "=") && !strings.HasSuffix(s, ":") {
 		return false
 	}
-	for i--; i > 0 && space(s[i-1]); i-- {
-	}
-	return i >= 6 && strings.EqualFold(s[i-6:i], "srcset")
+	s = strings.TrimRight(s[:len(s)-1], " \t\n\f\r")
+	return len(s) >= 6 && strings.EqualFold(s[len(s)-6:], "srcset")
 }
-
-// space is HTML's ASCII whitespace.
-func space(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' }
 
 // namesPath reports whether body names path whole, as in src="/app.js" or
 // fetch('/data.json?x=1'), and not as part of a longer path.
