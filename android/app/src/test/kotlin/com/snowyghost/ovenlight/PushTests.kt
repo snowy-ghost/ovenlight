@@ -1283,12 +1283,12 @@ class PushTests {
         val bookmark = WebApp("Docs", URI("https://docs.example.com/"))
         apps = listOf(guide, bookmark)
         push.registerAll()
-        assertEquals("a guest gets no sleep alert", mapOf(PushChannels.app(guide.host) to "House Guide"), notices.made)
+        assertEquals("a guest gets no sleep alert", mapOf(PushChannels.app(guide.host) to "Riley’s House Guide"), notices.made)
         apps = listOf(chores, guide, bookmark)
         push.registerAll()
         assertEquals(
             mapOf(
-                PushChannels.app(chores.host) to "Chores", PushChannels.app(guide.host) to "House Guide", PushChannels.COMPUTERS to PushCopy.COMPUTERS_CHANNEL,
+                PushChannels.app(chores.host) to "Chores", PushChannels.app(guide.host) to "Riley’s House Guide", PushChannels.COMPUTERS to PushCopy.COMPUTERS_CHANNEL,
                 PushChannels.PILOT_LIGHT to "Pilot Light",
             ),
             notices.made,
@@ -1370,6 +1370,16 @@ class PushTests {
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString("record".toByteArray())), now)
         assertEquals("nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
         assertEquals("each wake runs the mailbox, with its record", listOf(null, "record"), woken)
+    }
+
+    /** Android only: a shared app's channel names its owner, so Android's list tells it from the phone's own app of the same name. */
+    @Test
+    fun testASharedAppsChannelNamesItsOwner() {
+        val own = WebApp("Recipes", URI("https://recipes.tailabc123.ts.net/"), discovered = true)
+        val riley = WebApp("Recipes", URI("https://recipes.taildef456.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val channels = PushChannels.of(listOf(own, riley))
+        assertEquals("Recipes", channels[PushChannels.app(own.host)])
+        assertEquals("Riley’s Recipes", channels[PushChannels.app(riley.host)])
     }
 
     /** Two apps' messages with the same ID each show: one never replaces the other, or comes quietly as seen before. */
