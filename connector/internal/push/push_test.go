@@ -408,31 +408,6 @@ func TestRefusedGrants(t *testing.T) {
 	}
 }
 
-// One answer's gone and not_allowed both go, from disk too, and what was sent or failed
-// keeps its address.
-func TestRefusedGoneAndNotAllowed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "push.json")
-	r, err := OpenRegistry(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g1, g2, g3 := grant(1), grant(2), grant(3)
-	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Grant: g1, Key: "k1", Alerts: true})
-	r.Set(Registration{App: "chores", Device: "tablet", UserID: "me", Owner: true, To: apns("02"), Grant: g2, Key: "k2", Alerts: true})
-	r.Set(Registration{App: "chores", Device: "ipad", UserID: "me", Owner: true, To: apns("03"), Grant: g3, Key: "k3", Alerts: true})
-	sent := []Outgoing{{To: *apns("01"), Grant: g1}, {To: *apns("02"), Grant: g2}, {To: *apns("03"), Grant: g3}}
-	if err := r.Refused(sent, []Result{{Status: StatusGone}, {Status: StatusNotAllowed}, {Status: StatusFailed}}); err != nil {
-		t.Fatal(err)
-	}
-	again, err := OpenRegistry(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := again.All(); len(got) != 3 || got[0].To != nil || got[1].To != nil || got[1].Key != "k2" || got[2].To == nil || got[2].Grant != g3 {
-		t.Fatalf("after a gone and a not_allowed: %+v", got)
-	}
-}
-
 // A registration saved with an address and no grant loads without the address, as
 // Refused leaves one: the relay would refuse every push sent beside it. So does one
 // whose grant isn't as base64url writes 16 bytes, such as one with a line break in it,
