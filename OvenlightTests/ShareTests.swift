@@ -277,7 +277,7 @@ final class ShareTests: XCTestCase {
         XCTAssertEqual(rows.own.map(\.app.name), ["Notes"])
         XCTAssertEqual(rows.shared.map(\.app.name), ["Recipe Box"])
         XCTAssertEqual(ShareCopy.ownGroup, "Your computers")
-        XCTAssertEqual(ShareCopy.sharedGroup, "Shared with you")
+        XCTAssertEqual(ShareCopy.sharedGroup, "Shared with You", "as Settings names the group")
         XCTAssertEqual(ShareCopy.whose(mine), "Your computer")
         XCTAssertEqual(ShareCopy.whose(rileys), "Riley’s computer")
     }
