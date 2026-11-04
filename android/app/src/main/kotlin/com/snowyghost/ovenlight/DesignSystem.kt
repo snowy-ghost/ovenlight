@@ -380,8 +380,8 @@ private fun falloff(oven: OvenColors, near: Float, middle: Float, at: Float): Ar
     val power = ln(max(middle, 1e-3f) / max(near, 1e-3f)) / ln(1 - at)
     val warming = ln(0.1f) / ln(1 - at)
     val (core, glow) = oven.lampCore to oven.lampGlow
-    return Array(FALLOFF_STOPS) { i ->
-        val t = i / (FALLOFF_STOPS - 1f)
+    return Array(GRADIENT_STOPS) { i ->
+        val t = i / (GRADIENT_STOPS - 1f)
         val warm = 1 - (1 - t).pow(warming)
         // Mixed in sRGB, as the gradient itself is, since Compose's own lerp goes through Oklab.
         t to Color(
@@ -391,14 +391,15 @@ private fun falloff(oven: OvenColors, near: Float, middle: Float, at: Float): Ar
     }
 }
 
-private const val FALLOFF_STOPS = 17
+/** How finely the falloff and the soft edge are sampled. */
+private const val GRADIENT_STOPS = 17
 
 /**
  * How a blur fades an edge, from transparent 2.5 sigmas outside it to opaque 2.5 inside:
  * smootherstep, within 1.5% of a gaussian's integral and flat at both ends, finely sampled so no
  * corner shows.
  */
-private val SoftEdge = Array(17) { i -> (i / 16f).let { t -> t to Color.Black.copy(alpha = t * t * t * (t * (6 * t - 15) + 10)) } }
+private val SoftEdge = Array(GRADIENT_STOPS) { i -> (i / (GRADIENT_STOPS - 1f)).let { t -> t to Color.Black.copy(alpha = t * t * t * (t * (6 * t - 15) + 10)) } }
 
 /**
  * Draws with the canvas turned so the light runs down its own y axis, passing where it
