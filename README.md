@@ -49,7 +49,7 @@ the phone is online, at home or away.
 Your computer is the server. The app and its data stay on it and off the public internet,
 except what you send through [Pilot Light](https://ovenlight.app/privacy#pilot-light), if you
 subscribe, sealed for the people it's meant for. Your apps open while it's on and awake. It can be your laptop or a computer at home
-that stays on. If you can't keep one at home, [a server you rent](#where-your-apps-run)
+that stays on. If you can't keep one at home, [a cloud server you rent](#where-your-apps-run)
 works too. You install Ovenlight's connector on it and sign up for a Tailscale account,
 which is free for personal use. The people you share with only install Ovenlight on their
 phone. They don't need a computer, the connector or a Tailscale account.
@@ -90,11 +90,11 @@ Once your computer is [set up](#get-started) and your agent
 - **It opens like an app.** Each app opens full screen from its own icon, in a launcher
   that works like your phone's home screen, and keeps its storage apart from the others.
   Unlock Ovenlight once, with Face&nbsp;ID or your fingerprint, and they all open.
-- **It's private and open source.** There's no Ovenlight account, no analytics code and no ads.
-  Phones reach your computer over a Tailscale connection built into Ovenlight, never
-  through our servers, so neither you nor your friends need a VPN or the Tailscale app.
-  The iPhone and Android apps and the connector are under the Apache License 2.0. It's
-  made by [Dimitri Cole Restaino](https://www.dimitricole.com) at
+- **It's private and open source.** There's no Ovenlight account, no analytics code and
+  no ads. Phones reach your computer over a Tailscale connection built into Ovenlight, so
+  neither you nor your friends need a VPN or the Tailscale app. The iPhone and Android
+  apps and the connector are under the Apache License 2.0. It's made by
+  [Dimitri Cole Restaino](https://www.dimitricole.com) at
   [Snowy Ghost](https://snowyghost.com).
 
 ## Why not a VPN, a tunnel or a hosting service?
@@ -108,7 +108,7 @@ Once your computer is [set up](#get-started) and your agent
   the app off the public internet and turns away anyone you didn't invite.
 - **A hosting service** keeps the app up while your computer is off, but puts the app on
   the public internet. Ovenlight keeps it off the public internet, whether it runs on your
-  own computer or a [server you rent](#where-your-apps-run). Either way, that computer has
+  own computer or a [cloud server you rent](#where-your-apps-run). Either way, that computer has
   to be on and awake while people use the app.
 
 ## How it works
@@ -145,7 +145,7 @@ When you share an app, your friend's phone joins your tailnet as a guest device.
 - **A computer at home,** such as a Mac mini, a spare PC or an old laptop, can stay on so
   your apps open any time. Your data stays in your house.
   [docs/always-on.md](docs/always-on.md#at-home) sets it up.
-- **A server you rent** works if you can't keep one at home. It's the provider's
+- **A cloud server you rent** works if you can't keep one at home. It's the provider's
   computer, so your apps and their data sit on its disk, and its terms apply.
   [docs/always-on.md](docs/always-on.md#rented-in-the-cloud) sets it up.
 
