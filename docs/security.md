@@ -658,10 +658,11 @@ somewhere that isn't the owner's, so it is sealed like a message.
   a guest's tag reaches only the owner's app nodes. So a guest who already has another of
   the owner's apps gets no starter for a new one while the owner's computer is off, since
   the new app's host joins their peers only once the claim lands. Three cases leave a name
-  free while a phone may still look there: a link that went without `sign`, whose name
-  the connector may not hold, so whoever relays it can add a key of their own and write
-  there; a claim still pending when the name's hold ends, with the owner's computer unreachable all that time; and a lost mailbox ledger,
-  which forgets the names of invites already closed. Someone holding the link could then
+  free while a phone may still look there. A link that went without `sign` may point at a
+  name the connector doesn't hold, so whoever relays it can add a key of their own and
+  write there. A claim can still be pending when the name's hold ends, with the owner's
+  computer unreachable all that time. And a lost mailbox ledger forgets the names of
+  invites already closed. Someone holding the link could then
   upload a starter signed with a key of their own: until the claim lands, the phone shows
   their pages at the app's real address, under the owner's name. A starter copy opens no
   other site or app on either phone (a link, `window.open` or a form to another site is
