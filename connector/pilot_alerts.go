@@ -435,9 +435,11 @@ func (p *pilot) settleAllClearLocked(id string) {
 }
 
 // allClear sends the all-clear owed to the owner's phones through the relay's send, under
-// the purchase, and again to each phone it reached none of, the relay's refusal included,
-// unless the push service failed it for good, 5 minutes on and doubling, for a day, waiting meanwhile while no phone owed it is reachable, as at a start
-// before the config is read. It skips notify's limiter: it follows a sleep alert, one a
+// the purchase. A phone stays owed it for a day, until the relay answers for that phone
+// that it went, that the phone is gone, or that the push service failed it for good: one
+// the answer didn't reach, the relay refused, or the push service failed in a way that may
+// pass gets it again 5 minutes on and doubling, and one not reachable yet, as at a start
+// before the config is read, once it is. It skips notify's limiter: it follows a sleep alert, one a
 // check-in at most. It goes with the sleep alert turned off too, which leaves the alert
 // sent standing otherwise.
 func (d *daemon) allClear(ctx context.Context) {
@@ -485,25 +487,32 @@ func (d *daemon) allClear(ctx context.Context) {
 	if err := p.reg.Refused(outs, results); err != nil {
 		log.Printf("Pilot Light: forgetting the addresses of phones that no longer take the all-clear: %v", err)
 	}
+	// The phones owed it that weren't reachable stay owed, besides those to try again.
+	left := slices.DeleteFunc(slices.Clone(owed.To), func(id string) bool {
+		return slices.ContainsFunc(outs, func(out push.Outgoing) bool { return out.To.ID() == id })
+	})
+	left = append(left, again...)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(again) == 0 {
+	if len(left) == 0 {
 		p.settleAllClearLocked(owed.ID)
 		return
 	}
 	if p.st.AllClear == nil || p.st.AllClear.ID != owed.ID {
 		return // a newer one replaced it
 	}
-	// The day's last try lands inside it.
-	next = now.Add(p.upWait)
-	if last := owed.Until.Add(-allClearWait); now.Before(last) && next.After(last) {
-		next = last
+	if len(again) > 0 {
+		// The day's last try lands inside it.
+		next = now.Add(p.upWait)
+		if last := owed.Until.Add(-allClearWait); now.Before(last) && next.After(last) {
+			next = last
+		}
+		p.upNext, p.upWait = next, 2*p.upWait
 	}
-	p.upNext, p.upWait = next, 2*p.upWait
 	if err := p.saveLocked(func(st *pilotState) {
-		left := *st.AllClear
-		left.To = again
-		st.AllClear = &left
+		owed := *st.AllClear
+		owed.To = left
+		st.AllClear = &owed
 	}); err != nil {
 		log.Printf("Pilot Light: %v", err)
 	}

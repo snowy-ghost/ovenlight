@@ -1471,3 +1471,54 @@ func TestHeartbeatWaitsForTheConfig(t *testing.T) {
 	close(d.stopping())
 	d.awaitHeartbeatEnd()
 }
+
+// A phone owed the all-clear stays owed while another goes on or is answered, until the
+// relay answers for it or its day ends: one the relay refused gets it once it registers
+// again, though the other phone took it meanwhile.
+func TestAllClearKeepsAnUnreachableSiblingOwed(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	a, b := newDevice(t, "a1"), newDevice(t, "b2")
+	register(d.nodes["coach"], ownerID, a.body(true))
+	other := ownerID
+	other.DeviceID = "nOther"
+	register(d.nodes["coach"], other, b.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.alertedAt = wireT0.Unix() + 600
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+
+	relay.mu.Lock()
+	relay.notAllowed[a.grant] = true
+	relay.mu.Unlock()
+	relay.setResult(b.token, push.Result{Status: push.StatusFailed, Passing: true})
+	d.allClear(t.Context())
+	if owed := d.pilot.st.AllClear; owed == nil || !slices.Contains(owed.To, a.address().ID()) {
+		t.Fatal("A was not owed after not_allowed")
+	}
+
+	clock.add(allClearWait + time.Second)
+	d.allClear(t.Context())
+	if owed := d.pilot.st.AllClear; owed == nil || !slices.Contains(owed.To, a.address().ID()) || !slices.Contains(owed.To, b.address().ID()) {
+		t.Fatalf("B failing again left owed %+v, want A and B", owed)
+	}
+
+	relay.setResult(b.token, push.Result{Status: push.StatusSent})
+	clock.add(2*allClearWait + time.Second)
+	d.allClear(t.Context())
+	if owed := d.pilot.st.AllClear; owed == nil || !slices.Equal(owed.To, []string{a.address().ID()}) {
+		t.Fatalf("B's all-clear left owed %+v, want A alone", owed)
+	}
+
+	again := a
+	again.grant = newDevice(t, "zz").grant
+	register(d.nodes["coach"], ownerID, again.body(true))
+	clock.add(time.Second)
+	d.allClear(t.Context())
+	sends := relay.calls("/v1/send")
+	if msgs := sends[len(sends)-1].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != a.token || grantOf(msgs[0]) != again.grant || d.pilot.st.AllClear != nil {
+		t.Errorf("the last all-clear went to %v, still owed %+v", msgs, d.pilot.st.AllClear)
+	}
+}
