@@ -114,6 +114,8 @@ data class PilotLightScreenState(
     val problem: String? = null,
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
     val restore: () -> Unit = {},
+    /** What the last Restore purchases they started found, when nothing else on the screen says. */
+    val restoreOutcome: RestoreOutcome? = null,
     val manage: () -> Unit = {},
     /** Opens a message to the team in the mail app; the draft when the phone has none. */
     val tellUs: () -> MailDraft? = { null },
@@ -140,6 +142,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
+    val restoreOutcome by store.restoreOutcome.collectAsState()
     LaunchedEffect(Unit) {
         model.pilotLightOpened()
         model.pilotLightOpen()
@@ -160,6 +163,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         problem = problem,
         buy = store::buy,
         restore = { model.pilotLightRestore() },
+        restoreOutcome = restoreOutcome,
         manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).copy(subject = PilotLightCopy.CHANNEL).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
@@ -176,6 +180,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
     val restore by rememberUpdatedState(state.restore)
     var shown by remember { mutableStateOf(false) }
+    // A return from elsewhere restores too: only a tap on Restore purchases says what Play found.
+    var restoreTapped by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         if (shown) restore() else shown = true
         onPauseOrDispose {}
@@ -218,7 +224,16 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 if (state.boughtHere || state.boughtOnPlay || state.onHold) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
-                TextButton(onClick = state.restore) { Text(PilotLightCopy.RESTORE) }
+                TextButton(onClick = {
+                    restoreTapped = true
+                    state.restore()
+                }) { Text(PilotLightCopy.RESTORE) }
+                state.restoreOutcome?.takeIf { restoreTapped }?.let {
+                    Text(
+                        it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
                 TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
             }
             Computers(state, alertHost)

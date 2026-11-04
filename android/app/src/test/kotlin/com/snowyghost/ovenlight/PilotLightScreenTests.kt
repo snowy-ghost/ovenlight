@@ -213,6 +213,20 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.UNAVAILABLE, BillingProblem.Offline.message, "Try again")
     }
 
+    /** A Restore purchases they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
+    @Test
+    fun testARestoreTheyTappedSaysWhatPlayFound() {
+        var state by mutableStateOf(PilotLightScreenState(plans = listOf(yearly, monthly), restoreOutcome = RestoreOutcome.NoneFound))
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        assertLacks(PilotLightCopy.RESTORE_NONE)
+        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        assertShows(PilotLightCopy.RESTORE_NONE)
+        state = state.copy(restoreOutcome = RestoreOutcome.NotReachable)
+        assertShows(BillingProblem.Offline.message)
+        state = state.copy(restoreOutcome = null)
+        assertLacks(BillingProblem.Offline.message)
+    }
+
     /**
      * Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the
      * way to its settings, and goes as they come back on. Each app's menu switch reads off

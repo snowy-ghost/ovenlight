@@ -1382,6 +1382,28 @@ class PilotLightTests {
         assertEquals("billing started a month after it went", made, billingsMade)
     }
 
+    /** A restore the person started says when Google Play has no subscription for the account, or can't be reached: nothing else on the screen changes then. */
+    @Test
+    fun testARestoreTheyStartedSaysWhatPlayFound() = runTest {
+        val store = store(FakeComputers())
+        owned = null
+        store.restore(asking = true)
+        assertEquals(RestoreOutcome.NotReachable, store.restoreOutcome.value)
+        owned = emptyList()
+        store.restore(asking = true)
+        assertEquals(RestoreOutcome.NoneFound, store.restoreOutcome.value)
+        owned = listOf(purchase("t1"))
+        store.restore(asking = true)
+        assertNull("the screen says it's on", store.restoreOutcome.value)
+        owned = emptyList()
+        store.restore(asking = false)
+        assertNull("only a restore they started says", store.restoreOutcome.value)
+        owned = null
+        store.restore(asking = true)
+        store.opened(emptyList())
+        assertNull("gone as the screen opens again", store.restoreOutcome.value)
+    }
+
     /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */
     @Test
     fun testARefusedNotificationQuestionIsntAskedInALaterLaunch() = runTest {

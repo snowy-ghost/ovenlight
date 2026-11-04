@@ -349,6 +349,12 @@ sealed interface PurchaseUpdate {
     data class Failed(val problem: BillingProblem) : PurchaseUpdate
 }
 
+/** What a Restore purchases the person started found, said when nothing else on the screen changes for it. */
+enum class RestoreOutcome(val message: String) {
+    NoneFound(PilotLightCopy.RESTORE_NONE),
+    NotReachable(BillingProblem.Offline.message),
+}
+
 /** Why Play couldn't, in the words the purchase screen shows. */
 enum class BillingProblem(val message: String) {
     Unavailable("Google Play can’t take payments on your phone right now."),
@@ -467,6 +473,11 @@ class PilotLightStore(
      * from before, and their settings can't change, since the connector holds them.
      */
     val away: StateFlow<Set<String>> = mutableAway
+
+    private val mutableRestoreOutcome = MutableStateFlow<RestoreOutcome?>(null)
+
+    /** What the last Restore purchases the person started found, until the screen opens again. */
+    val restoreOutcome: StateFlow<RestoreOutcome?> = mutableRestoreOutcome
 
     private val mutableProblem = MutableStateFlow<String?>(null)
 
@@ -614,6 +625,7 @@ class PilotLightStore(
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
         openedAt = now()
+        mutableRestoreOutcome.value = null
         lookingChanged()
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
@@ -637,10 +649,19 @@ class PilotLightStore(
      */
     suspend fun restore(asking: Boolean): Boolean {
         lastRestore = now()
-        val purchases = billing().purchases() ?: return false
+        val purchases = billing().purchases()
+        if (purchases == null) {
+            if (asking) mutableRestoreOutcome.value = RestoreOutcome.NotReachable
+            return false
+        }
         take(purchases)
         forward()
         testPurchase(asking)
+        if (mutablePurchase.value != null || mutablePending.value || mutableOnHold.value) {
+            mutableRestoreOutcome.value = null
+        } else if (asking) {
+            mutableRestoreOutcome.value = RestoreOutcome.NoneFound
+        }
         return true
     }
 
@@ -1241,6 +1262,7 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
+    const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google account."
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
