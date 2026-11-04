@@ -81,7 +81,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/":
-		if ref, _ := a.relRef.Load().(string); ref == "home" || ref == "my%20list" {
+		if ref, _ := a.relRef.Load().(string); ref == "home" || ref == "my%20list" || strings.HasPrefix(ref, "/home?") {
 			w.Header().Set("Location", ref)
 			w.WriteHeader(http.StatusFound)
 			return

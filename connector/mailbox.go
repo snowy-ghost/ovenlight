@@ -2272,7 +2272,7 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 }
 
 // starterPaths are the paths of a starter's built copy it keeps: the start page, where it
-// redirects, and, taken from there, each answer that isn't a page, answers the person
+// redirects, query and all, and, taken from there, each answer that isn't a page, answers the person
 // invited exactly as it answers the owner, and is named in a body already kept. leads
 // reports whether a path of the copy's, or of asking, is the start page's redirect or
 // named in a kept body, whatever it answers. A body names a path written whole, or a
@@ -2285,8 +2285,9 @@ func starterPaths(j *job, asking []copies.Request) (keep map[string]bool, leads 
 	origin, page := &url.URL{Scheme: "https", Host: j.host, Path: "/"}, "/"
 	for _, e := range j.man.Entries {
 		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
-			page = origin.ResolveReference(u).EscapedPath() // keptHeaders kept only one on j.host
-			keep[page] = true
+			target := origin.ResolveReference(u) // keptHeaders kept only one on j.host
+			page = target.EscapedPath()
+			keep[target.RequestURI()] = true // as copies records a path, query included
 		}
 	}
 	start := maps.Clone(keep)

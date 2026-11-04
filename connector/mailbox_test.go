@@ -6240,6 +6240,9 @@ func TestStarterRelativeRefs(t *testing.T) {
 		{"./app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
 		{"/app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
 		{"my%20list", []string{"/", "/my%20list"}, []string{"/", "/my%20list"}},
+		// A redirect with a query: its sibling without one, a page the owner opened, isn't
+		// where it redirects.
+		{"/home?view=public", []string{"/", "/home", "/app.js"}, []string{"/"}},
 		// The stylesheet's url(photo.png) is /assets/photo.png, never /photo.png, though
 		// the owner opened both and both answer everyone alike.
 		{"/assets/style.css", []string{"/", "/assets/style.css", "/assets/photo.png", "/photo.png"}, []string{"/", "/assets/photo.png", "/assets/style.css"}},
