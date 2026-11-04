@@ -258,7 +258,7 @@ class JoinViewsTests {
         assertEquals(1, closed)
     }
 
-    /** Below 12 the window takes taps through another app's overlay, so Join, and Join on a taken name, drop such a tap and say why. Not now takes it. */
+    /** Below 12 the window takes taps through another app's overlay, so Join, Join on a taken name and Join again drop such a tap and say why. */
     @Test
     @Config(sdk = [30])
     fun testJoinDropsATapThroughAnOverlayOnAndroid11() {
