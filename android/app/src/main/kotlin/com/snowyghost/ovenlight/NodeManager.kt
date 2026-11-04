@@ -273,7 +273,7 @@ class MembershipNode(
     private val rememberOwnerSuffix: (String) -> Unit,
     /** Ovenlight is away (see AppLifecycle): the node idles until it comes back. */
     private val pollingPaused: () -> Boolean,
-    /** Runs as the node starts to log out, so the web views it carried go first. */
+    /** Runs as the node starts to log out, so the web views it carried go first, and again at its end, for any made meanwhile. */
     private val loggingOut: (MembershipNode) -> Unit,
     /** Whether the phone could hear an app's answer now (see [NodeManager.canHear]). */
     private val canHear: () -> Boolean,
@@ -582,6 +582,8 @@ class MembershipNode(
             mutableAnswers.value = null
             mutableDiscovered.value = emptyList()
             seenHosts = emptySet()
+            // A view made since the start, by a tap meanwhile, goes too: none outlives the logout.
+            loggingOut(this@MembershipNode)
         }
     }
 
@@ -843,7 +845,7 @@ class NodeManager(
     /** A different owner tailnet changes routes, so every view made for the old one goes (the pool sets this). */
     var onOwnerSuffixChanged: () -> Unit = {}
 
-    /** A node starts to log out: the web views it carried go (the pool sets this). */
+    /** A node starts to log out, and ends: the web views it carried go (the pool sets this). */
     var onLoggingOut: (MembershipNode) -> Unit = {}
 
     /** A Sign Out begins, with the owner's node still up: what has to go through it goes first (the app model sets this). */

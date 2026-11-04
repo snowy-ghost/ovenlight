@@ -148,6 +148,26 @@ class WebViewPoolTests {
         }
     }
 
+    /** Android only: a view made while the owner's node logs out, as by a tap after the first drop, doesn't outlive the logout. */
+    @Test
+    fun testLoggingOutDropsTheViewsMadeMeanwhile() {
+        var made: AppPage? = null
+        onMain {
+            nodes.rememberOwnerSuffix("taila.ts.net")
+            val drop = nodes.onLoggingOut
+            nodes.onLoggingOut = { node ->
+                drop(node)
+                if (made == null) made = pool.page(own)
+            }
+        }
+        val loggingOut = onMain { scope.launch { nodes.owner.logOutAndForget() } }
+        runBlocking { withTimeout(30_000) { loggingOut.join() } }
+        onMain {
+            assertSame("made through the owner's node", nodes.owner, made?.node)
+            assertFalse("outlived the logout", pool.hasPage(own.id))
+        }
+    }
+
     @Test
     fun testANewOwnerTailnetRefusesTheOldOnesApps() = onMain {
         nodes.rememberOwnerSuffix("taila.ts.net")
