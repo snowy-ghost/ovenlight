@@ -78,6 +78,8 @@ final class FrontProxy: @unchecked Sendable {
     private var starting: Task<Bool, Never>?
     /// Tests only: runs once the listener is ready, before a start publishes it.
     var afterListenerStart: (@Sendable () async -> Void)?
+    /// Tests only: runs as a start begins, before it reads the epoch.
+    var beforeStart: (@Sendable () async -> Void)?
 
     /// Runs when the listener fails after it started, as when iOS reclaims it, for the node
     /// to start it again and hand the stores the new configuration.
@@ -108,6 +110,7 @@ final class FrontProxy: @unchecked Sendable {
     private var epoch = 0
 
     private func start() async -> Bool {
+        await beforeStart?()
         if isRunning { return false }
         let started: Int = lock.withLock {
             listener?.cancel()
@@ -140,7 +143,8 @@ final class FrontProxy: @unchecked Sendable {
         }
     }
 
-    /// Stops the proxy, and any start under way: that one ends with nothing listening.
+    /// Stops the proxy. A start that read the epoch before this ends with nothing listening; one
+    /// that has yet to read it listens, for its caller to stop.
     func stop() {
         lock.withLock {
             epoch += 1

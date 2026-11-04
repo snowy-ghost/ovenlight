@@ -3292,9 +3292,9 @@ final class NodeManagerTests: XCTestCase {
     func testALogoutKeepsTheFrontProxyStopped() async throws {
         let id = UUID().uuidString
         let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "logout-test") }
-        node.stepLimit = .milliseconds(100)
         defer { try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id)) }
         await node.start()
+        node.stepLimit = .milliseconds(100)
         XCTAssertTrue(node.front.isRunning)
         node.askLoopback = { _ in true }
         node.sendLogout = { _ in }
@@ -3303,6 +3303,35 @@ final class NodeManagerTests: XCTestCase {
         let logout = Task { await node.logOutAndForget() }
         await closing.value
         await node.ensureRunning()
+        XCTAssertFalse(node.front.isRunning, "back on during the logout")
+        released.offer(())
+        await logout.value
+    }
+
+    /// A logout that begins after a return to the front passed the logout check, but before the
+    /// front proxy's start began, still leaves it stopped: the start is not the one the stop
+    /// overtook, so the node checks again where the start returns.
+    @MainActor
+    func testALogoutBetweenTheCheckAndTheStartKeepsTheFrontProxyStopped() async throws {
+        let id = UUID().uuidString
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "logout-gap-test") }
+        defer { try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id)) }
+        await node.start()
+        node.stepLimit = .milliseconds(100)
+        node.front.stop()
+        XCTAssertFalse(node.front.isRunning)
+        node.askLoopback = { _ in true }
+        node.sendLogout = { _ in }
+        let begun = FirstResult<Void>(), proceed = FirstResult<Void>()
+        node.front.beforeStart = { begun.offer(()); await proceed.value }
+        let foreground = Task { await node.ensureRunning() }
+        await begun.value
+        let closing = FirstResult<Void>(), released = FirstResult<Void>()
+        node.closeNode = { closing.offer(()); await released.value; try await $0.close() }
+        let logout = Task { await node.logOutAndForget() }
+        await closing.value
+        proceed.offer(())
+        await foreground.value
         XCTAssertFalse(node.front.isRunning, "back on during the logout")
         released.offer(())
         await logout.value

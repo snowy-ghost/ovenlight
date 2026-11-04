@@ -377,10 +377,12 @@ final class MembershipNode: ObservableObject {
     }
 
     /// Starts the front proxy, unless the node logs out or is forgotten: a view made then would
-    /// go through the node on its way out.
+    /// go through the node on its way out. A logout that began while the start was under way
+    /// stops it again.
     private func ensureFront() async {
         guard !forgetting else { return }
-        if await front.ensureRunning() { routeStores() }
+        guard await front.ensureRunning() else { return }
+        if forgetting { front.stop() } else { routeStores() }
     }
 
     /// Asks the node's local API over the loopback listener, the same one the web views'
