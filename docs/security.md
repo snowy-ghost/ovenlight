@@ -652,18 +652,17 @@ somewhere that isn't the owner's, so it is sealed like a message.
   link goes without `sign`. The name stays this computer's until its hold ends (see
   Retention). Once the invite closes or goes to someone else, or Keep Warm turns off, the
   connector puts an empty starter in the starter's place the next time it reaches the
-  relay. Someone who relays a link the connector signed can replace its `sign` with a key of
-  their own, but they can't write at its name, so that only keeps the starter away. A made-up `host` gets
-  no starter either: a phone opens a starter only for a host among its tailnet peers, and
+  relay. Someone who relays a link carrying the connector's `sign` can replace it with a key
+  of their own, but they can't write at its name, so that only keeps the starter away. A
+  made-up `host` gets no starter either: a phone opens a starter only for a host among its tailnet peers, and
   a guest's tag reaches only the owner's app nodes. So a guest who already has another of
   the owner's apps gets no starter for a new one while the owner's computer is off, since
   the new app's host joins their peers only once the claim lands. Three cases leave a name
-  free while a phone may still look there. A link that went without `sign` may point at a
-  name the connector doesn't hold, so whoever relays it can add a key of their own and
-  write there. A claim can still be pending when the name's hold ends, with the owner's
-  computer unreachable all that time. And a lost mailbox ledger forgets the names of
-  invites already closed. Someone holding the link could then
-  upload a starter signed with a key of their own: until the claim lands, the phone shows
+  free while a phone may still look there. A link that went without `sign`, as a group
+  link always does, may point at a name the connector doesn't hold. A claim can still be
+  pending when the name's hold ends, with the owner's computer unreachable all that time.
+  And a lost mailbox ledger forgets the names of invites already closed. Someone holding
+  the link could then upload a starter signed with a key of their own: until the claim lands, the phone shows
   their pages at the app's real address, under the owner's name. A starter copy opens no
   other site or app on either phone (a link, `window.open` or a form to another site is
   refused, since the phone's browser would load it over the phone's own internet), but the
@@ -677,7 +676,8 @@ somewhere that isn't the owner's, so it is sealed like a message.
   invite, so a starter sealed again under another invite's key opens nowhere. A starter is
   built as the person invited, and the app is asked, as them, only for the start page,
   where it redirects, and the owner's paths without a query that the answers kept so far
-  name word for word (a script the page loads, data the script fetches). It keeps those
+  name, as written or relative to the page or file that names them (a script the page
+  loads, data the script fetches). It keeps those
   that aren't pages (HTML, or of no declared type) and answer the person invited exactly
   as they answer the owner, status and headers included. So the owner's searches and
   personal pages never reach them, nor the path of any page the owner opened, nor an
@@ -688,8 +688,8 @@ somewhere that isn't the owner's, so it is sealed like a message.
   Ovenlight no longer opens it, but other software holding the link still can, until the
   owner's computer next reaches the relay or the name's hold ends (see Retention). Once
   the subscription has ended, a claim or cancel no longer empties it, and the relay keeps
-  it as Retention says. A group invite has no starter: it belongs to no one, so there's no
-  one to build it as.
+  it as Retention says. The connector builds no starter for a group invite: it belongs to
+  no one, so there's no one to build it as.
 - **Retention.** A phone opens a starter only until the expiry the connector signs into
   it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
   hour after its name's hold ends, which is 30 days after the invite expires and at most

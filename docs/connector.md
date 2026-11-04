@@ -314,7 +314,7 @@ phone.
 | Tool | Arguments | What it does |
 |---|---|---|
 | `guide` | none | The building guide, as `ovenlight guide` prints it |
-| `status` | none | What `ovenlight status --json` shows: your apps, their addresses, whether each answers, sharing, updates and Pilot Light |
+| `status` | none | What `ovenlight status --json` shows: your apps, their addresses, whether each answers, sharing, feedback, updates, Keep Warm and Pilot Light |
 | `doctor` | none | The checks `ovenlight doctor` runs, each problem with its fix |
 | `check_app` | `slug` | The checks `ovenlight check` runs: how one app will look and work on the phone |
 | `publish` | `name`, with `port` for a new app, and an existing app's `slug` to update it or change its name | Publishes an app or updates one, keeping the command the connector runs for it |
@@ -763,7 +763,8 @@ to use an app list and state directory other than the installed connector's
 - `ovenlight restart <slug>`: stops an app the connector runs and starts it again.
 - `ovenlight unpublish <slug>`: stops serving an app ([Unpublish](#unpublish)).
 - `ovenlight status [--json]`: whether the connector runs, each app's address and
-  whether it answers, any login link, sharing, updates, Keep Warm and Pilot Light.
+  whether it answers, any login link, sharing, feedback, updates, Keep Warm and Pilot
+  Light.
 - `ovenlight doctor [--json]`: checks the whole setup, with a fix for each problem.
 - `ovenlight check <slug> [--json]`: checks how one app will look and work on the phone,
   with a fix for each problem.
