@@ -1408,22 +1408,38 @@ final class PageServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: HTTPHead.maxSize) { [self, queue, pages] data, _, _, _ in
-            let request = data.flatMap(HTTPHead.parse)
-            let path = request.map { String($0.target.split(separator: "?")[0]) } ?? ""
-            requests[path, default: 0] += 1
-            heads[path] = request?.headers
-            let page = pages[path]
-            if page?.hangUp == true { return connection.cancel() }
-            let body = Data((page?.body ?? "not found").utf8)
-            let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
-            let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" }
-                ?? (page?.noContent == true ? "204 No Content" : page?.appDown == true ? "502 Bad Gateway\r\nOvenlight-Error: unavailable" : "200 OK")
-            let head = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
-            if page?.attachment == true { connection.send(content: head, completion: .idempotent) }
-            queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
-                connection.send(content: page?.attachment == true ? body : head + body, completion: .contentProcessed { _ in connection.cancel() })
+        read(connection, Data())
+    }
+
+    /// Reads up to the blank line that ends the head, as `CopyServer` does: a head can come in
+    /// pieces, and a POST's body in the same read as its head.
+    private func read(_ connection: NWConnection, _ buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: HTTPHead.maxSize) { [self] data, _, done, error in
+            let buffer = buffer + (data ?? Data())
+            if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                answer(HTTPHead.parse(buffer[..<end.lowerBound]), on: connection)
+            } else if done || error != nil || buffer.count > HTTPHead.maxSize {
+                answer(nil, on: connection)
+            } else {
+                read(connection, buffer)
             }
+        }
+    }
+
+    private func answer(_ request: HTTPHead?, on connection: NWConnection) {
+        let path = request.map { String($0.target.split(separator: "?")[0]) } ?? ""
+        requests[path, default: 0] += 1
+        heads[path] = request?.headers
+        let page = pages[path]
+        if page?.hangUp == true { return connection.cancel() }
+        let body = Data((page?.body ?? "not found").utf8)
+        let disposition = page?.attachment == true ? "Content-Disposition: attachment; filename=\"export.csv\"\r\n" : ""
+        let status = page == nil ? "404 Not Found" : page?.redirect.map { "303 See Other\r\nLocation: \($0)" }
+            ?? (page?.noContent == true ? "204 No Content" : page?.appDown == true ? "502 Bad Gateway\r\nOvenlight-Error: unavailable" : "200 OK")
+        let head = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(disposition)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+        if page?.attachment == true { connection.send(content: head, completion: .idempotent) }
+        queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
+            connection.send(content: page?.attachment == true ? body : head + body, completion: .contentProcessed { _ in connection.cancel() })
         }
     }
 }
