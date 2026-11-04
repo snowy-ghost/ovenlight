@@ -27,6 +27,11 @@ final class PilotLightStore: ObservableObject {
     /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
     /// purchase in billing retry, so Settings doesn't say On.
     @Published private(set) var isLapsing = false
+    /// A purchase waiting for approval, as Ask to Buy holds one: the plans say so until the App
+    /// Store delivers it.
+    @Published private(set) var purchaseAwaitingApproval = false
+    /// Restore Subscription under way on the Pilot Light Is On screen.
+    @Published private(set) var restoring = false
     /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
     @Published private(set) var computers: [String: Computer] = [:] {
         didSet { remember() }
@@ -252,6 +257,45 @@ final class PilotLightStore: ObservableObject {
         }
     }
 
+    /// A purchase's end on the store screen: the failure to show, if any.
+    func purchased(_ result: Result<Product.PurchaseResult, any Error>, apps: [WebApp]) async -> String? {
+        switch result {
+        case .success(.success(.verified(let transaction))):
+            await transaction.finish()
+            // Asked at once, so the test that refresh sends arrives as alerts will.
+            await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
+            await refresh()
+            await loadComputers(apps: apps)
+        case .success(.success(.unverified(_, let error))):
+            return error.localizedDescription
+        case .failure(let error):
+            return error.localizedDescription
+        case .success(.pending):
+            purchaseAwaitingApproval = true
+        default:
+            break // cancelled
+        }
+        return nil
+    }
+
+    /// Restore Subscription where a computer covers: what it found, for the screen that asked
+    /// to show for its visit, or nil when the person cancelled the sign-in.
+    func restore(sync: () async throws -> Void = { try await AppStore.sync() }) async -> String? {
+        guard !restoring else { return nil }
+        restoring = true
+        defer { restoring = false }
+        var problem: String?
+        do {
+            try await sync()
+        } catch StoreKitError.userCancelled {
+            return nil
+        } catch {
+            problem = error.localizedDescription
+        }
+        await refresh()
+        return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
+    }
+
     /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this
     /// iPhone holds no purchase.
     func sweepTestKey() {
@@ -273,6 +317,7 @@ final class PilotLightStore: ObservableObject {
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
+        if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
@@ -589,11 +634,10 @@ struct PilotLightStatus: Decodable, Equatable {
     /// When the purchase stops counting, as the relay last told the connector: none before its
     /// first answer.
     var expires: Date?
-    /// The sleep alert: whether it's on now (none from a connector before its settings),
-    /// whether that follows the computer's battery and lid because nobody set it, and the
-    /// quiet hours, in the computer's local time.
+    /// The sleep alert: whether it's on now, whether that follows the computer's battery and
+    /// lid because nobody set it, and the quiet hours, in the computer's local time.
     var alerts: Bool?
-    var alertsDefault: Bool?
+    var alertsDefault = false
     var quiet: QuietHours?
     /// The computer's current offset from UTC, in minutes.
     var utcOffset: Int?
@@ -664,7 +708,7 @@ struct PilotLightStatus: Decodable, Equatable {
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
         alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)).flatMap { $0 }
-        alertsDefault = try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)
+        alertsDefault = (try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)).flatMap { $0 } ?? false
         quiet = (try? c.decodeIfPresent(QuietHours.self, forKey: .quiet)).flatMap { $0 }
         // Within a day either way, in minutes: another can't be a zone, and `zone` multiplies it.
         utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
@@ -732,7 +776,7 @@ struct SleepAlert: Equatable {
 
     init(_ status: PilotLightStatus) {
         let quiet = status.quiet.flatMap { QuietHours.minutes($0.from) != nil && QuietHours.minutes($0.to) != nil ? $0 : nil }
-        self.init(on: status.alerts ?? false, isDefault: status.alertsDefault ?? false, quiet: quiet)
+        self.init(on: status.alerts ?? false, isDefault: status.alertsDefault, quiet: quiet)
     }
 
     /// "On", "Off" or the quiet hours, in the phone's locale, or while it's on and the relay
@@ -791,6 +835,8 @@ struct PilotLightView: View {
     @State private var policy: URL?
     /// A purchase begun here hasn't completed. The view's own, so one it never hears end goes with it.
     @State private var purchasing = false
+    /// What Restore Subscription found, for this visit.
+    @State private var restored: String?
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
@@ -812,16 +858,25 @@ struct PilotLightView: View {
                         notificationsOff
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
-                        Button(PilotLightCopy.restore) {
-                            Task {
-                                try? await AppStore.sync()
-                                await store.refresh()
+                        Button { Task { restored = nil; restored = await store.restore() } } label: {
+                            HStack(spacing: 8) {
+                                if store.restoring { ProgressView() }
+                                Text(PilotLightCopy.restore)
                             }
                         }
                         .buttonStyle(.bordered)
+                        .disabled(store.restoring)
+                        if let restored {
+                            Text(restored)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.secondaryText)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+                        }
                         PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
+                .announcing(restored)
             } else {
                 subscriptionStore
             }
@@ -844,21 +899,20 @@ struct PilotLightView: View {
     @ViewBuilder
     private var notificationsOff: some View {
         if push.denied {
-            VStack(spacing: 8) {
-                ProblemLabel(PilotLightCopy.notificationsOff)
-                Button("Open Settings") {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
-                }
-                .buttonStyle(.bordered)
-            }
-            .font(.subheadline)
-            .padding(.horizontal, 24)
+            NotificationsOff()
+                .font(.subheadline)
+                .padding(.horizontal, 24)
         }
     }
 
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
+                if store.purchaseAwaitingApproval, store.shownCoverage == .none {
+                    Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondaryText)
+                }
                 switch store.offer(purchasing: purchasing) {
                 case .own(anotherSubscription: true):
                     ProblemLabel(PilotLightCopy.anotherSubscription)
@@ -905,21 +959,9 @@ struct PilotLightView: View {
         .onInAppPurchaseStart { _ in purchasing = true }
         .onInAppPurchaseCompletion { _, result in
             defer { purchasing = false }
-            switch result {
-            case .success(.success(.verified(let transaction))):
-                await transaction.finish()
-                // Asked at once, so the test that refresh sends arrives as alerts will.
-                await PilotLightStore.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
-                await store.refresh()
-                await store.loadComputers(apps: registry.apps)
-            case .success(.success(.unverified(_, let error))):
-                failure = error.localizedDescription
-            case .failure(let error):
-                failure = error.localizedDescription
-            default:
-                break // cancelled, or waiting for approval (Ask to Buy)
-            }
+            failure = await store.purchased(result, apps: registry.apps)
         }
+        .announcing(store.purchaseAwaitingApproval ? PilotLightCopy.awaitingApproval : nil)
         .alert("Couldn’t Subscribe", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -927,6 +969,19 @@ struct PilotLightView: View {
         }
         .sheet(isPresented: Binding(get: { policy != nil }, set: { if !$0 { policy = nil } })) {
             if let policy { SafariView(url: policy).ignoresSafeArea() }
+        }
+    }
+}
+
+/// Notifications turned off for Ovenlight in iOS Settings, with the way to turn them on.
+struct NotificationsOff: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            ProblemLabel(PilotLightCopy.notificationsOff)
+            Button(PilotLightCopy.openSettings) {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            .buttonStyle(.bordered)
         }
     }
 }
@@ -994,9 +1049,8 @@ struct PilotLightComputers: View {
         return nil
     }
 
-    /// The sleep alert's row: while Pilot Light is on, for a connector that has its settings,
-    /// which brought `alertsDefault`.
-    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alertsDefault != nil }
+    /// The sleep alert's row: while Pilot Light is on, for a computer that said how it's set.
+    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alerts != nil }
     /// The computers that show the row, by admin host: with more than one, each is named.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
         computers.keys.sorted().filter { if case .status(let status) = computers[$0] { showsSleepAlert(status, covered: covered) } else { false } }
@@ -1152,6 +1206,9 @@ enum PilotLightCopy {
     static let isOn = "Pilot Light Is On"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
+    static let openSettings = "Open Settings"
+    static let awaitingApproval = "Waiting for approval. Pilot Light turns on once it’s approved."
+    static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = isOn
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
@@ -1344,6 +1401,11 @@ struct SleepAlertSheet: View {
         let readOnly = !node.ownersOnlineHosts.contains(host)
         let offline = PilotLightCopy.changeWhileOnline(status.computer, apps: apps)
         return Form {
+            // Open Settings works whether or not the computer is away.
+            if push.denied {
+                Section { NotificationsOff().frame(maxWidth: .infinity) }
+                    .ovenlightRows()
+            }
             Section {
                 Toggle(PilotLightCopy.alertMe(status.computer, apps: apps), isOn: Binding(get: { alert.on }) { on in
                     change { $0.on = on; $0.isDefault = false }
@@ -1351,7 +1413,6 @@ struct SleepAlertSheet: View {
             } footer: {
                 FormFooter {
                     VStack(alignment: .leading, spacing: 8) {
-                        if push.denied { ProblemLabel(PilotLightCopy.notificationsOff) }
                         if let failure { ProblemLabel(failure) }
                         if readOnly, failure != offline { Text(offline) }
                         if let note = alert.defaultNote { Text(note) }
@@ -1361,6 +1422,7 @@ struct SleepAlertSheet: View {
             .ovenlightRows()
             // The switches and pickers beside their labels: the grouped style stacks a long value.
             .labeledContentStyle(.automatic)
+            .disabled(readOnly)
             if alert.on {
                 Section {
                     Toggle(PilotLightCopy.quietHours, isOn: Binding(get: { alert.quiet != nil }) { on in
@@ -1387,10 +1449,10 @@ struct SleepAlertSheet: View {
                 .labeledContentStyle(.automatic)
                 // The pickers show the computer's own time: a time of day as a date in UTC.
                 .environment(\.timeZone, .gmt)
+                .disabled(readOnly)
             }
         }
         .ovenlightGroupedBackground()
-        .disabled(readOnly)
         .announcing(failure)
         .announcing(readOnly ? offline : nil)
     }

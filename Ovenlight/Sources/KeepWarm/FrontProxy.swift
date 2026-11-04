@@ -76,6 +76,10 @@ final class FrontProxy: @unchecked Sendable {
     }
 
     private var starting: Task<Bool, Never>?
+    /// Tests only: runs once the listener is ready, before a start publishes it.
+    var afterListenerStart: (@Sendable () async -> Void)?
+    /// Tests only: runs as a start begins, before it reads the epoch.
+    var beforeStart: (@Sendable () async -> Void)?
 
     /// Runs when the listener fails after it started, as when iOS reclaims it, for the node
     /// to start it again and hand the stores the new configuration.
@@ -102,12 +106,17 @@ final class FrontProxy: @unchecked Sendable {
         return changed
     }
 
+    /// Bumped by each `stop()`, for a start under way to see that one overtook it.
+    private var epoch = 0
+
     private func start() async -> Bool {
+        await beforeStart?()
         if isRunning { return false }
-        lock.withLock {
+        let started: Int = lock.withLock {
             listener?.cancel()
             listener = nil
             port = nil
+            return epoch
         }
         cutAll()
         do {
@@ -118,20 +127,27 @@ final class FrontProxy: @unchecked Sendable {
                 Task { await self?.serve(connection) }
             }
             try await listener.start(on: queue) { [weak self] in self?.listenerFailed?() }
-            lock.withLock {
+            await afterListenerStart?()
+            let published = lock.withLock {
+                guard epoch == started else { return false }
                 self.listener = listener
                 port = listener.port?.rawValue
                 secret = (UUID().uuidString, UUID().uuidString)
+                return true
             }
-            return true
+            if !published { listener.cancel() }
+            return published
         } catch {
             Self.log.error("front proxy didn't start: \(String(describing: error), privacy: .public)")
             return false
         }
     }
 
+    /// Stops the proxy. A start that read the epoch before this ends with nothing listening; one
+    /// that has yet to read it listens, for its caller to stop.
     func stop() {
         lock.withLock {
+            epoch += 1
             listener?.cancel()
             listener = nil
             port = nil

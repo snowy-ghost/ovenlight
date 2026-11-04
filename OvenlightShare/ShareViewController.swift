@@ -9,10 +9,15 @@ import UserNotifications
 /// the lock when the person next opens Ovenlight, and names no app, so the lock holds with
 /// nothing to ask here. An extension may not open its app, so the person does.
 final class ShareViewController: UIViewController {
-    private let message = UILabel()
-    private lazy var done = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in
-        self?.extensionContext?.completeRequest(returningItems: nil)
-    })
+    let message = UILabel()
+    lazy var done: UIButton = {
+        let done = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in
+            self?.extensionContext?.completeRequest(returningItems: nil)
+        })
+        // Until the outcome shows: ending the extension sooner could end it before the share is saved.
+        done.isEnabled = false
+        return done
+    }()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -22,8 +27,6 @@ final class ShareViewController: UIViewController {
         message.adjustsFontForContentSizeCategory = true
         message.numberOfLines = 0
         message.textAlignment = .center
-        // Until the outcome shows: ending the extension sooner could end it before the share is saved.
-        done.isEnabled = false
         let stack = UIStackView(arrangedSubviews: [message, done])
         stack.axis = .vertical
         stack.spacing = 24
@@ -37,15 +40,22 @@ final class ShareViewController: UIViewController {
         ])
 
         Task { @MainActor in
-            let item = await ShareItem.from(extensionContext?.inputItems as? [NSExtensionItem] ?? [])
-            if !item.hasContent {
-                say("Ovenlight takes links and text, not files.")
-            } else if (try? ShareHandoff().write(item)) != nil {
-                say("Open Ovenlight to choose an app")
-                Self.notify()
-            } else {
-                say("Ovenlight couldn’t take this. Share it again.")
-            }
+            await take(extensionContext?.inputItems as? [NSExtensionItem] ?? [])
+        }
+    }
+
+    /// Saves what the share sheet gave for the picker, and shows the outcome.
+    func take(_ items: [NSExtensionItem], handoff: ShareHandoff = ShareHandoff(),
+              notify: () async -> Void = ShareViewController.notify) async {
+        let item = await ShareItem.from(items)
+        if !item.hasContent {
+            say("Ovenlight takes links and text, not files.")
+        } else if (try? handoff.write(item)) != nil {
+            // Before Done: once the extension ends, the system can end it before the way back is queued.
+            await notify()
+            say("Open Ovenlight to choose an app")
+        } else {
+            say("Ovenlight couldn’t take this. Share it again.")
         }
     }
 
@@ -58,13 +68,11 @@ final class ShareViewController: UIViewController {
 
     /// A way back, only if notifications are already allowed: this never asks, and says nothing
     /// of what was shared. A new share's takes the old one's place.
-    private static func notify() {
+    static func notify() async {
         let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            guard settings.authorizationStatus == .authorized else { return }
-            let content = UNMutableNotificationContent()
-            content.body = "Tap to choose where it goes"
-            center.add(UNNotificationRequest(identifier: ShareHandoff.notification, content: content, trigger: nil))
-        }
+        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+        let content = UNMutableNotificationContent()
+        content.body = "Tap to choose where it goes"
+        try? await center.add(UNNotificationRequest(identifier: ShareHandoff.notification, content: content, trigger: nil))
     }
 }

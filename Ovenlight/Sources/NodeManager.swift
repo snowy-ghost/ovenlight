@@ -350,8 +350,7 @@ final class MembershipNode: ObservableObject {
         log = Logger(subsystem: "com.snowyghost.ovenlight", category: id == Membership.ownerID ? "node" : "node.guest")
         front.listenerFailed = { [weak self] in
             Task { @MainActor in
-                guard let self else { return }
-                if await self.front.ensureRunning() { self.routeStores() }
+                await self?.ensureFront()
             }
         }
     }
@@ -364,7 +363,7 @@ final class MembershipNode: ObservableObject {
     /// died while Ovenlight was suspended. Face ID prompts make the app briefly inactive
     /// without backgrounding it; a live node survives those and every other foreground.
     func ensureRunning() async {
-        if await front.ensureRunning() { routeStores() }
+        await ensureFront()
         if node != nil {
             guard !isCheckingHealth else { return }
             isCheckingHealth = true
@@ -375,6 +374,15 @@ final class MembershipNode: ObservableObject {
             await stop()
         }
         await start()
+    }
+
+    /// Starts the front proxy, unless the node logs out or is forgotten: a view made then would
+    /// go through the node on its way out. A logout that began while the start was under way
+    /// stops it again.
+    private func ensureFront() async {
+        guard !forgetting else { return }
+        guard await front.ensureRunning() else { return }
+        if forgetting { front.stop() } else { routeStores() }
     }
 
     /// Asks the node's local API over the loopback listener, the same one the web views'
@@ -411,7 +419,7 @@ final class MembershipNode: ObservableObject {
     func start(within limit: Duration? = nil) async {
         await inOrder(within: limit ?? stepLimit) { [self] in
             guard !forgetting else { return }
-            if await front.ensureRunning() { routeStores() }
+            await ensureFront()
             guard node == nil, let settings = settings() else { return }
             generation += 1
             send(.start)
@@ -457,7 +465,6 @@ final class MembershipNode: ObservableObject {
     /// while the phone sleeps, and the step's while iOS suspends Ovenlight.
     private func inOrder(within limit: Duration?, stuckAfter: Duration? = nil, _ work: @escaping @MainActor () async -> Void) async {
         let previous = lifecycle
-        let returned = FirstResult<Void>()
         let task = Task { @MainActor in
             await previous?.value
             let watch = Task {
@@ -469,15 +476,10 @@ final class MembershipNode: ObservableObject {
             await work()
             watch.cancel()
             if state.isStuck { send(node == nil ? .stop : .start) }
-            returned.offer(())
         }
         lifecycle = task
         guard let limit else { return await task.value }
-        Task {
-            try? await Task.sleep(for: limit, clock: .suspending)
-            returned.offer(())
-        }
-        await returned.value
+        _ = await FirstResult<Bool>.ended(task) { try? await Task.sleep(for: limit, clock: .suspending) }
     }
 
     /// Starts the node. `forLogout` is for one started only to log out: it takes no traffic, so
@@ -623,13 +625,8 @@ final class MembershipNode: ObservableObject {
             await task.value
             return true
         }
-        let ended = FirstResult<Bool>()
-        Task { await task.value; ended.offer(true) }
-        Task {
-            try? await Self.wait(logoutStuckAfter)
-            ended.offer(false)
-        }
-        return await ended.value
+        let limit = logoutStuckAfter
+        return await FirstResult<Bool>.ended(task) { try? await Self.wait(limit) }
     }
 
     /// Sleeps for `limit` in short sleeps, so a suspension with the phone awake counts as one of them.
@@ -1662,6 +1659,19 @@ final class NetworkPath: ObservableObject {
 
 /// The first of several racing results; later offers are ignored.
 final class FirstResult<Value: Sendable>: @unchecked Sendable {
+    /// Whether `work` ends before `wait` does, which is cancelled once the work ends.
+    static func ended(_ work: Task<Void, Never>, orAfter wait: @escaping @Sendable () async -> Void) async -> Bool where Value == Bool {
+        let first = FirstResult<Bool>()
+        Task { await work.value; first.offer(true) }
+        let timer = Task {
+            await wait()
+            first.offer(false)
+        }
+        let won = await first.value
+        timer.cancel()
+        return won
+    }
+
     private let lock = NSLock()
     private var result: Value?
     private var waiter: CheckedContinuation<Value, Never>?

@@ -4146,6 +4146,23 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNil(CopyStore.shared.person(of: storeID), "the record outlived the app's data store")
     }
 
+    /// Clear App Data keeps the app and its notification key, so the computer takes this
+    /// iPhone for the same person: the record moves to the new store, and the old one goes.
+    func testClearingAnAppsDataKeepsItsPersonRecord() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1", sharedBy: "Riley"))
+        let storeID = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        CopyStore.shared.see("guest:p-annie", for: storeID)
+        await registry.clearData(app.id)
+        let newID = try XCTUnwrap(registry.apps.first { $0.id == app.id }?.dataStoreID)
+        defer { CopyStore.shared.removePerson(of: newID) }
+        XCTAssertNotEqual(newID, storeID)
+        XCTAssertEqual(CopyStore.shared.person(of: newID), "guest:p-annie", "a mailbox copy for Sam would come in")
+        XCTAssertNil(CopyStore.shared.person(of: storeID))
+    }
+
     /// Removing a starter app withdraws its invite, so its claim can't open it again.
     func testRemovingAStarterWithdrawsItsInvite() async throws {
         let guests = GuestManager.shared

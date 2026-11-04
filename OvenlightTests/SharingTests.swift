@@ -224,6 +224,15 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertFalse(try parse(connectorLink).isGroup)
     }
 
+    /// The connector writes no starter for a group invite, so a sign someone added to a group
+    /// link is dropped and no starter opens for it.
+    func testAGroupLinkCarriesNoSign() throws {
+        let sign = "&sign=tvnueX3C7jpU8KK3qvBfQ666-HH8gQTTXRYK_-rs_jE"
+        XCTAssertNil(try parse(groupLink.replacingOccurrences(of: "&group=1", with: sign + "&group=1")).sign)
+        XCTAssertEqual(try parse(connectorLink.replacingOccurrences(of: "&to=", with: sign + "&to=")).sign,
+                       "tvnueX3C7jpU8KK3qvBfQ666-HH8gQTTXRYK_-rs_jE", "a personal link keeps it")
+    }
+
     func testVersion2IsReadOnlyAsAGroup() {
         XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1&", with: "")), .unsupportedVersion)
         XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1", with: "group=0")), .unsupportedVersion)
@@ -1155,15 +1164,17 @@ final class GuestCleanupTests: XCTestCase {
         let group = InviteLink(control: m.controlURL, key: "kg", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
                                to: "", group: true)
         m.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
-        XCTAssertTrue(Claim.waits("g", in: m))
-        XCTAssertFalse(Claim.waits("i0", in: m), "the claim before it goes first")
+        XCTAssertTrue(Claim.waits("g", in: m, apps: []))
+        XCTAssertFalse(Claim.waits("i0", in: m, apps: []), "the claim before it goes first")
+        XCTAssertFalse(Claim.waits("g", in: m, apps: [app(echo, in: "m1")]), "a claim again for an app already here, which the node holds")
+        XCTAssertTrue(Claim.waits("g", in: m, apps: [app(echo, in: "m2")]), "another membership's")
         m.pendingClaims.removeFirst()
-        XCTAssertFalse(Claim.waits("g", in: m), "nothing before it now")
+        XCTAssertFalse(Claim.waits("g", in: m, apps: []), "nothing before it now")
         var person = group
         person.group = nil
         m.pendingClaims = [membership("m1", claiming: [echo]).pendingClaims[0], PendingClaim(invite: person, accepted: .now)]
-        XCTAssertFalse(Claim.waits("g", in: m), "a person's invite doesn't wait")
-        XCTAssertFalse(Claim.waits("g", in: nil))
+        XCTAssertFalse(Claim.waits("g", in: m, apps: []), "a person's invite doesn't wait")
+        XCTAssertFalse(Claim.waits("g", in: nil, apps: []))
     }
 
     /// whoami says who this phone's person is now, as after a move renames them.
@@ -1420,7 +1431,7 @@ final class GuestCleanupTests: XCTestCase {
         // Withdrawing hers lets the group's go on.
         await guests.cancel(personal.invite)
         XCTAssertEqual(guests.membershipID(for: group.invite), membershipID)
-        XCTAssertFalse(Claim.waits(group.invite, in: MembershipStore()[membershipID]))
+        XCTAssertFalse(Claim.waits(group.invite, in: MembershipStore()[membershipID], apps: []))
         await guests.cancel(group.invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
@@ -2081,6 +2092,7 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
                 XCTAssertEqual(status.alerts, true)
                 XCTAssertEqual(status.alertsDefault, true)
+                XCTAssertTrue(PilotLightComputers.showsSleepAlert(status, covered: true))
                 XCTAssertEqual(status.quiet, QuietHours(from: "23:00", to: "07:00"))
                 XCTAssertEqual(status.utcOffset, -420)
                 XCTAssertEqual(status.computer, "Studio Mac")
@@ -2693,6 +2705,14 @@ final class GuestActivityTests: XCTestCase {
         // Clocks go back on Nov 1: a week of seconds from just after midnight ends late on the 6th day.
         XCTAssertEqual(expiresIn(from: at(10, 26, 0, 30), after: week), "in 6 days")
         XCTAssertEqual(expiresIn(from: at(10, 26, 12, 0), after: week), "in 7 days")
+    }
+
+    /// The Share page's footer names group links where the computer offers them.
+    func testTheShareFooterNamesGroupLinks() {
+        XCTAssertEqual(SharingCopy.shareFooter(groups: false),
+                       "Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
+        XCTAssertEqual(SharingCopy.shareFooter(groups: true),
+                       "A personal invite works once, on one phone, for 7 days. A group link lets up to 10 phones join within 3 days. Guests reach only this app.")
     }
 
     func testAnOpenGroupInviteSaysHowManyJoined() {

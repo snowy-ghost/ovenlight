@@ -157,8 +157,9 @@ struct InviteLink: Codable, Equatable, Hashable {
         let host = Discovery.normalizedHost(try required("host"))
         guard isDNSName(host) else { throw .invalidField("host") }
 
-        // A key that isn't one only costs the starter copy.
-        let sign = value("sign").flatMap { MailboxSeal.decodeBase64URL($0)?.count == 32 && !$0.contains("=") ? $0 : nil }
+        // A key that isn't one only costs the starter copy. The connector writes no starter for
+        // a group invite, so a group link's sign is someone else's.
+        let sign = group ? nil : value("sign").flatMap { MailboxSeal.decodeBase64URL($0)?.count == 32 && !$0.contains("=") ? $0 : nil }
         let link = InviteLink(control: control, key: key, owner: label(value("owner")) ?? "Someone", app: app, invite: invite,
                               host: host, name: label(value("name")) ?? app, to: group ? "" : label(value("to")) ?? "", sign: sign,
                               group: group ? true : nil)

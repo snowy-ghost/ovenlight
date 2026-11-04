@@ -585,6 +585,12 @@ final class PushRegistrationTests: XCTestCase {
         guard case .pilotLight = router.sheet else { return XCTFail("\(String(describing: router.sheet))") }
     }
 
+    /// Nothing in Ovenlight sets a badge, so it never asks for one: without it, iOS ignores a
+    /// number a relay that lies puts in a push.
+    func testOvenlightAsksForNoBadge() {
+        XCTAssertFalse(PushRegistration.authorizationOptions.contains(.badge))
+    }
+
     /// Only the relay's background pushes are wakes: an app's alert, which iOS also hands
     /// over while Ovenlight is in front, brings no mailbox pass.
     func testOnlyABackgroundPushIsAWake() {
@@ -1867,6 +1873,40 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(relay.requests.last?.path, "/v1/phone/claim")
         XCTAssertEqual(relay.requests.last?.body["to"] as? NSDictionary, Self.address)
         XCTAssertNil(try registered(Self.chores, at: registration)["to"])
+    }
+
+    /// An iPhone restored from a backup knows which computers have Pilot Light, with no key or
+    /// binding: the first look makes the key and claims the address, with no return to the front.
+    func testARestoredPhoneClaimsAtItsFirstLook() async throws {
+        let registration = try registration()
+        UserDefaults(suiteName: #function)?.set([PushKeys.normalized(Self.chores.host)], forKey: PushRegistration.notifiesKey)
+        registration.didRegister(Data([0xab, 0x12]))
+        await settle(registration)
+        XCTAssertEqual(relay.requests.map(\.path), [], "a claim with no grant to hold")
+        XCTAssertNotNil(registration.due(Self.chores))
+        await settle(registration)
+        XCTAssertEqual(relay.requests.map(\.path), ["/v1/phone/claim"])
+        XCTAssertNotNil(registration.due(Self.chores), "the claim's challenge hasn't come")
+        await settle(registration)
+        XCTAssertEqual(relay.requests.count, 1, "a claim at every look")
+    }
+
+    /// A rebind while no computer was heard, as in the background, registers each app again: a
+    /// connector may have dropped the address when the relay lost the row, with nothing to see
+    /// in the registration, which is the same as before.
+    func testARebindRegistersAgain() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let body = try XCTUnwrap(registration.due(Self.chores)?.body)
+        registration.answered(.registered(notifies: true), for: Self.chores.host, body: body, misses: nil)
+        XCTAssertNil(registration.due(Self.chores), "sent already")
+        // The relay lost the row: the next PUT gets a 401, and the claim's challenge is answered.
+        relay.answer = { $0.method == "PUT" && $0.body["c"] == nil ? (401, "{}") : StubRelay.honest($0) }
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertNil(registration.binding?.secret)
+        await registration.answer("c2").value
+        XCTAssertNotNil(registration.binding?.secret, "not bound again")
+        XCTAssertEqual(try XCTUnwrap(registration.due(Self.chores)?.body), body, "the same registration")
     }
 
     /// A new token unbinds the old address with its secret, and claims the new one.

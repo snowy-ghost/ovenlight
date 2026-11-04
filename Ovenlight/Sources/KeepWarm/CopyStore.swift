@@ -365,6 +365,16 @@ struct CopyStore: Sendable {
         return before != nil
     }
 
+    /// Carries whom the store's computer took this iPhone for to the store that takes its place,
+    /// as Clear App Data keeps the app and its notification key: the computer takes this iPhone
+    /// for the same person. Before the new store is used, so no copy comes into it without one.
+    func carryPerson(from old: UUID, to new: UUID) {
+        guard let person = person(of: old) else { return }
+        // A sweep keeps it before the app is saved with it.
+        madeSinceLaunch.withLock { _ = $0.insert(new) }
+        see(person, for: new)
+    }
+
     /// Deletes whom the store's computer took this iPhone for, as its app goes (`person(of:)`).
     func removePerson(of storeID: UUID) {
         try? FileManager.default.removeItem(at: people.appendingPathComponent(storeID.uuidString))

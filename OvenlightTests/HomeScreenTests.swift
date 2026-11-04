@@ -253,6 +253,21 @@ final class FooterContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(description, 4.5, "an empty state's description")
     }
 
+    /// Every section header is a `FormHeader`: a title handed to `Section` takes the system's
+    /// color, 3.2:1 on the paper. This reads the app's source.
+    func testNoSectionTakesABareTitle() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let bare = try NSRegularExpression(pattern: #"\bSection\(\s*[^)\s]"#)
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent("Ovenlight"), includingPropertiesForKeys: nil))
+        for case let file as URL in files where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines) {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//") else { continue }
+                XCTAssertFalse(bare.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil, "\(file.lastPathComponent): \(code)")
+            }
+        }
+    }
+
     /// The share picker's lines under an app's name, and its "Can’t be reached", on the rows.
     func testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode() throws {
         let row = Text("Can’t be reached. Your own computer, shared with Sam.").font(.footnote).foregroundStyle(SharePicker.detail)

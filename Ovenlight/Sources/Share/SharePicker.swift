@@ -70,11 +70,13 @@ struct SharePicker: View {
     @ViewBuilder
     private func group(_ title: String, _ rows: [ShareRow]) -> some View {
         if !rows.isEmpty {
-            Section(title) {
+            Section {
                 ForEach(rows) { row in
                     Button { tapped(row.app) } label: { label(row) }
                         .disabled(row.isUnreachable || sending != nil)
                 }
+            } header: {
+                FormHeader { Text(title) }
             }
             .ovenlightRows()
         }

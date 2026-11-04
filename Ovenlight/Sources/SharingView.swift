@@ -72,6 +72,11 @@ enum SharingCopy {
     static let inviteGroup = "Invite a Group"
     static let groupName = "Group name"
     static let groupNamePrompt = "Family chat"
+    /// The Share page's footer, naming group links where the computer offers them.
+    static func shareFooter(groups: Bool) -> String {
+        groups ? "A personal invite works once, on one phone, for 7 days. A group link lets up to 10 phones join within 3 days. Guests reach only this app."
+            : "Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app."
+    }
     static let groupFooter = "One link for up to 10 phones, for 3 days. Each person types their name as they join. Anyone with the link can join, so share it only in a chat you trust."
     static func groupPlaces(_ places: Int) -> String { "For up to \(places) phones." }
     static func groupResult(appName: String) -> String {
@@ -388,7 +393,7 @@ struct SharingAppView: View {
                     FormFooter {
                         if app.shareable {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
+                                Text(SharingCopy.shareFooter(groups: machine.guests.offersGroupInvites))
                                 if app.guestsKeepCopies {
                                     Text("Guests’ phones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
                                 } else if app.keepWarm == "owner" {

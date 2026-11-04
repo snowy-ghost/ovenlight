@@ -3,6 +3,7 @@ import GameplayKit
 import Network
 import os
 import StoreKitTest
+import class SwiftUI.UIHostingController
 import UserNotifications
 import XCTest
 @testable import Ovenlight
@@ -2016,15 +2017,12 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(quiet.utcOffset, -300)
         XCTAssertEqual(quiet.computer, "Riley’s Mac")
         XCTAssertNil(try status(["computer": ""]).computer)
-        // The row shows while Pilot Light is on and the computer's connector has the alert's
-        // settings: `alertsDefault` came with them, while `alerts` is older.
+        // The row shows while Pilot Light is on.
         XCTAssertTrue(PilotLightComputers.showsSleepAlert(quiet, covered: true))
         XCTAssertFalse(PilotLightComputers.showsSleepAlert(quiet, covered: false))
-        XCTAssertFalse(PilotLightComputers.showsSleepAlert(try status([:]), covered: true), "a connector before the alert's settings")
-        XCTAssertFalse(PilotLightComputers.showsSleepAlert(try status(["alerts": true]), covered: true), "a connector before the alert's settings")
         // Rows are named only when more than one computer has one.
-        let old = PilotLightStore.Computer.status(try status(["alerts": true])), new = PilotLightStore.Computer.status(quiet)
-        XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": old, "c": .tooOld], covered: true), ["a"])
+        let new = PilotLightStore.Computer.status(quiet)
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "c": .tooOld], covered: true), ["a"])
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": new], covered: true), ["a", "b"])
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": new], covered: false), [])
         // Each row's header, with several computers.
@@ -2132,6 +2130,38 @@ final class PilotLightSleepAlertTests: XCTestCase {
                        "The computer with Chores can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.")
         XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: []),
                        "Your computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.")
+    }
+
+    /// With notifications off, the sheet says so with a way to Settings, as the Pilot Light
+    /// screen does, though the computer is away and its own settings can't change.
+    @MainActor
+    func testTheSleepAlertSheetOpensSettingsWhileNotificationsAreOff() async throws {
+        let host = "sheet.tailabc123.ts.net", pilot = PilotLightStore.shared, push = PushRegistration.shared
+        pilot.took([host: .status(try status(["active": false, "alerts": true, "alertsDefault": true]))], proof: "apple:jws", asked: pilot.alertAnswers)
+        push.authorizationRead(.denied)
+        defer {
+            push.authorizationRead(.authorized)
+            pilot.ownerForgotten()
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: SleepAlertSheet(host: host, apps: ["Chores"]))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func find(_ label: String, in object: NSObject) -> NSObject? {
+            if object.isAccessibilityElement, object.accessibilityLabel == label { return object }
+            for element in object.accessibilityElements ?? [] {
+                if let element = element as? NSObject, let found = find(label, in: element) { return found }
+            }
+            return ((object as? UIView)?.subviews ?? []).lazy.compactMap { find(label, in: $0) }.first
+        }
+        var button: NSObject?
+        for _ in 0..<40 where button == nil {
+            button = find(PilotLightCopy.openSettings, in: window)
+            if button == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        let found = try XCTUnwrap(button, "no way to turn notifications on")
+        XCTAssertFalse(found.accessibilityTraits.contains(.notEnabled), "off while the computer is away")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer
@@ -2265,6 +2295,35 @@ final class PilotLightStoreKitTests: XCTestCase {
         await TrialReminder.update(for: nil, willAutoRenew: true)
         let pending = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
         XCTAssertTrue(pending)
+    }
+
+    /// A purchase that waits for approval, as Ask to Buy holds one, says so over the plans.
+    @MainActor
+    func testAPurchaseWaitingForApprovalSaysSo() async {
+        let store = PilotLightStore.shared
+        let failure = await store.purchased(.success(.pending), apps: [])
+        XCTAssertNil(failure)
+        XCTAssertTrue(store.purchaseAwaitingApproval)
+    }
+
+    /// Restore where a computer covers hands back what it found: nothing of this Apple
+    /// Account's, or why the App Store couldn't be asked. A cancelled sign-in says nothing. The
+    /// store keeps none of it, so it ends with the visit of the screen that asked.
+    @MainActor
+    func testARestoreThatFindsNothingSaysSo() async throws {
+        let pilot = PilotLightStore.shared
+        let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        pilot.took(["restore.tailabc123.ts.net": .status(covering)], proof: "play:token", asked: pilot.alertAnswers)
+        defer { pilot.ownerForgotten() }
+        XCTAssertEqual(pilot.coverage, .elsewhere)
+        let none = await pilot.restore(sync: {})
+        XCTAssertEqual(none, PilotLightCopy.noneToRestore)
+        XCTAssertFalse(pilot.restoring)
+        let offline = URLError(.notConnectedToInternet)
+        let failed = await pilot.restore(sync: { throw offline })
+        XCTAssertEqual(failed, offline.localizedDescription)
+        let cancelled = await pilot.restore(sync: { throw StoreKitError.userCancelled })
+        XCTAssertNil(cancelled, "the person cancelled")
     }
 
     @MainActor
