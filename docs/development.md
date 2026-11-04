@@ -444,7 +444,9 @@ output is gitignored and cached; `--force` rebuilds. It needs Go, and fetches th
   `scripts/libtailscale`, which dials only the node's peers and the internet by the
   Android core's rules ([security.md](security.md#on-the-phone)), and runs its tests
   before each build;
-- raises `golang.org/x` modules past libtailscale's own when they have security fixes;
+- builds against the `tailscale.com` that `android/core/go.mod` pins, in place of
+  libtailscale's own, and raises `golang.org/x` modules past what it requires when they
+  have security fixes;
 - adds a privacy manifest to the framework, which Apple requires of a framework that
   calls a required-reason API;
 - ends a node's waits for Up when it closes, and writes the stacks of every goroutine, with
