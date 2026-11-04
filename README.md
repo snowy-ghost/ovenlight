@@ -145,7 +145,7 @@ When you share an app, your friend's phone joins your tailnet as a guest device.
 - **A computer at home,** such as a Mac mini, a spare PC or an old laptop, can stay on so
   your apps open any time. Your data stays in your house.
   [docs/always-on.md](docs/always-on.md#at-home) sets it up.
-- **A server you rent** works if you can't keep one at home. It's the provider's
+- **A cloud server you rent** works if you can't keep one at home. It's the provider's
   computer, so your apps and their data sit on its disk, and its terms apply.
   [docs/always-on.md](docs/always-on.md#rented-in-the-cloud) sets it up.
 
