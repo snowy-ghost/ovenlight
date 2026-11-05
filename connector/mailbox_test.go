@@ -5352,6 +5352,40 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 	}
 }
 
+// An off that landed stays for its month when a copy written ahead over it never lands and
+// the phone's registration is lost: the relay still holds the off, not a copy.
+func TestMailboxKeepsAnOffUnderACopyThatNeverLanded(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	s.keepWarm("coach", keepWarmOwner)
+	s.live(10 * time.Minute)
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("Sam's slot with Keep Warm for the owner: %s", got)
+	}
+	slot := slotOf(t, sam.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.keepWarm("coach", keepWarmEveryone)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	s.refusePut(nil)
+	s.d.sweepPush(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID })
+	s.live(time.Hour)
+	if s.relay.object(slot) == nil {
+		t.Fatal("the next index deleted Sam's off")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot: %s", got)
+	}
+}
+
 // An off that lands during a lost ledger's rebuild stays named by the index that ends it,
 // though a copy written ahead over it hasn't landed: the relay holds the record there, not
 // a copy from before.

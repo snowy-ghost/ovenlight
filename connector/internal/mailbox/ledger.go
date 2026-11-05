@@ -101,7 +101,7 @@ type Slot struct {
 	// again while the relay paces it or fails for a moment.
 	Wake *push.Device `json:"wake,omitempty"`
 	// Owed is when the slot came to owe its phone a revocation, or when its last one landed,
-	// zero while it owes none.
+	// zero while it owes none, once a copy lands over the last.
 	Owed time.Time `json:"owed,omitzero"`
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
 	// there: the relay's expiry for it.

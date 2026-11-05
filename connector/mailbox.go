@@ -653,7 +653,8 @@ func (r *boxRound) plan() {
 			// A removal it reaches the app past (invited again) turns off: the phone may hold
 			// anyone's copy, and keeps its access.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && slot.Kind == mailbox.KindOff:
+		case !isLive && (slot.Kind == mailbox.KindOff || !slot.Owed.IsZero()):
+			// Owed, the relay may still hold a revocation under a copy written ahead.
 			r.revoke(key, slot, mailbox.KindOff)
 		case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 			r.drop[key] = true
@@ -1953,7 +1954,8 @@ func (r *boxRound) settle(lost map[string]bool) {
 			}
 		}
 		for key, slot := range f.Slots {
-			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() {
+			// A revocation stays owed until a copy lands over it, not once one is written ahead.
+			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() && (owes || slot.Sum != "") {
 				slot.Owed = time.Time{}
 				if owes {
 					slot.Owed = r.now
