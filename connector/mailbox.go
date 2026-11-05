@@ -1777,9 +1777,10 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, fl
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
 	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace)
-	// The room for each other computer's owner and guest floors, a write each a pace (see
-	// floor), so that every computer of the purchase lasts to 00:00 as one would alone.
-	room := 2 * max(b.writes.Computers-1, 0) * paces
+	// The room for each other computer's owner and guest floors (see floor), two writes
+	// each a pace, a manifest and a start page, so that every computer of the purchase
+	// lasts to 00:00 as one would alone.
+	room := 2 * 2 * max(b.writes.Computers-1, 0) * paces
 	share := (max(b.writes.PaceLeft-room, 0) + paces - 1) / paces
 	return share - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, room < b.writes.Left, true
 }

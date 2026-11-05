@@ -1626,6 +1626,9 @@ func TestMailboxSimulatorComputers(t *testing.T) {
 	spent := relay.wrote[day]
 	relay.mu.Unlock()
 	t.Logf("of the day's %d paces, the fewest an owner's phone took a copy in %d, a guest's %d; %d writes spent", 24*time.Hour/mailboxPace, owners, guests, spent)
+	if all := int(24 * time.Hour / mailboxPace); owners != all || guests != all {
+		t.Errorf("a phone missed a pace: the fewest an owner's took a copy in %d of %d, a guest's %d", owners, all, guests)
+	}
 	if !out.IsZero() && out.Before(day.Add(24*time.Hour-mailboxPace)) {
 		t.Errorf("the day's writes ran out at %s, %v before 00:00", out.UTC().Format("15:04"), day.Add(24*time.Hour).Sub(out))
 	}

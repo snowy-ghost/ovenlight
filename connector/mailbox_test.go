@@ -6975,7 +6975,7 @@ func TestMailboxBudgetGivesGuestsCopiesBesideAnOwnersManyApps(t *testing.T) {
 }
 
 // A computer's share keeps back the room its purchase's other computers' floors take until
-// 00:00, a write each a pace, and its own floors go only while the writes left outlast that
+// 00:00, two writes each a pace, and its own floors go only while the writes left outlast that
 // room. TestMailboxSimulatorComputers runs a relay day of ten.
 func TestMailboxBudgetKeepsTheOtherComputersFloors(t *testing.T) {
 	box, err := openMailbox(t.TempDir())
@@ -6988,9 +6988,9 @@ func TestMailboxBudgetKeepsTheOtherComputersFloors(t *testing.T) {
 		floors                  bool
 	}{
 		{1, 4_800, 100, true},
-		{10, 4_800, 82, true}, // past the room of 2*9*48 = 864
-		{10, 900, 1, true},
-		{10, 864, 0, false},
+		{10, 4_800, 64, true}, // past the room of 2 floors * 2 writes * 9 computers * 48 paces = 1,728
+		{10, 1_760, 1, true},
+		{10, 1_728, 0, false},
 	} {
 		box.writes = mailbox.Writes{Left: c.left, Day: now.Unix() / 86_400, For: proofSum("proof"), Computers: c.computers, PaceAt: now, PaceLeft: c.left}
 		if budget, _, floors, _ := box.budget(now, "proof"); budget != c.budget || floors != c.floors {
