@@ -2838,14 +2838,22 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.calls, CallWatch(), "a miss while Reload checks the path")
         coordinator.pretend(gate: .ready)
         computerAway(node)
+        // The redraws, and those that came with Can't reach: the page's own, such as its colors
+        // arriving, may come too.
         let redraws = OSAllocatedUnfairLock(initialState: 0)
-        let watching = coordinator.objectWillChange.sink { _ in redraws.withLock { $0 += 1 } }
+        let shows = OSAllocatedUnfairLock(initialState: 0)
+        let watching = coordinator.objectWillChange.sink { _ in
+            redraws.withLock { $0 += 1 }
+            let failing = coordinator.calls.failing
+            Task { @MainActor in if coordinator.calls.failing != failing { shows.withLock { $0 += 1 } } }
+        }
         coordinator.called(reached: false)
         XCTAssertNotNil(coordinator.calls.missedSince)
         XCTAssertFalse(coordinator.calls.failing, "one call that missed")
         for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(coordinator.calls.failing)
-        XCTAssertGreaterThanOrEqual(redraws.withLock { $0 }, 1, "Can't reach came without a redraw")
+        await Task.yield()
+        XCTAssertGreaterThanOrEqual(shows.withLock { $0 }, 1, "Can't reach came without a redraw")
         // Only what the chrome shows redraws the page: a look that still can't reach it doesn't.
         redraws.withLock { $0 = 0 }
         try await Task.sleep(for: .seconds(CallWatch.confirm + 1))
