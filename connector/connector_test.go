@@ -1249,6 +1249,7 @@ func TestAdminAPIGate(t *testing.T) {
 		{"another user", "GET", self + "/v1/guests", Identity{Login: "lee@example.com", DeviceID: "nLee"}, false, http.StatusForbidden, codeOwnerOnly},
 		{"a guest device", "GET", self + "/v1/guests", samDev, false, http.StatusForbidden, codeOwnerOnly},
 		{"another name for the node", "GET", "https://evil.example.com:8443/v1/guests", ownerID, false, http.StatusMisdirectedRequest, codeBadRequest},
+		{"another user at another name", "GET", "https://evil.example.com:8443/v1/guests", Identity{Login: "lee@example.com", DeviceID: "nLee"}, false, http.StatusMisdirectedRequest, codeBadRequest},
 		{"the node's address", "GET", "https://100.64.0.1:8443/v1/guests", ownerID, false, http.StatusMisdirectedRequest, codeBadRequest},
 		{"POST without the header", "POST", self + "/v1/invites", ownerID, false, http.StatusForbidden, codeBadRequest},
 		{"device approval is gone", "POST", self + "/v1/devices/nKim/approve", ownerID, true, http.StatusNotFound, codeNotFound},
@@ -1265,8 +1266,19 @@ func TestAdminAPIGate(t *testing.T) {
 		n.adminHandler().ServeHTTP(rec, req)
 		var e errorView
 		json.Unmarshal(rec.Body.Bytes(), &e)
-		if rec.Code != c.want || e.Code != c.code || rec.Header().Get(errorHeader) != c.code {
-			t.Errorf("%s: %d %s, want %d %q", c.name, rec.Code, rec.Body, c.want, c.code)
+		if rec.Code != c.want || e.Code != c.code || rec.Header().Get(errorHeader) != c.code || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: %d %s %v, want %d %q", c.name, rec.Code, rec.Body, rec.Header(), c.want, c.code)
+		}
+	}
+	// Another site's page is refused before the node asks who is calling, owner or not.
+	for _, who := range []Identity{ownerID, {Login: "lee@example.com", DeviceID: "nLee"}} {
+		whoIsAs(n, who)
+		req := httptest.NewRequest("GET", self+"/v1/guests", nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rec := httptest.NewRecorder()
+		n.adminHandler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || rec.Header().Get(errorHeader) != codeBadRequest {
+			t.Errorf("%s from another site: %d %s", who.Login, rec.Code, rec.Body)
 		}
 	}
 }
