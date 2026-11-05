@@ -1067,6 +1067,14 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(out.owed[gym], "the owed removal is still owed")
     }
 
+    /// A Sign Out whose node is still coming up, as one started for a Sign Out finished at launch
+    /// is, waits for it within the cap, and the removal goes once it's up.
+    func testASignOutWaitsForTheOwnersNodeToComeUp() async throws {
+        let out = try await signOut(answering: 200, cap: .seconds(5), comingUp: .milliseconds(500))
+        XCTAssertEqual(out.posted[Self.coach], [out.removals[Self.coach]], "the removal didn't wait for the node")
+        XCTAssertNil(out.owed[Self.coach], "the removal is still owed")
+    }
+
     /// A removal its computer fails at Sign Out gets one try, and stays owed for a later sign-in.
     func testSigningOutTriesAFailingRemovalOnce() async throws {
         // Held to the cap by an asleep computer, with a look meanwhile.
@@ -1220,14 +1228,14 @@ final class PushRegistrationTests: XCTestCase {
     /// Signs out with an app found on the owner's computer at each of `hosts`, whose connectors
     /// answer with `status`, but never for `asleep`, with a registration on its way to each of
     /// `registering` and a removal to each of `removing`, one owed from before to each of `owing`, and the removals given
-    /// `cap`, with a look every 50 ms if `looking`.
+    /// `cap`, with a look every 50 ms if `looking`, and the node still coming up for `comingUp`.
     /// `meanwhile` runs once the node is forgotten.
     /// What was posted to each host, its removal, what's still owed, how long it took, and the
     /// host of each request in the order they went.
     @MainActor
     private func signOut(answering status: Int, hosts: [String] = [PushRegistrationTests.coach], registering: Set<String> = [],
                          removing: Set<String> = [], owing: Set<String> = [], asleep: Set<String> = [], cap: Duration = .seconds(20),
-                         looking: Bool = false,
+                         looking: Bool = false, comingUp: Duration? = nil,
                          meanwhile: @escaping @MainActor (AppRegistry) async -> Void = { _ in })
         async throws -> (posted: [String: [Data?]], removals: [String: Data], owed: [String: PushRegistration.Pending], took: Duration,
                          order: [String]) {
@@ -1290,6 +1298,13 @@ final class PushRegistrationTests: XCTestCase {
             while looking, !Task.isCancelled {
                 registration.retryPending()
                 try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        if let comingUp {
+            nodes.owner.pretend(.start)
+            Task {
+                try? await Task.sleep(for: comingUp)
+                nodes.owner.pretend(readyWith: StubProtocol.session())
             }
         }
         let started = ContinuousClock.now

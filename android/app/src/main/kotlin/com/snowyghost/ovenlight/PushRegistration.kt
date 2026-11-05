@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -676,7 +677,9 @@ class PushRegistration(
      * computers, are forgotten, and each removal owed through that node gets one try, after the
      * registration on its way at its slot if there is one, or is the removal on its way there,
      * all at once and all within [removalsWaitMillis], since nothing sends them once the node
-     * has logged out. One still owed then stays owed, for a later sign-in to the same tailnet.
+     * has logged out. A node still coming up (as one started for a Sign Out finished at launch)
+     * spends that wait coming up. One still owed then stays owed, for a later sign-in to the
+     * same tailnet.
      * The smaller grant set goes to the relay inside the same wait.
      */
     suspend fun ownerSigningOut(gone: List<WebApp>) {
@@ -693,6 +696,7 @@ class PushRegistration(
                 launch {
                     sending[slot]?.join()
                     if (tried) return@launch
+                    if (pending[slot]?.body != null) nodes.owner.state.first { !it.isBusy }
                     pending[slot]?.let { sendOwed(slot, it) }?.join()
                 }
             }

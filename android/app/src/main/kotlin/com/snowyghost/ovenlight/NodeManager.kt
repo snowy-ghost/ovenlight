@@ -848,7 +848,7 @@ class NodeManager(
     /** A node starts to log out, and ends: the web views it carried go (the pool sets this). */
     var onLoggingOut: (MembershipNode) -> Unit = {}
 
-    /** A Sign Out begins, with the owner's node still up: what has to go through it goes first (the app model sets this). */
+    /** A Sign Out begins, with the owner's node up or coming up: what has to go through it goes first (the app model sets this). */
     var onOwnerSigningOut: suspend () -> Unit = {}
 
     /** The owner's node is forgotten: the apps found on the owner's computers go too (the app model sets this). */
@@ -961,14 +961,13 @@ class NodeManager(
         // Owner mode goes first: a force quit between the two writes leaves the node's login with neither key, which a launch finishes (finishSignOut).
         preferences.remove(OWNER_ENABLED_KEY)
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
-        onOwnerSigningOut()
         forgetOwner()
     }
 
     /**
-     * The end of a Sign Out: the owner's node logs out and goes, then what it found. A call
-     * while one runs waits for it, and goes again if it marked a Sign Out after that one
-     * cleared its mark. A pass that fails throws in each call waiting on it.
+     * The rest of a Sign Out: the computers are told, the owner's node logs out and goes, then
+     * what it found. A call while one runs waits for it, and goes again if it marked a Sign Out
+     * after that one cleared its mark. A pass that fails throws in each call waiting on it.
      */
     private suspend fun forgetOwner() {
         do {
@@ -987,6 +986,10 @@ class NodeManager(
     private var signOut: CompletableDeferred<Unit>? = null
 
     private suspend fun forgetOwnerSteps() {
+        // A Sign Out finished at launch finds the node down: it starts from its saved login, as
+        // the logout would start it anyway, and the removals wait for it to come up.
+        if (!withContext(io) { hasNoLogin(stateDirectory(Membership.ownerID)) }) owner.start()
+        onOwnerSigningOut()
         // Held forgotten till its end, so a start from a return to the front or Reconnect can't bring the old login or name back.
         owner.forget()
         clients.forget(Membership.ownerID)
@@ -1007,12 +1010,12 @@ class NodeManager(
     }
 
     /**
-     * Finishes a Sign Out the process died during, at launch: a saved login logs out first, so
-     * the device doesn't stay listed, then the owner's node state and the apps found on the
-     * owner's computers go. No node is up to tell those computers to forget this phone, so
-     * their removals stay owed for a later sign-in to the same tailnet. Only after a Sign Out
-     * that set [SIGN_OUT_PENDING_KEY], which its end clears, or one that left the owner's node
-     * state behind, as 1.0.0's did: it never set the key.
+     * Finishes a Sign Out the process died during, at launch, through the same steps: the
+     * computers are told to forget this phone through the node its saved login brings back,
+     * which then logs out so the device doesn't stay listed, and the owner's node state and the
+     * apps found on the owner's computers go. Only after a Sign Out that set
+     * [SIGN_OUT_PENDING_KEY], which its end clears, or one that left the owner's node state
+     * behind, as 1.0.0's did: it never set the key.
      */
     suspend fun finishSignOut() = withContext(NonCancellable) {
         // Whatever owner mode says: a tap that came with the mark waits for the Sign Out's end ([ENABLE_AFTER_SIGN_OUT_KEY]).
