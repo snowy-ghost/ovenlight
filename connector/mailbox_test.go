@@ -7257,6 +7257,53 @@ func TestMailboxBudgetCountsTheCopyThatHeardTheDay(t *testing.T) {
 	}
 }
 
+// Against a relay whose answer to a copy gives no word of the writes left, as an older one
+// answers {}, a copy held past the round's probe waits for the next pace: an hour of a busy
+// app with an owner and ten guests sends a few copies a pace, not one every 10 s round.
+func TestMailboxUnknownBudgetWriteRateHoldsToThePace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes, s.relay.answers = s.clock.now, 5_000, "writes"
+	s.relay.mu.Unlock()
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(25 * time.Hour).Sub(s.clock.now()))
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	for i := range 10 {
+		name := fmt.Sprintf("Guest %d", i)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		s.guest("coach", name, dev)
+		s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true)
+	}
+	hour := func() {
+		end := s.clock.now().Add(time.Hour)
+		for i := 0; s.clock.now().Before(end); i++ {
+			if i%30 == 0 { // a write every 5 minutes
+				s.write("coach")
+			}
+			s.tick(10 * time.Second)
+		}
+	}
+	count := func() (manifests, indexes int) {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		for _, c := range s.relay.requests {
+			switch {
+			case c.Path == "/v1/box/index":
+				indexes++
+			case strings.HasPrefix(c.Path, "/v1/box/m/"):
+				manifests++
+			}
+		}
+		return manifests, indexes
+	}
+	hour() // every slot's first copy
+	m0, i0 := count()
+	hour()
+	m1, i1 := count()
+	if m1-m0 > 20 || i1-i0 > 32 { // 16 and 28 measured, 66 and 72 with a copy each round
+		t.Errorf("an hour with no word of the writes left: %d manifests and %d indexes, want at most 20 and 32", m1-m0, i1-i0)
+	}
+}
+
 // A copy the budget holds back waits for the next pace by the relay's clock, however long
 // the round took to reach it.
 func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {

@@ -1481,12 +1481,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			if !known && !probed {
 				goes, probed = true, true
 			}
-			switch {
-			case !goes && !known:
-				r.hold(t, r.now) // until the next round, which knows
-				continue
-			case !goes:
-				p.box.short(now)
+			if !goes {
+				// Still unknown after the round's probe, the relay gives no word: the next pace probes again.
+				if known {
+					p.box.short(now)
+				}
 				r.hold(t, at.Add(paceOf(now).Add(mailboxPace).Sub(now)))
 				continue
 			}
