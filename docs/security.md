@@ -685,12 +685,14 @@ somewhere that isn't the owner's, so it is sealed like a message.
   owner's path that merely answers everyone alike, such as a search in a path segment or
   an upload's unguessable URL, unless the app's own answers to the person invited name it.
   A leaked link opens the starter until the invite is claimed or canceled, as it can
-  already join, since either empties it in the same round. Past the invite's expiry
-  Ovenlight no longer opens it, but other software holding the link still can, until the
-  owner's computer next reaches the relay or the name's hold ends (see Retention). Once
-  the subscription has ended, a claim or cancel no longer empties it, and the relay keeps
-  it as Retention says. The connector builds no starter for a group invite: it belongs to
-  no one, so there's no one to build it as.
+  already join, since either empties it in the same round. If an update's trial fails and
+  connector 1.1.4 or earlier goes back, a claim or cancel made under that version empties
+  the starter only once the update goes through: it's tried again the next night. Past the
+  invite's expiry Ovenlight no longer opens it, but other software holding the link still
+  can, until the owner's computer next reaches the relay or the name's hold ends (see
+  Retention). Once the subscription has ended, a claim or cancel no longer empties it, and
+  the relay keeps it as Retention says. The connector builds no starter for a group
+  invite: it belongs to no one, so there's no one to build it as.
 - **Retention.** A phone opens a starter only until the expiry the connector signs into
   it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
   hour after its name's hold ends, which is 30 days after the invite expires and at most
