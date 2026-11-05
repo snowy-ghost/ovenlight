@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
@@ -2027,6 +2028,36 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 	d.heartbeat()
 	if beats := relay.calls("/v1/heartbeat")[before:]; len(beats) != 1 || len(beats[0].Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
 		t.Fatalf("after a crash: %+v", beats)
+	}
+}
+
+// The pass goes with the stored proof: a new one, the relay's newer one or none leaves
+// none, on disk too.
+func TestPassGoesWithTheStoredProof(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	p := d.pilot
+	for _, change := range []struct {
+		name string
+		to   func()
+	}{
+		{"set", func() {
+			p.mu.Lock()
+			p.unpaid = "play:mine" // refused, so another purchase may take its place
+			p.mu.Unlock()
+			p.setProof("play:other")
+		}},
+		{"answered", func() { p.answered("play:mine", "play:new", time.Time{}) }},
+		{"forgotten", func() { p.forgetProof() }},
+	} {
+		p.update(func(st *pilotState) { st.Proof, st.Pass = "play:mine", "mine" })
+		change.to()
+		var saved pilotState
+		if data, err := jsonfile.ReadFile(p.path); err != nil || json.Unmarshal(data, &saved) != nil {
+			t.Fatalf("reading the state: %v", err)
+		}
+		if p.st.Proof == "play:mine" || p.st.Pass != "" || saved.Pass != "" {
+			t.Errorf("%s: proof %q keeps pass %q, %q on disk", change.name, p.st.Proof, p.st.Pass, saved.Pass)
+		}
 	}
 }
 
