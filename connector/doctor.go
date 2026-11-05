@@ -377,7 +377,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 		c.Fix = fix
 	} else if local, _, err := answer(""); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
 		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, quote(clip(local.Status, 80)))
-		c.Fix = "Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS in Django or config.hosts in Rails, then restart it."
+		c.Fix = `Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS = [".ts.net", "127.0.0.1"] in Django or config.hosts in Rails, then restart it.`
 		if app.owner == "" {
 			c.Fix += " If the app wants identity headers on / instead, check again once the connector knows the owner."
 		}

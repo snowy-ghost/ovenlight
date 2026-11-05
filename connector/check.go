@@ -536,7 +536,7 @@ func debugCheck(app App, host string, quote func(string) string) Check {
 			if page.pattern.Match(body) {
 				return Check{ID: "debug-mode", Status: statusFail, Actor: actorAgent,
 					Message: "GET " + path + " shows " + page.name + ", so an error shows whoever opens the app its source code and settings",
-					Fix:     "Turn debug mode off: in Django, DEBUG = False (with '.ts.net' in ALLOWED_HOSTS); in Flask, debug=False in app.run, and no --debug or FLASK_DEBUG=1."}
+					Fix:     `Turn debug mode off: in Django, DEBUG = False with ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]; in Flask, debug=False in app.run, and no --debug or FLASK_DEBUG=1.`}
 			}
 		}
 	}
@@ -993,8 +993,14 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func
 		c.Fix = "Serve the icon at its path, or point the manifest at one the app serves."
 		return c
 	}
-	img, _, err := image.DecodeConfig(io.LimitReader(resp.Body, maxMetaBody))
-	if err != nil {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
+	img, _, err := image.DecodeConfig(bytes.NewReader(body))
+	switch {
+	case err != nil && isHTML(resp, body): // a single-page app's answer to any path
+		c.Status, c.Message = statusWarn, "the icon "+path+" answers with a web page, not an image"
+		c.Fix = "Serve the icon at its path, or point the manifest at one the app serves."
+		return c
+	case err != nil:
 		c.Status, c.Message, c.Actor = statusOK, "icon "+path+" (not a PNG, JPEG or GIF, so its size wasn't measured)", ""
 		return c
 	}
