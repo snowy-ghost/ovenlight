@@ -5353,36 +5353,53 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 }
 
 // An off that landed stays for its month when a copy written ahead over it never lands and
-// the phone's registration is lost: the relay still holds the off, not a copy.
+// the phone's registration is lost, also after rounds that owed nothing while Sam's build
+// failed: the relay still holds the off, not a copy.
 func TestMailboxKeepsAnOffUnderACopyThatNeverLanded(t *testing.T) {
-	s := newScene(t, keepWarmEveryone)
-	s.phone("coach", ownerID, "Alex", "a1", true)
-	s.guest("coach", "Sam", samDev)
-	sam := s.phone("coach", samDev, "Sam", "b2", true)
-	s.live(time.Hour)
-	s.keepWarm("coach", keepWarmOwner)
-	s.live(10 * time.Minute)
-	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
-		t.Fatalf("Sam's slot with Keep Warm for the owner: %s", got)
-	}
-	slot := slotOf(t, sam.device)
-	s.refusePut(func(name string, _ []byte) *push.Error {
-		if name == slot {
-			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
-		}
-		return nil
-	})
-	s.keepWarm("coach", keepWarmEveryone)
-	s.write("coach")
-	s.round(mailboxAfterWrite)
-	s.refusePut(nil)
-	s.d.sweepPush(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID })
-	s.live(time.Hour)
-	if s.relay.object(slot) == nil {
-		t.Fatal("the next index deleted Sam's off")
-	}
-	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
-		t.Errorf("Sam's slot: %s", got)
+	for _, failing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("build failing first %v", failing), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			sam := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(time.Hour)
+			s.keepWarm("coach", keepWarmOwner)
+			s.live(10 * time.Minute)
+			if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot with Keep Warm for the owner: %s", got)
+			}
+			slot := slotOf(t, sam.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+				}
+				return nil
+			})
+			s.keepWarm("coach", keepWarmEveryone)
+			a := s.apps["coach"]
+			if failing {
+				a.mu.Lock()
+				a.fails = "Sam"
+				a.mu.Unlock()
+				s.live(10 * time.Minute)
+				a.mu.Lock()
+				a.fails = ""
+				a.mu.Unlock()
+				s.live(20 * time.Minute)
+			} else {
+				s.write("coach")
+				s.round(mailboxAfterWrite)
+			}
+			s.refusePut(nil)
+			s.d.sweepPush(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID })
+			s.live(time.Hour)
+			if s.relay.object(slot) == nil {
+				t.Fatal("the next index deleted Sam's off")
+			}
+			if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+				t.Errorf("Sam's slot: %s", got)
+			}
+		})
 	}
 }
 

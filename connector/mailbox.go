@@ -1955,7 +1955,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 		}
 		for key, slot := range f.Slots {
 			// A revocation stays owed until a copy lands over it, not once one is written ahead.
-			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() && (owes || slot.Sum != "") {
+			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() && (owes || slot.Sum != "" && slot.Kind == mailbox.KindCopy) {
 				slot.Owed = time.Time{}
 				if owes {
 					slot.Owed = r.now
