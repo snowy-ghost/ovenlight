@@ -11,7 +11,8 @@
 #   avds.sh snapshot <avd>       boots with fresh data, brings WebView to M144 or later, sets
 #                                the PIN 1111, enrolls fingerprint 1, turns animations off and
 #                                saves the snapshot "ready"; OVENLIGHT_KEEP_DATA=1 keeps the
-#                                data, after a step by hand in a window
+#                                data, after a step by hand in a window, and a Play image
+#                                always keeps it
 #   avds.sh window <avd> <port>  cold boots with a window, keeping the data, for a step by
 #                                hand over Screen Sharing
 #
@@ -101,14 +102,18 @@ start() { # avd port extra-flags...
 		> "$run/$serial.log" 2>&1 &
 	pid=$!
 	echo "$pid" > "$pidfile"
+	# Anything that fails from here, even an interrupt, stops this emulator. Callers that keep
+	# the emulator running clear the trap once they are done.
+	trap 'stop "$port"' EXIT
 	i=0
 	until [ "$(sh_ getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
 		if ! kill -0 "$pid" 2> /dev/null; then
 			rm "$pidfile"
+			trap - EXIT
 			die "the emulator exited; see $run/$serial.log"
 		fi
 		i=$((i + 1))
-		[ "$i" -lt 300 ] || { stop "$port"; die "$serial didn't finish booting"; }
+		[ "$i" -lt 300 ] || die "$serial didn't finish booting"
 		sleep 1
 	done
 }
@@ -177,8 +182,9 @@ snapshot() { # avd
 	avd=$1
 	wipe=-wipe-data
 	[ -z "${OVENLIGHT_KEEP_DATA:-}" ] || wipe=
+	# A Play image's hand-done sign-in and WebView update live in its data: never wipe those.
+	! grep -q '^image.sysdir.1=.*playstore' "$ANDROID_AVD_HOME/$avd.avd/config.ini" || wipe=
 	start "$avd" "$snapshot_port" -no-snapshot-load -no-snapshot-save $wipe
-	trap 'stop "$snapshot_port"' EXIT
 	unlock
 	sdk=$(sh_ getprop ro.build.version.sdk | tr -d '\r')
 
@@ -275,9 +281,6 @@ boot)
 	known "$2"
 	[ "$3" != "$snapshot_port" ] || die "port $snapshot_port is for snapshot and window; boot on 5554 to 5582"
 	start "$2" "$3" -snapshot ready -no-snapshot-save
-	# Anything that fails from here stops the emulator it started. The port is expanded now:
-	# inside die, bash's sh would read $3 as die's own.
-	trap "stop $3" EXIT
 	grep -q "Successfully loaded snapshot 'ready'" "$run/$serial.log" ||
 		die "$2 has no usable ready snapshot (see $run/$serial.log); run avds.sh snapshot $2"
 	unlock
@@ -289,7 +292,6 @@ window)
 	known "$2"
 	# Software rendering: the API 29 image crashes its system process under -gpu host.
 	OVENLIGHT_WINDOW="-gpu swiftshader_indirect" start "$2" "$3" -no-snapshot-load -no-snapshot-save
-	trap "stop $3" EXIT
 	unlock
 	trap - EXIT
 	echo "$serial $pid"

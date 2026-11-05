@@ -1,9 +1,9 @@
 #!/bin/bash
 # Checks a release bundle against what Play and the plan require: the SDK level, the
-# Go core's three ABIs aligned to 16 KB pages and built without a peerAPI server, the
-# license notices, no advertising ID or media permissions, the camera and microphone not
-# required, WebView metrics and Safe Browsing off, Firebase asleep at launch and drawing no
-# notification itself, and nothing backed up or transferred.
+# Go core's three ABIs aligned to 16 KB pages and built without its debug handlers, peerAPI
+# server and saved netmap, the license notices, no advertising ID or media permissions, the
+# camera and microphone not required, WebView metrics and Safe Browsing off, Firebase asleep
+# at launch and drawing no notification itself, and nothing backed up or transferred.
 # ship-play runs it as VERIFY_CMD, against the exact file it then uploads.
 #
 #   android/scripts/verify-bundle.sh <app-release.aab>
@@ -42,17 +42,20 @@ for so in "$work"/libs/base/lib/*/*.so; do
     [ $((align)) -ge 16384 ] || fail "${so#"$work"/libs/} has a LOAD segment aligned to $align"
   done
 done
-# The Go core's build tags (scripts/build-android-core.sh): no peerAPI server, whose DNS
-# endpoint would answer an inviter from the phone's own networks. Each ABI by name: AndroidX's
-# own libraries fill all three folders even when the core is in one only.
+# The Go core's build tags (scripts/build-android-core.sh): no debug LocalAPI handlers, no
+# peerAPI server (its DNS endpoint would answer an inviter from the phone's own networks) and
+# no saved netmap (a removed guest would stay hidden by an old one). Each ABI by name:
+# AndroidX's own libraries fill all three folders even when the core is in one only.
 for abi in arm64-v8a armeabi-v7a x86_64; do
   so="$work/libs/base/lib/$abi/libgojni.so"
   [ -f "$so" ] || fail "no Go core for $abi"
   tags="$(go version -m "$so" | awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }')"
-  case ",${tags#-tags=}," in
-    *,ts_omit_peerapiserver,*) ;;
-    *) fail "${so#"$work"/libs/} was built without ts_omit_peerapiserver (tags: ${tags:-none})" ;;
-  esac
+  for tag in ts_omit_debug ts_omit_peerapiserver ts_omit_cachenetmap; do
+    case ",${tags#-tags=}," in
+      *,"$tag",*) ;;
+      *) fail "${so#"$work"/libs/} was built without $tag (tags: ${tags:-none})" ;;
+    esac
+  done
 done
 # The APKs Play makes from the bundle, as bundletool makes them (signed with the debug key).
 bundletool build-apks --bundle="$aab" --output="$work/app.apks" > /dev/null

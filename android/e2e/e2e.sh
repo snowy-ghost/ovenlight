@@ -419,6 +419,23 @@ for m in re.finditer(r"(?<![\w-])(?:text|content-desc)=(?:\"([^\"]*)\"|\x27([^\x
     if value: print(value)
 '
 }
+# Fails with $1 when the grep arguments up to -- match the output of the command after it.
+# The producer is captured first, so one that fails fails the check instead of passing it, and an
+# empty screen dump (it now and then comes back empty while the screen animates) is retried as
+# hold does. Other producers may print nothing.
+absent() {
+  local msg=$1 args=() out i
+  shift
+  while [[ $1 != -- ]]; do args+=("$1"); shift; done
+  shift
+  for i in 1 2 3 4 5; do
+    out=$("$@") || fail "$1 failed, so couldn't check: $msg"
+    [[ -n $out || $1 != screen_text ]] && break
+    sleep 1
+  done
+  [[ $i != 5 || -n $out || $1 != screen_text ]] || fail "couldn't check, the screen dump stayed empty: $msg"
+  ! printf '%s' "$out" | LC_ALL=C grep "${args[@]}" > /dev/null || fail "$msg"
+}
 # The bounds, "x1 y1 x2 y2", of the first element whose text or description is exactly $2, or
 # with class=text whose class is $2 (android.widget.EditText, say), or with match=text whose text
 # or description matches the regular expression $2.
@@ -654,7 +671,7 @@ if [[ $SCENARIO == guests ]]; then
   a shell "am start -W 'intent://join#${link#*#}#Intent;scheme=ovenlight;package=$PKG;end'" >/dev/null
   # Joined this session, so the screen says so; after a relaunch it would offer Join again too.
   await_text 20 "Recipes is ready" "Open Recipes" || { shot guests-failed; fail "no join screen over the open app: $(screen_text | tr '\n' '|')"; }
-  ! screen_text | grep -xF "Recipe Box" >/dev/null || fail "Recipes is still open under the join screen"
+  absent "Recipes is still open under the join screen" -xF "Recipe Box" -- screen_text
   shot guests-again
   note "Recipes closed, and the join screen says it's ready"
   start_line=$(a logcat -d | LC_ALL=C grep -E 'START u0 .*dat=ovenlight:' | tail -1 || true)
@@ -674,7 +691,7 @@ if [[ $SCENARIO == guests ]]; then
   shot guests-revoked
   tap_text OK
   await_text 20 "Welcome to Ovenlight" || fail "not back to the welcome: $(screen_text | tr '\n' '|')"
-  ! screen_text | grep -xF "No longer shared with you" >/dev/null || fail "the notice showed again"
+  absent "the notice showed again" -xF "No longer shared with you" -- screen_text
   [[ -z $(a shell run-as $PKG sh -c "'ls no_backup/tailscale 2>/dev/null'" | tr -d '\r') ]] || fail "the guest node's state is still on the phone"
   note "the notice showed once; the welcome is back, and the guest node's state is gone"
 
@@ -731,7 +748,7 @@ print(html.unescape(text.group(1)) if text else "")
   a shell input swipe $(((tile[0] + tile[2]) / 2)) $(((tile[1] + tile[3]) / 2)) $(((tile[0] + tile[2]) / 2)) $(((tile[1] + tile[3]) / 2)) 800
   # Recipes is Owen's only app here, so its tile's Remove app does what Leave would, and Leave isn't there.
   await_text 10 "Remove app" || { shot guests-failed; fail "no Remove app in the tile's menu: $(screen_text | tr '\n' '|')"; }
-  ! screen_text | grep -xF "Leave Owen’s apps" >/dev/null || fail "the tile's menu has Leave beside Remove app"
+  absent "the tile's menu has Leave beside Remove app" -xF "Leave Owen’s apps" -- screen_text
   a shell input keyevent KEYCODE_BACK
   await_text 10 "Recipes, from Owen" || fail "Back didn't close the tile's menu"
   tap_text "Recipes, from Owen"
@@ -785,12 +802,15 @@ sys.exit(0 if nodes and not live else 1)'
     sleep 1
   done
   await_text 10 "Point at the invite code" Cancel || { shot guests-failed; fail "the scanner didn't open: $(screen_text | tr '\n' '|')"; }
-  scanning() { a shell dumpsys media.camera | tr -d '\r' | sed -n '/Active Camera Clients/,/Allowed user IDs/p' | grep "Client Package Name: $PKG," >/dev/null; }
+  scanning_out() { a shell dumpsys media.camera | tr -d '\r' | sed -n '/Active Camera Clients/,/Allowed user IDs/p'; }
+  scanning() { scanning_out | grep "Client Package Name: $PKG," >/dev/null; }
+  # A camera service that can't be read isn't a camera that is closed.
+  scanning_gone() { local out; out=$(scanning_out) || return 1; ! printf '%s' "$out" | grep "Client Package Name: $PKG," >/dev/null; }
   until_ok 15 scanning || fail "the scanner doesn't have the camera"
   shot guests-scanner
   tap_text Cancel
   await_text 10 "Scan invite code" || fail "Cancel didn't go back: $(screen_text | tr '\n' '|')"
-  until_ok 10 eval '! scanning' || fail "the camera is still open after Cancel"
+  until_ok 10 scanning_gone || fail "the camera is still open after Cancel"
   note "the camera was asked for once, the scanner had it, and Cancel went back and let it go"
 
   say "guests: no invite's key in the system log"
@@ -1013,13 +1033,16 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   return_to_front() { a shell input keyevent KEYCODE_HOME; sleep 2; a shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; }
   # Ovenlight's line before Android's question, once it shows within $1 seconds.
   asked_line() {
-    local seen
+    local seen saw=
     for i in $(seq 1 $1); do
-      seen=$(screen_text)
+      seen=$(screen_text) || return 2
+      [[ -z $seen ]] || saw=1
       if grep -qxE 'Unlock Ovenlight|Ovenlight is locked' <<<"$seen"; then a emu finger touch 1 >/dev/null; sleep 1; continue; fi
       grep 'can send notifications to your phone' <<<"$seen" | head -1 | grep . && return 0
       sleep 1
     done
+    # 1: no line, with a screen read; 2: no screen was read, so nothing can be said.
+    [[ -n $saw ]] || return 2
     return 1
   }
   # Ovenlight's line, then Android's question, both answered Allow, within $1 seconds; Android's
@@ -1078,14 +1101,15 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
     until_ok 120 registration owner $token 0 $owner_keys || fail "no registration for the owner's phone at token $token: $(cat $D/st/push.json 2>/dev/null)"
     key=$(registration owner $token 0 $owner_keys)
     if [[ $token == - ]]; then
-      ! logged "$since_open" "notifications: Firebase started" || fail "Ovenlight started Firebase with no Play services"
+      absent "Ovenlight started Firebase with no Play services" -F "notifications: Firebase started" -- a logcat -d -T "$since_open" -s Ovenlight
       note "registered in $((SECONDS - start)) s after the launch: a key and wakes, no address, alerts and the sleep alert off"
     else
       logged "$since_open" "notifications: Firebase started" || fail "no reply said push: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -10)"
       note "a reply said push, and the phone registered its FCM address $((SECONDS - start)) s after the launch, wakes on, alerts and the sleep alert off"
     fi
     if [[ $token == - ]]; then
-      ! line=$(asked_line 15) || { shot pilotlight-$pass-asked; fail "Ovenlight asked for notifications with no Play services: $line"; }
+      rc=0; line=$(asked_line 15) || rc=$?
+      ((rc == 1)) || { shot pilotlight-$pass-asked; fail "Ovenlight asked for notifications with no Play services, or the screen couldn't be read (status $rc): $line"; }
       registration owner - 0 $owner_keys >/dev/null || fail "the registration changed: $(cat $D/st/push.json)"
       note "no question about notifications in 15 s, and the registration as it was"
     else
@@ -1390,7 +1414,7 @@ if [[ $SCENARIO == chrome ]]; then
   await_text 40 "Recipe Box" || { shot chrome-failed; fail "Recipes never loaded: $(screen_text | tr '\n' '|')"; }
   # The tip closed, the pill tucks itself away as the page appears, leaving its handle.
   await_text 10 "Show app menu" || { shot chrome-failed; fail "the pill didn't tuck away: $(screen_text | tr '\n' '|')"; }
-  ! screen_text | grep -xF "Recipes options" >/dev/null || fail "the pill still shows beside its handle"
+  absent "the pill still shows beside its handle" -xF "Recipes options" -- screen_text
   shot chrome-tucked
   note "the tip showed with the pill; once closed, the pill tucked away to its handle after the load"
   tap_text "Show app menu"
@@ -1420,7 +1444,7 @@ if [[ $SCENARIO == chrome ]]; then
   await_text 30 "Feedback sent" || { shot chrome-failed; fail "the feedback wasn't sent: $(screen_text | tr '\n' '|')"; }
   # It closes by itself 1.4 s later.
   for i in $(seq 1 10); do screen_text | grep -xF "Feedback sent" >/dev/null || break; sleep 1; done
-  ! screen_text | grep -xF "Feedback sent" >/dev/null || fail "Send feedback didn't close after sending"
+  absent "Send feedback didn't close after sending" -xF "Feedback sent" -- screen_text
   await_text 5 "Recipe Box" || fail "the page isn't back after Send feedback: $(screen_text | tr '\n' '|')"
   note "Send feedback showed Feedback sent and closed by itself"
   inbox=$(env HOME=$D/home $D/ovenlight feedback --config $D/config.json --state $D/st --app recipes --json)
@@ -1613,7 +1637,7 @@ EOF
     lock_now
     sleep 3
     (( $(camera_clients) == 0 )) || fail "the camera is still open under the lock: $(a shell dumpsys media.camera | grep -A3 'Active Camera Clients')"
-    ! a logcat -d -s Ovenlight | grep 'still capturing after the stop' >/dev/null || fail "the page script didn't stop the camera, so the view went"
+    absent "the page script didn't stop the camera, so the view went" 'still capturing after the stop' -- a logcat -d -s Ovenlight
     unlock_now
     await_text 20 "Camera ended" || fail "after the unlock the page isn't the one that captured: $(screen_text | tr '\n' '|')"
     note "the lock stopped the page's track, the camera closed, and the same page came back"
@@ -1849,7 +1873,7 @@ if [[ $SCENARIO == screens ]]; then
   note "back through the icon: locked"
   # The prompt opened by itself; cancel it, and it must stay closed.
   a shell input keyevent KEYCODE_BACK; sleep 6
-  ! screen_text | grep -xF 'Unlock Ovenlight' >/dev/null || fail "the canceled prompt came back by itself"
+  absent "the canceled prompt came back by itself" -xF 'Unlock Ovenlight' -- screen_text
   KEEP_LOCK=1 await_text 5 "Ovenlight is locked" || fail "the lock screen went away: $(screen_text | tr '\n' '|')"
   note "a canceled prompt stays closed, and the lock screen stays"
   unlock_now
@@ -1933,7 +1957,7 @@ if [[ $SCENARIO == sharing ]]; then
   say "sharing: Cancel invite takes Sam's invite back"
   tap_text "For Sam options" && await_text 5 "Cancel invite" && tap_text "Cancel invite" || fail "no Cancel invite in Sam's invite's menu"
   for i in $(seq 1 15); do screen_text | grep -xF "For Sam" >/dev/null || break; sleep 1; done
-  ! screen_text | grep -xF "For Sam" >/dev/null || fail "Sam's invite is still listed"
+  absent "Sam's invite is still listed" -xF "For Sam" -- screen_text
   guests | python3 -c 'import json, sys; sys.exit(0 if all(i["state"] != "sent" for i in json.load(sys.stdin)["invites"] if i["id"] == sys.argv[1]) else 1)' "$invite" ||
     fail "the connector still has Sam's invite open"
   note "Sam's invite left the list, and the connector has it canceled"
@@ -1944,11 +1968,11 @@ if [[ $SCENARIO == sharing ]]; then
   tap_text Remove
   confirm_with_finger "Remove Kim"
   for i in $(seq 1 20); do screen_text | grep -xF Kim >/dev/null || break; sleep 1; done
-  ! screen_text | grep -xF Kim >/dev/null || { shot sharing-failed; fail "Kim is still listed"; }
+  absent "Kim is still listed" -xF Kim -- screen_text
   shot sharing-removed
   guests | python3 -c 'import json, sys; sys.exit(0 if all(g.get("removedAt") for g in json.load(sys.stdin)["guests"] if g["name"] == "Kim") else 1)' ||
     fail "the connector still has Kim"
-  ! $HS -c $D/headscale.yaml nodes list -o json | grep '"ovenlight-guest' >/dev/null || fail "Kim's phone is still in the owner's network"
+  absent "Kim's phone is still in the owner's network" '"ovenlight-guest' -- $HS -c $D/headscale.yaml nodes list -o json
   note "Kim left the list, the connector removed her, and her phone left the owner's network"
   a shell input keyevent KEYCODE_BACK; sleep 2
   await_text 10 Recipes Pantry || fail "Back didn't close People"
@@ -1971,7 +1995,7 @@ if [[ $SCENARIO == sharing ]]; then
     open_screen_lock
     a shell input text 1111; a shell input keyevent KEYCODE_ENTER
     KEEP_LOCK=1 await_text 20 "Invite for Ann" || { shot sharing-failed; fail "the screen lock entered, but no invite for Ann: $(screen_text | tr '\n' '|')"; }
-    ! locked || fail "a second prompt after the screen lock's own screen"
+    absent "a second prompt after the screen lock's own screen" -xE 'Unlock Ovenlight|Ovenlight is locked' -- screen_text
     note "the screen lock entered on its own screen made Ann's invite, with no second prompt"
     tap_text Close
     await_text 10 Recipes || fail "Close didn't close the invite"
@@ -2132,7 +2156,8 @@ assert q["v"] == ["2"] and q["group"] == ["1"] and "to" not in q and "sign" not 
     { shot groups-failed; fail "the owner's name wasn't refused: $(screen_text | tr '\n' '|')"; }
   note "Owen was refused as taken $((SECONDS - start)) s after Join"
   shot groups-name-taken
-  ! guests_json | python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Owen" for g in json.load(sys.stdin)["guests"]) else 1)' || fail "the connector made a guest named Owen"
+  json=$(guests_json) || fail "couldn't read the connector's guests"
+  ! python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Owen" for g in json.load(sys.stdin)["guests"]) else 1)' <<< "$json" || fail "the connector made a guest named Owen"
 
   say "groups: a free name joins"
   tap_class android.widget.EditText
@@ -2288,7 +2313,7 @@ EOF
   back_through Recents
   # Back within the lock's minute: the time it went to the background outlives the process.
   KEEP_LOCK=1 await_text 60 Recipes Pantry || { shot conditions-failed; fail "no launcher, or locked within the lock's time, after the restart: $(screen_text | tr '\n' '|')"; }
-  ! screen_text | grep -xF "Recipe Box conditions" >/dev/null || fail "the page came back from the ended process"
+  absent "the page came back from the ended process" -xF "Recipe Box conditions" -- screen_text
   note "back from Recents unlocked, within the lock's time, to the launcher with no app open"
   tap_text Recipes
   await_text 40 "Recipe Box conditions" || { shot conditions-failed; fail "Recipes didn't open after the restart: $(screen_text | tr '\n' '|')"; }
@@ -2485,7 +2510,7 @@ if [[ $SCENARIO == signin ]]; then
   [[ $(front) == *$PKG* ]] || { shot signin-failed; fail "still behind the tab 30 s after the approval: $(front)"; }
   await_text 40 Recipes Pantry || { shot signin-failed; fail "back over the tab, but not connected: $(screen_text | tr '\n' '|')"; }
   note "Ovenlight came back over the tab by itself, connected"
-  ! bound $chrome_tabs $PKG || fail "still connected to Chrome once the phone is"
+  absent "still connected to Chrome once the phone is" -E "ProcessRecord\{[^}]* [0-9]+:$PKG/" -- a shell dumpsys activity services $chrome_tabs
   note "and it let Chrome go"
   shot signin-connected
   say "PASSED"
@@ -2632,7 +2657,8 @@ note "no route: $line"
 opened=$since
 sleep 3
 corelog "$opened" | grep '^proxy: ' | sort -u | while read -r l; do note "  $l"; done
-! corelog "$opened" | grep '^proxy: ' | grep -v ': 502 no route$' >/dev/null || fail "with no route, a CONNECT got something other than a refusal"
+proxy_lines() { corelog "$1" | grep '^proxy: ' || true; }
+absent "with no route, a CONNECT got something other than a refusal" -v ': 502 no route$' -- proxy_lines "$opened"
 lab "proxy"
 await 10 '^proxy override' >/dev/null
 
