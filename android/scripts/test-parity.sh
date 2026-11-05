@@ -55,6 +55,8 @@ testOnlyTLSGoesThrough                          # iPhone only: the front proxy. 
 testALongPressOnALinkCanOnlyCopyIt             # iPhone only: WKWebView's link preview and its Safari sheet; Android's WebView shows no link preview
 testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: the sign-in sheet's onDisappear routing
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
+testTheFrontProxySaysWhetherACallReachedTheComputer  # iPhone only: no front proxy. The one proxy says it: proxy_test.go, TestTheProxySaysWhetherAnAppsCallReachedItsHost
+testACallLeftUnansweredSaysItDidntReachTheComputer   # iPhone only, as above: proxy_test.go, TestAnUnansweredCallOnAnOpenTunnelSaysSo
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above

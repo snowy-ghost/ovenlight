@@ -42,6 +42,10 @@ type Platform interface {
 	// Log writes a line to logcat. Only debug builds get lines, and sign-in links
 	// and keys are already removed from them.
 	Log(line string)
+	// Called says what became of an app's call to host through the proxy, under
+	// the route key of the app's view: whether it reached the host (see
+	// proxy.called).
+	Called(routeKey, host string, reached bool)
 }
 
 var (
@@ -71,7 +75,7 @@ func Init(p Platform, debugBuild bool) error {
 		if debug {
 			logf = func(format string, args ...any) { logLine(fmt.Sprintf(format, args...)) }
 		}
-		theProxy, err = startProxy(openNode, logf, func(err error) {
+		theProxy, err = startProxy(openNode, logf, p.Called, func(err error) {
 			logLine("core: " + err.Error())
 			os.Exit(1)
 		})

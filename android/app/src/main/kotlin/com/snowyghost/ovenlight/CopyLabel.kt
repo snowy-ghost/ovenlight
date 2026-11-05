@@ -41,11 +41,12 @@ import kotlinx.coroutines.delay
 
 /**
  * What the chrome says while a page shows its app's Keep Warm copy: when the copy was made,
- * or that Ovenlight is looking for the computer, or that a change wasn't saved. The pill says
- * it in full, and the handle in short, so the copy shows as one whether the pill is out or
- * tucked away, and nothing covers the app's own controls.
+ * or that Ovenlight is looking for the computer, or that a change wasn't saved. It says too
+ * when a live page's own calls can't reach its computer ([cantReach]). The pill says it in
+ * full, and the handle in short, so it shows as one whether the pill is out or tucked away,
+ * and nothing covers the app's own controls.
  */
-data class CopyLabel(val text: String, val tag: String) {
+data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String = ConnectionCopy.aboutCopy) {
     companion object {
         /** [downApp] names the app when the computer answers and the app on it is what doesn't. */
         fun of(made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(), hours24: Boolean) = when {
@@ -54,26 +55,31 @@ data class CopyLabel(val text: String, val tag: String) {
             else -> CopyLabel(ConnectionCopy.copyFrom(made, now, hours24), ConnectionCopy.copyTag(made, now, hours24))
         }
 
+        /** A live page's calls that can't reach its computer, or Try again looking for it. */
+        fun cantReach(owner: String?, looking: Boolean) =
+            if (looking) CopyLabel(ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
+            else CopyLabel(ConnectionCopy.cantReachComputer(owner), ConnectionCopy.cantReachTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
+
         /** Material Symbols' `history`, iPhone's `clock.arrow.circlepath`. */
-        val icon = R.drawable.ic_history
+        val copyIcon = R.drawable.ic_history
     }
 }
 
-/** The pill's part for a copy. Tapping it says what the copy is and offers Try again. */
+/** The pill's part for a copy, or for calls that can't reach the computer. Tapping it says what's up and offers Try again. */
 @Composable
 fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = ConnectionCopy.aboutCopy, onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = label.clickLabel, onClick = onClick)
             .semantics { contentDescription = label.text }
             .heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(CopyLabel.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        Icon(painterResource(label.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
         Text(
             label.text, style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.clearAndSetSemantics {},
@@ -82,8 +88,9 @@ fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = 
 }
 
 /**
- * What TalkBack hears as the page goes to its copy and back, and of a change the copy turned
- * down: each [say] is announced once, from a live region that's empty in between.
+ * What TalkBack hears as the page goes to its copy and back, of a change the copy turned down,
+ * and as a live page's calls stop reaching its computer and come back: each [say] is announced
+ * once, from a live region that's empty in between.
  */
 @Stable
 class CopyAnnouncer {
@@ -106,12 +113,12 @@ fun CopyAnnouncements(announcer: CopyAnnouncer) {
 }
 
 /**
- * The handle's tag for a copy, in the band the handle already takes, on the pill's own surface
+ * The handle's tag for a copy, or for calls that can't reach the computer, in the band the handle already takes, on the pill's own surface
  * so it reads on any band. It keeps to the band at any font size, out of the way of the app's
  * own controls: its text stops growing at the phone's default size.
  */
 @Composable
-fun CopyTag(tag: String, modifier: Modifier = Modifier) {
+fun CopyTag(tag: String, modifier: Modifier = Modifier, icon: Int = CopyLabel.copyIcon) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val capped = remember(density) { Density(density.density, minOf(density.fontScale, 1f)) }
@@ -124,7 +131,7 @@ fun CopyTag(tag: String, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(CopyLabel.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(12.dp))
+            Icon(painterResource(icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(12.dp))
             Text(tag, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurface, maxLines = 1)
         }
     }

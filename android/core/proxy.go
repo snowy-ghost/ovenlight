@@ -49,7 +49,23 @@ const (
 // answers within 8, the hold and the dial included. Tests change it.
 var answerWithin atomic.Int64
 
-func init() { answerWithin.Store(int64(8 * time.Second)) }
+// A call on an open tunnel waits answerWait for the computer's answer before the
+// app hears it may not reach it (see answerWatch). Tests change it.
+var answerWait atomic.Int64
+
+func init() {
+	answerWithin.Store(int64(8 * time.Second))
+	answerWait.Store(int64(5 * time.Second))
+}
+
+// A send within replyWindow of the computer's own bytes answers them (a pong, a
+// flow-control update) and waits for nothing.
+const replyWindow = time.Second
+
+var (
+	errNoRoute   = errors.New("no route")
+	errRouteGone = errors.New("route gone")
+)
 
 // proxy is the one HTTP CONNECT proxy on 127.0.0.1 that every web view and every
 // native request goes through. The Basic auth username is a route key, which says
@@ -65,7 +81,8 @@ type proxy struct {
 	node   func(membershipID string) upstream
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	phone  func() phoneNets
-	logf   func(format string, args ...any) // debug builds only; nil in release
+	logf   func(format string, args ...any)     // debug builds only; nil in release
+	calls  func(key, host string, reached bool) // see called; nil in tests that don't watch
 
 	mu      sync.Mutex
 	routes  map[string]string // app- route key to membership ID
@@ -90,7 +107,7 @@ func randomHex(n int) string {
 // startProxy listens on a random loopback port. fatal runs if the listener ever
 // stops, and must end the process, so no other app can take the port and collect
 // the secret that clients send up front.
-func startProxy(node func(string) upstream, logf func(string, ...any), fatal func(error)) (*proxy, error) {
+func startProxy(node func(string) upstream, logf func(string, ...any), calls func(string, string, bool), fatal func(error)) (*proxy, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -105,6 +122,7 @@ func startProxy(node func(string) upstream, logf func(string, ...any), fatal fun
 		},
 		phone:   phoneNetworks,
 		logf:    logf,
+		calls:   calls,
 		routes:  map[string]string{},
 		known:   map[string]bool{},
 		tunnels: map[string]map[*tunnel]struct{}{},
@@ -264,6 +282,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(answerWithin.Load()))
 	defer cancel()
 	status, t, upstreamConn, err := p.open(ctx, key, r.RequestURI)
+	// A route missing or gone is a copy showing or the view closing, and a client
+	// that left took the answer with it: neither says anything of the computer.
+	if !errors.Is(err, errNoRoute) && !errors.Is(err, errRouteGone) && r.Context().Err() == nil {
+		p.called(key, r.RequestURI, err == nil)
+	}
 	if err != nil {
 		p.debugf("proxy: %s %s: %d %v", key, r.RequestURI, status, err)
 		http.Error(w, http.StatusText(status), status)
@@ -288,7 +311,96 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		upstreamConn.Close()
 		return
 	}
-	pipe(client, buf.Reader, upstreamConn)
+	var watch *answerWatch
+	if p.calls != nil && strings.HasPrefix(key, appKeyPrefix) {
+		watch = &answerWatch{unanswered: func() {
+			// Not once the tunnel is closed, as by a route change.
+			p.mu.Lock()
+			_, open := p.tunnels[key][t]
+			p.mu.Unlock()
+			if open {
+				p.called(key, r.RequestURI, false)
+			}
+		}}
+	}
+	pipe(client, buf.Reader, upstreamConn, watch)
+}
+
+// called tells the platform what became of an app's call to a host: the node
+// dialed it or couldn't (not running included), or it went unanswered on an open
+// tunnel, for the app's page to say when its own calls stop reaching its
+// computer. Calls under node- keys are Ovenlight's own.
+func (p *proxy) called(key, target string, reached bool) {
+	if p.calls == nil || !strings.HasPrefix(key, appKeyPrefix) {
+		return
+	}
+	host, _, err := net.SplitHostPort(target)
+	if err != nil {
+		return
+	}
+	p.calls(key, strings.TrimSuffix(lowerASCII(host), "."), reached)
+}
+
+// answerWatch runs unanswered when the client sent and the computer sent nothing
+// back for answerWait, once a wait: a computer gone to sleep under a connection
+// the page keeps using, which fails no dial. Either side closing ends it.
+type answerWatch struct {
+	unanswered func()
+
+	mu    sync.Mutex
+	timer *time.Timer
+	heard time.Time
+	over  bool
+}
+
+func (w *answerWatch) sent() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.over || w.timer != nil || time.Since(w.heard) < replyWindow {
+		return
+	}
+	var t *time.Timer
+	t = time.AfterFunc(time.Duration(answerWait.Load()), func() {
+		w.mu.Lock()
+		due := w.timer == t && !w.over
+		if due {
+			w.timer = nil
+		}
+		w.mu.Unlock()
+		if due {
+			w.unanswered()
+		}
+	})
+	w.timer = t
+}
+
+// answered is the computer's bytes, or with closed, the tunnel ending.
+func (w *answerWatch) answered(closed bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if closed {
+		w.over = true
+	} else {
+		w.heard = time.Now()
+	}
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+}
+
+// watched calls saw after each read that brought bytes.
+type watched struct {
+	r   io.Reader
+	saw func()
+}
+
+func (w watched) Read(b []byte) (int, error) {
+	n, err := w.r.Read(b)
+	if n > 0 {
+		w.saw()
+	}
+	return n, err
 }
 
 // open finds the key's node, holding the CONNECT while that node starts or
@@ -296,7 +408,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *proxy) open(ctx context.Context, key, target string) (int, *tunnel, net.Conn, error) {
 	membership, changed, ok := p.route(key)
 	if !ok {
-		return http.StatusBadGateway, nil, nil, errors.New("no route")
+		return http.StatusBadGateway, nil, nil, errNoRoute
 	}
 	for {
 		if n := p.node(membership); n != nil && n.running(ctx) {
@@ -321,7 +433,7 @@ func (p *proxy) open(ctx context.Context, key, target string) (int, *tunnel, net
 		}
 		now, c, ok := p.route(key)
 		if !ok || now != membership {
-			return http.StatusServiceUnavailable, nil, nil, errors.New("route gone")
+			return http.StatusServiceUnavailable, nil, nil, errRouteGone
 		}
 		changed = c
 	}
@@ -385,15 +497,24 @@ func dialFirst(ctx context.Context, n upstream, addrs []netip.AddrPort) (net.Con
 	return nil, firstErr
 }
 
-func pipe(client net.Conn, buffered *bufio.Reader, upstream net.Conn) {
+// pipe copies both ways until either side ends, with watch, if any, seeing each.
+func pipe(client net.Conn, buffered *bufio.Reader, upstream net.Conn, watch *answerWatch) {
 	var src io.Reader = client
 	if buffered.Buffered() > 0 {
 		src = io.MultiReader(io.LimitReader(buffered, int64(buffered.Buffered())), client)
 	}
+	var back io.Reader = upstream
+	if watch != nil {
+		src = watched{src, watch.sent}
+		back = watched{upstream, func() { watch.answered(false) }}
+	}
 	done := make(chan struct{}, 2)
 	go func() { io.Copy(upstream, src); done <- struct{}{} }()
-	go func() { io.Copy(client, upstream); done <- struct{}{} }()
+	go func() { io.Copy(client, back); done <- struct{}{} }()
 	<-done
+	if watch != nil {
+		watch.answered(true)
+	}
 	client.Close()
 	upstream.Close()
 	<-done

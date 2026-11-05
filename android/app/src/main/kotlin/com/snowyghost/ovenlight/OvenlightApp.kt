@@ -136,7 +136,7 @@ class AppModel(context: Context) {
         TailnetCore, preferences, MembershipStore(ovenlight), nodesDirectory, scope, Dispatchers.IO, SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) }, debugBuild = BuildConfig.DEBUG,
     )
-    val pool = WebViewPool(context, nodes, scope, lock.isLocked)
+    val pool = WebViewPool(context, nodes, scope, lock.isLocked).also { TailnetCore.calls = it::called }
 
     // Pilot Light: each app's push key, registered with its connector, which seals copies for it
     // in the mailbox. Everything kept for it is in noBackupFilesDir, never backed up.

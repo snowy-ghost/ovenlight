@@ -6,6 +6,8 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.snowyghost.ovenlight.core.Core
 import com.snowyghost.ovenlight.core.Platform
@@ -174,6 +176,17 @@ object TailnetCore : Platform, TailnetClients {
     }
 
     override fun forget(membershipID: String) = clearRoute("node-$membershipID")
+
+    /** Where the app pages' calls go, on the main thread (see [called]); the pool sets it at launch. */
+    @Volatile var calls: ((routeKey: String, host: String, reached: Boolean) -> Unit)? = null
+
+    /** Whether an app page's call by [routeKey] reached [host], as the proxy saw it: on the proxy's own thread, so it only hands it on. */
+    override fun called(routeKey: String, host: String, reached: Boolean) {
+        val calls = calls ?: return
+        main.post { calls(routeKey, host, reached) }
+    }
+
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** A core that hasn't started has no routes to clear. */
     fun clearRoute(routeKey: String) {
