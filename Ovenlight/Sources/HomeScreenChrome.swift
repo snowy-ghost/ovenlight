@@ -150,17 +150,14 @@ struct TailnetStatusPill: View {
             Button(action: retry) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    ViewThatFits {
-                        Text("\(message) \(Text("Try Again").foregroundStyle(.tint))")
-                        Text("Try Again").foregroundStyle(.tint)
-                    }
-                    .lineLimit(1)
+                    Text("\(message) \(Text("Try Again").foregroundStyle(.tint))").fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
+                .padding(.vertical, 6)
                 .frame(minHeight: 34)
-                .ovenlightGlass(in: Capsule(), interactive: true)
+                .ovenlightGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), interactive: true)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(message) Try Again")

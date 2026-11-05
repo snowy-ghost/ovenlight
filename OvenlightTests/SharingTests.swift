@@ -658,6 +658,15 @@ final class MembershipTests: XCTestCase {
         XCTAssertTrue(other.contains("Try Again"), other)
     }
 
+    /// A failed start with a Try Again keeps its message at a narrow width, wrapped, as the
+    /// stuck one does.
+    @MainActor
+    func testTheFailedPillWrapsItsMessageRatherThanDroppingIt() {
+        let narrow = UIHostingController(rootView: TailnetStatusPill(state: .failed(ConnectionCopy.couldNotStart)) {})
+            .sizeThatFits(in: CGSize(width: 160, height: 1000))
+        XCTAssertGreaterThan(narrow.height, 50, "only Try Again shows, on one line")
+    }
+
     /// A start past the usual limit keeps its caller as long as that caller said, as a join does,
     /// and leaves no word that it was stuck once it ends.
     @MainActor
