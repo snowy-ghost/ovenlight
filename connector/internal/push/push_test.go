@@ -605,6 +605,42 @@ func TestRelayClient(t *testing.T) {
 	}
 }
 
+// A check-in and a stop carry the pass Pass gives for their proof, none when it gives
+// none, and the answer's pass comes back with the newer proof it's for.
+func TestRelayCheckInPass(t *testing.T) {
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, body)
+		w.Write([]byte(`{"watching": false, "until": "2026-11-12T10:00:00.000Z", "proof": "play:new", "pass": "AAAAAAAAAAAAAAAAAAAAAQ"}`))
+	}))
+	defer srv.Close()
+	r := &Relay{Base: srv.URL, Pass: func(proof string) string {
+		if proof == "play:old" {
+			return "AAAAAAAAAAAAAAAAAAAAAA"
+		}
+		return ""
+	}}
+	ctx := context.Background()
+	beat, err := r.Heartbeat(ctx, "play:old", "conn", 5*time.Minute, time.Time{}, nil, 0)
+	if err != nil || beat.Pass != "AAAAAAAAAAAAAAAAAAAAAQ" || beat.Proof != "play:new" {
+		t.Fatalf("Heartbeat = %+v, %v", beat, err)
+	}
+	if _, err := r.Stop(ctx, "play:old", "conn", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Stop(ctx, "apple:jws", "conn", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got[0]["pass"] != "AAAAAAAAAAAAAAAAAAAAAA" || got[1]["pass"] != "AAAAAAAAAAAAAAAAAAAAAA" {
+		t.Fatalf("bodies = %v", got)
+	}
+	if _, ok := got[2]["pass"]; ok {
+		t.Fatalf("a stop under a proof with no pass sent one: %v", got[2])
+	}
+}
+
 // What a relay's refusal says reaches the owner's agent (status, notify) only as what the
 // connector knows it to be: a code the relay sends, else none, no text of the relay's
 // own, and a Retry-After of a day at most.

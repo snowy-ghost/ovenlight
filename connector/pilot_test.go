@@ -93,6 +93,9 @@ type fakeRelay struct {
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
 	replaced map[string]string
+	// passes is the pass check-ins and stops under each proof answer, as the relay answers
+	// a Play purchase's.
+	passes map[string]string
 	// alertedAt, when set, is the relay's alertedAt on every check-in, empty or not, and
 	// stop it takes, until one echoes it, as the relay answers it. lostAnswers is how many
 	// more check-ins and stops it takes and then cuts the connection for, as when the
@@ -115,7 +118,7 @@ type relayCall struct {
 
 func newFakeRelay(t *testing.T) *fakeRelay {
 	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, notAllowed: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{},
-		owners: map[string]string{}, until: map[string]time.Time{}, replaced: map[string]string{}}
+		owners: map[string]string{}, until: map[string]time.Time{}, replaced: map[string]string{}, passes: map[string]string{}}
 	result := func(m any) push.Result {
 		if f.notAllowed[grantOf(m)] {
 			return push.Result{Status: push.StatusNotAllowed}
@@ -322,6 +325,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			}
 			if newer := f.replaced[sent.Proof]; newer != "" {
 				reply["proof"] = newer
+			}
+			if pass := f.passes[sent.Proof]; pass != "" && strings.HasPrefix(r.URL.Path, "/v1/heartbeat") {
+				reply["pass"] = pass
 			}
 			f.mu.Unlock()
 			answer, _ = json.Marshal(reply)
@@ -2021,6 +2027,46 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 	d.heartbeat()
 	if beats := relay.calls("/v1/heartbeat")[before:]; len(beats) != 1 || len(beats[0].Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
 		t.Fatalf("after a crash: %+v", beats)
+	}
+}
+
+// Each check-in carries the pass the relay last answered for its purchase, kept through a
+// restart, and a replaced token's answer hands on the new purchase's.
+func TestCheckInsCarryTheirPurchasesPass(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof("play:mine")
+	relay.mu.Lock()
+	relay.passes["play:mine"] = "mine"
+	relay.mu.Unlock()
+	passes := func() (got []any) {
+		for _, beat := range relay.calls("/v1/heartbeat") {
+			got = append(got, beat.Body["pass"])
+		}
+		return got
+	}
+	d.heartbeat()
+	clock.add(5 * time.Minute)
+	d.heartbeat()
+	if got := passes(); !slices.Equal(got, []any{nil, "mine"}) {
+		t.Fatalf("passes sent: %v", got)
+	}
+
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot = again
+	relay.mu.Lock()
+	relay.replaced["play:mine"], relay.passes["play:mine"] = "play:new", "new"
+	relay.mu.Unlock()
+	clock.add(5 * time.Minute)
+	d.heartbeat()
+	clock.add(5 * time.Minute)
+	d.heartbeat()
+	if got := passes(); !slices.Equal(got, []any{nil, "mine", "mine", "new"}) || d.pilot.st.Proof != "play:new" {
+		t.Fatalf("passes sent: %v, under %q", got, d.pilot.st.Proof)
 	}
 }
 
