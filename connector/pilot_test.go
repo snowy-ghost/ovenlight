@@ -3154,7 +3154,7 @@ func TestPilotRelayLines(t *testing.T) {
 		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
 			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM on 28 Oct 2026: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
 		{"guests' copies thinned", &pilotView{Copies: copiesThinned},
-			[]string{"Guests' copies update less often so the relay's daily writes last until 00:00 UTC (" + dayEnd + "). Yours go first. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
+			[]string{"Copies update less often so the relay's daily writes last until 00:00 UTC (" + dayEnd + "). Yours go first. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
 		{"guests' copies waiting", &pilotView{Copies: copiesWaiting},
 			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."}},
 		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},

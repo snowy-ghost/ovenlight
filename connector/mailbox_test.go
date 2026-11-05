@@ -6999,6 +6999,25 @@ func TestMailboxBudgetKeepsTheOtherComputersFloors(t *testing.T) {
 	}
 }
 
+// An owner's copy held for the room the purchase's other computers' floors take shows as
+// thinned, as a guest's does.
+func TestMailboxOwnersCopyHeldForTheRoomShowsThinned(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 100)
+	s.relay.mu.Lock()
+	s.relay.writers[s.clock.now().UTC().Truncate(24*time.Hour)]["another computer"] = true
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace) // the copy goes on the pace's share, and its answer counts 2 computers
+	s.write("coach")
+	s.live(mailboxPace)
+	if s.current(owner) {
+		t.Fatal("the owner's copy went into the room kept for the other computer's floors")
+	}
+	if got := s.d.pilotView().Copies; got != copiesThinned {
+		t.Errorf("copies %q with the owner's copy held, want thinned", got)
+	}
+}
+
 // Once the relay said none of the day's writes are left, no copy goes until the day ends,
 // not even the owner's small refresh the room kept for revocations would let in, and
 // removals still go.

@@ -125,7 +125,7 @@ type mailboxState struct {
 	revoked  bool           // a revocation's own 429 brought it (see send)
 	seen     time.Time      // the wall clock as last read (see setBack)
 	writes   mailbox.Writes // the relay's last word on the day's writes (see budget and saveWrites)
-	shortAt  time.Time      // when a round last held a guest's copy or starter back for the budget
+	shortAt  time.Time      // when a round last held a copy or starter back for the budget
 	tooLarge map[string]bool
 	gen      uint64                 // counts writes and pokes, so a round knows which came after it began
 	wrote    map[string]stamp       // each app's last write through it, or member's first opening
@@ -1486,9 +1486,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				r.hold(t, r.now) // until the next round, which knows
 				continue
 			case !goes:
-				if asGuest {
-					p.box.short(now)
-				}
+				p.box.short(now)
 				r.hold(t, at.Add(paceOf(now).Add(mailboxPace).Sub(now)))
 				continue
 			}
@@ -1884,8 +1882,8 @@ func dayEnd(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add
 
 // copies is how the budget treats copies at now, in the relay's time, under proof:
 // copiesWaiting once the relay said none of its day's writes are left, so no copy goes,
-// the owner's too, copiesThinned while a round of this pace or the last held a guest's
-// back for the budget, and empty otherwise.
+// the owner's too, copiesThinned while a round of this pace or the last held a copy back
+// for the budget, the owner's or a guest's, and empty otherwise.
 func (b *mailboxState) copies(now time.Time, proof string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -333,13 +333,13 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	case v.MailboxHeldUntil != nil:
 		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
 	case v.Copies == copiesThinned:
-		return fmt.Sprintf("Guests' copies update less often so the relay's daily writes last until 00:00 UTC (%s). Yours go first.", day), fewer
+		return fmt.Sprintf("Copies update less often so the relay's daily writes last until 00:00 UTC (%s). Yours go first.", day), fewer
 	}
 	return "", ""
 }
 
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
-// paused mailbox or guests' copies paced (see mailboxLine), the last refusal and the last sleep-alert check-in. None for a field
+// paused mailbox or copies paced (see mailboxLine), the last refusal and the last sleep-alert check-in. None for a field
 // that isn't set.
 func pilotRelayLines(v *pilotView, now time.Time) []string {
 	if v == nil {
