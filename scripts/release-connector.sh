@@ -54,8 +54,10 @@ WIN_PROFILE=snowyghost/ovenlight
 # on them, so cached objects built for another target aren't reused.
 MACOS_MIN=13.0
 # ts_omit_webclient leaves out Tailscale's web client, which the connector doesn't use,
-# and the JavaScript bundle it embeds. The notices are listed with the same tags.
-BUILD_TAGS=ts_omit_webclient
+# and the JavaScript bundle it embeds. ts_omit_cachenetmap keeps a node from starting on a
+# saved network map, which would hide a guest's removal from the tailnet. The notices are
+# listed with the same tags.
+BUILD_TAGS=ts_omit_webclient,ts_omit_cachenetmap
 
 unsigned=false
 while [[ "${1:-}" == --* ]]; do
