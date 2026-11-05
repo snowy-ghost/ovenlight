@@ -347,28 +347,12 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 // go on, and that a 429's pause holds only copies. None left holds the owner's too, which
 // shows as the pause the relay's 429 brought before: the phones read that.
 func TestPilotViewSaysHowGuestsCopiesGo(t *testing.T) {
-	s := newScene(t, keepWarmEveryone)
-	day := s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	s.clock.add(day.Add(30 * time.Minute).Sub(s.clock.now()))
-	s.relay.mu.Lock()
-	s.relay.date, s.relay.writes = s.clock.now, 100_000
-	s.relay.mu.Unlock()
-	s.phone("coach", ownerID, "Alex", "a1", true)
-	s.guest("coach", "Sam", samDev)
-	s.phone("coach", samDev, "Sam", "b2", true)
-	kim := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim", DeviceName: "kim-iphone"}
-	s.guest("coach", "Kim", kim)
-	s.phone("coach", kim, "Kim", "c3", true)
-	s.live(time.Hour)
-	if v := s.d.pilotView(); v.Copies != "" {
-		t.Fatalf("with the day's writes to spare: %q", v.Copies)
+	if s, _, _, _ := shortDay(t, 100_000, "Sam", "Kim"); s.d.pilotView().Copies != "" {
+		t.Fatalf("with the day's writes to spare: %q", s.d.pilotView().Copies)
 	}
 	// 50 left over the day's paces is short of both guests' copies the pace after it's heard.
-	s.relay.mu.Lock()
-	s.relay.writes = s.relay.wrote[day] + 50
-	s.relay.mu.Unlock()
-	s.write("coach")
-	s.live(mailboxPace)
+	s, _, _, _ := shortDay(t, 50, "Sam", "Kim")
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
 	s.write("coach")
 	s.live(time.Minute)
 	if v := s.d.pilotView(); v.Copies != copiesThinned || v.MailboxHeldUntil != nil {
@@ -632,6 +616,9 @@ func (s *scene) round(after time.Duration) {
 // greeting is the start page the app answers name with now.
 func (s *scene) greeting(slug, name string) string {
 	page := "<h1>Hello, " + name + `</h1><script src="/app.js"></script>`
+	for i := range s.apps[slug].scripts.Load() {
+		page += fmt.Sprintf(`<script src="/js/%d.js"></script>`, i+1)
+	}
 	if n := s.apps[slug].writes.Load(); n > 0 {
 		page += fmt.Sprintf("<p>%d writes</p>", n)
 	}
@@ -929,7 +916,7 @@ func TestMailboxScenarios(t *testing.T) {
 			removed := make(chan struct{})
 			slot := slotOf(t, tablet.device)
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string, _ []byte) {
+			s.relay.putHook = func(name, _ string, _ []byte) {
 				if name == slot {
 					s.relay.mu.Lock()
 					s.relay.putHook = nil
@@ -1641,7 +1628,7 @@ func TestMailboxScenarios(t *testing.T) {
 			// The round's second manifest outlasts it.
 			manifests, stalled := 0, ""
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string, _ []byte) {
+			s.relay.putHook = func(name, _ string, _ []byte) {
 				if strings.HasPrefix(name, push.BoxManifest+"/") {
 					s.relay.mu.Lock()
 					if manifests++; manifests == 2 {
@@ -2851,7 +2838,7 @@ func TestMailboxScenarios(t *testing.T) {
 			// The round's first body outlasts it.
 			release, stalled := make(chan struct{}), false
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string, _ []byte) {
+			s.relay.putHook = func(name, _ string, _ []byte) {
 				s.relay.mu.Lock()
 				stall := !stalled && strings.HasPrefix(name, push.BoxBody+"/")
 				stalled = stalled || stall
@@ -2910,7 +2897,7 @@ func TestMailboxScenarios(t *testing.T) {
 					return &push.Error{Status: http.StatusBadGateway}
 				}
 			} else {
-				s.relay.putHook = func(name string, object []byte) {
+				s.relay.putHook = func(name, _ string, object []byte) {
 					if name == slot && isCopy(phone.device, object) {
 						<-release
 					}
@@ -3230,7 +3217,7 @@ func TestMailboxScenarios(t *testing.T) {
 			s.write("coach")
 			var moved sync.Once
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string, _ []byte) {
+			s.relay.putHook = func(name, _ string, _ []byte) {
 				if strings.HasPrefix(name, push.BoxBody+"/") {
 					moved.Do(func() {
 						if _, err := s.d.moveDevice("nSam", guestRef{Person: kim}); err != nil {
@@ -3269,7 +3256,7 @@ func TestMailboxScenarios(t *testing.T) {
 				reserved := s.putsTo(st.object)
 				var changed sync.Once
 				s.relay.mu.Lock()
-				s.relay.putHook = func(name string, _ []byte) {
+				s.relay.putHook = func(name, _ string, _ []byte) {
 					if strings.HasPrefix(name, push.BoxBody+"/") {
 						changed.Do(func() {
 							if err := c.change(st.invite.ID); err != nil {
@@ -3917,7 +3904,7 @@ func TestMailboxScenarios(t *testing.T) {
 		})
 		// The owner frees room: Sam's removal, then Lee's as its round uploads the first body.
 		s.relay.mu.Lock()
-		s.relay.putHook = func(name string, _ []byte) {
+		s.relay.putHook = func(name, _ string, _ []byte) {
 			if strings.HasPrefix(name, push.BoxBody+"/") {
 				s.relay.mu.Lock()
 				s.relay.putHook = nil
@@ -4717,7 +4704,7 @@ func TestMailboxScenarios(t *testing.T) {
 		var saves func()
 		slot := slotOf(t, owner.device)
 		s.relay.mu.Lock()
-		s.relay.putHook = func(name string, _ []byte) {
+		s.relay.putHook = func(name, _ string, _ []byte) {
 			if name == slot {
 				s.relay.mu.Lock()
 				s.relay.putHook = nil
@@ -4975,7 +4962,7 @@ func TestMailboxRevocationBeforeBuilds(t *testing.T) {
 	var asked atomic.Int64
 	asked.Store(-1)
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if name == slot {
 			zeta.mu.Lock()
 			asked.CompareAndSwap(-1, int64(len(zeta.asked)))
@@ -5173,7 +5160,7 @@ func TestMailboxRevocationWaitEnds(t *testing.T) {
 	var asked atomic.Int64
 	asked.Store(-1)
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if name == slot {
 			zeta.mu.Lock()
 			asked.CompareAndSwap(-1, int64(len(zeta.asked)))
@@ -5504,7 +5491,7 @@ func TestMailboxRebuildWaitsForACutCopy(t *testing.T) {
 	t.Cleanup(func() { roundTimeout, planTimeout = was, wasPlan })
 	release := make(chan struct{})
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if name == slot {
 			<-release
 		}
@@ -5582,7 +5569,7 @@ func TestMailboxWakeCountsFromWhenItGoes(t *testing.T) {
 	})
 	slot := slotOf(t, owner.device)
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if name == slot {
 			s.relay.mu.Lock()
 			s.relay.putHook = nil
@@ -6282,7 +6269,7 @@ func TestInviteSignsOnceTheRelayHoldsItsName(t *testing.T) {
 	}
 	proof, _ := s.d.pilot.current()
 	held := s.relay.object(st.object)
-	_, _, err := s.d.pilot.relay.Put(t.Context(), proof, "another-connector", push.BoxStarter, strings.TrimPrefix(st.object, push.BoxStarter+"/"),
+	_, _, _, err := s.d.pilot.relay.Put(t.Context(), proof, "another-connector", push.BoxStarter, strings.TrimPrefix(st.object, push.BoxStarter+"/"),
 		[]byte("forged"), 0, s.clock.now().Add(time.Hour))
 	if relayCode(err) != push.CodeNotYours || !bytes.Equal(s.relay.object(st.object), held) {
 		t.Errorf("another connector's PUT to the name: %v", err)
@@ -6646,7 +6633,7 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	}
 	slot := slotOf(t, tablet.device)
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if strings.HasPrefix(name, push.BoxBody+"/") {
 			s.relay.mu.Lock()
 			s.relay.putHook = nil
@@ -6669,7 +6656,7 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	s.phone("coach", ownerID, "Alex", "a1", true)
 	lee := s.invite("coach", "Lee")
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if strings.HasPrefix(name, push.BoxBody+"/") {
 			s.relay.mu.Lock()
 			s.relay.putHook = nil
@@ -6983,6 +6970,31 @@ func TestMailboxBudgetGivesGuestsCopiesBesideAnOwnersManyApps(t *testing.T) {
 	}
 }
 
+// A computer's share keeps back the room its purchase's other computers' floors take until
+// 00:00, a write each a pace, and its own floors go only while the writes left outlast that
+// room. TestMailboxSimulatorComputers runs a relay day of ten.
+func TestMailboxBudgetKeepsTheOtherComputersFloors(t *testing.T) {
+	box, err := openMailbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC) // 48 paces to 00:00
+	for _, c := range []struct {
+		computers, left, budget int
+		floors                  bool
+	}{
+		{1, 4_800, 100, true},
+		{10, 4_800, 82, true}, // past the room of 2*9*48 = 864
+		{10, 900, 1, true},
+		{10, 864, 0, false},
+	} {
+		box.writes = mailbox.Writes{Left: c.left, Day: now.Unix() / 86_400, For: proofSum("proof"), Computers: c.computers, PaceAt: now, PaceLeft: c.left}
+		if budget, _, floors, _ := box.budget(now, "proof"); budget != c.budget || floors != c.floors {
+			t.Errorf("%d computers, %d left: budget %d and floors %v, want %d and %v", c.computers, c.left, budget, floors, c.budget, c.floors)
+		}
+	}
+}
+
 // Once the relay said none of the day's writes are left, no copy goes until the day ends,
 // not even the owner's small refresh the room kept for revocations would let in, and
 // removals still go.
@@ -7101,7 +7113,7 @@ func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
 	}
 	ownerSlot, armed := slotOf(t, owner.device), false
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		s.relay.mu.Lock()
 		armed = armed || name == ownerSlot
 		remove := armed && strings.HasPrefix(name, push.BoxBody+"/")
@@ -7367,8 +7379,8 @@ func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	slot := slotOf(t, owner.device)
-	var slowBody func(name string, _ []byte)
-	slowBody = func(name string, _ []byte) {
+	var slowBody func(name, _ string, _ []byte)
+	slowBody = func(name, _ string, _ []byte) {
 		s.relay.mu.Lock()
 		slow := strings.HasPrefix(name, push.BoxBody+"/")
 		if slow {
@@ -7436,7 +7448,7 @@ func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 			s.round(0)
 			slot := slotOf(t, owner.device)
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string, _ []byte) {
+			s.relay.putHook = func(name, _ string, _ []byte) {
 				s.relay.mu.Lock()
 				body := strings.HasPrefix(name, push.BoxBody+"/")
 				if body {
@@ -7571,7 +7583,7 @@ func TestMailboxBudgetSavesAZeroAtOnce(t *testing.T) {
 	var zero, saved bool
 	var disk mailbox.Writes
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		switch {
 		case !zero && strings.HasPrefix(name, push.BoxBody+"/"):
 			s.relay.mu.Lock()
@@ -7609,7 +7621,7 @@ func TestMailboxBudgetSavesAChargedZero(t *testing.T) {
 	var disk mailbox.Writes
 	s.relay.mu.Lock()
 	s.relay.writes = s.relay.wrote[day] + 2 // the copy's body leaves one
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if !strings.HasPrefix(name, push.BoxManifest+"/") {
 			return
 		}
@@ -7672,7 +7684,7 @@ func TestMailboxBudgetChargesACopyWhereItLands(t *testing.T) {
 	s.write("zeta")
 	crossed := false
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if !crossed && strings.HasPrefix(name, push.BoxBody+"/") {
 			crossed = true
 			s.clock.add(end.Add(time.Second).Sub(s.clock.now())) // a slow upload
@@ -7699,7 +7711,7 @@ func TestMailboxBudgetAdmittedBeforeMidnight(t *testing.T) {
 	s.write("coach")
 	slow := true
 	s.relay.mu.Lock()
-	s.relay.putHook = func(name string, _ []byte) {
+	s.relay.putHook = func(name, _ string, _ []byte) {
 		if slow && strings.HasPrefix(name, push.BoxBody+"/") {
 			slow = false
 			s.clock.add(2 * time.Minute) // past 00:00 by the time it's in
@@ -7841,7 +7853,7 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	}
 	proof, _ := s.d.pilot.current()
 	now := s.d.pilot.relayTime(s.clock.now())
-	if _, _, known := box.budget(now, proof); !known {
+	if _, _, _, known := box.budget(now, proof); !known {
 		t.Error("the restart lost the day's word, so a copy goes alone to hear it again")
 	}
 	if box.floor(now, false) {
@@ -7946,6 +7958,62 @@ func (h *heldIndex) release(t *testing.T) {
 	res.Body.Close()
 }
 
+// While the relay doesn't answer, or its box is full, each round builds the copies due
+// again and writes them ahead, and the ledger keeps only one round's: a slot names the
+// bodies of its copy the relay holds, and mailbox.json stays the size it was, however long
+// it lasts. Once the relay answers again, every phone takes its copy.
+func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		refuse *push.Error
+		room   int
+	}{
+		{"down", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, 0},
+		{"cut", errCut, 0},
+		{"full", nil, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			s.phone("coach", samDev, "Sam", "b2", true)
+			s.converged()
+			s.apps["coach"].nonce.Store(true) // every build is a new copy
+			s.refuseFor(func(string) *push.Error { return c.refuse })
+			s.relay.mu.Lock()
+			s.relay.room = c.room
+			s.relay.mu.Unlock()
+			path := filepath.Join(s.d.stateDir, "mailbox.json")
+			size := func() int64 {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return info.Size()
+			}
+			s.write("coach")
+			s.live(time.Hour)
+			after := size()
+			s.live(11 * time.Hour)
+			for key, slot := range s.d.pilot.box.ledger.Read().Slots {
+				if len(slot.Bodies) > 2 {
+					t.Errorf("slot %s names %d bodies after 12 hours, its copy 2", key, len(slot.Bodies))
+				}
+			}
+			if got := size(); got > after {
+				t.Errorf("mailbox.json grew from %d bytes after an hour to %d after 12", after, got)
+			}
+			s.apps["coach"].nonce.Store(false)
+			s.refuseFor(nil)
+			s.relay.mu.Lock()
+			s.relay.room = 0
+			s.relay.mu.Unlock()
+			s.live(10 * time.Minute)
+			s.converged()
+		})
+	}
+}
+
 // An index refused stale, as after one the relay applied whose seq the connector lost, then
 // a clock set back, goes again a day ahead, and the round's copies go after it.
 func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
@@ -7953,7 +8021,7 @@ func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	s.relay.mu.Lock()
-	s.relay.indexed = s.clock.now().Add(time.Hour).UnixMilli()
+	s.relay.indexed[s.d.pilot.connectorID()] = s.clock.now().Add(time.Hour).UnixMilli()
 	s.relay.mu.Unlock()
 	s.write("coach")
 	s.round(mailboxPace)
@@ -7971,7 +8039,7 @@ func TestMailboxIndexStaleTwiceStillSendsRemovals(t *testing.T) {
 	phone := s.phone("coach", samDev, "Sam", "b2", true)
 	s.live(time.Hour)
 	s.relay.mu.Lock()
-	s.relay.indexed = s.clock.now().Add(72 * time.Hour).UnixMilli()
+	s.relay.indexed[s.d.pilot.connectorID()] = s.clock.now().Add(72 * time.Hour).UnixMilli()
 	s.relay.mu.Unlock()
 	s.remove(sam)
 	s.round(0)

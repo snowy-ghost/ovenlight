@@ -52,18 +52,18 @@ type fakeRelay struct {
 	notAllowed   map[string]bool // grants no phone allows
 	refuse       *push.Error
 	// box is the mailbox's objects, by kind/name, with each manifest's seq, and indexed
-	// the last index's.
+	// the last index's, by connector, as each connector's box keeps it.
 	box     map[string][]byte
 	seqs    map[string]int64
-	indexed int64
+	indexed map[string]int64
 	// owners is the connector each object's name is bound to, by kind/name: its first
 	// writer's, as the relay's box reserves it, so another's PUT there is not_yours and an
 	// index deletes only its own connector's.
 	owners map[string]string
-	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
-	// relay answers it. indexHook, when set, runs as an index arrives, before the relay
-	// applies it.
-	putHook   func(name string, object []byte)
+	// putHook, when set, runs as a box PUT arrives, with the proof and the object it
+	// carries, before the relay answers it. indexHook, when set, runs as an index arrives,
+	// before the relay applies it.
+	putHook   func(name, proof string, object []byte)
 	indexHook func()
 	// refuseFor, when set, refuses each request it answers an error for, by path, and
 	// cuts the connection for errCut.
@@ -83,10 +83,12 @@ type fakeRelay struct {
 	// writes is the purchase's writes a day, by the UTC day of date, or 100,000 unset: each
 	// box PUT spends one, those past it are 429 until the day ends but for the 1,000 kept
 	// for revocations, and each answers how many are left and the day, as the relay does.
-	// wrote is what each day spent, and kept what it spent past its writes.
-	writes int
-	wrote  map[time.Time]int
-	kept   map[time.Time]int
+	// wrote is what each day spent, kept what it spent past its writes, and writers the
+	// connectors that wrote in it, which each answer counts as the purchase's computers.
+	writes  int
+	wrote   map[time.Time]int
+	kept    map[time.Time]int
+	writers map[time.Time]map[string]bool
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
 	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
 	issued map[string]bool
@@ -115,11 +117,13 @@ type relayCall struct {
 	Body    map[string]any
 	Seq     string // a box PUT's Ovenlight-Seq
 	Expires string // a starter PUT's Ovenlight-Expires
+	// Connector is its Ovenlight-Connector.
+	Connector string
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
 	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, notAllowed: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{},
-		owners: map[string]string{}, until: map[string]time.Time{}, replaced: map[string]string{}, passes: map[string]string{}}
+		indexed: map[string]int64{}, writers: map[time.Time]map[string]bool{}, owners: map[string]string{}, until: map[string]time.Time{}, replaced: map[string]string{}, passes: map[string]string{}}
 	result := func(m any) push.Result {
 		if f.notAllowed[grantOf(m)] {
 			return push.Result{Status: push.StatusNotAllowed}
@@ -148,7 +152,8 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		f.mu.Unlock()
 		raw, _ := io.ReadAll(r.Body)
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
-			hook(name, raw)
+			proof, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			hook(name, proof, raw)
 		}
 		if r.URL.Path == "/v1/box/index" && indexHook != nil {
 			indexHook()
@@ -157,7 +162,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		json.Unmarshal(raw, &body)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.requests = append(f.requests, relayCall{r.URL.Path, body, r.Header.Get("Ovenlight-Seq"), r.Header.Get("Ovenlight-Expires")})
+		f.requests = append(f.requests, relayCall{r.URL.Path, body, r.Header.Get("Ovenlight-Seq"), r.Header.Get("Ovenlight-Expires"), r.Header.Get("Ovenlight-Connector")})
 		e := f.refuse
 		if f.refuseFor != nil && e == nil {
 			e = f.refuseFor(r.URL.Path)
@@ -175,7 +180,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		if f.spent != nil && e == nil && f.spent(r.URL.Path) && !keptFor(r, raw, body) {
 			e = &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}
 		}
-		left, relayDay := -1, int64(0)
+		left, relayDay, computers := -1, int64(0), 0
 		if e == nil && r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/box/") {
 			day, writes := admitted.UTC().Truncate(24*time.Hour), cmp.Or(f.writes, 100_000)
 			if f.wrote == nil {
@@ -189,7 +194,11 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				if past {
 					f.kept[day]++
 				}
-				left, relayDay = max(writes-f.wrote[day], 0), day.Unix()/86_400
+				if f.writers[day] == nil {
+					f.writers[day] = map[string]bool{}
+				}
+				f.writers[day][conn] = true
+				left, relayDay, computers = max(writes-f.wrote[day], 0), day.Unix()/86_400, len(f.writers[day])
 				if past {
 					left = 0
 				}
@@ -246,12 +255,12 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			}
 			// One whose seq isn't above the last applied's changes nothing, as the relay's.
 			if seq, err := strconv.ParseInt(r.Header.Get("Ovenlight-Seq"), 10, 64); err == nil {
-				if seq <= f.indexed {
+				if seq <= f.indexed[conn] {
 					w.WriteHeader(http.StatusConflict)
 					w.Write([]byte(`{"error": "stale", "code": "stale"}`))
 					return
 				}
-				f.indexed = seq
+				f.indexed[conn] = seq
 			}
 			missing := []string{}
 			listed := map[string]bool{}
@@ -296,7 +305,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				}
 				reply := map[string]any{}
 				if left >= 0 {
-					reply["writes"], reply["day"] = left, relayDay
+					reply["writes"], reply["day"], reply["computers"] = left, relayDay, computers
 				}
 				json.NewEncoder(w).Encode(reply)
 				return
@@ -358,9 +367,9 @@ func TestFakeRelayChargesAtAdmission(t *testing.T) {
 	before := clock.now().Truncate(24 * time.Hour)
 	f.mu.Lock()
 	f.date, f.writes, f.wrote, f.kept = clock.now, 2, map[time.Time]int{before: 1}, map[time.Time]int{}
-	f.putHook = func(string, []byte) { clock.add(2 * time.Minute) }
+	f.putHook = func(string, string, []byte) { clock.add(2 * time.Minute) }
 	f.mu.Unlock()
-	left, day, err := (&push.Relay{Base: f.URL}).Put(context.Background(), "proof", "conn", push.BoxBody, "x", []byte("body"), 0, time.Time{})
+	left, day, _, err := (&push.Relay{Base: f.URL}).Put(context.Background(), "proof", "conn", push.BoxBody, "x", []byte("body"), 0, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
