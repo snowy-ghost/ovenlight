@@ -237,7 +237,7 @@ private struct AppPage: View {
         }
         // The page under the node's screen takes no keys, nor keeps its keyboard up.
         .onChange(of: nodeAction != nil) { _, covered in
-            if covered { webView.endEditing(true) } else { webView.becomeFirstResponder() }
+            if covered { webView.endEditing(true) }
         }
         // The alert's Try Again does nothing once the calls recover.
         .onChange(of: coordinator.calls.failing) { _, failing in
