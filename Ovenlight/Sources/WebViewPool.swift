@@ -955,6 +955,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // the empty page's place, stays live, and the copy doesn't open this time.
         let current = webView?.backForwardList.currentItem?.url
         crossing = true
+        // A cover answer from before this point is older than the crossing, and can't end it.
+        unloads += 1
         guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped, !rendererEnds.stopped else {
             crossing = false
             keepWarm.close()
@@ -962,7 +964,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         keepWarm.route()
         hasLoadedOnce = false
-        unloads += 1
         noteCrossing()
         webView?.configuration.userContentController.add(rules)
         copyRules = (rules, leaving, dropped)
