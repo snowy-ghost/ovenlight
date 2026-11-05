@@ -236,6 +236,10 @@ private struct AppPage: View {
         .onChange(of: callsLabel != nil && !coordinator.calls.looking) { _, cantReach in
             if cantReach { AccessibilityNotification.Announcement(ConnectionCopy.cantReachComputer(owner: app.sharedBy)).post() }
         }
+        // The alert's Try Again does nothing once the calls recover.
+        .onChange(of: coordinator.calls.failing) { _, failing in
+            if !failing { aboutCalls = false }
+        }
         .animation(.easeOut(duration: 0.25), value: coordinator.notice)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)

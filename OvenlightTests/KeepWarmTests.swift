@@ -2777,6 +2777,68 @@ final class KeepWarmSessionTests: XCTestCase {
         return (webView, opened)
     }
 
+    /// The guest's app open in Ovenlight's own screen for it, in a window that stays up, its
+    /// live page loaded: the page, its coordinator, and the window.
+    private func openScreen(body: String) async throws -> (WKWebView, WebCoordinator, UIWindow, MembershipNode) {
+        try await waitOutTheLaunchSweep()
+        let (guest, node) = try await guestApp()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: guest.name, host: appHost, slug: "recipes", membershipID: try XCTUnwrap(guest.membershipID),
+                                                   sharedBy: "Riley", dataStoreID: guest.dataStoreID))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: AppHostView(app: app, onClose: {}, onLeave: {})
+            .environmentObject(registry)
+            .environmentObject(NodeManager.shared)
+            .environmentObject(LockManager()))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            WebViewPool.shared.discard(app.id)
+        }
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        for _ in 0..<50 where webView.window == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(webView.window, "the page isn't in the screen")
+        try await simulateLive("/", body, in: webView)
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        return (webView, coordinator, window, node)
+    }
+
+    /// The chrome's Can't reach alert closes once a call reaches the computer, rather than
+    /// staying up with a Try Again that does nothing.
+    func testTheCantReachAlertClosesOnceTheCallsRecover() async throws {
+        let (webView, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
+        _ = webView
+        computerAway(node)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing)
+        func find(_ object: NSObject, _ matches: (String) -> Bool) -> NSObject? {
+            if object.isAccessibilityElement, matches(object.accessibilityLabel ?? "") { return object }
+            for element in object.accessibilityElements ?? [] { if let element = element as? NSObject, let found = find(element, matches) { return found } }
+            for view in (object as? UIView)?.subviews ?? [] { if let found = find(view, matches) { return found } }
+            return nil
+        }
+        // The chrome is tucked away: the handle, tapped, brings the capsule and its label out.
+        let words = ConnectionCopy.cantReachComputer(owner: "Riley")
+        for _ in 0..<50 where find(window, { $0.hasSuffix("Show App Menu") }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let handle = try XCTUnwrap(find(window) { $0.hasSuffix("Show App Menu") }, "the handle isn't in the screen")
+        XCTAssertTrue(handle.accessibilityActivate())
+        for _ in 0..<50 where find(window, { $0 == words }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let label = try XCTUnwrap(find(window) { $0 == words }, "Can't reach isn't in the chrome")
+        XCTAssertTrue(label.accessibilityActivate(), "the label didn't take the tap")
+        for _ in 0..<100 where window.rootViewController?.presentedViewController == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let alert = try XCTUnwrap(window.rootViewController?.presentedViewController as? UIAlertController, "the alert didn't come up")
+        XCTAssertEqual(alert.title, ConnectionCopy.cantReach("Recipe Box"))
+        computerBack(node)
+        coordinator.called(reached: true)
+        for _ in 0..<50 where window.rootViewController?.presentedViewController != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(window.rootViewController?.presentedViewController, "the alert stayed up after the calls recovered")
+    }
+
     /// Loads a live page of the app at `path`, as its computer would answer.
     private func simulateLive(_ path: String, _ body: String, in webView: WKWebView) async throws {
         webView.loadSimulatedRequest(URLRequest(url: URL(string: "https://\(appHost)\(path)")!), responseHTML: body)
