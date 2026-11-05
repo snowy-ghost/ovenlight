@@ -2807,6 +2807,25 @@ final class KeepWarmSessionTests: XCTestCase {
         return (webView, coordinator, window, node)
     }
 
+    /// The node's own screen over a loaded live page ends the page's typing: its keyboard goes,
+    /// and keys reach nothing under the screen.
+    func testTheNodesScreenEndsTheTypingInThePageItCovers() async throws {
+        let (webView, _, _, node) = try await openScreen(body: "<input id='f'>")
+        addTeardownBlock { @MainActor in node.pretend(.stop) }
+        func focused() async throws -> String {
+            try await webView.evaluateJavaScript("String(document.hasFocus() && document.activeElement.id)") as? String ?? ""
+        }
+        webView.becomeFirstResponder()
+        _ = try await webView.evaluateJavaScript("document.getElementById('f').focus(); 1")
+        for _ in 0..<30 where try await focused() != "f" { try await Task.sleep(for: .milliseconds(100)) }
+        let typing = try await focused()
+        XCTAssertEqual(typing, "f", "the field didn't take focus")
+        node.pretend(.error(ConnectionCopy.stuck))
+        for _ in 0..<30 where try await focused() == "f" { try await Task.sleep(for: .milliseconds(100)) }
+        let covered = try await focused()
+        XCTAssertNotEqual(covered, "f", "the page under the node's screen kept its field")
+    }
+
     /// The chrome's Can't reach alert closes once a call reaches the computer, rather than
     /// staying up with a Try Again that does nothing.
     func testTheCantReachAlertClosesOnceTheCallsRecover() async throws {

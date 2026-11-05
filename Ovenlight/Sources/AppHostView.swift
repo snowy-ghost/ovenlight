@@ -103,7 +103,7 @@ private struct AppPage: View {
                     // it, and takes no touches until it has loaded.
                     WebViewContainer(webView: webView, onWindow: {
                         coordinator.appeared()
-                        webView.becomeFirstResponder()
+                        if nodeAction == nil { webView.becomeFirstResponder() }
                     })
                         .ignoresSafeArea(edges: coordinator.fitsCover
                                          ? Edge.Set([.bottom, .horizontal]).subtracting(statusBarEdge.map(Edge.Set.init) ?? [])
@@ -235,6 +235,10 @@ private struct AppPage: View {
         // still can't, where nothing else would tell them.
         .onChange(of: callsLabel != nil && !coordinator.calls.looking) { _, cantReach in
             if cantReach { AccessibilityNotification.Announcement(ConnectionCopy.cantReachComputer(owner: app.sharedBy)).post() }
+        }
+        // The page under the node's screen takes no keys, nor keeps its keyboard up.
+        .onChange(of: nodeAction != nil) { _, covered in
+            if covered { webView.endEditing(true) } else { webView.becomeFirstResponder() }
         }
         // The alert's Try Again does nothing once the calls recover.
         .onChange(of: coordinator.calls.failing) { _, failing in
