@@ -703,7 +703,7 @@ func (p *pilot) setProof(proof string) error {
 		}
 		return nil
 	}
-	if err := p.saveLocked(func(st *pilotState) { st.Proof, st.Until = proof, nil }); err != nil {
+	if err := p.saveLocked(func(st *pilotState) { st.Proof, st.Until, st.Pass = proof, nil, "" }); err != nil {
 		return err
 	}
 	p.ask, p.heard, p.upNext, p.upWait = true, time.Time{}, time.Time{}, allClearWait
@@ -724,7 +724,7 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	p.heard, p.ask = p.now().Round(0), false
 	st := p.st
 	if newer != "" && push.CheckProof(newer) == nil {
-		st.Proof = newer
+		st.Proof, st.Pass = newer, ""
 	}
 	if !until.IsZero() && (st.Until == nil || !st.Until.Equal(until)) {
 		st.Until = &until
@@ -755,7 +755,7 @@ func (p *pilot) pass(proof string) string {
 }
 
 func (p *pilot) forgetProof() error {
-	return p.update(func(st *pilotState) { st.Proof, st.Until = "", nil })
+	return p.update(func(st *pilotState) { st.Proof, st.Until, st.Pass = "", nil, "" })
 }
 
 func (p *pilot) update(change func(*pilotState)) error {
