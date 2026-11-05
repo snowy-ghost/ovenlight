@@ -655,6 +655,10 @@ one someone shared, when its host is a `ts.net` name:
   ends it there, since the relay sends nothing for a lapsed purchase's watch. A refusal
   settles only what was sent under its own purchase: a watch that a lost check-in under the
   stored purchase may have armed is still stopped.
+  For a Play purchase, every check-in and stop the relay takes answers `pass`, which the
+  connector keeps with the purchase (the newer proof's, when the answer carries one) and
+  sends on each later check-in and stop under it, so the relay counts them in that
+  purchase's own lane, apart from whatever else the computer's address sends.
   Once the relay has sent the alert, every
   check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
   Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
