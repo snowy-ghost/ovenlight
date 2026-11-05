@@ -43,6 +43,9 @@ jobs:
       - name: go vet (darwin/arm64, cgo off)
         if: runner.os == 'Linux'
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+      # Compiles the connector with the release build's tags, read from the script that builds it.
+      - name: go vet (release tags)
+        run: go vet -tags "$(sed -n 's/^BUILD_TAGS=//p' ../scripts/release-connector.sh)" ./...
       # Guards against licenses below a module's root, like xxhash's in klauspost/compress,
       # going missing from the notices. Same tags as scripts/release-connector.sh.
       - name: third-party notices
