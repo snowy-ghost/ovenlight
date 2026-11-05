@@ -1466,7 +1466,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return n
 	}
 	queue := slices.Concat(revocations, placeholders, due)
-	probed := false
+	probing, probed := false, false // a copy went with no word of the day's writes, and its PUT got an answer
 	for i, t := range queue {
 		var now time.Time // a copy's turn by the relay's clock, which may come well into the round
 		asGuest := false
@@ -1479,11 +1479,16 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			budget, left, floors, known := p.box.budget(now, r.proof)
 			asGuest = guest(t) == 1
 			goes := known && writes(t) <= left && (budget > 0 || floors && p.box.floor(now, asGuest))
-			if !known && !probed {
-				goes, probed = true, true
+			if !known && !probing {
+				goes, probing = true, true
+			}
+			if !goes && !known && !probed {
+				r.hold(t, r.now) // until the next round, as the round's probe got no answer
+				continue
 			}
 			if !goes {
-				// Still unknown after the round's probe, the relay gives no word: the next pace probes again.
+				// Still unknown after the round's probe answered, the relay gives no word: the
+				// next pace probes again.
 				if known {
 					p.box.short(now)
 				}
@@ -1534,6 +1539,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 		}
 		if err == nil {
+			probed = probed || !lane
 			r.fare(t.job, jobDone)
 			delete(p.box.waits, t.key) // a revocation's next goes first (see mailboxRound)
 			continue

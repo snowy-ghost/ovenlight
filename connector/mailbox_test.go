@@ -7355,6 +7355,36 @@ func TestMailboxUnknownBudgetWriteRateHoldsToThePace(t *testing.T) {
 	}
 }
 
+// A probe of an unknown day's writes that gets no answer, its first PUT refused busy for
+// its object, holds no other copy to the next pace: the next round probes again, and the
+// other app's copy goes, while the refused one waits out its own retry.
+func TestMailboxUnansweredProbeHoldsNoCopyToThePace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 5_000
+	s.relay.mu.Unlock()
+	s.addApp("zeta")
+	coach := s.phone("coach", ownerID, "Alex", "a1", true)
+	zeta := s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(time.Hour)
+	// Just past the relay's midnight, no PUT has told this day's writes yet.
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Second).Sub(s.clock.now()))
+	first := true
+	s.refusePut(func(string, []byte) *push.Error {
+		if first {
+			first = false
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	s.write("coach")
+	s.write("zeta")
+	s.live(2 * time.Minute)
+	if !s.current(coach) && !s.current(zeta) {
+		t.Error("2 minutes after the refused probe, neither copy went")
+	}
+}
+
 // A copy the budget holds back waits for the next pace by the relay's clock, however long
 // the round took to reach it.
 func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
