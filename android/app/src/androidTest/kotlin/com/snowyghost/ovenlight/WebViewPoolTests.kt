@@ -1549,6 +1549,43 @@ class WebViewPoolTests {
     }
 
     /**
+     * Android only: a page that sends a form as it opens, which can't reach the computer each
+     * time, comes back after its first two losses and settles on Can't Reach after the third, with
+     * no copy to show, its loads stopped: the cap on loads lost one after another.
+     */
+    @Test
+    fun testAPageThatLosesItsLoadAgainAndAgainSettlesOnCantReach() {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val loads = AtomicInteger()
+        // The form's POST goes on to the proxy, whose node never comes up: it answers 503 after its 8 seconds.
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/notes" -> WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    ("<!doctype html><title>Notes</title><form id='gone' method='post' action='/delete'></form>" +
+                        "<script>document.getElementById('gone').submit()</script>").byteInputStream(),
+                ).also { loads.incrementAndGet() }
+                "/delete" -> null
+                else -> live()
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        waitFor("the live check's end", 20_000) { onMain { !page.checksStillLive } }
+        onMain { page.view.loadUrl("${app.startURL}notes") }
+        waitFor("Can't Reach after the third loss", 90_000) { onMain { page.loadError.value != null } }
+        assertEquals("the page and its two returns", 3, loads.get())
+        Thread.sleep(6_000)
+        assertEquals("loads went on", 3, loads.get())
+        assertFalse("the page came back", onMain { page.hasLoadedOnce.value })
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+    }
+
+    /**
      * A form the person submitted couldn't reach the computer, as a link they tapped: the copy
      * opens over the live page. WebView asks nothing of the app for a POST, so no tap is told
      * apart: any load of the app's own page that fails goes the same way.
