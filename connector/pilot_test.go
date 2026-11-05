@@ -59,10 +59,10 @@ type fakeRelay struct {
 	// writer's, as the relay's box reserves it, so another's PUT there is not_yours and an
 	// index deletes only its own connector's.
 	owners map[string]string
-	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
-	// relay answers it. indexHook, when set, runs as an index arrives, before the relay
-	// applies it.
-	putHook   func(name string, object []byte)
+	// putHook, when set, runs as a box PUT arrives, with the proof and the object it
+	// carries, before the relay answers it. indexHook, when set, runs as an index arrives,
+	// before the relay applies it.
+	putHook   func(name, proof string, object []byte)
 	indexHook func()
 	// refuseFor, when set, refuses each request it answers an error for, by path, and
 	// cuts the connection for errCut.
@@ -144,7 +144,8 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		f.mu.Unlock()
 		raw, _ := io.ReadAll(r.Body)
 		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
-			hook(name, raw)
+			proof, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			hook(name, proof, raw)
 		}
 		if r.URL.Path == "/v1/box/index" && indexHook != nil {
 			indexHook()
@@ -351,7 +352,7 @@ func TestFakeRelayChargesAtAdmission(t *testing.T) {
 	before := clock.now().Truncate(24 * time.Hour)
 	f.mu.Lock()
 	f.date, f.writes, f.wrote, f.kept = clock.now, 2, map[time.Time]int{before: 1}, map[time.Time]int{}
-	f.putHook = func(string, []byte) { clock.add(2 * time.Minute) }
+	f.putHook = func(string, string, []byte) { clock.add(2 * time.Minute) }
 	f.mu.Unlock()
 	left, day, err := (&push.Relay{Base: f.URL}).Put(context.Background(), "proof", "conn", push.BoxBody, "x", []byte("body"), 0, time.Time{})
 	if err != nil {

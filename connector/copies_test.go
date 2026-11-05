@@ -40,6 +40,7 @@ type copyApp struct {
 	nonce     atomic.Bool       // the start page differs at every answer, as with a CSRF token
 	answers   atomic.Int64
 	visits    atomic.Int64 // what /data.json answers everyone
+	scripts   atomic.Int64 // the scripts after /app.js the start page names, /js/1.js on
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +112,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Write([]byte(`<link rel="manifest" href="/site.webmanifest">`))
 		}
 		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + `</h1><script src="/app.js"></script>`))
+		for i := range a.scripts.Load() {
+			fmt.Fprintf(w, `<script src="/js/%d.js"></script>`, i+1)
+		}
 		if n := a.writes.Load(); n > 0 {
 			fmt.Fprintf(w, "<p>%d writes</p>", n)
 		}
@@ -163,6 +167,11 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if k < 5 {
 				fmt.Fprintf(w, `import("/deep/%d.js")`, k+1)
 			}
+			return
+		}
+		if n, ok := strings.CutPrefix(r.URL.Path, "/js/"); ok {
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Write([]byte("// " + n))
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/notes/") {
