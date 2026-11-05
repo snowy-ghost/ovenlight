@@ -2831,6 +2831,8 @@ final class KeepWarmSessionTests: XCTestCase {
     /// The chrome's Can't reach alert closes once a call reaches the computer, rather than
     /// staying up with a Try Again that does nothing.
     func testTheCantReachAlertClosesOnceTheCallsRecover() async throws {
+        // The handle's tip, due on a new install, would keep the chrome out under its popover.
+        ChromeTip().invalidate(reason: .actionPerformed)
         let (_, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
         computerAway(node)
         coordinator.called(reached: false)
