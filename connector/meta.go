@@ -390,13 +390,15 @@ type discovery struct {
 }
 
 // discover reads the home page and its web manifest from upstream. It returns an error
-// only when the home page itself can't be read.
+// only when the home page itself can't be read. Each one's links resolve against where
+// its redirects end, as a browser's do.
 func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*discovery, error) {
-	d := &discovery{pageURL: upstream.ResolveReference(&url.URL{Path: "/"})}
-	body, err := fetch(ctx, client, d.pageURL)
+	d := &discovery{}
+	body, page, err := fetch(ctx, client, upstream.ResolveReference(&url.URL{Path: "/"}))
 	if err != nil {
 		return nil, err
 	}
+	d.pageURL = page
 	d.page = parsePage(bytes.NewReader(body))
 	if d.page.Manifest == "" {
 		return d, nil
@@ -406,7 +408,7 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 		d.manifestErr = fmt.Errorf("its link, %s, isn't a relative URL", d.page.Manifest)
 		return d, nil
 	}
-	data, err := fetch(ctx, client, u)
+	data, u, err := fetch(ctx, client, u)
 	if err != nil {
 		// Another 4xx is the app's answer and a redirect off the app is like a bad link:
 		// reading again wouldn't change either.
@@ -425,20 +427,22 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 	return d, nil
 }
 
-func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, error) {
+// fetch returns u's body and the URL its redirects ended at.
+func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, *url.URL, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, statusError{u.Path, resp.Status, resp.StatusCode}
+		return nil, nil, statusError{resp.Request.URL.Path, resp.Status, resp.StatusCode}
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
+	return body, resp.Request.URL, err
 }
 
 // statusError is an answer outside 2xx.

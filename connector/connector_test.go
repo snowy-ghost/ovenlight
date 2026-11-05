@@ -508,6 +508,39 @@ func TestFetchSiteManifestFromUpstream(t *testing.T) {
 	}
 }
 
+// After / redirects on the app, as many times as check allows, the page's relative links
+// resolve against the page it lands on, as a browser's do.
+func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
+	for _, hops := range []int{1, maxRedirects} {
+		redirects, from := map[string]string{}, "/"
+		for i := 1; i < hops; i++ {
+			redirects[from] = fmt.Sprintf("/hop%d", i)
+			from = redirects[from]
+		}
+		redirects[from] = "/app/"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if to, ok := redirects[r.URL.Path]; ok {
+				http.Redirect(w, r, to, http.StatusFound)
+				return
+			}
+			switch r.URL.Path {
+			case "/app/":
+				w.Write([]byte(`<link rel="manifest" href="m.json">`))
+			case "/app/m.json":
+				w.Write([]byte(`{"theme_color":"#123456","icons":[{"src":"i.png","sizes":"180x180"}]}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		up, _ := url.Parse(srv.URL)
+		got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"})
+		if err != nil || got.Icon == nil || *got.Icon != "/app/i.png" {
+			t.Errorf("%d redirects: %+v, %v", hops, got, err)
+		}
+		srv.Close()
+	}
+}
+
 // A manifest that failed to load (the network, a timeout, 5xx, 408 or 429) is read again by
 // the next ovenlight.json, which answers what that read finds. Another 4xx is the app's
 // answer, which reading again wouldn't change.

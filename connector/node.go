@@ -790,10 +790,12 @@ func (n *appNode) lastManifest() SiteManifest {
 
 var errLeavesApp = errors.New("redirect leaves the app")
 
+// metaClient reads the app for discovery, following as many redirects as check allows
+// while they stay on the app.
 var metaClient = &http.Client{
 	Timeout: 5 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Hostname() != "127.0.0.1" || len(via) > 3 {
+		if req.URL.Host != via[0].URL.Host || len(via) > maxRedirects {
 			return errLeavesApp
 		}
 		return nil
