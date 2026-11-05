@@ -337,7 +337,7 @@ fun LauncherView(state: LauncherState) {
     noMailApp?.let { NoEmailAppDialog(it, onDismiss = { noMailApp = null }) }
 }
 
-/** The text in the top row and the pill stops growing at 1.3 times, so the row keeps its height. */
+/** The text in the top row and the pill stops growing at 1.3 times, so a message in the row wraps onto fewer lines. */
 @Composable
 internal fun CappedFontScale(content: @Composable () -> Unit) {
     val density = LocalDensity.current
