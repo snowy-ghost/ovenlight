@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
@@ -595,6 +596,8 @@ class OpenPageTests {
         withSoftKeyboard {
             try {
                 for (mode in listOf("gestural", "threebutton")) for (cover in listOf(true, false)) for (field in listOf("composer", "inflow")) {
+                    // A cover page's bottom safe area is 0 in WebView on Android 10.
+                    if (cover && Build.VERSION.SDK_INT < 30) continue
                     val how = "the $field, ${if (cover) "a cover page" else "a plain page"}, $mode navigation"
                     navigation(mode)
                     loadComposerPage(cover)
@@ -639,8 +642,9 @@ class OpenPageTests {
     /**
      * A page that covers the screen gets the navigation bar's height as `env(safe-area-inset-bottom)`
      * to pad its own bottom bar by, behind the gesture handle and three-button navigation, as
-     * building-apps.md tells its authors.
+     * building-apps.md tells its authors. From Android 11: WebView on Android 10 reports it as 0.
      */
+    @SdkSuppress(minSdkVersion = 30)
     @Test
     fun testACoverPageGetsTheBottomSafeArea() {
         val density = onMain { page.view.resources.displayMetrics.density.toDouble() }
