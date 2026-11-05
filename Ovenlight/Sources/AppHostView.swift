@@ -164,7 +164,7 @@ private struct AppPage: View {
                     share: shareAction,
                     sendFeedback: app.hasConnector && coordinator.pageShows && canReachComputer
                         ? { Task { await captureFeedback() } } : nil,
-                    sendFeedbackUnavailable: app.hasConnector && !canReachComputer
+                    sendFeedbackUnavailable: app.hasConnector && computerMissing
                         ? ConnectionCopy.feedbackWhenBack(owner: app.sharedBy) : nil,
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
@@ -325,11 +325,16 @@ private struct AppPage: View {
         return "\(failure.title). \(failure.message)"
     }
 
-    /// Whether a note to the computer could get there: not from a copy, under failing calls, or
-    /// under the node's own screen.
-    private var canReachComputer: Bool {
-        coordinator.copyMade == nil && !coordinator.calls.failing && nodeAction == nil
+    /// Whether the computer is what a note can't reach: from a copy, under failing calls or a failed
+    /// node action. Under sign-in or approval it is the person's step that is missing, not the computer.
+    private var computerMissing: Bool {
+        if coordinator.copyMade != nil || coordinator.calls.failing { return true }
+        if case .failed = nodeAction?.action { return true }
+        return false
     }
+
+    /// Whether a note to the computer could get there: not when it is missing, nor under the node's screen.
+    private var canReachComputer: Bool { !computerMissing && nodeAction == nil }
 
     /// What the chrome says of the copy on screen, if one is.
     private var copyLabel: CopyLabel? {
