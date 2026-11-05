@@ -170,15 +170,30 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) OVENLIGHT_TESTS
         PRODUCT_BUNDLE_IDENTIFIER: com.snowyghost.ovenlight.tests
+  # What needs real touches: the open app's pull home (PullHomeTests).
+  OvenlightUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - OvenlightUITests
+    dependencies:
+      - target: Ovenlight
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.snowyghost.ovenlight.uitests
+        TEST_TARGET_NAME: Ovenlight
 schemes:
   Ovenlight:
     build:
       targets:
         Ovenlight: all
         OvenlightTests: [test]
+        OvenlightUITests: [test]
     run:
       # Buying Pilot Light from Xcode, without App Store Connect.
       storeKitConfiguration: OvenlightTests/PilotLight.storekit
     test:
       targets:
         - OvenlightTests
+        - OvenlightUITests

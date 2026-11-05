@@ -68,6 +68,7 @@
 		D11785D8FF1F60DE2D8519C4 /* InviteLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25A4A76D4DAFC3DCBB3AFC6E /* InviteLink.swift */; };
 		D1BB209E227467A00C9054EF /* LockManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A37E8A2D201C0C745C52ED1 /* LockManager.swift */; };
 		E33B7D9E19F5FAD857D36241 /* KeepWarm.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF696408B189675B73847EBE /* KeepWarm.swift */; };
+		E7379CE1407C2359A86046AD /* PullHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1382FECF4A3D96FBF22E5208 /* PullHomeTests.swift */; };
 		E792F45F6D5E5CDDABEF1AEC /* FrontProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 670692F19B09F5AE54FDB54F /* FrontProxy.swift */; };
 		EAAEA87BE62B691FB774B749 /* LaunchTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90DFE2F0AD8470152DE248ED /* LaunchTransition.swift */; };
 		ECA52BAC19299453737A7237 /* HomeScreenGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3A2054FAACA91FA0D082F5D /* HomeScreenGrid.swift */; };
@@ -92,6 +93,13 @@
 			remoteInfo = OvenlightShare;
 		};
 		C5EC99D22E815F3C4BE2557A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 54EC7FA7282E80A1CCDBEEAA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F4D62200EC5C58702FCC21A1;
+			remoteInfo = Ovenlight;
+		};
+		FA599B50DADA991D0C35A935 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 54EC7FA7282E80A1CCDBEEAA /* Project object */;
 			proxyType = 1;
@@ -130,6 +138,7 @@
 		0630702A6BF3B684036B15C7 /* AppHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppHostView.swift; sourceTree = "<group>"; };
 		0AEFDFE327D068FBB666C0D6 /* MailboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailboxTests.swift; sourceTree = "<group>"; };
 		0EC8FC82953D2DED0255C82F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		1382FECF4A3D96FBF22E5208 /* PullHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullHomeTests.swift; sourceTree = "<group>"; };
 		15ED7BC60E9BCC2FD1E6A60C /* WebViewPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewPool.swift; sourceTree = "<group>"; };
 		1DC668119B4E03C7A5EA7FAE /* OvenlightShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OvenlightShare.entitlements; sourceTree = "<group>"; };
 		1E8AC887089F4606300BD8D2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -156,6 +165,7 @@
 		72D2290E3538636CF9A36FB6 /* KeepWarmNet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepWarmNet.swift; sourceTree = "<group>"; };
 		74C17CD9A948A7F8ECBFC5A3 /* AppRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRegistry.swift; sourceTree = "<group>"; };
 		7FE71F91D759335704BC7F4D /* LauncherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherView.swift; sourceTree = "<group>"; };
+		817E6D33A6ED1B7F28894378 /* OvenlightUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OvenlightUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		89451C0B311D28E953083293 /* SharedSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSettings.swift; sourceTree = "<group>"; };
 		8A8A8A6A1207B1BB7E6EA7B3 /* JoinViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JoinViews.swift; sourceTree = "<group>"; };
 		8CA9019BF548271982DDBC23 /* PushRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushRegistration.swift; sourceTree = "<group>"; };
@@ -311,6 +321,14 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		A3F94C456E38BEBF18EE8AB3 /* OvenlightUITests */ = {
+			isa = PBXGroup;
+			children = (
+				1382FECF4A3D96FBF22E5208 /* PullHomeTests.swift */,
+			);
+			path = OvenlightUITests;
+			sourceTree = "<group>";
+		};
 		BB943AF8173A8577374F310B /* Share */ = {
 			isa = PBXGroup;
 			children = (
@@ -328,6 +346,7 @@
 				2F0659DB927A99D07EE3870B /* OvenlightNotifications */,
 				BDF70B037915BE4E6E20DF2F /* OvenlightShare */,
 				24C641D745EDC4096D40AB6E /* OvenlightTests */,
+				A3F94C456E38BEBF18EE8AB3 /* OvenlightUITests */,
 				4E8664EE02767C7C4F058BB8 /* Frameworks */,
 				E4458DE79CB00AC071B3C84F /* Products */,
 			);
@@ -350,6 +369,7 @@
 				D2355D18CB2D82DFF4815045 /* OvenlightNotifications.appex */,
 				9A5507FF0291B1C42F740AC9 /* OvenlightShare.appex */,
 				ECD80721744FB677A2D02578 /* OvenlightTests.xctest */,
+				817E6D33A6ED1B7F28894378 /* OvenlightUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -389,6 +409,24 @@
 			productName = OvenlightNotifications;
 			productReference = D2355D18CB2D82DFF4815045 /* OvenlightNotifications.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		508BA55480098EBEEA9C652A /* OvenlightUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8A221211ADEAB28F8E6CE1EE /* Build configuration list for PBXNativeTarget "OvenlightUITests" */;
+			buildPhases = (
+				6A415F1B1E26E26A5EA7E481 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				736A1AB02E56820C2364CCBE /* PBXTargetDependency */,
+			);
+			name = OvenlightUITests;
+			packageProductDependencies = (
+			);
+			productName = OvenlightUITests;
+			productReference = 817E6D33A6ED1B7F28894378 /* OvenlightUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 		AC2E1E549AF3CE39855C3E2A /* OvenlightShare */ = {
 			isa = PBXNativeTarget;
@@ -462,6 +500,11 @@
 						DevelopmentTeam = A84T8TANK8;
 						ProvisioningStyle = Automatic;
 					};
+					508BA55480098EBEEA9C652A = {
+						DevelopmentTeam = A84T8TANK8;
+						ProvisioningStyle = Automatic;
+						TestTargetID = F4D62200EC5C58702FCC21A1;
+					};
 					AC2E1E549AF3CE39855C3E2A = {
 						DevelopmentTeam = A84T8TANK8;
 						ProvisioningStyle = Automatic;
@@ -494,6 +537,7 @@
 				37B58B50D3103D6EB24FE62E /* OvenlightNotifications */,
 				AC2E1E549AF3CE39855C3E2A /* OvenlightShare */,
 				C2CC116F5B9A1BA2777E0E24 /* OvenlightTests */,
+				508BA55480098EBEEA9C652A /* OvenlightUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -528,6 +572,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		6A415F1B1E26E26A5EA7E481 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E7379CE1407C2359A86046AD /* PullHomeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B02E5D0664F1F9A406092260 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -622,6 +674,11 @@
 			target = AC2E1E549AF3CE39855C3E2A /* OvenlightShare */;
 			targetProxy = BB7D6373EA8AE965BD65BFA6 /* PBXContainerItemProxy */;
 		};
+		736A1AB02E56820C2364CCBE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F4D62200EC5C58702FCC21A1 /* Ovenlight */;
+			targetProxy = FA599B50DADA991D0C35A935 /* PBXContainerItemProxy */;
+		};
 		971CFA84DE2E5C293C9C39CA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = F4D62200EC5C58702FCC21A1 /* Ovenlight */;
@@ -669,6 +726,40 @@
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ovenlight.app/Ovenlight";
 			};
 			name = Debug;
+		};
+		58158C9463EE33699463FA19 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.snowyghost.ovenlight.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Ovenlight;
+			};
+			name = Debug;
+		};
+		616C9C2C77D7F4A8BCB79DBE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.snowyghost.ovenlight.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Ovenlight;
+			};
+			name = Release;
 		};
 		7CC3F2B2F544C08B655B445F /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -947,6 +1038,15 @@
 			buildConfigurations = (
 				B1483079708543940276888B /* Debug */,
 				EF5C7AF96631BE2E06E30578 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8A221211ADEAB28F8E6CE1EE /* Build configuration list for PBXNativeTarget "OvenlightUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				58158C9463EE33699463FA19 /* Debug */,
+				616C9C2C77D7F4A8BCB79DBE /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

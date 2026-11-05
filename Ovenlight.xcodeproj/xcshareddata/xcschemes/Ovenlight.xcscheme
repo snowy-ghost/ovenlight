@@ -35,6 +35,20 @@
                ReferencedContainer = "container:Ovenlight.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "508BA55480098EBEEA9C652A"
+               BuildableName = "OvenlightUITests.xctest"
+               BlueprintName = "OvenlightUITests"
+               ReferencedContainer = "container:Ovenlight.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -61,6 +75,17 @@
                BlueprintIdentifier = "C2CC116F5B9A1BA2777E0E24"
                BuildableName = "OvenlightTests.xctest"
                BlueprintName = "OvenlightTests"
+               ReferencedContainer = "container:Ovenlight.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "508BA55480098EBEEA9C652A"
+               BuildableName = "OvenlightUITests.xctest"
+               BlueprintName = "OvenlightUITests"
                ReferencedContainer = "container:Ovenlight.xcodeproj">
             </BuildableReference>
          </TestableReference>
