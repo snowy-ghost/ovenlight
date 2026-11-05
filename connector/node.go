@@ -25,6 +25,7 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/envknob"
 	"tailscale.com/health/healthmsg"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
@@ -262,6 +263,9 @@ func (n *appNode) start() error {
 	// Names the app in the device information the node sends Tailscale, as tsnet apps
 	// such as golinks do.
 	hostinfo.SetApp("ovenlight")
+	// A node never starts on a network map saved to disk, even in a build that links the
+	// cache (one from source): a saved map hides a guest's removal until control answers.
+	envknob.Setenv("TS_USE_CACHED_NETMAP", "false")
 	n.srv = &tsnet.Server{
 		Dir:           n.dir,
 		Hostname:      n.App().Slug,

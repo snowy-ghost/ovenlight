@@ -33,6 +33,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
+	"tailscale.com/envknob"
 	"tailscale.com/health"
 	"tailscale.com/health/healthmsg"
 	"tailscale.com/ipn/ipnstate"
@@ -1408,6 +1409,19 @@ func TestNodeCloseClosesItsLog(t *testing.T) {
 	}
 	if _, err := os.Stat(n.dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the node's directory is back: %v", err)
+	}
+}
+
+// A node never starts on a network map saved to disk, whatever the build links.
+func TestNodeStartsOnNoSavedNetworkMap(t *testing.T) {
+	t.Setenv("TS_USE_CACHED_NETMAP", "")
+	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{ControlURL: "http://127.0.0.1:9"}, nil)
+	if err := n.start(); err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	if envknob.BoolDefaultTrue("TS_USE_CACHED_NETMAP") {
+		t.Error("the node may load a saved network map")
 	}
 }
 
