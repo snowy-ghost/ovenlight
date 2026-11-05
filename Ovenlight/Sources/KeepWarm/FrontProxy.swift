@@ -89,6 +89,18 @@ final class FrontProxy: @unchecked Sendable {
     }
     private var _listenerFailed: (@Sendable () -> Void)?
 
+    /// What became of a store's call to a host through the node: whether the dial reached
+    /// it, or a call on an open connection went unanswered (see `Splice`), for the page to
+    /// say when its own calls stop reaching its computer. Calls to a copy say nothing, and
+    /// neither do connections a cut closed, which the node changing or a copy closed.
+    var calls: (@Sendable (_ store: UUID, _ host: String, _ reached: Bool) -> Void)? {
+        get { lock.withLock { _calls } }
+        set { lock.withLock { _calls = newValue } }
+    }
+    private var _calls: (@Sendable (UUID, String, Bool) -> Void)?
+    /// How long a call on an open connection waits for an answer. Settable for tests.
+    var answerWait = Splice.answerWait
+
     /// Starts listening, unless it already is. iOS can reclaim a suspended app's listener:
     /// one that failed is replaced, on a new port with a new credential, and the result says
     /// so, for the caller to hand the stores the new configuration. Callers at the same time
@@ -225,11 +237,23 @@ final class FrontProxy: @unchecked Sendable {
             let (store, target) = try await handshake(client)
             guard track(id, store: store, host: target.host) else { throw KeepWarmNetError.closed }
             let next: NWConnection
+            var unanswered: (@Sendable () -> Void)?
             if let server = lock.withLock({ copies[Route(store: store, host: target.host)] }), target.port == 443 {
                 next = try await connectToCopy(server, id: id)
             } else if let upstream = lock.withLock({ self.upstream }) {
-                next = try await connectThrough(upstream, to: target, id: id)
+                do {
+                    next = try await connectThrough(upstream, to: target, id: id)
+                } catch {
+                    if lock.withLock({ tunnels[id] != nil }) { calls?(store, target.host, false) }
+                    throw error
+                }
+                calls?(store, target.host, true)
+                unanswered = { [weak self] in
+                    guard let self, lock.withLock({ self.tunnels[id] != nil }) else { return }
+                    calls?(store, target.host, false)
+                }
             } else {
+                calls?(store, target.host, false)
                 throw KeepWarmNetError.socks(SOCKS5.Reply.connectionRefused.rawValue)
             }
             try await client.send(SOCKS5.reply(.succeeded))
@@ -241,7 +265,7 @@ final class FrontProxy: @unchecked Sendable {
             // A cut that came meanwhile already closed both, so there's nothing to splice.
             guard lock.withLock({ tunnels[id] != nil }) else { throw KeepWarmNetError.closed }
             watchdog.cancel()
-            Splice(client, next) { [weak self] in self?.untrack(id) }.start()
+            Splice(client, next, answerWait: answerWait, unanswered: unanswered) { [weak self] in self?.untrack(id) }.start(awaiting: true)
         } catch {
             if case .socks(let code) = error as? KeepWarmNetError {
                 try? await client.send(SOCKS5.reply(SOCKS5.Reply(rawValue: code) ?? .generalFailure))

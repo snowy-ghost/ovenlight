@@ -353,6 +353,9 @@ final class MembershipNode: ObservableObject {
                 await self?.ensureFront()
             }
         }
+        front.calls = { store, host, reached in
+            Task { @MainActor in WebViewPool.shared.called(store: store, host: host, reached: reached) }
+        }
     }
 
     var isRunning: Bool { node != nil }

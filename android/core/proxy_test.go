@@ -91,8 +91,51 @@ type harness struct {
 	p       *proxy
 	mu      sync.Mutex
 	nodes   map[string]upstream
+	calls   []string // what the platform heard of each app's calls: "key host reached"
 	lookups atomic.Int32
 	fatal   chan error
+}
+
+func (h *harness) called(key, host string, reached bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls = append(h.calls, fmt.Sprintf("%s %s %v", key, host, reached))
+}
+
+// heard waits up to a second for the platform to have heard n calls, and returns them.
+func (h *harness) heard(n int) []string {
+	for range 50 {
+		h.mu.Lock()
+		got := slices.Clone(h.calls)
+		h.mu.Unlock()
+		if len(got) >= n {
+			return got
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.calls)
+}
+
+// quietServer sends each connection greeting, then never answers, as a computer
+// gone to sleep under it.
+func quietServer(t *testing.T, greeting string) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.WriteString(c, greeting); io.Copy(io.Discard, c); c.Close() }()
+		}
+	}()
+	return ln.Addr().String()
 }
 
 func echoServer(t *testing.T) string {
@@ -127,7 +170,7 @@ func newHarness(t *testing.T) (*harness, *fakeNode, *fakeNode) {
 	own.up.Store(true)
 	guest.up.Store(true)
 	h := &harness{nodes: map[string]upstream{"own": own, "guest": guest}, fatal: make(chan error, 1)}
-	p, err := startProxy(h.node, nil, func(err error) { h.fatal <- err })
+	p, err := startProxy(h.node, nil, h.called, func(err error) { h.fatal <- err })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -646,6 +689,83 @@ func TestAnswersWithinTheBudget(t *testing.T) {
 	}
 }
 
+// The platform hears whether an app's call reached its host: a dial the node made
+// or couldn't, or no node in time. A route that's missing or gone, as while a
+// copy shows, and Ovenlight's own calls under node- keys, say nothing.
+func TestTheProxySaysWhetherAnAppsCallReachedItsHost(t *testing.T) {
+	old := answerWithin.Load()
+	answerWithin.Store(int64(time.Second))
+	defer answerWithin.Store(old)
+	h, own, _ := newHarness(t)
+	const host = "Recipe-Box.tailabc123.ts.net.:443"
+	h.status(t, "app-recipes", host)
+	h.status(t, "app-recipes", "cdn.example.com:443")
+	own.before = func(context.Context, netip.AddrPort) error { return errors.New("no answer") }
+	h.status(t, "app-recipes", host)
+	h.status(t, "node-own", host)
+	h.status(t, "app-unrouted", host)
+	own.up.Store(false)
+	h.status(t, "app-recipes", host)
+	want := []string{
+		"app-recipes recipe-box.tailabc123.ts.net true",
+		"app-recipes cdn.example.com true",
+		"app-recipes recipe-box.tailabc123.ts.net false",
+		"app-recipes recipe-box.tailabc123.ts.net false",
+	}
+	if got := h.heard(len(want) + 1); !slices.Equal(got, want) {
+		t.Errorf("heard %q, want %q", got, want)
+	}
+}
+
+// A call on an open tunnel that the computer leaves unanswered says it didn't
+// reach it, since a computer gone to sleep under a connection fails no dial. One
+// the computer answers, one that answers the computer, and one the page closes say
+// nothing more.
+func TestAnUnansweredCallOnAnOpenTunnelSaysSo(t *testing.T) {
+	old := answerWait.Load()
+	answerWait.Store(int64(300 * time.Millisecond))
+	defer answerWait.Store(old)
+	h, own, _ := newHarness(t)
+	asleep := &fakeNode{sfx: own.sfx, peers: own.peers, target: quietServer(t, "")}
+	pinging := &fakeNode{sfx: own.sfx, peers: own.peers, target: quietServer(t, "ping\n")}
+	asleep.up.Store(true)
+	pinging.up.Store(true)
+	const host = "recipe-box.tailabc123.ts.net:443"
+	const reached, missed = "app-recipes recipe-box.tailabc123.ts.net true", "app-recipes recipe-box.tailabc123.ts.net false"
+
+	h.setNode("own", asleep)
+	_, _, c := h.connect(t, "app-recipes", host)
+	io.WriteString(c, "ping\n")
+	if got := h.heard(2); !slices.Equal(got, []string{reached, missed}) {
+		t.Fatalf("a call left unanswered: heard %q", got)
+	}
+
+	h.setNode("own", own)
+	_, br, c := h.connect(t, "app-recipes", host)
+	if !echoes(t, br, c) {
+		t.Fatal("no echo")
+	}
+	time.Sleep(600 * time.Millisecond)
+
+	// The computer's own bytes, answered at once, wait for nothing.
+	h.setNode("own", pinging)
+	_, br, c = h.connect(t, "app-recipes", host)
+	if line, _ := br.ReadString('\n'); line != "ping\n" {
+		t.Fatalf("got %q", line)
+	}
+	io.WriteString(c, "pong\n")
+	time.Sleep(600 * time.Millisecond)
+
+	h.setNode("own", asleep)
+	_, _, c = h.connect(t, "app-recipes", host)
+	io.WriteString(c, "bye\n")
+	c.(*net.TCPConn).CloseWrite()
+	time.Sleep(600 * time.Millisecond)
+	if got := h.heard(6); !slices.Equal(got, []string{reached, missed, reached, reached, reached}) {
+		t.Errorf("heard %q", got)
+	}
+}
+
 func TestTheProcessEndsWhenTheListenerStops(t *testing.T) {
 	h, _, _ := newHarness(t)
 	h.p.ln.Close()
@@ -678,8 +798,9 @@ func TestLogsCarryNoSignInLinksOrKeys(t *testing.T) {
 
 type fakePlatform struct{ json string }
 
-func (f fakePlatform) InterfacesJSON() string { return f.json }
-func (fakePlatform) Log(string)               {}
+func (f fakePlatform) InterfacesJSON() string    { return f.json }
+func (fakePlatform) Log(string)                  {}
+func (fakePlatform) Called(string, string, bool) {}
 
 func TestInterfacesFromThePlatform(t *testing.T) {
 	old := platform

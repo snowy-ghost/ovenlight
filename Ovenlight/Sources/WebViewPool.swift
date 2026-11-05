@@ -102,6 +102,13 @@ final class WebViewPool: ObservableObject {
         return (view, coordinator)
     }
 
+    /// What a node saw of a call from an app's view (see `FrontProxy.calls`). Only calls to
+    /// the app's own host count: a page's calls elsewhere say nothing about its computer.
+    func called(store: UUID, host: String, reached: Bool) {
+        guard let coordinator = coordinators[store], host == Discovery.normalizedHost(coordinator.app.host) else { return }
+        coordinator.called(reached: reached)
+    }
+
     /// Opens a page of the app in its view, a notification's (see `WebCoordinator.open`).
     func open(_ app: WebApp, at url: URL) {
         webView(for: app).1.open(url)
@@ -278,7 +285,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// What put `loadError` up, for Report a Problem: what failed and its code, never a URL or
     /// an error's own words.
     private(set) var loadFailure: String?
-    @Published var hasLoadedOnce = false
+    /// A page that stops counting as loaded stops watching its calls: its next one starts afresh.
+    @Published var hasLoadedOnce = false { didSet { if !hasLoadedOnce { endCalls() } } }
     /// Counts the times the page on screen stopped counting as loaded, so an answer about an
     /// earlier page can't mark this one loaded (see `didFinish`).
     private var unloads = 0
@@ -296,8 +304,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var lookingForLive = false
     /// Changes the copy on screen has turned down, so its label can say so.
     @Published private(set) var refusedWrites = 0
-    /// Live pages that loaded after a copy, so VoiceOver can say the app is live again.
-    @Published private(set) var liveAfterCopy = 0
+    /// Times the live app came back, a live page loading after a copy or its calls reaching
+    /// its computer again after they couldn't, so VoiceOver can say the app is live again.
+    @Published private(set) var backLive = 0
+    /// Whether the live page's own calls reach its computer, for its chrome to say when they
+    /// don't (see `called`).
+    @Published private(set) var calls = CallWatch()
+    /// Looks for the computer once a call missed (see `watchCalls`).
+    private var callLook: Task<Void, Never>?
     /// Nil for an app Keep Warm can't serve.
     private lazy var keepWarm: KeepWarmSession? = KeepWarmSession(app: app, node: node)
     /// The page's theme color and the color WebKit paints around it (its background), kept
@@ -423,10 +437,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         self.node = node
         super.init()
         // A live check ends as Ovenlight leaves: its clock would count the time away. The
-        // return starts a new one.
+        // return starts a new one, as it does the look after a call that missed.
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.liveCheck?.cancel() }
+            MainActor.assumeIsolated {
+                self?.liveCheck?.cancel()
+                self?.callLook?.cancel()
+            }
         })
     }
 
@@ -440,6 +457,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         watcher?.cancel()
         liveCheck?.cancel()
         looking?.cancel()
+        callLook?.cancel()
         endClearing(false)
         if let copyRules { webView?.configuration.userContentController.add(copyRules.dropped) }
         keepWarm?.close()
@@ -500,6 +518,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         failedLoads = 0
         appDownLoads = 0
         loadError = nil
+        // The gate checks the path again, and says so if it can't reach the computer.
+        endCalls()
         if copyMade != nil {
             // A copy's page that hasn't loaded, as one a refused step stopped, loads again.
             if !hasLoadedOnce, clearing == nil { Task { _ = await showCopy() } }
@@ -1131,7 +1151,54 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
             checkStillLive()
+            if calls.missedSince != nil { watchCalls() }
         }
+    }
+
+    /// What the node saw of one of the page's own calls to its computer (see
+    /// `WebViewPool.called`). Only a live page that loaded counts a miss: before it, the gate
+    /// says Can't Reach, and a copy says it can't reach the computer itself.
+    func called(reached: Bool) {
+        if reached { return callsReached() }
+        guard hasLoadedOnce, copyMade == nil, gate == .ready, node != nil, !stopped else { return }
+        if calls.missed(at: .now) { watchCalls() }
+    }
+
+    /// Try Again from the chrome's label: looks for the computer at once. The page stays as it
+    /// is, with whatever the person entered.
+    func tryCallsAgain() {
+        guard calls.failing, let node else { return }
+        if case .failed = node.state { Task { await node.restart() } }
+        calls.looking = true
+        watchCalls()
+    }
+
+    /// Looks for the computer every few seconds while the page is on screen, until a look or
+    /// a call reaches it. Off screen it stops, and the page's return looks again.
+    private func watchCalls() {
+        guard let node else { return }
+        callLook?.cancel()
+        callLook = Task { [weak self] in
+            while true {
+                guard let self, calls.missedSince != nil, isOnScreen, !stopped, !Task.isCancelled else { return }
+                let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
+                guard !Task.isCancelled, calls.missedSince != nil else { return }
+                if reach != .unreachable { return callsReached() }
+                calls.lookMissed(at: .now)
+                guard (try? await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval))) != nil else { return }
+            }
+        }
+    }
+
+    private func callsReached() {
+        let wasFailing = calls.failing
+        endCalls()
+        if wasFailing { backLive += 1 }
+    }
+
+    private func endCalls() {
+        callLook?.cancel()
+        if calls != CallWatch() { calls = CallWatch() }
     }
 
     /// A live page back on screen whose computer no longer answers gives way to its copy,
@@ -1440,7 +1507,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         appDownLoads = 0
         if copyMade == nil {
             firstPage = nil
-            if returnTo != nil { liveAfterCopy += 1 }
+            if returnTo != nil { backLive += 1 }
             returnTo = nil
             if let page = fragmentAfterLoad {
                 fragmentAfterLoad = nil

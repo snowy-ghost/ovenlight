@@ -113,6 +113,12 @@ class WebViewPool(
         onScreen?.let { pages[it]?.appeared(cameToFront = true) }
     }
 
+    /** One of [routeKey]'s page's calls to its app's own [host] reached the computer or didn't (see [AppPage.called]). */
+    fun called(routeKey: String, host: String, reached: Boolean) {
+        val page = pages.values.firstOrNull { it.routeKey == routeKey } ?: return
+        if (host == Discovery.normalizedHost(page.app.host)) page.called(reached)
+    }
+
     /** Whether the app has a live page; tests ask. */
     internal fun hasPage(id: UUID): Boolean = id in pages
 

@@ -106,4 +106,18 @@ class AppLoadGateTests {
         clock += 2.minutes
         assertEquals("nor an approval's", 30.seconds, deadline.left(NodeState.Starting))
     }
+
+    @Test
+    fun testACallThatMissedSaysSoOnlyOnceALookStillCantReachTheComputer() {
+        val clock = TestTimeSource()
+        val watch = CallWatch().missed(clock.markNow())
+        assertTrue("the first miss starts a look", watch != null)
+        clock += 1.seconds
+        assertEquals("a look is already under way", null, watch!!.missed(clock.markNow()))
+        assertFalse("a look right after the miss", watch.lookMissed().failing)
+        clock += CallWatch.confirm - 1.seconds
+        val failing = watch.copy(looking = true).lookMissed()
+        assertTrue(failing.failing)
+        assertFalse("Try again's look has its answer", failing.looking)
+    }
 }

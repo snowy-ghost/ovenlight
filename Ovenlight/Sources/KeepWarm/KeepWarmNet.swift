@@ -134,34 +134,87 @@ extension NWConnection {
 /// Copies bytes both ways between two ready connections. Each side's end is passed on to
 /// the other, and both are cancelled once both directions have ended, or at once on an
 /// error. Then `ended` runs, once.
+///
+/// With `unanswered`, it also runs that when `a` sent and `b` sent nothing back for
+/// `answerWait`, once a wait: a computer gone to sleep under a connection the page keeps
+/// using, which fails no dial. A send that follows `b`'s own bytes within `replyWindow` answers
+/// them (a pong, a flow-control update) and waits for nothing.
 final class Splice: @unchecked Sendable {
+    static let answerWait: TimeInterval = 5
+    static let replyWindow: TimeInterval = 1
+
     private let a: NWConnection
     private let b: NWConnection
     private let ended: @Sendable () -> Void
+    private let unanswered: (@Sendable () -> Void)?
+    private let answerWait: TimeInterval
     private let lock = NSLock()
     private let once = Once()
     private var open = 2
+    /// The wait under way, by number, the time `b` last sent, and whether either side has
+    /// closed, after which nothing waits.
+    private var waits = 0
+    private var waitingFor: Int?
+    private var heard = Date.distantPast
+    private var over = false
 
-    init(_ a: NWConnection, _ b: NWConnection, ended: @escaping @Sendable () -> Void = {}) {
+    /// `answerWait` is shorter in tests.
+    init(_ a: NWConnection, _ b: NWConnection, answerWait: TimeInterval = Splice.answerWait,
+         unanswered: (@Sendable () -> Void)? = nil, ended: @escaping @Sendable () -> Void = {}) {
         self.a = a
         self.b = b
+        self.answerWait = answerWait
+        self.unanswered = unanswered
         self.ended = ended
     }
 
-    func start() {
+    /// `awaiting` when `a` has just sent `b` bytes of its own, which wait for an answer too.
+    func start(awaiting: Bool = false) {
+        if awaiting { waitForAnswer() }
         pump(from: a, to: b)
         pump(from: b, to: a)
     }
 
     func cancel() {
+        stopWaiting()
         a.cancel()
         b.cancel()
         once.run(ended)
     }
 
+    /// `a` sent: the wait for `b` starts, unless one is under way or this answers `b`.
+    private func waitForAnswer() {
+        guard unanswered != nil else { return }
+        let wait: Int? = lock.withLock {
+            guard !over, waitingFor == nil, Date.now.timeIntervalSince(heard) >= Self.replyWindow else { return nil }
+            waits += 1
+            waitingFor = waits
+            return waits
+        }
+        guard let wait else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + answerWait) { [weak self] in
+            guard let self else { return }
+            let due = lock.withLock {
+                guard self.waitingFor == wait else { return false }
+                self.waitingFor = nil
+                return true
+            }
+            if due { unanswered?() }
+        }
+    }
+
+    /// `b` sent, or the splice is ending: the wait is over.
+    private func stopWaiting(answered: Bool = false) {
+        lock.withLock {
+            if answered { heard = .now } else { over = true }
+            waitingFor = nil
+        }
+    }
+
     private func pump(from source: NWConnection, to sink: NWConnection) {
         source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [self] data, _, isComplete, error in
             if let data, !data.isEmpty {
+                if source === a { waitForAnswer() } else { stopWaiting(answered: true) }
                 sink.send(content: data, completion: .contentProcessed { [self] sendError in
                     if sendError != nil { return cancel() }
                     if isComplete { finish(sink) } else { pump(from: source, to: sink) }
@@ -177,6 +230,8 @@ final class Splice: @unchecked Sendable {
     }
 
     private func finish(_ sink: NWConnection) {
+        // Either side closing ends the wait: a close says nothing about the computer.
+        stopWaiting()
         sink.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
         let both = lock.withLock {
             open -= 1

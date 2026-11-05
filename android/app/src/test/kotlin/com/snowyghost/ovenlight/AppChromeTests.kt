@@ -332,11 +332,13 @@ class AppChromeTests {
     /** The handle's tag keeps to the band the handle has, at any font size. */
     @Test
     fun testTheTagKeepsToTheHandlesStrip() {
-        val tags = listOf("Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag)
+        val tags = listOf("Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag, ConnectionCopy.cantReachTag)
+        val cantReach = CopyLabel.cantReach("Riley", looking = false)
+        assertEquals(ConnectionCopy.cantReachTag, cantReach.tag)
         composeRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
-                Column { tags.forEach { CopyTag(it, Modifier.testTag(it)) } }
+                Column { tags.forEach { CopyTag(it, Modifier.testTag(it), icon = if (it == cantReach.tag) cantReach.icon else CopyLabel.copyIcon) } }
             }
         }
         for (tag in tags) {
