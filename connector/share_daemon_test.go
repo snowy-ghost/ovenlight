@@ -2403,7 +2403,12 @@ func TestCancelCountsThoseWhoKeepTheApp(t *testing.T) {
 		}
 		d.sh.st.Guests = append(d.sh.st.Guests,
 			Guest{DeviceID: "nAnnie", Person: "pAnnie", Name: "Annie", App: "coach", InviteID: "g1", ClaimedAt: gone},
-			Guest{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach", InviteID: "g1", ClaimedAt: gone, RemovedAt: &gone})
+			Guest{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach", InviteID: "g1", ClaimedAt: gone})
+		want := "2 devices that joined with it keep the app. To remove them too: ovenlight revoke g1\n"
+		if group {
+			d.sh.st.Guests[len(d.sh.st.Guests)-1].RemovedAt = &gone
+			want = "1 device that joined with it keeps the app. To remove it too: ovenlight revoke g1\n"
+		}
 		d.sh.mu.Unlock()
 		if err := d.cfg.Save(d.configPath); err != nil {
 			t.Fatal(err)
@@ -2412,7 +2417,7 @@ func TestCancelCountsThoseWhoKeepTheApp(t *testing.T) {
 		out, _, err := captureOutput(t, func() error {
 			return cmdShare([]string{"--config", d.configPath, "--state", state, "--cancel", "g1"})
 		})
-		if err != nil || !strings.Contains(out, "The 1 who joined with it keep the app; to remove them too: ovenlight revoke g1\n") {
+		if err != nil || !strings.Contains(out, want) {
 			t.Errorf("group %v: cancel: %q, %v", group, out, err)
 		}
 	}

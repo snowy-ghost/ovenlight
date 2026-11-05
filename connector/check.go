@@ -536,7 +536,7 @@ func debugCheck(app App, host string, quote func(string) string) Check {
 			if page.pattern.Match(body) {
 				return Check{ID: "debug-mode", Status: statusFail, Actor: actorAgent,
 					Message: "GET " + path + " shows " + page.name + ", so an error shows whoever opens the app its source code and settings",
-					Fix:     `Turn debug mode off: in Django, DEBUG = False with ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]; in Flask, debug=False in app.run, and no --debug or FLASK_DEBUG=1.`}
+					Fix:     `Turn debug mode off. In Django, set DEBUG = False and ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]. In Flask, pass debug=False to app.run, and drop --debug and FLASK_DEBUG=1.`}
 			}
 		}
 	}

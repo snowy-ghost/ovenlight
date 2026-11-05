@@ -730,8 +730,8 @@ certificates, the guest and invite records, the feedback inbox, the Keep Warm co
 policy backups and the control socket. Only you can read them:
 
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the connector
-  runs with umask 077. The apps it starts inherit it, so the files they write are
-  readable only by your account too.
+  runs with umask 077. The apps it starts inherit it, so the files they create are
+  readable only by your account too, unless an app sets other permissions itself.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves

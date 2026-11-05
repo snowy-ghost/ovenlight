@@ -219,13 +219,12 @@ func appChecks(app App, host string, quote func(string) string) []Check {
 	up := upstreamCheck(app, host, quote)
 	checks = append(checks, bindCheck(app), up)
 	if up.startNoStore != "" && app.KeepWarm != keepWarmOff {
-		page := "start page"
+		msg := fmt.Sprintf("%s's start page answers with Cache-Control: no-store, so no phone keeps a copy of it for when this computer can't be reached", app.Name)
 		if up.startNoStore != "/" {
-			page = "start page, " + quote(clip(up.startNoStore, 80)) + ", which / redirects to,"
+			msg = fmt.Sprintf("%s's / redirects to %s, which answers with Cache-Control: no-store, so no phone keeps a copy of its start page for when this computer can't be reached",
+				app.Name, quote(clip(up.startNoStore, 80)))
 		}
-		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent,
-			Message: fmt.Sprintf("%s's %s answers with Cache-Control: no-store, so no phone keeps a copy of it for when this computer can't be reached", app.Name, page),
-			Fix:     noCacheFix})
+		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent, Message: msg, Fix: noCacheFix})
 	}
 	return checks
 }

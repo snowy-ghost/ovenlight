@@ -107,7 +107,7 @@ func TestCheckWarnsWhenTheRedirectedStartPageIsNoStore(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	if c := findCheck(t, checkApp(app, "", plain), "keep-warm"); c.Status != statusWarn || !strings.Contains(c.Message, "start page, /dashboard, which / redirects to,") {
+	if c := findCheck(t, checkApp(app, "", plain), "keep-warm"); c.Status != statusWarn || !strings.Contains(c.Message, "'s / redirects to /dashboard, which answers with Cache-Control: no-store, so no phone keeps a copy of its start page for") {
 		t.Errorf("check = %+v", c)
 	}
 }
@@ -922,7 +922,7 @@ func TestDebugCheck(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte("<p>You\u2019re seeing this error because you have <code>DEBUG = True</code> in your Django settings file.</p>"))
 	})
-	if c := debugCheck(django, testHost, plain); c.Status != statusFail || !strings.Contains(c.Message, "GET /ovenlight-check-missing shows Django's debug page") || !strings.Contains(c.Fix, `DEBUG = False with ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]`) {
+	if c := debugCheck(django, testHost, plain); c.Status != statusFail || !strings.Contains(c.Message, "GET /ovenlight-check-missing shows Django's debug page") || !strings.Contains(c.Fix, `set DEBUG = False and ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]`) {
 		t.Errorf("Django: %+v", c)
 	}
 	// Werkzeug's console answers 127.0.0.1, and a 400 to other names.
