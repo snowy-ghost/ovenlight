@@ -6269,7 +6269,7 @@ func TestInviteSignsOnceTheRelayHoldsItsName(t *testing.T) {
 	}
 	proof, _ := s.d.pilot.current()
 	held := s.relay.object(st.object)
-	_, _, err := s.d.pilot.relay.Put(t.Context(), proof, "another-connector", push.BoxStarter, strings.TrimPrefix(st.object, push.BoxStarter+"/"),
+	_, _, _, err := s.d.pilot.relay.Put(t.Context(), proof, "another-connector", push.BoxStarter, strings.TrimPrefix(st.object, push.BoxStarter+"/"),
 		[]byte("forged"), 0, s.clock.now().Add(time.Hour))
 	if relayCode(err) != push.CodeNotYours || !bytes.Equal(s.relay.object(st.object), held) {
 		t.Errorf("another connector's PUT to the name: %v", err)
@@ -6967,6 +6967,31 @@ func TestMailboxBudgetGivesGuestsCopiesBesideAnOwnersManyApps(t *testing.T) {
 	s.relay.mu.Unlock()
 	if puts := s.relay.puts(); puts != wrote {
 		t.Errorf("the relay refused %d of the day's %d writes", puts-wrote, puts)
+	}
+}
+
+// A computer's share keeps back the room its purchase's other computers' floors take until
+// 00:00, a write each a pace, and its own floors go only while the writes left outlast that
+// room. TestMailboxSimulatorComputers runs a relay day of ten.
+func TestMailboxBudgetKeepsTheOtherComputersFloors(t *testing.T) {
+	box, err := openMailbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC) // 48 paces to 00:00
+	for _, c := range []struct {
+		computers, left, budget int
+		floors                  bool
+	}{
+		{1, 4_800, 100, true},
+		{10, 4_800, 82, true}, // past the room of 2*9*48 = 864
+		{10, 900, 1, true},
+		{10, 864, 0, false},
+	} {
+		box.writes = mailbox.Writes{Left: c.left, Day: now.Unix() / 86_400, For: proofSum("proof"), Computers: c.computers, PaceAt: now, PaceLeft: c.left}
+		if budget, _, floors, _ := box.budget(now, "proof"); budget != c.budget || floors != c.floors {
+			t.Errorf("%d computers, %d left: budget %d and floors %v, want %d and %v", c.computers, c.left, budget, floors, c.budget, c.floors)
+		}
 	}
 }
 
@@ -7828,7 +7853,7 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	}
 	proof, _ := s.d.pilot.current()
 	now := s.d.pilot.relayTime(s.clock.now())
-	if _, _, known := box.budget(now, proof); !known {
+	if _, _, _, known := box.budget(now, proof); !known {
 		t.Error("the restart lost the day's word, so a copy goes alone to hear it again")
 	}
 	if box.floor(now, false) {
@@ -7940,7 +7965,7 @@ func TestMailboxStaleIndexJumpsAhead(t *testing.T) {
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	s.relay.mu.Lock()
-	s.relay.indexed = s.clock.now().Add(time.Hour).UnixMilli()
+	s.relay.indexed[s.d.pilot.connectorID()] = s.clock.now().Add(time.Hour).UnixMilli()
 	s.relay.mu.Unlock()
 	s.write("coach")
 	s.round(mailboxPace)
@@ -7958,7 +7983,7 @@ func TestMailboxIndexStaleTwiceStillSendsRemovals(t *testing.T) {
 	phone := s.phone("coach", samDev, "Sam", "b2", true)
 	s.live(time.Hour)
 	s.relay.mu.Lock()
-	s.relay.indexed = s.clock.now().Add(72 * time.Hour).UnixMilli()
+	s.relay.indexed[s.d.pilot.connectorID()] = s.clock.now().Add(72 * time.Hour).UnixMilli()
 	s.relay.mu.Unlock()
 	s.remove(sam)
 	s.round(0)

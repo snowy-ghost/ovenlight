@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -229,8 +230,9 @@ func (m *sim) step() {
 		// stale twice. A removal then still goes in the round (invariant 6).
 		m.note("the relay's index seq is days ahead")
 		seq := max(m.d.pilot.box.seq, m.clock.now().UnixMilli()) + (49 * time.Hour).Milliseconds()
+		conn := m.d.pilot.connectorID()
 		m.relay.mu.Lock()
-		m.relay.indexed = max(m.relay.indexed, seq)
+		m.relay.indexed[conn] = max(m.relay.indexed[conn], seq)
 		m.relay.mu.Unlock()
 		m.ahead = true
 		m.remove()
@@ -1181,8 +1183,9 @@ func (m *sim) watch() {
 	// reaches it.
 	reach := max(box.seq, wall.UnixMilli()) + (24 * time.Hour).Milliseconds()
 	box.mu.Unlock()
+	conn := m.d.pilot.connectorID()
 	m.relay.mu.Lock()
-	clean = clean && m.relay.indexed <= reach
+	clean = clean && m.relay.indexed[conn] <= reach
 	m.relay.mu.Unlock()
 	regs := m.d.pilot.reg.All()
 	var stale []*simSlot
@@ -1348,7 +1351,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		c := f.requests[len(f.requests)-1]
 		names, _ := c.Body["names"].([]any)
 		seq, err := strconv.ParseInt(c.Seq, 10, 64)
-		if path != "/v1/box/index" || mode == "spent" || len(names) > maxBoxObjects || err == nil && seq <= f.indexed {
+		if path != "/v1/box/index" || mode == "spent" || len(names) > maxBoxObjects || err == nil && seq <= f.indexed[c.Connector] {
 			return nil
 		}
 		listed := map[string]bool{}
@@ -1469,7 +1472,7 @@ func keepsBodiesOf(s *scene, p *phone) {
 		}
 		c := s.relay.requests[len(s.relay.requests)-1]
 		seq, err := strconv.ParseInt(c.Seq, 10, 64)
-		if err == nil && seq <= s.relay.indexed {
+		if err == nil && seq <= s.relay.indexed[c.Connector] {
 			return nil
 		}
 		listed := map[string]bool{}
@@ -1556,4 +1559,74 @@ func TestMailboxSimulatorRebuildDeadline(t *testing.T) {
 		}
 	}
 	s.converged()
+}
+
+// Ten busy computers on one purchase, each with an owner's phone and a guest's, the owner
+// writing every three minutes for a whole relay day of 5,000 writes: each computer keeps
+// back the room the others' floors take, so the writes last to 00:00 and every phone keeps
+// taking copies all day. Each pacing as if alone spends the day's writes nearly two hours
+// early.
+func TestMailboxSimulatorComputers(t *testing.T) {
+	if os.Getenv("OVENLIGHT_MAILBOX_SIM") == "" {
+		t.Skip("a relay day of ten computers takes minutes, so it runs with the simulator's soaks")
+	}
+	relay, clock := newFakeRelay(t), &testClock{t: wireT0, boot: time.Hour}
+	relay.now, relay.writes = clock.now, 5_000
+	var scenes []*scene
+	var phones []*phone
+	for i := range 10 {
+		s := newScene(t, keepWarmEveryone)
+		s.relay, s.clock = relay, clock
+		s.d.pilot.relay.Base, s.d.pilot.now, s.d.pilot.wake.boot = relay.URL, clock.now, clock.sinceBoot
+		s.d.node("coach").copies.Now = clock.now
+		s.guest("coach", "Sam", samDev)
+		phones = append(phones, s.phone("coach", ownerID, "Alex", fmt.Sprintf("%02x", i), false), s.phone("coach", samDev, "Sam", fmt.Sprintf("%02x", 0x80+i), false))
+		scenes = append(scenes, s)
+	}
+	clock.add(clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(clock.now()))
+	day := clock.now().UTC()
+	held := make([][]byte, len(phones)) // what each phone's slot held at the last pace's end
+	for i, p := range phones {
+		held[i] = relay.object(slotOf(t, p.device))
+	}
+	paces := make([]int, len(phones)) // the paces in which each phone's slot took a copy
+	var out time.Time                 // when the day's writes ran out
+	for minute := range 24 * 60 {
+		clock.add(time.Minute)
+		for i, s := range scenes {
+			if (minute+i)%3 == 0 {
+				s.write("coach")
+			}
+			select {
+			case <-s.d.pilot.box.poke:
+			default:
+			}
+			s.d.mailboxRound()
+		}
+		if (minute+1)%int(mailboxPace/time.Minute) == 0 {
+			for i, p := range phones {
+				if got := relay.object(slotOf(t, p.device)); !bytes.Equal(got, held[i]) {
+					held[i] = got
+					paces[i]++
+				}
+			}
+		}
+		relay.mu.Lock()
+		spent := relay.wrote[day]
+		relay.mu.Unlock()
+		if spent >= relay.writes && out.IsZero() {
+			out = clock.now()
+		}
+	}
+	owners, guests := paces[0], paces[1]
+	for i := 0; i < len(paces); i += 2 {
+		owners, guests = min(owners, paces[i]), min(guests, paces[i+1])
+	}
+	relay.mu.Lock()
+	spent := relay.wrote[day]
+	relay.mu.Unlock()
+	t.Logf("of the day's %d paces, the fewest an owner's phone took a copy in %d, a guest's %d; %d writes spent", 24*time.Hour/mailboxPace, owners, guests, spent)
+	if !out.IsZero() && out.Before(day.Add(24*time.Hour-mailboxPace)) {
+		t.Errorf("the day's writes ran out at %s, %v before 00:00", out.UTC().Format("15:04"), day.Add(24*time.Hour).Sub(out))
+	}
 }

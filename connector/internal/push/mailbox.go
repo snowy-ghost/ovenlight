@@ -33,9 +33,10 @@ type Device struct {
 
 // Put stores one object in the mailbox: kind is BoxBody, BoxManifest (with its seq) or
 // BoxStarter (with its expiry). It returns the day's writes the relay says the purchase
-// has left and the relay's UTC day it counts them in, as days since 1970, or -1 and 0
-// when it doesn't say both.
-func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) (left int, day int64, err error) {
+// has left, the relay's UTC day it counts them in, as days since 1970, and the purchase's
+// computers that wrote that day, this one included, or -1, 0 and 0 when it doesn't say
+// all three.
+func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) (left int, day int64, computers int, err error) {
 	header := boxHeader("application/octet-stream", proof, connector)
 	switch kind {
 	case BoxManifest:
@@ -44,13 +45,14 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 		header.Set("Ovenlight-Expires", strconv.FormatInt(expires.UnixMilli(), 10))
 	}
 	reply := struct {
-		Writes *int   `json:"writes"`
-		Day    *int64 `json:"day"`
+		Writes    *int   `json:"writes"`
+		Day       *int64 `json:"day"`
+		Computers int    `json:"computers"`
 	}{}
-	if err := r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, &reply, maxAnswer); err != nil || reply.Writes == nil || reply.Day == nil {
-		return -1, 0, err
+	if err := r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, &reply, maxAnswer); err != nil || reply.Writes == nil || reply.Day == nil || reply.Computers < 1 {
+		return -1, 0, 0, err
 	}
-	return *reply.Writes, *reply.Day, nil
+	return *reply.Writes, *reply.Day, reply.Computers, nil
 }
 
 // boxHeader carries the proof and the connector's ID for a PUT or an index, whose body

@@ -728,7 +728,7 @@ func TestMailboxRelayCalls(t *testing.T) {
 				w.Write([]byte(`{"error": "newer", "code": "stale"}`))
 				return
 			}
-			w.Write([]byte(`{"used": 12, "quota": 1073741824, "writes": 4321, "day": 20395}`))
+			w.Write([]byte(`{"used": 12, "quota": 1073741824, "writes": 4321, "day": 20395, "computers": 3}`))
 		case r.URL.Path == "/v1/box/index":
 			index = r
 			json.NewDecoder(r.Body).Decode(&indexBody)
@@ -745,15 +745,15 @@ func TestMailboxRelayCalls(t *testing.T) {
 	ctx := context.Background()
 
 	exp := time.UnixMilli(1761244200000)
-	if left, day, err := r.Put(ctx, "apple:jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp); err != nil || len(puts) != 1 || left != 4321 || day != 20395 {
-		t.Fatalf("a starter: %v, %d tries, %d writes left on day %d", err, len(puts), left, day)
+	if left, day, computers, err := r.Put(ctx, "apple:jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp); err != nil || len(puts) != 1 || left != 4321 || day != 20395 || computers != 3 {
+		t.Fatalf("a starter: %v, %d tries, %d writes left on day %d for %d computers", err, len(puts), left, day, computers)
 	}
 	p := puts[0]
 	if p.Header.Get("Authorization") != "Bearer apple:jws" || p.Header.Get("Ovenlight-Connector") != "conn" || p.Header.Get("Ovenlight-Expires") != "1761244200000" ||
 		p.ContentLength != 6 || p.Header.Get("Ovenlight-Seq") != "" {
 		t.Fatalf("headers: %v", p.Header)
 	}
-	left, _, err := r.Put(ctx, "apple:jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
+	left, _, _, err := r.Put(ctx, "apple:jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
 	var e *Error
 	if !errors.As(err, &e) || e.Code != CodeStale || len(puts) != 2 || puts[1].Header.Get("Ovenlight-Seq") != "42" || left != -1 {
 		t.Fatalf("a stale manifest is tried once: %v, %d", err, len(puts))
