@@ -523,11 +523,10 @@ var stopRetries, stopRetryAfter = 2, 10 * time.Second
 // would go while the computer serves. It reads the state without its lock, which a daemon
 // that hung may hold, and is for a rollback with no heartbeat loop to send the stop.
 func (t *trial) stopWatch() {
-	proofs, connector, err := savedWatch(t.dir)
+	proofs, connector, relay, err := savedWatch(t.dir)
 	if err != nil {
 		log.Printf("Pilot Light: reading the watch to stop: %v", err)
 	}
-	relay := &push.Relay{Base: relayURL()}
 	start := time.Now()
 	for _, proof := range proofs {
 		for failed := 0; ; {

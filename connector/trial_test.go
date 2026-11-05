@@ -105,11 +105,11 @@ func stoppedOnce(t *testing.T, relay *fakeRelay) {
 
 // The uninstall's stop for a connector that isn't running, and a rollback's, go under each
 // purchase the state may have the relay watching under: the one it took a watch under,
-// and another's check-in with no answer.
+// and another's check-in with no answer. The stored purchase's carries its pass.
 func TestStopsHereGoUnderEachPurchaseThatMayWatch(t *testing.T) {
 	dir := t.TempDir()
 	relay := watchedRelay(t, dir)
-	if err := os.WriteFile(pilotPath(dir), []byte(`{"watched": "proof1", "unanswered": {"proof": "proof2", "at": "2026-11-02T10:00:00Z"}, "connector": "c1"}`), 0o600); err != nil {
+	if err := os.WriteFile(pilotPath(dir), []byte(`{"watched": "proof1", "proof": "proof1", "pass": "pass1", "unanswered": {"proof": "proof2", "at": "2026-11-02T10:00:00Z"}, "connector": "c1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := stopWatchHere(dir); err != nil {
@@ -118,6 +118,8 @@ func TestStopsHereGoUnderEachPurchaseThatMayWatch(t *testing.T) {
 	stops := relay.calls("/v1/heartbeat/stop")
 	if len(stops) != 2 || stops[0].Body["proof"] != "proof1" || stops[1].Body["proof"] != "proof2" {
 		t.Errorf("the stops: %+v", stops)
+	} else if stops[0].Body["pass"] != "pass1" || stops[1].Body["pass"] != nil {
+		t.Errorf("the stops' passes, want the stored purchase's alone: %v, %v", stops[0].Body["pass"], stops[1].Body["pass"])
 	}
 }
 

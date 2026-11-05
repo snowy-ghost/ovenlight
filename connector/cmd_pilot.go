@@ -216,30 +216,32 @@ func stopWatchHere(stateDir string) error {
 		return err
 	}
 	defer lock.Close()
-	proofs, connector, err := savedWatch(stateDir)
+	proofs, connector, relay, err := savedWatch(stateDir)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, proof := range proofs {
-		_, _, err := sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
+		_, _, err := sendStop(relay, proof, connector, 0)
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
 
 // savedWatch is the purchases the Pilot Light state saved in stateDir may have the relay
-// watching for the sleep alert under (see mayWatch), each to be stopped, and the
-// connector it's for: the one it took a watch under, and another's check-in with no
-// answer. It reads the state and writes none, and takes no lock: openPilot would make a
-// state where none was, or move a damaged one away.
-func savedWatch(stateDir string) (proofs []string, connector string, err error) {
+// watching for the sleep alert under (see mayWatch), each to be stopped, the connector
+// it's for, and the relay to stop them at, with the stored purchase's pass as pilot.pass
+// gives it: the one it took a watch under, and another's check-in with no answer. It
+// reads the state and writes none, and takes no lock: openPilot would make a state where
+// none was, or move a damaged one away.
+func savedWatch(stateDir string) (proofs []string, connector string, relay *push.Relay, err error) {
+	relay = &push.Relay{Base: relayURL()}
 	data, err := jsonfile.ReadFile(pilotPath(stateDir))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, "", nil
+		return nil, "", relay, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", relay, err
 	}
 	var st pilotState
 	if json.Unmarshal(data, &st) != nil {
@@ -251,7 +253,13 @@ func savedWatch(stateDir string) (proofs []string, connector string, err error) 
 	if u := st.Unanswered; u != nil && u.Proof != st.Watched {
 		proofs = append(proofs, u.Proof)
 	}
-	return proofs, st.Connector, nil
+	relay.Pass = func(proof string) string {
+		if proof != st.Proof {
+			return ""
+		}
+		return st.Pass
+	}
+	return proofs, st.Connector, relay, nil
 }
 
 // pilotLightUsage is the pilot-light command's.
@@ -315,8 +323,9 @@ func clockAt(t, now time.Time) string {
 }
 
 // mailboxLine is what holds Pilot Light's mailbox back at now, for status and doctor: a
-// hold, or guests' copies paced to the day's writes, and fix, what the owner can do when
-// the purchase's spending brought it. Empty while nothing holds it back.
+// hold, or copies waiting for the relay's next day or thinned to last this one, and fix,
+// what the owner can do when the purchase's spending brought it. Empty while nothing
+// holds it back.
 func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	const fewer = "Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."
 	day := clockAt(dayEnd(now), now)
@@ -339,8 +348,8 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 }
 
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
-// paused mailbox or copies paced (see mailboxLine), the last refusal and the last sleep-alert check-in. None for a field
-// that isn't set.
+// paused mailbox, or copies waiting or thinned (see mailboxLine), the last refusal and
+// the last sleep-alert check-in. None for a field that isn't set.
 func pilotRelayLines(v *pilotView, now time.Time) []string {
 	if v == nil {
 		return nil
