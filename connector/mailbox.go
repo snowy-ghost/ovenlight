@@ -653,7 +653,8 @@ func (r *boxRound) plan() {
 			// A removal it reaches the app past (invited again) turns off: the phone may hold
 			// anyone's copy, and keeps its access.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && slot.Kind == mailbox.KindOff:
+		case !isLive && (slot.Kind == mailbox.KindOff || !slot.Owed.IsZero()):
+			// Owed, the relay may still hold a revocation under a copy written ahead.
 			r.revoke(key, slot, mailbox.KindOff)
 		case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 			r.drop[key] = true
@@ -1465,7 +1466,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return n
 	}
 	queue := slices.Concat(revocations, placeholders, due)
-	probed := false
+	probing, probed := false, false // a copy went with no word of the day's writes, and its PUT got an answer
 	for i, t := range queue {
 		var now time.Time // a copy's turn by the relay's clock, which may come well into the round
 		asGuest := false
@@ -1478,15 +1479,19 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			budget, left, floors, known := p.box.budget(now, r.proof)
 			asGuest = guest(t) == 1
 			goes := known && writes(t) <= left && (budget > 0 || floors && p.box.floor(now, asGuest))
-			if !known && !probed {
-				goes, probed = true, true
+			if !known && !probing {
+				goes, probing = true, true
 			}
-			switch {
-			case !goes && !known:
-				r.hold(t, r.now) // until the next round, which knows
+			if !goes && !known && !probed {
+				r.hold(t, r.now) // until the next round, as the round's probe got no answer
 				continue
-			case !goes:
-				p.box.short(now)
+			}
+			if !goes {
+				// Still unknown after the round's probe answered, the relay gives no word: the
+				// next pace probes again.
+				if known {
+					p.box.short(now)
+				}
 				r.hold(t, at.Add(paceOf(now).Add(mailboxPace).Sub(now)))
 				continue
 			}
@@ -1534,6 +1539,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 		}
 		if err == nil {
+			probed = probed || !lane
 			r.fare(t.job, jobDone)
 			delete(p.box.waits, t.key) // a revocation's next goes first (see mailboxRound)
 			continue
@@ -1954,7 +1960,8 @@ func (r *boxRound) settle(lost map[string]bool) {
 			}
 		}
 		for key, slot := range f.Slots {
-			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() {
+			// A revocation stays owed until a copy lands over it, not once one is written ahead.
+			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() && (owes || slot.Sum != "" && slot.Kind == mailbox.KindCopy) {
 				slot.Owed = time.Time{}
 				if owes {
 					slot.Owed = r.now
@@ -2144,7 +2151,11 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
 		defer cancel()
-		return n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
+		man, err := n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
+		if err == nil && !copies.LandsInCopy(man.Entries, j.host) {
+			return nil, copies.ErrNoCopy // the phone's last copy goes
+		}
+		return man, err
 	}
 	if j.inv == nil {
 		j.man, j.err = once(j.userID)
@@ -2235,7 +2246,7 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	keep, _ := starterPaths(j)
 	same := *j.man
 	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool { return !keep[e.Path] })
-	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
+	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) || !copies.LandsInCopy(same.Entries, j.host) {
 		return nil
 	}
 	hold := r.rec.Slots[j.key].Hold

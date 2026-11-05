@@ -33,6 +33,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
+	"tailscale.com/envknob"
 	"tailscale.com/health"
 	"tailscale.com/health/healthmsg"
 	"tailscale.com/ipn/ipnstate"
@@ -505,6 +506,39 @@ func TestFetchSiteManifestFromUpstream(t *testing.T) {
 	}
 	if got.Icon == nil || *got.Icon != "/i.png" || *got.ThemeColor != "#123456" {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// After / redirects on the app, as many times as check allows, the page's relative links
+// resolve against the page it lands on, as a browser's do.
+func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
+	for _, hops := range []int{1, maxRedirects} {
+		redirects, from := map[string]string{}, "/"
+		for i := 1; i < hops; i++ {
+			redirects[from] = fmt.Sprintf("/hop%d", i)
+			from = redirects[from]
+		}
+		redirects[from] = "/app/"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if to, ok := redirects[r.URL.Path]; ok {
+				http.Redirect(w, r, to, http.StatusFound)
+				return
+			}
+			switch r.URL.Path {
+			case "/app/":
+				w.Write([]byte(`<link rel="manifest" href="m.json">`))
+			case "/app/m.json":
+				w.Write([]byte(`{"theme_color":"#123456","icons":[{"src":"i.png","sizes":"180x180"}]}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		up, _ := url.Parse(srv.URL)
+		got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"})
+		if err != nil || got.Icon == nil || *got.Icon != "/app/i.png" {
+			t.Errorf("%d redirects: %+v, %v", hops, got, err)
+		}
+		srv.Close()
 	}
 }
 
@@ -1249,6 +1283,7 @@ func TestAdminAPIGate(t *testing.T) {
 		{"another user", "GET", self + "/v1/guests", Identity{Login: "lee@example.com", DeviceID: "nLee"}, false, http.StatusForbidden, codeOwnerOnly},
 		{"a guest device", "GET", self + "/v1/guests", samDev, false, http.StatusForbidden, codeOwnerOnly},
 		{"another name for the node", "GET", "https://evil.example.com:8443/v1/guests", ownerID, false, http.StatusMisdirectedRequest, codeBadRequest},
+		{"another user at another name", "GET", "https://evil.example.com:8443/v1/guests", Identity{Login: "lee@example.com", DeviceID: "nLee"}, false, http.StatusMisdirectedRequest, codeBadRequest},
 		{"the node's address", "GET", "https://100.64.0.1:8443/v1/guests", ownerID, false, http.StatusMisdirectedRequest, codeBadRequest},
 		{"POST without the header", "POST", self + "/v1/invites", ownerID, false, http.StatusForbidden, codeBadRequest},
 		{"device approval is gone", "POST", self + "/v1/devices/nKim/approve", ownerID, true, http.StatusNotFound, codeNotFound},
@@ -1265,8 +1300,19 @@ func TestAdminAPIGate(t *testing.T) {
 		n.adminHandler().ServeHTTP(rec, req)
 		var e errorView
 		json.Unmarshal(rec.Body.Bytes(), &e)
-		if rec.Code != c.want || e.Code != c.code || rec.Header().Get(errorHeader) != c.code {
-			t.Errorf("%s: %d %s, want %d %q", c.name, rec.Code, rec.Body, c.want, c.code)
+		if rec.Code != c.want || e.Code != c.code || rec.Header().Get(errorHeader) != c.code || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: %d %s %v, want %d %q", c.name, rec.Code, rec.Body, rec.Header(), c.want, c.code)
+		}
+	}
+	// Another site's page is refused before the node asks who is calling, owner or not.
+	for _, who := range []Identity{ownerID, {Login: "lee@example.com", DeviceID: "nLee"}} {
+		whoIsAs(n, who)
+		req := httptest.NewRequest("GET", self+"/v1/guests", nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rec := httptest.NewRecorder()
+		n.adminHandler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || rec.Header().Get(errorHeader) != codeBadRequest {
+			t.Errorf("%s from another site: %d %s", who.Login, rec.Code, rec.Body)
 		}
 	}
 }
@@ -1363,6 +1409,19 @@ func TestNodeCloseClosesItsLog(t *testing.T) {
 	}
 	if _, err := os.Stat(n.dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the node's directory is back: %v", err)
+	}
+}
+
+// A node never starts on a network map saved to disk, whatever the build links.
+func TestNodeStartsOnNoSavedNetworkMap(t *testing.T) {
+	t.Setenv("TS_USE_CACHED_NETMAP", "")
+	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{ControlURL: "http://127.0.0.1:9"}, nil)
+	if err := n.start(); err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	if envknob.BoolDefaultTrue("TS_USE_CACHED_NETMAP") {
+		t.Error("the node may load a saved network map")
 	}
 }
 

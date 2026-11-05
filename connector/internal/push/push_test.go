@@ -641,6 +641,22 @@ func TestRelayCheckInPass(t *testing.T) {
 	}
 }
 
+// A word on the day's writes past what the relay can say, 2^31 writes or computers, is
+// no word: past it, the pace's budget overflows (see mailboxState.budget).
+func TestPutTakesNoWordPastItsBounds(t *testing.T) {
+	for _, answer := range []string{
+		`{"writes": 4800, "day": 20396, "computers": 9223372036854775807}`,
+		`{"writes": 9223372036854775807, "day": 20396, "computers": 1}`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answer) }))
+		left, day, computers, err := (&Relay{Base: srv.URL}).Put(context.Background(), "apple:jws", "conn", BoxBody, "abc", []byte("x"), 0, time.Time{})
+		srv.Close()
+		if err != nil || left != -1 || day != 0 || computers != 0 {
+			t.Errorf("%s gave %d, %d, %d, %v", answer, left, day, computers, err)
+		}
+	}
+}
+
 // What a relay's refusal says reaches the owner's agent (status, notify) only as what the
 // connector knows it to be: a code the relay sends, else none, no text of the relay's
 // own, and a Retry-After of a day at most.

@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"golang.org/x/net/html"
 )
@@ -141,7 +142,7 @@ func checkApp(app App, host string, quote func(string) string) []Check {
 	// A wide bind leaves the pages as they are, so their findings come with it.
 	if !slices.ContainsFunc(checks, func(c Check) bool { return c.Status == statusFail && c.ID != "bind-address" }) {
 		var found []Check
-		page, body, found = fetchHome(app, host, quote)
+		page, body, _, found = fetchHome(app, host, quote)
 		checks = append(checks, found...)
 		if page != nil {
 			viewport, hrefs := parseLayout(body)
@@ -535,7 +536,7 @@ func debugCheck(app App, host string, quote func(string) string) Check {
 			if page.pattern.Match(body) {
 				return Check{ID: "debug-mode", Status: statusFail, Actor: actorAgent,
 					Message: "GET " + path + " shows " + page.name + ", so an error shows whoever opens the app its source code and settings",
-					Fix:     "Turn debug mode off: in Django, DEBUG = False (with '.ts.net' in ALLOWED_HOSTS); in Flask, debug=False in app.run, and no --debug or FLASK_DEBUG=1."}
+					Fix:     `Turn debug mode off. In Django, set DEBUG = False and ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]. In Flask, pass debug=False to app.run, and drop --debug and FLASK_DEBUG=1.`}
 			}
 		}
 	}
@@ -637,38 +638,42 @@ func isLocalHost(host string) bool {
 
 // fetchHome reads the home page as the phone does: GET / with the tailnet Host,
 // following redirects that stay on the app. It returns the page's URL and body, nil
-// when there is no page to read, with checks on how it got there.
-func fetchHome(app App, host string, quote func(string) string) (*url.URL, []byte, []Check) {
+// when there is no page to read, the first path on the way that answered no-store, and
+// checks on how it got there.
+func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ []byte, noStore string, _ []Check) {
 	home := homeURL(app.Port, host)
 	page := home
 	for hops := 0; ; hops++ {
 		req, err := appRequest(app, host, page.RequestURI())
 		if err != nil {
-			return nil, nil, []Check{{ID: "home-page", Status: statusFail, Message: err.Error()}}
+			return nil, nil, noStore, []Check{{ID: "home-page", Status: statusFail, Message: err.Error()}}
 		}
 		resp, err := appClient.Do(req)
 		if err != nil {
-			return nil, nil, []Check{{ID: "home-page", Status: statusFail, Message: "GET " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
+			return nil, nil, noStore, []Check{{ID: "home-page", Status: statusFail, Message: "GET " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
 		resp.Body.Close()
 		if err != nil {
-			return nil, nil, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
+			return nil, nil, noStore, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
+		}
+		if noStore == "" && copies.NoStore(resp.Header) {
+			noStore = page.RequestURI()
 		}
 		location := resp.Header.Get("Location")
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 && location != "" {
 			next, err := page.Parse(location)
 			if err != nil {
-				return nil, nil, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %s, which isn't a URL", quote(clip(page.RequestURI(), 80)), quote(clip(location, 80))),
+				return nil, nil, noStore, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %s, which isn't a URL", quote(clip(page.RequestURI(), 80)), quote(clip(location, 80))),
 					Fix: "Redirect to a relative path, such as /app.", Actor: actorAgent}}
 			}
 			if c := redirectCheck(page, next, home, quote); c != nil {
-				return nil, nil, []Check{*c}
+				return nil, nil, noStore, []Check{*c}
 			}
 			if hops == maxRedirects {
-				return nil, nil, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET / redirects more than %d times", maxRedirects),
+				return nil, nil, noStore, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET / redirects more than %d times", maxRedirects),
 					Fix: "Make / lead to a page in a redirect or two.", Actor: actorAgent}}
 			}
 			page = next
@@ -679,7 +684,7 @@ func fetchHome(app App, host string, quote func(string) string) (*url.URL, []byt
 			checks = append(checks, Check{ID: "redirect", Status: statusOK, Message: "GET / redirects to " + quote(clip(page.RequestURI(), 80)) + ", on the app's own host"})
 		}
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return nil, nil, append(checks, Check{ID: "home-page", Status: statusFail, Message: "the home page, " + quote(clip(page.RequestURI(), 80)) + ", returned " + quote(clip(resp.Status, 80)) + withoutOwner(app, host),
+			return nil, nil, noStore, append(checks, Check{ID: "home-page", Status: statusFail, Message: "the home page, " + quote(clip(page.RequestURI(), 80)) + ", returned " + quote(clip(resp.Status, 80)) + withoutOwner(app, host),
 				Fix: "Ovenlight opens the app at /, so / must lead to a page.", Actor: actorAgent})
 		}
 		contentType := resp.Header.Get("Content-Type")
@@ -687,11 +692,11 @@ func fetchHome(app App, host string, quote func(string) string) (*url.URL, []byt
 			contentType = http.DetectContentType(body)
 		}
 		if mediaType, _, _ := mime.ParseMediaType(contentType); mediaType != "text/html" && mediaType != "application/xhtml+xml" {
-			return nil, nil, append(checks, Check{ID: "home-page", Status: statusWarn,
+			return nil, nil, noStore, append(checks, Check{ID: "home-page", Status: statusWarn,
 				Message: fmt.Sprintf("the home page, %s, is %s, not HTML, so its layout wasn't checked", quote(clip(page.RequestURI(), 80)), orDash(quote(clip(mediaType, 80)))),
 				Fix:     "Ovenlight opens the app at /, so / should lead to a web page.", Actor: actorAgent})
 		}
-		return page, body, checks
+		return page, body, noStore, checks
 	}
 }
 
@@ -988,8 +993,14 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func
 		c.Fix = "Serve the icon at its path, or point the manifest at one the app serves."
 		return c
 	}
-	img, _, err := image.DecodeConfig(io.LimitReader(resp.Body, maxMetaBody))
-	if err != nil {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
+	img, _, err := image.DecodeConfig(bytes.NewReader(body))
+	switch {
+	case err != nil && isHTML(resp, body): // a single-page app's answer to any path
+		c.Status, c.Message = statusWarn, "the icon "+path+" answers with a web page, not an image"
+		c.Fix = "Serve the icon at its path, or point the manifest at one the app serves."
+		return c
+	case err != nil:
 		c.Status, c.Message, c.Actor = statusOK, "icon "+path+" (not a PNG, JPEG or GIF, so its size wasn't measured)", ""
 		return c
 	}

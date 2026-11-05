@@ -108,6 +108,9 @@ type fakeRelay struct {
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
 	// none, answers carry no Date, so the connector goes by its own clock.
 	date func() time.Time
+	// answers, when set, is what a box PUT's answer leaves out, as an older relay does:
+	// "computers" answers writes and day alone, "writes" answers {}.
+	answers string
 	// now is the computer's clock, which the day of the writes left goes by with no date.
 	now func() time.Time
 }
@@ -304,8 +307,11 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					panic(http.ErrAbortHandler)
 				}
 				reply := map[string]any{}
-				if left >= 0 {
-					reply["writes"], reply["day"], reply["computers"] = left, relayDay, computers
+				if left >= 0 && f.answers != "writes" {
+					reply["writes"], reply["day"] = left, relayDay
+					if f.answers != "computers" {
+						reply["computers"] = computers
+					}
 				}
 				json.NewEncoder(w).Encode(reply)
 				return

@@ -5352,6 +5352,75 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 	}
 }
 
+// A copy whose start page redirects to a page it can't keep, as / to a no-store /home, is
+// a dead end: an off goes over the phone's last copy instead.
+func TestMailboxSendsNoDeadEndCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
+	a.rootMoved.Store(true)
+	a.noStore.Store(true)
+	getAs(n, ownerID, "/")
+	getAs(n, ownerID, "/home")
+	s.write("coach")
+	s.live(10 * time.Minute)
+	if got := s.manifest(owner).Kind; got != mailbox.KindOff {
+		t.Errorf("the owner's slot with / redirecting to a no-store page: %s", got)
+	}
+}
+
+// An off that landed stays for its month when a copy written ahead over it never lands and
+// the phone's registration is lost, also after rounds that owed nothing while Sam's build
+// failed: the relay still holds the off, not a copy.
+func TestMailboxKeepsAnOffUnderACopyThatNeverLanded(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("build failing first %v", failing), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			sam := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(time.Hour)
+			s.keepWarm("coach", keepWarmOwner)
+			s.live(10 * time.Minute)
+			if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot with Keep Warm for the owner: %s", got)
+			}
+			slot := slotOf(t, sam.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+				}
+				return nil
+			})
+			s.keepWarm("coach", keepWarmEveryone)
+			a := s.apps["coach"]
+			if failing {
+				a.mu.Lock()
+				a.fails = "Sam"
+				a.mu.Unlock()
+				s.live(10 * time.Minute)
+				a.mu.Lock()
+				a.fails = ""
+				a.mu.Unlock()
+				s.live(20 * time.Minute)
+			} else {
+				s.write("coach")
+				s.round(mailboxAfterWrite)
+			}
+			s.refusePut(nil)
+			s.d.sweepPush(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID })
+			s.live(time.Hour)
+			if s.relay.object(slot) == nil {
+				t.Fatal("the next index deleted Sam's off")
+			}
+			if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+				t.Errorf("Sam's slot: %s", got)
+			}
+		})
+	}
+}
+
 // An off that lands during a lost ledger's rebuild stays named by the index that ends it,
 // though a copy written ahead over it hasn't landed: the relay holds the record there, not
 // a copy from before.
@@ -6335,8 +6404,8 @@ func TestStarterRelativeRefs(t *testing.T) {
 		{"/app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
 		{"my%20list", []string{"/", "/my%20list"}, []string{"/", "/my%20list"}},
 		// A redirect with a query: its sibling without one, a page the owner opened, isn't
-		// where it redirects.
-		{"/home?view=public", []string{"/", "/home", "/app.js"}, []string{"/"}},
+		// where it redirects, and a starter of the redirect alone is a dead end: none.
+		{"/home?view=public", []string{"/", "/home", "/app.js"}, nil},
 		// A redirect to a redirect: the chain's last page is where a browser shows the app.
 		{"chain", []string{"/", "/app", "/app/", "/app/app.js"}, []string{"/", "/app", "/app/", "/app/app.js"}},
 		// The stylesheet's url(photo.png) is /assets/photo.png, never /photo.png, though
@@ -6363,11 +6432,13 @@ func TestStarterRelativeRefs(t *testing.T) {
 			sam := s.invite("coach", "Sam")
 			s.round(0)
 			man := s.starterOf(sam)
-			if man == nil {
+			if man == nil && c.want != nil {
 				t.Fatal("no starter")
 			}
-			if got := entryPaths(*man); !slices.Equal(got, c.want) {
-				t.Errorf("the starter holds %v, want %v", got, c.want)
+			if man != nil {
+				if got := entryPaths(*man); !slices.Equal(got, c.want) {
+					t.Errorf("the starter holds %v, want %v", got, c.want)
+				}
 			}
 			sam.gone = true
 			s.d.cancelInvite(sam.invite.ID)
@@ -7254,6 +7325,83 @@ func TestMailboxBudgetCountsTheCopyThatHeardTheDay(t *testing.T) {
 	}
 	if went != 1 {
 		t.Errorf("%d guests' copies went beside the owner's, want 1", went)
+	}
+}
+
+// Against a relay whose answer to a copy gives no word of the writes left, as an older one
+// answers {}, a copy held past the round's probe waits for the next pace: an hour of a busy
+// app with an owner and ten guests sends a few copies a pace, not one every 10 s round.
+func TestMailboxUnknownBudgetWriteRateHoldsToThePace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes, s.relay.answers = s.clock.now, 5_000, "writes"
+	s.relay.mu.Unlock()
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(25 * time.Hour).Sub(s.clock.now()))
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	for i := range 10 {
+		name := fmt.Sprintf("Guest %d", i)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", i), DeviceName: fmt.Sprintf("guest-%d-iphone", i)}
+		s.guest("coach", name, dev)
+		s.phone("coach", dev, name, fmt.Sprintf("%04x", 0xc000+i), true)
+	}
+	hour := func() {
+		end := s.clock.now().Add(time.Hour)
+		for i := 0; s.clock.now().Before(end); i++ {
+			if i%30 == 0 { // a write every 5 minutes
+				s.write("coach")
+			}
+			s.tick(10 * time.Second)
+		}
+	}
+	count := func() (manifests, indexes int) {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		for _, c := range s.relay.requests {
+			switch {
+			case c.Path == "/v1/box/index":
+				indexes++
+			case strings.HasPrefix(c.Path, "/v1/box/m/"):
+				manifests++
+			}
+		}
+		return manifests, indexes
+	}
+	hour() // every slot's first copy
+	m0, i0 := count()
+	hour()
+	m1, i1 := count()
+	if m1-m0 > 20 || i1-i0 > 32 { // 16 and 28 measured, 66 and 72 with a copy each round
+		t.Errorf("an hour with no word of the writes left: %d manifests and %d indexes, want at most 20 and 32", m1-m0, i1-i0)
+	}
+}
+
+// A probe of an unknown day's writes that gets no answer, its first PUT refused busy for
+// its object, holds no other copy to the next pace: the next round probes again, and the
+// other app's copy goes, while the refused one waits out its own retry.
+func TestMailboxUnansweredProbeHoldsNoCopyToThePace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 5_000
+	s.relay.mu.Unlock()
+	s.addApp("zeta")
+	coach := s.phone("coach", ownerID, "Alex", "a1", true)
+	zeta := s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(time.Hour)
+	// Just past the relay's midnight, no PUT has told this day's writes yet.
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Second).Sub(s.clock.now()))
+	first := true
+	s.refusePut(func(string, []byte) *push.Error {
+		if first {
+			first = false
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	s.write("coach")
+	s.write("zeta")
+	s.live(2 * time.Minute)
+	if !s.current(coach) && !s.current(zeta) {
+		t.Error("2 minutes after the refused probe, neither copy went")
 	}
 }
 

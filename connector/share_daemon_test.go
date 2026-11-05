@@ -2388,26 +2388,38 @@ func serveCLI(t *testing.T, d *daemon) string {
 	return state
 }
 
-// Canceling a group link says how many of those who joined with it still have the app,
-// not how many ever joined.
-func TestCancelGroupLinkCountsThoseWhoKeepTheApp(t *testing.T) {
-	d, _ := testDaemon(t)
-	gone := time.Now()
-	d.sh.mu.Lock()
-	d.sh.st.Groups = append(d.sh.st.Groups, Invite{ID: "g1", To: "Family chat", App: "coach", Group: true, State: inviteSent, Expires: gone.Add(time.Hour)})
-	d.sh.st.Guests = append(d.sh.st.Guests,
-		Guest{DeviceID: "nAnnie", Person: "pAnnie", Name: "Annie", App: "coach", InviteID: "g1", ClaimedAt: gone},
-		Guest{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach", InviteID: "g1", ClaimedAt: gone, RemovedAt: &gone})
-	d.sh.mu.Unlock()
-	if err := d.cfg.Save(d.configPath); err != nil {
-		t.Fatal(err)
-	}
-	state := serveCLI(t, d)
-	out, _, err := captureOutput(t, func() error {
-		return cmdShare([]string{"--config", d.configPath, "--state", state, "--cancel", "g1"})
-	})
-	if err != nil || !strings.Contains(out, "The 1 who joined with it keep the app; to remove them too: ovenlight revoke g1\n") {
-		t.Errorf("cancel: %q, %v", out, err)
+// Canceling a group link, or a review invite its devices still use, says how many of
+// those who joined with it still have the app, not how many ever joined.
+func TestCancelCountsThoseWhoKeepTheApp(t *testing.T) {
+	for _, group := range []bool{true, false} {
+		d, _ := testDaemon(t)
+		gone := time.Now()
+		inv := Invite{ID: "g1", To: "Family chat", App: "coach", Group: group, Review: !group, State: inviteSent, Expires: gone.Add(time.Hour)}
+		d.sh.mu.Lock()
+		if group {
+			d.sh.st.Groups = append(d.sh.st.Groups, inv)
+		} else {
+			d.sh.st.Invites = append(d.sh.st.Invites, inv)
+		}
+		d.sh.st.Guests = append(d.sh.st.Guests,
+			Guest{DeviceID: "nAnnie", Person: "pAnnie", Name: "Annie", App: "coach", InviteID: "g1", ClaimedAt: gone},
+			Guest{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach", InviteID: "g1", ClaimedAt: gone})
+		want := "2 devices that joined with it keep the app. To remove them too: ovenlight revoke g1\n"
+		if group {
+			d.sh.st.Guests[len(d.sh.st.Guests)-1].RemovedAt = &gone
+			want = "1 device that joined with it keeps the app. To remove it too: ovenlight revoke g1\n"
+		}
+		d.sh.mu.Unlock()
+		if err := d.cfg.Save(d.configPath); err != nil {
+			t.Fatal(err)
+		}
+		state := serveCLI(t, d)
+		out, _, err := captureOutput(t, func() error {
+			return cmdShare([]string{"--config", d.configPath, "--state", state, "--cancel", "g1"})
+		})
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("group %v: cancel: %q, %v", group, out, err)
+		}
 	}
 }
 

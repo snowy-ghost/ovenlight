@@ -143,19 +143,23 @@ func (n *appNode) adminHandler() http.Handler {
 		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
-		c, ok := n.identify(r)
+		var c caller
 		defer func() {
 			n.logf("admin %s %s %d %s user=%s role=%s", logMethod(r.Method), logPath(r.URL.Path), rec.code(), time.Since(start).Round(time.Millisecond),
 				orDash(c.logName()), orDash(string(c.Role)))
 		}()
+		// Before asking who is calling, so another site's page learns nothing of it.
+		if status, msg := n.checkRequest(r); status != 0 {
+			writeError(rec, status, codeBadRequest, msg)
+			return
+		}
+		c, ok := n.identify(r)
 		if !ok || c.Role != RoleOwner {
 			writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner only")
 			return
 		}
 		rec.Header().Set(versionHeader, version())
 		switch {
-		case !sameHost(r.Host, n.DNSName()):
-			writeError(rec, http.StatusMisdirectedRequest, codeBadRequest, "use this node's tailnet name")
 		case r.Method != http.MethodGet && r.Header.Get(adminHeader) != "1":
 			writeError(rec, http.StatusForbidden, codeBadRequest, "send the header "+adminHeader+": 1")
 		case d == nil:

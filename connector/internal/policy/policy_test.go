@@ -361,6 +361,7 @@ func TestOnlyAllowAllIsNarrowed(t *testing.T) {
 		`{"acls": [{"action": "accept", "src": ["*", "group:x"], "dst": ["*:*"]}]}`,
 		`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:443"]}]}`,
 		`{"grants": [{"src": ["*"], "dst": ["autogroup:member"], "ip": ["*"]}]}`,
+		`{"grants": [{"src": ["*"], "dst": ["*"], "app": {"example.com/cap/admin": [{}]}}]}`,
 	} {
 		_, _, _, err := Plan([]byte(in), untaggedDevices, caseConfig(oneApp, nil))
 		var refusal *Refusal
