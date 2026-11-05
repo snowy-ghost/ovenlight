@@ -1928,41 +1928,29 @@ class WebViewPoolTests {
         notes.computerGoes()
         watching.armed = true
         waitFor("the copy", 60_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("the copy was made before the empty page started", false, watching.copyMadeAsItStarted)
         assertEquals("the live page showed as the empty page started", false, watching.loadedAsItStarted)
-        assertNotNull(watching.lookAsItFinished)
-        assertEquals("the empty page's look", watching.lookAsItStarted, watching.lookAsItFinished)
     }
 
-    /** What [page] counted as, and its look, as the first page to start once [armed], the empty page, started and finished. */
+    /** Whether [page] had its copy as the first page to start once [armed], the empty page, started, and whether it counted as loaded as it did. */
     private class WatchingTheEmptyPage(inner: WebViewClient, private val page: AppPage) : PassingOn(inner) {
         @Volatile
         var armed = false
-        private var watching = false
+
+        @Volatile
+        var copyMadeAsItStarted: Boolean? = null
 
         @Volatile
         var loadedAsItStarted: Boolean? = null
 
-        @Volatile
-        var lookAsItStarted: PageLook? = null
-
-        @Volatile
-        var lookAsItFinished: PageLook? = null
-
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            if (armed) {
+            val watching = armed
+            if (watching) {
                 armed = false
-                watching = true
-                lookAsItStarted = page.look.value
+                copyMadeAsItStarted = page.copyMade.value != null
             }
             inner.onPageStarted(view, url, favicon)
             if (watching) loadedAsItStarted = page.hasLoadedOnce.value
-        }
-
-        override fun onPageFinished(view: WebView, url: String?) {
-            inner.onPageFinished(view, url)
-            if (!watching) return
-            watching = false
-            lookAsItFinished = page.look.value
         }
     }
 
@@ -2044,6 +2032,28 @@ class WebViewPoolTests {
         val page = onMain { model.pool.page(listed) }
         assertFalse(onMain { page.hasLoadedOnce.value })
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, onMain { page.view.importantForAccessibility })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * The node's screen, here its sign-in, ends the typing in the page under it: the page takes
+     * no focus, not even the focus it asks for as it joins its window.
+     */
+    @Test
+    fun testTheNodesScreenEndsTheTypingInThePageItCovers() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://typing.tail0000.ts.net/")) }
+        composeRule.setContent { OvenlightTheme { AppHostView(model, listed, onClose = {}) } }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        assertSame("the owner's node carries the page", onMain { model.nodes.owner }, page.node)
+        // With owner mode off the node is idle, or with it on and no login it asks for one: either way, its sign-in.
+        waitFor("the node's sign-in", 30_000) {
+            onMain { NodeActionOverlay.action(model.nodes.owner.state.value, listed, model.nodes.ownerEnabled.value) } == NodeActionOverlay.Action.SignIn
+        }
+        composeRule.waitForIdle()
+        assertTrue("the page under the node's screen takes keys", onMain { !page.view.isFocusable && !page.view.hasFocus() })
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }
