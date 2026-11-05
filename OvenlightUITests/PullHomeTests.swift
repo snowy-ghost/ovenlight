@@ -1,15 +1,20 @@
 import notify
 import Network
+import os
 import XCTest
 
 /// The open app's way home, end to end, on iOS 26 without Reduce Motion, where the cover
 /// follows the finger: an app in the launcher, served from this test, opens with its chrome
 /// tucked away. Pulling down on the page brings the chrome out and stays in the app, a tap on
 /// the handle brings it out, and pulling down on All Apps or the handle goes back to the
-/// launcher (`PullsDown`).
+/// launcher (`PullsDown`). While the placeholder covers a page that hasn't finished loading,
+/// VoiceOver can't reach the page.
 final class PullHomeTests: XCTestCase {
     private let appName = "Pull Home"
     private var server: NWListener?
+    /// With `holding`, the page's answer stays open after its first words, so the page has
+    /// committed but not finished until `release`.
+    private let answers = OSAllocatedUnfairLock(initialState: (holding: false, open: [NWConnection]()))
     private var app: XCUIApplication!
 
     override func setUp() async throws {
@@ -28,27 +33,15 @@ final class PullHomeTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        release()
         server?.cancel()
         await MainActor.run { app?.terminate() }
     }
 
     @MainActor
     func testThePageKeepsItsPullsAndTheChromeGoesHome() throws {
-        app.launch()
-        let locked = app.otherElements["Ovenlight is locked"]
-        let icon = app.buttons[appName], handle = app.buttons["Show App Menu"], allApps = app.buttons["All Apps"]
-        // The lock comes up as the launch settles: until then, neither it nor the launcher shows.
-        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in locked.exists || icon.isHittable }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [opened], timeout: 10), .completed, "Ovenlight didn't open")
-        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
-        for _ in 0..<10 where locked.exists {
-            notify_post("com.apple.BiometricKit_Sim.pearl.match")
-            if locked.waitForNonExistence(timeout: 2) { break }
-            // A new install asks to send notifications as it opens, which takes the launch's
-            // Face ID away: once the ask is answered, the lock's button asks for Face ID again.
-            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() } else { app.buttons["Unlock with Face ID"].tap() }
-        }
-        XCTAssertFalse(locked.exists, "Face ID didn't unlock Ovenlight")
+        unlock()
+        let icon = self.icon, handle = app.buttons["Show App Menu"], allApps = app.buttons["All Apps"]
         let page = app.webViews.firstMatch
 
         open(icon)
@@ -72,6 +65,61 @@ final class PullHomeTests: XCTestCase {
         XCTAssert(handle.waitForExistence(timeout: 5), "a touch on the page didn't tuck the chrome away")
         pullDown(handle)
         XCTAssert(isHome(), "pulling down on the handle didn't go home")
+    }
+
+    /// A page that has committed but not finished loading sits under the opaque placeholder:
+    /// VoiceOver, which reads the accessibility tree whatever covers it, must not reach it.
+    @MainActor
+    func testVoiceOverCannotReachAPageUnderThePlaceholder() throws {
+        answers.withLock { $0.holding = true }
+        unlock()
+        icon.tap()
+        let placeholder = app.descendants(matching: .any)["Connecting to \(appName)…"]
+        XCTAssert(placeholder.waitForExistence(timeout: 10), "the placeholder didn't show")
+        // Long enough for the page's first words to commit under it.
+        XCTAssertTrue(waitUntil(5) { self.answers.withLock { $0.open.count } > 0 }, "the page wasn't asked for")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(app.webViews.firstMatch.exists, "VoiceOver reaches the page under the placeholder")
+        release()
+        XCTAssert(app.webViews.firstMatch.waitForExistence(timeout: 10), "the page isn't reachable once it shows")
+        XCTAssert(placeholder.waitForNonExistence(timeout: 5), "the placeholder stayed")
+    }
+
+    private func waitUntil(_ seconds: TimeInterval, _ done: () -> Bool) -> Bool {
+        let end = Date.now.addingTimeInterval(seconds)
+        while !done() { if Date.now > end { return false }; Thread.sleep(forTimeInterval: 0.1) }
+        return true
+    }
+
+    /// Ends the answers held open, which finishes the page.
+    private func release() {
+        answers.withLock { state in
+            state.open.forEach { $0.cancel() }
+            state.open = []
+            state.holding = false
+        }
+    }
+
+    private var icon: XCUIElement { app.buttons[appName] }
+
+    /// Launches Ovenlight and gets past its lock, to the launcher.
+    @MainActor
+    private func unlock() {
+        app.launch()
+        let locked = app.otherElements["Ovenlight is locked"]
+        let icon = self.icon
+        // The lock comes up as the launch settles: until then, neither it nor the launcher shows.
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in locked.exists || icon.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [opened], timeout: 10), .completed, "Ovenlight didn't open")
+        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        for _ in 0..<10 where locked.exists {
+            notify_post("com.apple.BiometricKit_Sim.pearl.match")
+            if locked.waitForNonExistence(timeout: 2) { break }
+            // A new install asks to send notifications as it opens, which takes the launch's
+            // Face ID away: once the ask is answered, the lock's button asks for Face ID again.
+            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() } else { app.buttons["Unlock with Face ID"].tap() }
+        }
+        XCTAssertFalse(locked.exists, "Face ID didn't unlock Ovenlight")
     }
 
     @MainActor
@@ -109,8 +157,16 @@ final class PullHomeTests: XCTestCase {
             """.utf8)
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
-                connection.send(content: page, completion: .contentProcessed { _ in connection.cancel() })
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [answers] _, _, _, _ in
+                let holding = answers.withLock { state in
+                    if state.holding { state.open.append(connection) }
+                    return state.holding
+                }
+                if holding {
+                    connection.send(content: page, isComplete: false, completion: .contentProcessed { _ in })
+                } else {
+                    connection.send(content: page, completion: .contentProcessed { _ in connection.cancel() })
+                }
             }
         }
         server = listener

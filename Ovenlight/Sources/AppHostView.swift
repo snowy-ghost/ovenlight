@@ -111,8 +111,9 @@ private struct AppPage: View {
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
                         .allowsHitTesting(coordinator.pageShows && nodeAction == nil)
-                        // A page under the node's screen is out of reach, for VoiceOver too.
-                        .accessibilityHidden(nodeAction != nil)
+                        // A page under the node's screen, the placeholder or a load error is out of
+                        // reach, for VoiceOver too.
+                        .accessibilityHidden(nodeAction != nil || !coordinator.pageShows || coordinator.loadError != nil)
                     // A zIndex keeps each of these over the page as it fades out: without one,
                     // SwiftUI draws a view leaving a ZStack behind its siblings.
                     if let nodeAction {
