@@ -591,9 +591,9 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   proxy reports each to the page (`FrontProxy.calls`, `WebViewPool.called`); a copy's
   calls and cut tunnels report nothing. A miss starts a look every 3 seconds, and only one
   still missing 3 seconds after the miss makes the capsule and handle say Can't reach
-  (`CallWatch`); one call that failed never shows, nor a miss within 3 seconds of a reach.
-  A look goes to the computer only through a ready node with the network up. While the
-  node is starting it waits, up to `AppLoadGate.nodeTimeout`, and sign-in or approval
+  (`CallWatch`). One call that failed never shows, nor does a miss within 3 seconds of a
+  reach. A look goes to the computer only through a ready node with the network up. While
+  the node is starting it waits, up to `AppLoadGate.nodeTimeout`, and sign-in or approval
   ends it, since they have their own screens (`AppLoadGate.liveLook`, which the still-live
   check shares). Over a live page the band never grows: the handle's tag hangs just below
   the status bar, in the strip the handle reaches into. Its tap explains, with Try Again,

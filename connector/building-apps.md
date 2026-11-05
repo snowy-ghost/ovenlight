@@ -484,10 +484,10 @@ The computer can also go away while a page is open. Opening a page, reloading or
 form then opens the copy if there is one. If not, Ovenlight says it can't reach the
 computer. A fetch or WebSocket from the page already open fails as it would in any
 browser, with no answer, so catch it and keep what the person entered. Ovenlight watches
-those calls to the app's own address too. When one fails or goes unanswered, Ovenlight
-checks the computer itself, so a slow answer or a long poll never shows anything. When the
-computer still can't be reached a few seconds later, Ovenlight's pill and handle say so and
-offer to try again, and the page stays as it is.
+the page's calls to the app's own address too. When one fails or goes unanswered, Ovenlight
+checks the computer itself, so a slow answer or a long poll shows nothing. If the computer
+still can't be reached a few seconds later, Ovenlight's pill and handle say so and offer to
+try again, and the page stays as it is.
 
 ## Receive a share
 
