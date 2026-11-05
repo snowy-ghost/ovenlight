@@ -86,7 +86,7 @@ private struct AppPage: View {
             ?? Color(.systemBackground)
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
-        let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, tag: label != nil)
+        let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, label: label)
         ZStack {
             (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
                 .ignoresSafeArea()
@@ -329,7 +329,7 @@ private struct AppPage: View {
 
     /// What the chrome says of a live page whose calls can't reach its computer (see `CallWatch`).
     private var callsLabel: CopyLabel? {
-        guard coordinator.calls.failing, coordinator.copyMade == nil, coordinator.hasLoadedOnce else { return nil }
+        guard coordinator.calls.failing else { return nil }
         return CopyLabel(cantReach: app.sharedBy, looking: coordinator.calls.looking && network.isSatisfied)
     }
 

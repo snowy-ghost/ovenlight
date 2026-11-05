@@ -98,8 +98,6 @@ final class FrontProxy: @unchecked Sendable {
         set { lock.withLock { _calls = newValue } }
     }
     private var _calls: (@Sendable (UUID, String, Bool) -> Void)?
-    /// How long a call on an open connection waits for an answer. Settable for tests.
-    var answerWait = Splice.answerWait
 
     /// Starts listening, unless it already is. iOS can reclaim a suspended app's listener:
     /// one that failed is replaced, on a new port with a new credential, and the result says
@@ -265,7 +263,7 @@ final class FrontProxy: @unchecked Sendable {
             // A cut that came meanwhile already closed both, so there's nothing to splice.
             guard lock.withLock({ tunnels[id] != nil }) else { throw KeepWarmNetError.closed }
             watchdog.cancel()
-            Splice(client, next, answerWait: answerWait, unanswered: unanswered) { [weak self] in self?.untrack(id) }.start(awaiting: true)
+            Splice(client, next, unanswered: unanswered) { [weak self] in self?.untrack(id) }.start()
         } catch {
             if case .socks(let code) = error as? KeepWarmNetError {
                 try? await client.send(SOCKS5.reply(SOCKS5.Reply(rawValue: code) ?? .generalFailure))

@@ -140,14 +140,14 @@ extension NWConnection {
 /// using, which fails no dial. A send that follows `b`'s own bytes within `replyWindow` answers
 /// them (a pong, a flow-control update) and waits for nothing.
 final class Splice: @unchecked Sendable {
-    static let answerWait: TimeInterval = 5
+    /// Shorter in tests.
+    nonisolated(unsafe) static var answerWait: TimeInterval = 5
     static let replyWindow: TimeInterval = 1
 
     private let a: NWConnection
     private let b: NWConnection
     private let ended: @Sendable () -> Void
     private let unanswered: (@Sendable () -> Void)?
-    private let answerWait: TimeInterval
     private let lock = NSLock()
     private let once = Once()
     private var open = 2
@@ -158,19 +158,16 @@ final class Splice: @unchecked Sendable {
     private var heard = Date.distantPast
     private var over = false
 
-    /// `answerWait` is shorter in tests.
-    init(_ a: NWConnection, _ b: NWConnection, answerWait: TimeInterval = Splice.answerWait,
-         unanswered: (@Sendable () -> Void)? = nil, ended: @escaping @Sendable () -> Void = {}) {
+    init(_ a: NWConnection, _ b: NWConnection, unanswered: (@Sendable () -> Void)? = nil, ended: @escaping @Sendable () -> Void = {}) {
         self.a = a
         self.b = b
-        self.answerWait = answerWait
         self.unanswered = unanswered
         self.ended = ended
     }
 
-    /// `awaiting` when `a` has just sent `b` bytes of its own, which wait for an answer too.
-    func start(awaiting: Bool = false) {
-        if awaiting { waitForAnswer() }
+    /// `a` has just sent `b` bytes of its own, which wait for an answer too.
+    func start() {
+        waitForAnswer()
         pump(from: a, to: b)
         pump(from: b, to: a)
     }
@@ -192,7 +189,7 @@ final class Splice: @unchecked Sendable {
             return waits
         }
         guard let wait else { return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + answerWait) { [weak self] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.answerWait) { [weak self] in
             guard let self else { return }
             let due = lock.withLock {
                 guard self.waitingFor == wait else { return false }

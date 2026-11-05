@@ -97,6 +97,20 @@ enum class AppLoadGate {
         val quietRetryInterval: Duration = 3.seconds
 
         /**
+         * What a look for a live page's computer makes of the node, for the check as the page
+         * comes back and the look after a call that missed ([AppPage.checkStillLive],
+         * [AppPage.called]). Only a ready node on a phone that's online can tell whether the
+         * computer answers. Sign-in and approval have their own screens. Anything else is the
+         * phone's side (the node starting, connecting, retrying, failed, or the phone offline):
+         * the look waits, up to [nodeTimeout].
+         */
+        fun liveLook(state: NodeState, online: Boolean): LiveLook = when {
+            state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval -> LiveLook.Stop
+            state == NodeState.Ready && online -> LiveLook.Probe
+            else -> LiveLook.Wait
+        }
+
+        /**
          * The connector answered for the app, but the app itself isn't running on its computer:
          * every released connector sends a plain-text 502 with the code `unavailable`. The probe
          * can't tell, since the connector answers it.
@@ -129,24 +143,44 @@ enum class AppLoadGate {
  * the core's proxy saw of them ([TailnetCore.called]). A call that missed starts a look for the
  * computer, and only a look that still can't reach it [confirm] after the miss makes it
  * [failing], so one call that failed doesn't flash a word. A call or a look that reaches it
- * clears it at once.
+ * clears it at once, and a miss within [confirm] of one starts no look.
  */
 data class CallWatch(
     val missedSince: TimeMark? = null,
     val failing: Boolean = false,
     /** Try again is looking, until the look's answer. */
     val looking: Boolean = false,
+    val reachedAt: TimeMark? = null,
 ) {
-    /** A call that missed: the watch with a look starting, or null when one is already under way. */
-    fun missed(now: TimeMark): CallWatch? = if (missedSince != null) null else copy(missedSince = now)
+    /**
+     * A call that missed: the watch with a look starting, or null when one is already under way
+     * or the computer just answered.
+     */
+    fun missed(now: TimeMark): CallWatch? =
+        if (missedSince != null || reachedAt?.let { it.elapsedNow() < confirm } == true) null else copy(missedSince = now)
 
     /** A look that couldn't reach the computer. */
     fun lookMissed(): CallWatch = copy(looking = false, failing = failing || missedSince?.let { it.elapsedNow() >= confirm } == true)
+
+    /** A call or a look reached the computer. */
+    fun reached(now: TimeMark): CallWatch = CallWatch(reachedAt = now)
+
+    /** What the chrome shows of it. */
+    val shown: CallWatch get() = CallWatch(failing = failing, looking = looking)
+
+    /**
+     * The look stopped, the page off screen or Ovenlight away: a miss not yet confirmed goes,
+     * and a confirmed one stands unsaid, so a look on return says it again or clears it quietly.
+     */
+    fun paused(): CallWatch = if (failing) copy(failing = false, looking = false) else CallWatch(reachedAt = reachedAt)
 
     companion object {
         val confirm: Duration = AppLoadGate.quietRetryInterval
     }
 }
+
+/** See [AppLoadGate.liveLook]. */
+enum class LiveLook { Probe, Wait, Stop }
 
 /**
  * The gate's [AppLoadGate.nodeTimeout], counted only while the node is busy: a sign-in or an

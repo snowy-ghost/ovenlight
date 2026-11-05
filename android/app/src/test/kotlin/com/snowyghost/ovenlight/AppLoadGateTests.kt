@@ -120,4 +120,15 @@ class AppLoadGateTests {
         assertTrue(failing.failing)
         assertFalse("Try again's look has its answer", failing.looking)
     }
+
+    /** A miss within [CallWatch.confirm] of a call or look that reached the computer starts no look. */
+    @Test
+    fun testAMissRightAfterTheComputerAnsweredStartsNoLook() {
+        val clock = TestTimeSource()
+        val watch = CallWatch().reached(clock.markNow())
+        clock += 1.seconds
+        assertEquals("a second after the computer answered", null, watch.missed(clock.markNow()))
+        clock += CallWatch.confirm - 1.seconds
+        assertTrue(watch.missed(clock.markNow()) != null)
+    }
 }

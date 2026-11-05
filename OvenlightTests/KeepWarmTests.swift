@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Network
 import os
@@ -1419,7 +1420,9 @@ final class KeepWarmWebTests: XCTestCase {
     /// didn't reach it: a computer gone to sleep under a connection a page keeps using fails no
     /// dial. One the computer answers, or that the page closes, says nothing more.
     func testACallLeftUnansweredSaysItDidntReachTheComputer() async throws {
-        front.answerWait = 0.3
+        let answerWait = Splice.answerWait
+        Splice.answerWait = 0.3
+        defer { Splice.answerWait = answerWait }
         let calls = watchCalls()
         node.accepts = true
         let (silent, _) = try await call()
@@ -2460,6 +2463,13 @@ final class DecisionLog: NSObject, WKNavigationDelegate {
 final class KeepWarmSessionTests: XCTestCase {
     private var windows: [UIWindow] = []
 
+    /// Ovenlight unlocked and in front, as `CoordinatorLoadTests` has it, so a page in a window
+    /// is on screen whichever class runs first.
+    override func setUp() async throws {
+        for _ in 0..<300 where OverlayPresenter.installed == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try XCTUnwrap(OverlayPresenter.installed, "no lock window").update(isLocked: false, isActive: true)
+    }
+
     override func tearDown() async throws {
         windows.forEach { $0.isHidden = true }
     }
@@ -2826,25 +2836,99 @@ final class KeepWarmSessionTests: XCTestCase {
         coordinator.called(reached: false)
         XCTAssertEqual(coordinator.calls, CallWatch(), "a miss while Reload checks the path")
         coordinator.pretend(gate: .ready)
+        computerAway(node)
         coordinator.called(reached: false)
         XCTAssertNotNil(coordinator.calls.missedSince)
         XCTAssertFalse(coordinator.calls.failing, "one call that missed")
-        // Its node isn't up, so no look reaches the computer.
         for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(coordinator.calls.failing)
+        // Only what the chrome shows redraws the page: a look that still can't reach it doesn't.
+        let redraws = OSAllocatedUnfairLock(initialState: 0)
+        let watching = coordinator.objectWillChange.sink { _ in redraws.withLock { $0 += 1 } }
+        try await Task.sleep(for: .seconds(CallWatch.confirm + 1))
+        watching.cancel()
+        XCTAssertEqual(redraws.withLock { $0 }, 0, "a look that still missed redrew the page")
         let back = coordinator.backLive
         coordinator.called(reached: true)
-        XCTAssertEqual(coordinator.calls, CallWatch())
+        XCTAssertFalse(coordinator.calls.failing)
+        XCTAssertNil(coordinator.calls.missedSince)
         XCTAssertEqual(coordinator.backLive, back + 1)
 
+        try await Task.sleep(for: .seconds(CallWatch.confirm))
         coordinator.called(reached: false)
         for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
         computerBack(node)
         coordinator.tryCallsAgain()
         XCTAssertTrue(coordinator.calls.looking)
-        for _ in 0..<30 where coordinator.calls != CallWatch() { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertEqual(coordinator.calls, CallWatch(), "Try Again reached the computer")
+        for _ in 0..<30 where coordinator.calls.missedSince != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(coordinator.calls.failing, "Try Again reached the computer")
+        XCTAssertFalse(coordinator.calls.looking)
+        XCTAssertNil(coordinator.calls.missedSince)
         XCTAssertEqual(coordinator.backLive, back + 2)
+    }
+
+    /// The look after a call that missed gives the phone's own node time to come up, as the
+    /// check on a page's return does: a node starting or connecting isn't a computer that
+    /// doesn't answer, and sign-in and approval have their own screens. Through a ready node,
+    /// the computer not answering says so.
+    func testALivePagesCallsWaitForItsNodeBeforeSayingItCantReach() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        node.pretend(.start)
+        coordinator.called(reached: false)
+        try await Task.sleep(for: .seconds(5))
+        XCTAssertFalse(coordinator.calls.failing, "a node coming up isn't a computer that doesn't answer")
+        node.pretend(.backend(state: "NeedsMachineAuth", authURL: nil))
+        for _ in 0..<40 where coordinator.calls.missedSince != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.calls, CallWatch(), "approval has its own screen")
+        computerAway(node)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing, "a ready node's computer that doesn't answer")
+    }
+
+    /// A page off screen counts no miss, and one that leaves the screen before a look confirms
+    /// its miss drops it, so its return doesn't start on a miss from before. One that leaves
+    /// while it says Can't reach comes back saying nothing until a look: one that reaches the
+    /// computer clears it quietly, since this visit never heard it fail.
+    func testACallThatMissedAwayFromThePageWaitsForItsReturn() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let (coordinator, webView, holder) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        computerAway(node)
+        webView.removeFromSuperview()
+        coordinator.called(reached: false)
+        XCTAssertEqual(coordinator.calls, CallWatch(), "a miss off screen")
+        holder.addSubview(webView)
+        coordinator.called(reached: false)
+        XCTAssertNotNil(coordinator.calls.missedSince)
+        webView.removeFromSuperview()
+        for _ in 0..<50 where coordinator.calls.missedSince != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.calls, CallWatch(), "the look stopped off screen and kept the miss")
+
+        holder.addSubview(webView)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing)
+        webView.removeFromSuperview()
+        for _ in 0..<50 where coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(coordinator.calls.failing, "off screen, it still says Can't reach")
+        XCTAssertNotNil(coordinator.calls.missedSince, "off screen, it forgot the computer didn't answer")
+        let back = coordinator.backLive
+        computerBack(node)
+        holder.addSubview(webView)
+        coordinator.appeared()
+        XCTAssertFalse(coordinator.calls.failing, "back on screen before a look")
+        for _ in 0..<50 where coordinator.calls.missedSince != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(coordinator.calls.missedSince, "the look on return didn't reach the computer")
+        XCTAssertEqual(coordinator.backLive, back, "live again, for a failure this visit never heard")
     }
 
     /// A copy shown because the app on its computer isn't responding, down or with pages that
@@ -2879,6 +2963,21 @@ final class KeepWarmSessionTests: XCTestCase {
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
         node.pretend(readyWith: StubProtocol.session())
+    }
+
+    /// `node` is up, and the app's computer doesn't answer through it.
+    private func computerAway(_ node: MembershipNode) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RefusedProtocol.self]
+        node.pretend(readyWith: URLSession(configuration: configuration))
+    }
+
+    /// Refuses every request, as a node does when the computer is away.
+    private final class RefusedProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)) }
+        override func stopLoading() {}
     }
 
     /// Ends the page's renderer, as iOS does, with the page open or its copy.

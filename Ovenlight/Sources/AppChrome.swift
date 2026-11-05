@@ -42,11 +42,13 @@ struct AppChrome: View {
 
     /// How far the band reaches below the top safe area. Under a status bar with an island or
     /// a notch, the handle fits in the bar's area below it, so the page starts right under the
-    /// bar. A label's tag doesn't fit there. Beside a status bar down one side, the band holds
-    /// the handle below the top the status bar keeps.
-    static func bandBelowSafeArea(_ insets: EdgeInsets, tag: Bool) -> CGFloat {
+    /// bar. A copy's tag doesn't fit there, and comes with the copy, behind its placeholder.
+    /// A live page never moves: its calls' tag hangs in the strip the handle reaches into
+    /// (`ChromeHandle`). Beside a status bar down one side, the band holds the handle below
+    /// the top the status bar keeps.
+    static func bandBelowSafeArea(_ insets: EdgeInsets, label: CopyLabel?) -> CGFloat {
         if insets.statusBarEdge != nil { return statusBarTaps + handleHeight }
-        return insets.top > statusBarTaps && !tag ? 0 : handleHeight
+        return insets.top > statusBarTaps && label?.isCopy != true ? 0 : handleHeight
     }
 
     /// Whether the handle reaches into the page: where the band isn't wholly below a status bar
@@ -275,7 +277,8 @@ struct ChromeTip: Tip {
 private struct ChromeHandle: View {
     let header: Color
     /// The band's height below the top safe area (`AppChrome.bandBelowSafeArea`). With none,
-    /// the mark sits at the foot of the status bar's area, under the island or notch.
+    /// the mark sits at the foot of the status bar's area, under the island or notch, and a
+    /// tag hangs below it, in the strip that reaches into the page.
     let band: CGFloat
     let reachesIntoPage: Bool
     let tag: CopyLabel?
@@ -286,10 +289,11 @@ private struct ChromeHandle: View {
     var body: some View {
         Button(action: reveal) {
             VStack(spacing: 0) {
-                Group {
-                    if let tag {
+                ZStack(alignment: band == 0 ? .bottom : .center) {
+                    Color.clear
+                    if let tag, band > 0 {
                         CopyTag(tag: tag.tag, symbol: tag.symbol)
-                    } else {
+                    } else if tag == nil {
                         // 3:1 or more against any band, at its worst a mid grey: the threshold
                         // where dark and light marks contrast equally.
                         Capsule()
@@ -300,12 +304,15 @@ private struct ChromeHandle: View {
                 }
                 // The band's whole width takes the tap.
                 .frame(maxWidth: .infinity)
-                .frame(height: AppChrome.handleHeight, alignment: band == 0 ? .bottom : .center)
+                .frame(height: AppChrome.handleHeight)
                 .contentShape(Rectangle())
                 if reachesIntoPage {
-                    Color.clear
-                        .frame(width: 120, height: 28)
-                        .contentShape(Rectangle())
+                    ZStack(alignment: .top) {
+                        Color.clear
+                        if let tag, band == 0 { CopyTag(tag: tag.tag, symbol: tag.symbol) }
+                    }
+                    .frame(width: 120, height: 28)
+                    .contentShape(Rectangle())
                 }
             }
         }
