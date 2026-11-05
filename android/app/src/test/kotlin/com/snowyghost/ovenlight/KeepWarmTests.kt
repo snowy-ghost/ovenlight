@@ -1903,7 +1903,7 @@ class KeepWarmTests {
      * keys while the screen is up): its keyboard goes, and keys reach nothing under the screen.
      */
     @Test
-    fun testTheNodesScreenEndsTheTypingInThePageItCovers() {
+    fun testTakeKeysEndsTheTypingInAView() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         // A field stands in for the page: Robolectric's WebView never takes focus.
         val page = EditText(activity).also(activity::setContentView)
