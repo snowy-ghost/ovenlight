@@ -36,7 +36,7 @@ type Device struct {
 // BoxStarter (with its expiry). It returns the day's writes the relay says the purchase
 // has left, the relay's UTC day it counts them in, as days since 1970, and the purchase's
 // computers that wrote that day, this one included, or -1, 0 and 0 when it doesn't say
-// all three, or says more than 2^31 writes or computers.
+// all three, or says 2^31 writes or computers or more.
 func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) (left int, day int64, computers int, err error) {
 	header := boxHeader("application/octet-stream", proof, connector)
 	switch kind {
