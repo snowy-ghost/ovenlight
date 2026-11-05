@@ -390,8 +390,8 @@ left, 30 days at most.
   that answers without reading it can't take it for a request of its own, as long as the
   app honors that header ([app-contract.md](app-contract.md#read-each-request-body)).
 - `/__ovenlight/` never reaches the app.
-- **Admin API.** Owner only, and requests that change something need
-  `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
+- **Admin API.** Owner only, after the same `Host` and cross-site checks, and requests
+  that change something need `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
 
 ## Keep Warm
 
