@@ -1,0 +1,152 @@
+import notify
+import Network
+import XCTest
+
+/// The open app's way home, end to end, on iOS 26 without Reduce Motion, where the cover
+/// follows the finger: an app in the launcher, served from this test, opens with its chrome
+/// tucked away. Pulling down on the page brings the chrome out and stays in the app, a tap on
+/// the handle brings it out, and pulling down on All Apps or the handle goes back to the
+/// launcher (`PullsDown`).
+final class PullHomeTests: XCTestCase {
+    private let appName = "Pull Home"
+    private var server: NWListener?
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        let port = try await serve()
+        try await MainActor.run {
+            app = XCUIApplication()
+            try seed(port: port)
+        }
+        // Face ID, enrolled, so the lock a launch over saved apps brings takes a match.
+        var token: Int32 = 0
+        notify_register_check("com.apple.BiometricKit.enrollmentChanged", &token)
+        notify_set_state(token, 1)
+        notify_post("com.apple.BiometricKit.enrollmentChanged")
+        notify_cancel(token)
+    }
+
+    override func tearDown() async throws {
+        server?.cancel()
+        await MainActor.run { app?.terminate() }
+    }
+
+    @MainActor
+    func testThePageKeepsItsPullsAndTheChromeGoesHome() throws {
+        app.launch()
+        let locked = app.otherElements["Ovenlight is locked"]
+        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        for _ in 0..<10 where locked.exists {
+            notify_post("com.apple.BiometricKit_Sim.pearl.match")
+            if locked.waitForNonExistence(timeout: 2) { break }
+            // A new install asks to send notifications as it opens, which takes the launch's
+            // Face ID away: once the ask is answered, the lock's button asks for Face ID again.
+            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() } else { app.buttons["Unlock with Face ID"].tap() }
+        }
+        XCTAssertFalse(locked.exists, "Face ID didn't unlock Ovenlight")
+        let icon = app.buttons[appName], handle = app.buttons["Show App Menu"], allApps = app.buttons["All Apps"]
+        let page = app.webViews.firstMatch
+
+        open(icon)
+        // The first open's tip about the handle, on a new install. Tapped away, it closes for good.
+        if app.staticTexts["Your Apps Are Up Here"].waitForExistence(timeout: 5) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+        }
+        XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't tuck away")
+        pullDown(page)
+        XCTAssert(allApps.waitForExistence(timeout: 5), "a pull at the top of the page didn't bring the chrome out")
+        XCTAssertFalse(icon.isHittable, "a pull on the page went home")
+        pullDown(allApps)
+        XCTAssert(isHome(), "pulling down on All Apps didn't go home")
+
+        open(icon)
+        XCTAssert(handle.waitForExistence(timeout: 10), "the chrome didn't tuck away")
+        handle.tap()
+        XCTAssert(allApps.waitForExistence(timeout: 5), "a tap on the handle didn't bring the chrome out")
+        // A touch below the middle: XCUITest's tap on the web view element doesn't reach the page.
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        XCTAssert(handle.waitForExistence(timeout: 5), "a touch on the page didn't tuck the chrome away")
+        pullDown(handle)
+        XCTAssert(isHome(), "pulling down on the handle didn't go home")
+    }
+
+    @MainActor
+    private func open(_ icon: XCUIElement) {
+        XCTAssert(icon.waitForExistence(timeout: 10), "the app isn't in the launcher")
+        icon.tap()
+        XCTAssert(app.webViews.firstMatch.waitForExistence(timeout: 10), "the app didn't open")
+    }
+
+    @MainActor
+    private func pullDown(_ element: XCUIElement) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 400)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    /// Whether the open app's chrome goes, leaving the launcher.
+    @MainActor
+    private func isHome() -> Bool {
+        let chrome = ["Show App Menu", "All Apps"].map {
+            XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons[$0])
+        }
+        return XCTWaiter().wait(for: chrome, timeout: 5) == .completed && app.buttons[appName].isHittable
+    }
+
+    /// A page on this Mac's loopback, which debug builds open directly.
+    private func serve() async throws -> UInt16 {
+        let listener = try NWListener(using: .tcp, on: .any)
+        let page = Data("""
+            HTTP/1.1 200 OK\r
+            Content-Type: text/html\r
+            Connection: close\r
+            \r
+            <!doctype html><meta name="viewport" content="width=device-width"><title>Pull Home</title><p>Pull Home</p>
+            """.utf8)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+                connection.send(content: page, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        server = listener
+        return try await withCheckedThrowingContinuation { done in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: done.resume(returning: listener.port!.rawValue)
+                case .failed(let error): done.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.start(queue: .global())
+        }
+    }
+
+    /// Writes the launcher's one app into Ovenlight's container, beside this runner's own in
+    /// the simulator. xcodebuild installs Ovenlight at its first launch, which then finds no
+    /// saved apps, so this launches it once first if need be.
+    @MainActor
+    private func seed(port: UInt16) throws {
+        let files = FileManager.default
+        func container() throws -> URL? {
+            let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+            return try files.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil).first {
+                let metadata = NSDictionary(contentsOf: $0.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
+                return metadata?["MCMMetadataIdentifier"] as? String == "com.snowyghost.ovenlight"
+            }
+        }
+        if try container() == nil {
+            app.launch()
+            app.terminate()
+        }
+        let saved = try XCTUnwrap(try container(), "Ovenlight isn't installed")
+            .appendingPathComponent("Library/Application Support/Ovenlight")
+        try files.createDirectory(at: saved, withIntermediateDirectories: true)
+        let apps: [[String: Any]] = [[
+            "id": UUID().uuidString, "name": appName, "startURL": "http://localhost:\(port)/",
+            "dataStoreID": UUID().uuidString, "discovered": false, "isNew": false,
+        ]]
+        try JSONSerialization.data(withJSONObject: apps).write(to: saved.appendingPathComponent("apps.json"))
+    }
+}

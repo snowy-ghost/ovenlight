@@ -2460,6 +2460,14 @@ final class DecisionLog: NSObject, WKNavigationDelegate {
 final class KeepWarmSessionTests: XCTestCase {
     private var windows: [UIWindow] = []
 
+    /// Ovenlight unlocked and in front, as `CoordinatorLoadTests` has it: a copy goes live and
+    /// checks only on screen (`isOnScreen`), and a host launched in a simulator xcodebuild
+    /// boots itself never becomes active.
+    override func setUp() async throws {
+        for _ in 0..<300 where OverlayPresenter.installed == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try XCTUnwrap(OverlayPresenter.installed, "no lock window").update(isLocked: false, isActive: true)
+    }
+
     override func tearDown() async throws {
         windows.forEach { $0.isHidden = true }
     }

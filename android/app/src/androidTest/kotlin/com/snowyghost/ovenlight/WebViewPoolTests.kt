@@ -35,6 +35,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -769,6 +770,71 @@ class WebViewPoolTests {
             waitFor("the POST's redirect") { marks.containsKey("GET /thanks") }
             assertEquals("none", marks["POST /share"])
             assertEquals("none", marks["GET /thanks"])
+        } finally {
+            onMain { view.destroy() }
+            useProxy("http://${TailnetCore.proxyAddress}")
+            server.close()
+        }
+    }
+
+    /**
+     * Android only: what WebView reports of a redirected load, which [AppPage.loadedByGet] reads
+     * to know that a page lost to a failed load goes back to the page a redirect led to. Asked
+     * for by GET, that page counts, and after a form's POST it doesn't. A test server through the
+     * proxy, as above, since an app's own page would need its computer's certificate.
+     */
+    @Test
+    fun testARedirectedGetIsAPageToGoBackTo() {
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    val path = URI(reader.readLine().orEmpty().split(" ")[1]).path
+                    val lines = generateSequence { reader.readLine()?.takeIf { it.isNotEmpty() } }.toList()
+                    val length = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }?.substringAfter(':')?.trim()?.toInt() ?: 0
+                    repeat(length) { reader.read() }
+                    val answer = when (path) {
+                        "/old" -> "HTTP/1.1 303 See Other\r\nLocation: /notes\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        else -> "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    socket.getOutputStream().write(answer.toByteArray())
+                }
+            }
+        }
+        useProxy("http://127.0.0.1:${server.localPort}")
+        // What AppPage's client keeps of each load.
+        val request = AtomicReference<Pair<String, String>?>()
+        val finished = CopyOnWriteArrayList<Pair<String, String?>>()
+        val view = onMain {
+            WebView(context).apply {
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView, asked: WebResourceRequest): WebResourceResponse? {
+                        if (asked.isForMainFrame) request.set(AppPage.withoutFragment(asked.url.toString()) to asked.method)
+                        return null
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        finished += url to view.copyBackForwardList().currentItem?.takeIf { it.url == url }?.originalUrl
+                    }
+                }
+            }
+        }
+        try {
+            val old = "http://localhost:${server.localPort}/old"
+            val notes = "http://localhost:${server.localPort}/notes"
+            onMain { view.loadUrl(old) }
+            waitFor("the GET's redirect") { finished.isNotEmpty() }
+            val (url, originalUrl) = finished.single()
+            assertEquals(notes, url)
+            assertEquals(old, originalUrl)
+            assertTrue("a GET's redirect didn't count", AppPage.loadedByGet(request.get(), url, originalUrl, null))
+            finished.clear()
+            onMain { view.postUrl(old, "text=Soup".toByteArray()) }
+            waitFor("the POST's redirect") { finished.isNotEmpty() }
+            val (postedTo, postedFrom) = finished.single()
+            assertEquals(notes, postedTo)
+            assertFalse("a POST's redirect counted", AppPage.loadedByGet(request.get(), postedTo, postedFrom, null))
         } finally {
             onMain { view.destroy() }
             useProxy("http://${TailnetCore.proxyAddress}")

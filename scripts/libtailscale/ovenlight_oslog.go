@@ -38,19 +38,21 @@ var (
 
 // watchClose starts the watch and returns what ends it. The first stacks are read here, before
 // the close moves them, which waits on nothing but the runtime. They are written on goroutines
-// of their own, so a log that sticks can't hold a close up.
+// of their own, so a log that sticks can't hold a close up, to the sink this close started
+// with, which they never read again.
 func watchClose() (done func()) {
 	began := time.Now()
-	go logStacks("close is starting", readStacks())
+	sink := closeSink
+	go logStacks(sink, "close is starting", readStacks())
 	var late atomic.Bool
 	watch := time.AfterFunc(closeWatchAfter, func() {
 		late.Store(true)
-		logStacks("close is still waiting", readStacks())
+		logStacks(sink, "close is still waiting", readStacks())
 	})
 	return func() {
 		watch.Stop()
 		if late.Load() {
-			go closeSink(fmt.Sprintf("close returned after %s", time.Since(began).Round(time.Second)))
+			go sink(fmt.Sprintf("close returned after %s", time.Since(began).Round(time.Second)))
 		}
 	}
 }
@@ -65,10 +67,10 @@ func readStacks() string {
 	return string(buf[:n])
 }
 
-func logStacks(first, stacks string) {
-	closeSink(first)
+func logStacks(sink func(string), first, stacks string) {
+	sink(first)
 	for _, line := range stackLines(stacks) {
-		closeSink(line)
+		sink(line)
 	}
 }
 
