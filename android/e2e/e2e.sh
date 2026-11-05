@@ -429,10 +429,11 @@ absent() {
   while [[ $1 != -- ]]; do args+=("$1"); shift; done
   shift
   for i in 1 2 3 4 5; do
-    out=$("$@") || fail "$msg (and $1 failed)"
+    out=$("$@") || fail "$1 failed, so couldn't check: $msg"
     [[ -n $out || $1 != screen_text ]] && break
     sleep 1
   done
+  [[ $i != 5 || -n $out || $1 != screen_text ]] || fail "couldn't check, the screen dump stayed empty: $msg"
   ! printf '%s' "$out" | grep "${args[@]}" > /dev/null || fail "$msg"
 }
 # The bounds, "x1 y1 x2 y2", of the first element whose text or description is exactly $2, or
@@ -801,12 +802,15 @@ sys.exit(0 if nodes and not live else 1)'
     sleep 1
   done
   await_text 10 "Point at the invite code" Cancel || { shot guests-failed; fail "the scanner didn't open: $(screen_text | tr '\n' '|')"; }
-  scanning() { a shell dumpsys media.camera | tr -d '\r' | sed -n '/Active Camera Clients/,/Allowed user IDs/p' | grep "Client Package Name: $PKG," >/dev/null; }
+  scanning_out() { a shell dumpsys media.camera | tr -d '\r' | sed -n '/Active Camera Clients/,/Allowed user IDs/p'; }
+  scanning() { scanning_out | grep "Client Package Name: $PKG," >/dev/null; }
+  # A camera service that can't be read isn't a camera that is closed.
+  scanning_gone() { local out; out=$(scanning_out) || return 1; ! printf '%s' "$out" | grep "Client Package Name: $PKG," >/dev/null; }
   until_ok 15 scanning || fail "the scanner doesn't have the camera"
   shot guests-scanner
   tap_text Cancel
   await_text 10 "Scan invite code" || fail "Cancel didn't go back: $(screen_text | tr '\n' '|')"
-  until_ok 10 eval '! scanning' || fail "the camera is still open after Cancel"
+  until_ok 10 scanning_gone || fail "the camera is still open after Cancel"
   note "the camera was asked for once, the scanner had it, and Cancel went back and let it go"
 
   say "guests: no invite's key in the system log"
@@ -1029,13 +1033,16 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   return_to_front() { a shell input keyevent KEYCODE_HOME; sleep 2; a shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; }
   # Ovenlight's line before Android's question, once it shows within $1 seconds.
   asked_line() {
-    local seen
+    local seen saw=
     for i in $(seq 1 $1); do
-      seen=$(screen_text)
+      seen=$(screen_text) || return 2
+      [[ -z $seen ]] || saw=1
       if grep -qxE 'Unlock Ovenlight|Ovenlight is locked' <<<"$seen"; then a emu finger touch 1 >/dev/null; sleep 1; continue; fi
       grep 'can send notifications to your phone' <<<"$seen" | head -1 | grep . && return 0
       sleep 1
     done
+    # 1: no line, with a screen read; 2: no screen was read, so nothing can be said.
+    [[ -n $saw ]] || return 2
     return 1
   }
   # Ovenlight's line, then Android's question, both answered Allow, within $1 seconds; Android's
@@ -1094,14 +1101,15 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
     until_ok 120 registration owner $token 0 $owner_keys || fail "no registration for the owner's phone at token $token: $(cat $D/st/push.json 2>/dev/null)"
     key=$(registration owner $token 0 $owner_keys)
     if [[ $token == - ]]; then
-      ! logged "$since_open" "notifications: Firebase started" || fail "Ovenlight started Firebase with no Play services"
+      absent "Ovenlight started Firebase with no Play services" -F "notifications: Firebase started" -- a logcat -d -T "$since_open" -s Ovenlight
       note "registered in $((SECONDS - start)) s after the launch: a key and wakes, no address, alerts and the sleep alert off"
     else
       logged "$since_open" "notifications: Firebase started" || fail "no reply said push: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -10)"
       note "a reply said push, and the phone registered its FCM address $((SECONDS - start)) s after the launch, wakes on, alerts and the sleep alert off"
     fi
     if [[ $token == - ]]; then
-      ! line=$(asked_line 15) || { shot pilotlight-$pass-asked; fail "Ovenlight asked for notifications with no Play services: $line"; }
+      rc=0; line=$(asked_line 15) || rc=$?
+      ((rc == 1)) || { shot pilotlight-$pass-asked; fail "Ovenlight asked for notifications with no Play services, or the screen couldn't be read (status $rc): $line"; }
       registration owner - 0 $owner_keys >/dev/null || fail "the registration changed: $(cat $D/st/push.json)"
       note "no question about notifications in 15 s, and the registration as it was"
     else
@@ -1987,7 +1995,7 @@ if [[ $SCENARIO == sharing ]]; then
     open_screen_lock
     a shell input text 1111; a shell input keyevent KEYCODE_ENTER
     KEEP_LOCK=1 await_text 20 "Invite for Ann" || { shot sharing-failed; fail "the screen lock entered, but no invite for Ann: $(screen_text | tr '\n' '|')"; }
-    ! locked || fail "a second prompt after the screen lock's own screen"
+    absent "a second prompt after the screen lock's own screen" -xE 'Unlock Ovenlight|Ovenlight is locked' -- screen_text
     note "the screen lock entered on its own screen made Ann's invite, with no second prompt"
     tap_text Close
     await_text 10 Recipes || fail "Close didn't close the invite"
@@ -2148,7 +2156,8 @@ assert q["v"] == ["2"] and q["group"] == ["1"] and "to" not in q and "sign" not 
     { shot groups-failed; fail "the owner's name wasn't refused: $(screen_text | tr '\n' '|')"; }
   note "Owen was refused as taken $((SECONDS - start)) s after Join"
   shot groups-name-taken
-  ! guests_json | python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Owen" for g in json.load(sys.stdin)["guests"]) else 1)' || fail "the connector made a guest named Owen"
+  json=$(guests_json) || fail "couldn't read the connector's guests"
+  ! python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Owen" for g in json.load(sys.stdin)["guests"]) else 1)' <<< "$json" || fail "the connector made a guest named Owen"
 
   say "groups: a free name joins"
   tap_class android.widget.EditText
@@ -2501,7 +2510,7 @@ if [[ $SCENARIO == signin ]]; then
   [[ $(front) == *$PKG* ]] || { shot signin-failed; fail "still behind the tab 30 s after the approval: $(front)"; }
   await_text 40 Recipes Pantry || { shot signin-failed; fail "back over the tab, but not connected: $(screen_text | tr '\n' '|')"; }
   note "Ovenlight came back over the tab by itself, connected"
-  ! bound $chrome_tabs $PKG || fail "still connected to Chrome once the phone is"
+  absent "still connected to Chrome once the phone is" -E "ProcessRecord\{[^}]* [0-9]+:$PKG/" -- a shell dumpsys activity services $chrome_tabs
   note "and it let Chrome go"
   shot signin-connected
   say "PASSED"
