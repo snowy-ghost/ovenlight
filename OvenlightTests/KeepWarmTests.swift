@@ -4121,6 +4121,17 @@ final class KeepWarmSessionTests: XCTestCase {
         try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "history.back()")
     }
 
+    /// The placeholder is up before the empty page replaces a live page that its copy opens
+    /// over, so the blank page's color is never the band's, nor remembered as the app's tint.
+    func testTheCoverIsUpBeforeTheEmptyPageStartsAsTheCopyOpens() async throws {
+        var shown: Bool?
+        let (_, opened) = try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "''", .started) { coordinator, _ in
+            shown = coordinator.pageShows
+        }
+        XCTAssertTrue(opened, "no copy")
+        XCTAssertEqual(shown, false, "the live page showed as the empty page started")
+    }
+
     /// The live page adds an entry to its history (pushState) as its copy opens, and WebKit
     /// keeps the live page under that entry. Back from the copy goes nowhere.
     func testBackDoesntBringALivePageThatMovedAsItsCopyOpened() async throws {

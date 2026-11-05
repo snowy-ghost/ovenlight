@@ -286,7 +286,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// an error's own words.
     private(set) var loadFailure: String?
     /// A page that stops counting as loaded stops watching its calls: its next one starts afresh.
-    @Published var hasLoadedOnce = false { didSet { if !hasLoadedOnce { endCalls() } } }
+    @Published var hasLoadedOnce = false { didSet { if !hasLoadedOnce { endCalls() } else { crossing = false } } }
+    /// The live page is giving way to its copy: the cover goes up before the empty page
+    /// replaces it (see `openCopy`). Ends as a page loads, or when the page doesn't give way.
+    @Published private(set) var crossing = false
+    /// Whether the person sees the page, rather than the placeholder over it.
+    var pageShows: Bool { hasLoadedOnce && !crossing }
     /// Counts the times the page on screen stopped counting as loaded, so an answer about an
     /// earlier page can't mark this one loaded (see `didFinish`).
     private var unloads = 0
@@ -949,7 +954,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // to its computer. One that doesn't give way, as when a navigation of its own takes
         // the empty page's place, stays live, and the copy doesn't open this time.
         let current = webView?.backForwardList.currentItem?.url
+        crossing = true
         guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped, !rendererEnds.stopped else {
+            crossing = false
             keepWarm.close()
             return false
         }

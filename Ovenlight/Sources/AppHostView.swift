@@ -82,7 +82,7 @@ private struct AppPage: View {
     var body: some View {
         let icon = registry.icon(for: app)
         // The page's header once it has loaded, and the one from its last load until then.
-        let band = (coordinator.hasLoadedOnce ? coordinator.headerColor.map(Color.init) : StatusBarTint.color(for: app, in: colorScheme))
+        let band = (coordinator.pageShows ? coordinator.headerColor.map(Color.init) : StatusBarTint.color(for: app, in: colorScheme))
             ?? Color(.systemBackground)
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
@@ -110,7 +110,7 @@ private struct AppPage: View {
                                          : .bottom)
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
-                        .allowsHitTesting(coordinator.hasLoadedOnce && nodeAction == nil)
+                        .allowsHitTesting(coordinator.pageShows && nodeAction == nil)
                         // A page under the node's screen is out of reach, for VoiceOver too.
                         .accessibilityHidden(nodeAction != nil)
                     // A zIndex keeps each of these over the page as it fades out: without one,
@@ -130,7 +130,7 @@ private struct AppPage: View {
                             onClose()
                         }
                         .zIndex(1)
-                    } else if !coordinator.hasLoadedOnce && coordinator.loadError == nil {
+                    } else if !coordinator.pageShows && coordinator.loadError == nil {
                         if let failure = gateFailure {
                             LoadErrorView(title: failure.title, message: failure.message,
                                           retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
@@ -138,8 +138,9 @@ private struct AppPage: View {
                                 .transition(.opacity)
                                 .zIndex(1)
                         } else {
+                            // Up at once and opaque, so nothing under it shows as it changes.
                             LaunchPlaceholder(app: app, icon: icon)
-                                .transition(.opacity)
+                                .transition(.asymmetric(insertion: .identity, removal: .opacity))
                                 .zIndex(1)
                         }
                     }
@@ -155,13 +156,13 @@ private struct AppPage: View {
                 app: app,
                 icon: icon,
                 webView: webView,
-                isLoaded: coordinator.hasLoadedOnce,
+                isLoaded: coordinator.pageShows,
                 header: band,
                 actions: AppChromeActions(
                     home: onClose,
                     reload: { coordinator.reload() },
                     share: shareAction,
-                    sendFeedback: app.hasConnector && coordinator.hasLoadedOnce && coordinator.copyMade == nil
+                    sendFeedback: app.hasConnector && coordinator.pageShows && coordinator.copyMade == nil
                         ? { Task { await captureFeedback() } } : nil,
                     // A copy can't reach the computer that would take the note.
                     sendFeedbackUnavailable: app.hasConnector && coordinator.copyMade != nil
@@ -238,10 +239,10 @@ private struct AppPage: View {
         .animation(.easeOut(duration: 0.25), value: coordinator.notice)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
-        .animation(.easeOut(duration: 0.25), value: coordinator.hasLoadedOnce)
+        .animation(.easeOut(duration: 0.25), value: coordinator.pageShows)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)
         .animation(.easeOut(duration: 0.25), value: coordinator.gate)
-        .onChange(of: coordinator.hasLoadedOnce ? coordinator.headerColor : nil, initial: true) { _, header in
+        .onChange(of: coordinator.pageShows ? coordinator.headerColor : nil, initial: true) { _, header in
             if let header { StatusBarTint.remember(header, for: app, in: colorScheme) }
         }
         // All but the bottom, which the keyboard moves.
@@ -313,13 +314,13 @@ private struct AppPage: View {
             case .failed(let message): return message
             }
         }
-        guard !coordinator.hasLoadedOnce, let failure = gateFailure else { return nil }
+        guard !coordinator.pageShows, let failure = gateFailure else { return nil }
         return "\(failure.title). \(failure.message)"
     }
 
     /// What the chrome says of the copy on screen, if one is.
     private var copyLabel: CopyLabel? {
-        guard let made = coordinator.copyMade, coordinator.hasLoadedOnce else { return nil }
+        guard let made = coordinator.copyMade, coordinator.pageShows else { return nil }
         // Offline, the phone is what can't reach the computer, as Try Again's alert just said.
         return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive && network.isSatisfied, notSaved: notSaved,
                          downApp: coordinator.copyLooksForLive ? nil : app.name)
