@@ -52,8 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -466,6 +467,8 @@ private fun SleepAlertSheet(
     // A window put back while its picker is open, refused say, takes the picker with it.
     LaunchedEffect(quiet == null) { if (quiet == null) picking = null }
     val from = picking
+    // Read out here: inside the dialog, the window is the dialog's own.
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     if (quiet != null && from != null) {
         val start = if (from) quiet.from else quiet.to
         val picker = rememberTimePickerState(start.hour, start.minute, is24Hour)
@@ -486,7 +489,7 @@ private fun SleepAlertSheet(
             hours.problem?.let { Warning(it, Modifier.padding(bottom = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
             // The dial needs the height: a window under 300 dp tall types the time. A phone on its side
             // keeps the dial, which still leaves OK and Cancel showing at twice the text size.
-            if (LocalConfiguration.current.screenHeightDp.dp < TimePickerDialogDefaults.MinHeightForTimePicker) TimeInput(picker) else TimePicker(picker)
+            if (windowHeight < TimePickerDialogDefaults.MinHeightForTimePicker) TimeInput(picker) else TimePicker(picker)
         }
     }
 }

@@ -862,6 +862,8 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     val copyMade by page.copyMade.collectAsState()
     val looking by page.lookingForLive.collectAsState()
     // Only what the chrome shows of the calls recomposes it.
+    // The read is only the initial value: the collected flow maps the StateFlow, which emits its current value at once.
+    @SuppressLint("StateFlowValueCalledInComposition")
     val calls by remember(page) { page.calls.map { it.shown }.distinctUntilChanged() }.collectAsState(page.calls.value.shown)
     val online by TailnetCore.online.collectAsState()
     var notSaved by remember { mutableStateOf(false) }

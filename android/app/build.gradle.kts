@@ -301,6 +301,13 @@ android {
         abortOnError = true
         // The pins move only with the plan, and these checks ask the network.
         disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
+        // A false positive: coreAbis holds x86_64, and scripts/verify-bundle.sh requires it in the bundle.
+        disable += "ChromeOsAbiSupport"
+    }
+
+    bundle {
+        // The app has no language resource folders, so a split holds nothing, and englishQuantity sets a locale at runtime.
+        language { enableSplit = false }
     }
 }
 
