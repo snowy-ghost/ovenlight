@@ -2838,14 +2838,16 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.calls, CallWatch(), "a miss while Reload checks the path")
         coordinator.pretend(gate: .ready)
         computerAway(node)
+        let redraws = OSAllocatedUnfairLock(initialState: 0)
+        let watching = coordinator.objectWillChange.sink { _ in redraws.withLock { $0 += 1 } }
         coordinator.called(reached: false)
         XCTAssertNotNil(coordinator.calls.missedSince)
         XCTAssertFalse(coordinator.calls.failing, "one call that missed")
         for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(coordinator.calls.failing)
+        XCTAssertGreaterThanOrEqual(redraws.withLock { $0 }, 1, "Can't reach came without a redraw")
         // Only what the chrome shows redraws the page: a look that still can't reach it doesn't.
-        let redraws = OSAllocatedUnfairLock(initialState: 0)
-        let watching = coordinator.objectWillChange.sink { _ in redraws.withLock { $0 += 1 } }
+        redraws.withLock { $0 = 0 }
         try await Task.sleep(for: .seconds(CallWatch.confirm + 1))
         watching.cancel()
         XCTAssertEqual(redraws.withLock { $0 }, 0, "a look that still missed redrew the page")
@@ -2894,8 +2896,9 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A page off screen counts no miss, and one that leaves the screen before a look confirms
     /// its miss drops it, so its return doesn't start on a miss from before. One that leaves
-    /// while it says Can't reach comes back saying nothing until a look: one that reaches the
-    /// computer clears it quietly, since this visit never heard it fail.
+    /// while it says Can't reach comes back saying nothing until a look, which says it again
+    /// while the computer is still away, and clears it quietly once the computer answers, since
+    /// that visit never heard it fail.
     func testACallThatMissedAwayFromThePageWaitsForItsReturn() async throws {
         let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
         let node = MembershipNode(id: "keep-warm-session-test") { nil }
@@ -2923,10 +2926,17 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(coordinator.calls.failing, "off screen, it still says Can't reach")
         XCTAssertNotNil(coordinator.calls.missedSince, "off screen, it forgot the computer didn't answer")
         let back = coordinator.backLive
-        computerBack(node)
         holder.addSubview(webView)
         coordinator.appeared()
         XCTAssertFalse(coordinator.calls.failing, "back on screen before a look")
+        for _ in 0..<50 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing, "the look on return, still missing, said nothing")
+
+        webView.removeFromSuperview()
+        for _ in 0..<50 where coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        computerBack(node)
+        holder.addSubview(webView)
+        coordinator.appeared()
         for _ in 0..<50 where coordinator.calls.missedSince != nil { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertNil(coordinator.calls.missedSince, "the look on return didn't reach the computer")
         XCTAssertEqual(coordinator.backLive, back, "live again, for a failure this visit never heard")

@@ -357,13 +357,29 @@ class GuestCleanupTests {
     fun testSignInAndApprovalShowOverACopy() {
         val own = app("coach.tailabc123.ts.net", null)
         val login = NodeState.NeedsLogin(URI("https://login.example/a"))
-        assertEquals(NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(login, own, ownerEnabled = true, overCopy = true))
-        assertEquals(NodeActionOverlay.Action.OwnerApproval, NodeActionOverlay.action(NodeState.AwaitingApproval, own, ownerEnabled = true, overCopy = true))
-        assertNull(NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stopped), own, ownerEnabled = true, overCopy = true))
+        assertEquals(NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(login, own, ownerEnabled = true, overPage = true))
+        assertEquals(NodeActionOverlay.Action.OwnerApproval, NodeActionOverlay.action(NodeState.AwaitingApproval, own, ownerEnabled = true, overPage = true))
+        assertNull(NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stopped), own, ownerEnabled = true, overPage = true))
         assertEquals(
             "a stuck node, which no Try again restarts", NodeActionOverlay.Action.Failed(ConnectionCopy.stuck),
-            NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stuck), own, ownerEnabled = true, overCopy = true),
+            NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stuck), own, ownerEnabled = true, overPage = true),
         )
         assertEquals(NodeActionOverlay.Action.Failed(ConnectionCopy.stopped), NodeActionOverlay.action(NodeState.Failed(ConnectionCopy.stopped), own, ownerEnabled = true))
+    }
+
+    /** A live page that loaded gets the node's screen for sign-in, approval and a stuck node, as its copy does, since its calls' look ends at them. Another failure stays quiet, for the page's own Can't reach, and a load error says its own. */
+    @Test
+    fun testTheNodesScreenCoversALoadedLivePage() {
+        val own = app("coach.tailabc123.ts.net", null)
+        val login = NodeState.NeedsLogin(URI("https://login.example/a"))
+        fun cover(state: NodeState, error: String? = null, loaded: Boolean = true) =
+            Cover.of(error, loaded, copyShown = false, AppLoadGate.Ready, state, own, ownerEnabled = true) { "" }
+        assertEquals("a live page whose node needs sign-in says nothing", Cover.Node(NodeActionOverlay.Action.SignIn), cover(login))
+        assertEquals(Cover.Node(NodeActionOverlay.Action.OwnerApproval), cover(NodeState.AwaitingApproval))
+        assertEquals(Cover.Node(NodeActionOverlay.Action.Failed(ConnectionCopy.stuck)), cover(NodeState.Failed(ConnectionCopy.stuck)))
+        assertEquals(Cover.None, cover(NodeState.Failed("x")))
+        assertEquals(Cover.None, cover(NodeState.Ready))
+        assertEquals(Cover.Error("x"), cover(login, error = "x"))
+        assertEquals(Cover.Node(NodeActionOverlay.Action.Failed("x")), cover(NodeState.Failed("x"), loaded = false))
     }
 }
