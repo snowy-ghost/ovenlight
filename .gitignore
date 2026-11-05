@@ -29,3 +29,4 @@ keystore.properties
 
 # The Android e2e harness output
 /android/e2e/out/
+.DS_Store
