@@ -74,6 +74,22 @@ enum AppLoadGate: Equatable {
     /// Between quiet retries of an app whose computer is listed offline.
     static let quietRetryInterval: TimeInterval = 3
 
+    /// What a look for a live page's computer makes of the node, for the check as the page
+    /// comes back and the look after a call that missed (`checkStillLive`, `watchCalls`).
+    /// Only a ready node on a phone that's online can tell whether the computer answers.
+    /// Sign-in and approval have their own screens. Anything else is the phone's side (the
+    /// node starting, connecting, retrying, failed, or the phone offline): the look waits,
+    /// up to `nodeTimeout`.
+    enum LiveLook { case probe, wait, stop }
+
+    static func liveLook(_ state: NodeState, online: Bool) -> LiveLook {
+        switch state {
+        case .needsLogin, .awaitingApproval: .stop
+        case .ready where online: .probe
+        default: .wait
+        }
+    }
+
     /// The connector answered for the app, but the app itself isn't running on its computer:
     /// every released connector sends a plain-text 502 with the code `unavailable`. The
     /// probe can't tell, since the connector answers it.
@@ -125,7 +141,7 @@ enum AppLoadGate: Equatable {
 /// from what the node saw of them (`FrontProxy.calls`). A call that missed starts a look
 /// for the computer, and only a look that still can't reach it `confirm` after the miss
 /// makes it `failing`, so one call that failed doesn't flash a word. A call or a look that
-/// reaches it clears it at once.
+/// reaches it clears it at once, and a miss within `confirm` of one starts no look.
 struct CallWatch: Equatable {
     static let confirm = AppLoadGate.quietRetryInterval
 
@@ -133,10 +149,12 @@ struct CallWatch: Equatable {
     private(set) var failing = false
     /// Try Again is looking, until the look's answer.
     var looking = false
+    private(set) var reachedAt: Date?
 
-    /// A call that missed. True when it starts a look: one is already under way otherwise.
+    /// A call that missed. True when it starts a look: one is already under way otherwise,
+    /// or the computer just answered.
     mutating func missed(at now: Date) -> Bool {
-        guard missedSince == nil else { return false }
+        guard missedSince == nil, reachedAt.map({ now.timeIntervalSince($0) >= Self.confirm }) ?? true else { return false }
         missedSince = now
         return true
     }
@@ -145,6 +163,16 @@ struct CallWatch: Equatable {
     mutating func lookMissed(at now: Date) {
         looking = false
         if let missedSince, now.timeIntervalSince(missedSince) >= Self.confirm { failing = true }
+    }
+
+    /// A call or a look reached the computer.
+    mutating func reached(at now: Date) { self = CallWatch(reachedAt: now) }
+
+    /// The look stopped, the page off screen or Ovenlight away: a miss not yet confirmed goes,
+    /// and a confirmed one stands unsaid, so a look on return says it again or clears it
+    /// quietly.
+    mutating func paused() {
+        if failing { (failing, looking) = (false, false) } else { self = CallWatch(reachedAt: reachedAt) }
     }
 }
 

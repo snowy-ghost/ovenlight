@@ -1645,17 +1645,21 @@ final class StatusBarSideTests: XCTestCase {
     /// The band under the status bar: none under an island, the handle's height where the bar
     /// has no room for it, and the top the bar keeps as well beside a bar down one side.
     func testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom() {
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, tag: false), 0)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, tag: true), 20, "a label's tag")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), tag: false), 20,
+        let copy = CopyLabel(made: .now, owner: nil, looking: false, notSaved: false)
+        let calls = CopyLabel(cantReach: nil, looking: false)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, label: nil), 0)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, label: copy), 20, "a copy's tag")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, label: calls), 0, "a live page's calls tag moved the page")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), label: nil), 20,
                        "a Home button's status bar")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, tag: false), 20)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, tag: false), 40)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, tag: true), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, label: nil), 20)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, label: nil), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, label: copy), 40)
         // The handle reaches into the page only where the status bar takes touches over it.
-        for (insets, tag, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true), (duo, false, true),
-                                        (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), false, false)] {
-            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, tag: tag)), reaches, "\(insets) tag \(tag)")
+        for (insets, label, reaches) in [(iPhone, nil, true), (iPhone, copy, false), (iPhone, calls, true), (iPhoneOnItsSide, nil, true),
+                                          (duo, nil, true), (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), nil, false)] {
+            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, label: label)), reaches,
+                           "\(insets) \(label?.tag ?? "no label")")
         }
     }
 }
@@ -3263,6 +3267,16 @@ final class AppLoadGateTests: XCTestCase {
         watch.lookMissed(at: t0.addingTimeInterval(CallWatch.confirm))
         XCTAssertTrue(watch.failing)
         XCTAssertFalse(watch.looking, "Try Again's look has its answer")
+    }
+
+    /// A miss within `confirm` of a call or look that reached the computer starts no look: a
+    /// page retrying on its own every second doesn't probe the computer each time.
+    func testAMissRightAfterTheComputerAnsweredStartsNoLook() {
+        let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+        var watch = CallWatch()
+        watch.reached(at: t0)
+        XCTAssertFalse(watch.missed(at: t0.addingTimeInterval(1)), "a second after the computer answered")
+        XCTAssertTrue(watch.missed(at: t0.addingTimeInterval(CallWatch.confirm)))
     }
 
     private func run(_ events: [AppLoadGate.Event], from gate: AppLoadGate = .waiting) -> AppLoadGate {

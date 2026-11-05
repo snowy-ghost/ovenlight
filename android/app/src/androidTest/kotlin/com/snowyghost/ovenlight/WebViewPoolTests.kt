@@ -972,18 +972,104 @@ class WebViewPoolTests {
         waitFor("can't reach", 6_000) { onMain { page.calls.value.failing } }
         onMain {
             pool.called(page.routeKey, host, reached = true)
-            assertEquals(CallWatch(), page.calls.value)
+            assertFalse(page.calls.value.failing)
+            assertNull(page.calls.value.missedSince)
             assertEquals(back + 1, page.backLive.value)
-            pool.called(page.routeKey, host, reached = false)
         }
+        Thread.sleep(CallWatch.confirm.inWholeMilliseconds)
+        onMain { pool.called(page.routeKey, host, reached = false) }
         waitFor("can't reach again", 6_000) { onMain { page.calls.value.failing } }
         reachable.set(true)
         onMain {
             page.tryCallsAgain()
             assertTrue(page.calls.value.looking)
         }
-        waitFor("Try again reached the computer", 3_000) { onMain { page.calls.value == CallWatch() } }
-        assertEquals(back + 2, onMain { page.backLive.value })
+        waitFor("Try again reached the computer", 3_000) { onMain { page.calls.value.missedSince == null } }
+        onMain {
+            assertFalse(page.calls.value.failing)
+            assertFalse(page.calls.value.looking)
+            assertEquals(back + 2, page.backLive.value)
+        }
+    }
+
+    /**
+     * The look after a call that missed gives the phone's own node time to come up, as the check
+     * on a page's return does: a node that isn't up isn't a computer that doesn't answer, and
+     * sign-in and approval have their own screens.
+     */
+    @Test
+    fun testALivePagesCallsWaitForItsNodeBeforeSayingItCantReach() {
+        val app = recipes()
+        val host = Discovery.normalizedHost(app.host)
+        val page = open(app) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        runBlocking { nodes.owner.stop() }
+        onMain {
+            pool.onScreen = app.id
+            page.endLiveCheck()
+            pool.called(page.routeKey, host, reached = false)
+            assertNotNull(page.calls.value.missedSince)
+        }
+        Thread.sleep(5_000)
+        assertFalse("a node that isn't up isn't a computer that doesn't answer", onMain { page.calls.value.failing })
+        clients.status[Membership.ownerID] = status("NeedsMachineAuth")
+        runBlocking { nodes.owner.start() }
+        waitFor("approval has its own screen", 6_000) { onMain { page.calls.value == CallWatch() } }
+    }
+
+    /**
+     * A page off screen, or with Ovenlight away, counts no miss, and one that leaves the screen
+     * before a look confirms its miss drops it, so its return doesn't start on a miss from before.
+     * One that leaves while it says Can't reach comes back saying nothing until a look: one that
+     * reaches the computer clears it quietly, since this visit never heard it fail.
+     */
+    @Test
+    fun testACallThatMissedAwayFromThePageWaitsForItsReturn() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val host = Discovery.normalizedHost(app.host)
+        val page = open(app, reachable = reachable::get) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        try {
+            onMain {
+                pool.onScreen = app.id
+                // Only the calls' look: the live check would swap the page for its copy.
+                page.endLiveCheck()
+                pool.timersPaused = true
+                pool.called(page.routeKey, host, reached = false)
+                assertEquals("a miss with Ovenlight away", CallWatch(), page.calls.value)
+                pool.timersPaused = false
+                pool.onScreen = null
+                pool.called(page.routeKey, host, reached = false)
+                assertEquals("a miss off screen", CallWatch(), page.calls.value)
+                pool.onScreen = app.id
+                page.endLiveCheck()
+                pool.called(page.routeKey, host, reached = false)
+                assertNotNull(page.calls.value.missedSince)
+                pool.onScreen = null
+                assertEquals("the look stopped off screen and kept the miss", CallWatch(), page.calls.value)
+                pool.onScreen = app.id
+                page.endLiveCheck()
+                pool.called(page.routeKey, host, reached = false)
+            }
+            waitFor("can't reach", 6_000) { onMain { page.calls.value.failing } }
+            val back = onMain {
+                pool.onScreen = null
+                assertFalse("off screen, it still says Can't reach", page.calls.value.failing)
+                assertNotNull("off screen, it forgot the computer didn't answer", page.calls.value.missedSince)
+                page.backLive.value
+            }
+            reachable.set(true)
+            onMain {
+                pool.onScreen = app.id
+                assertFalse("back on screen before a look", page.calls.value.failing)
+            }
+            waitFor("the look on return reached the computer", 3_000) { onMain { page.calls.value.missedSince == null } }
+            assertEquals("live again, for a failure this visit never heard", back, onMain { page.backLive.value })
+        } finally {
+            onMain { pool.timersPaused = false }
+        }
     }
 
     /**

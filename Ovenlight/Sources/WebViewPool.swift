@@ -140,9 +140,9 @@ final class WebViewPool: ObservableObject {
     }
 
     /// Whether the app's live page loaded and shows no error, for the rating prompt: its copy
-    /// doesn't count.
+    /// doesn't count, nor a page whose calls can't reach its computer.
     func hasOpened(_ id: UUID) -> Bool {
-        coordinators[id].map { $0.hasLoadedOnce && $0.loadError == nil && $0.copyMade == nil } ?? false
+        coordinators[id].map { $0.hasLoadedOnce && $0.loadError == nil && $0.copyMade == nil && !$0.calls.failing } ?? false
     }
 
     /// What every app view gets, whichever app it shows.
@@ -308,8 +308,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// its computer again after they couldn't, so VoiceOver can say the app is live again.
     @Published private(set) var backLive = 0
     /// Whether the live page's own calls reach its computer, for its chrome to say when they
-    /// don't (see `called`).
-    @Published private(set) var calls = CallWatch()
+    /// don't (see `called`). Only what the chrome shows of it redraws the page.
+    private(set) var calls = CallWatch() {
+        willSet { if newValue.failing != calls.failing || newValue.looking != calls.looking { objectWillChange.send() } }
+    }
     /// Looks for the computer once a call missed (see `watchCalls`).
     private var callLook: Task<Void, Never>?
     /// Nil for an app Keep Warm can't serve.
@@ -442,7 +444,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                                                                 object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.liveCheck?.cancel()
-                self?.callLook?.cancel()
+                self?.pauseCalls()
             }
         })
     }
@@ -1156,11 +1158,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// What the node saw of one of the page's own calls to its computer (see
-    /// `WebViewPool.called`). Only a live page that loaded counts a miss: before it, the gate
-    /// says Can't Reach, and a copy says it can't reach the computer itself.
+    /// `WebViewPool.called`). Only a live page that loaded and is on screen counts a miss:
+    /// before it loads, the gate says Can't Reach, a copy says it can't reach the computer
+    /// itself, and the look on return checks a page that was away.
     func called(reached: Bool) {
         if reached { return callsReached() }
-        guard hasLoadedOnce, copyMade == nil, gate == .ready, node != nil, !stopped else { return }
+        guard hasLoadedOnce, copyMade == nil, gate == .ready, node != nil, !stopped, isOnScreen else { return }
         if calls.missed(at: .now) { watchCalls() }
     }
 
@@ -1174,17 +1177,27 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Looks for the computer every few seconds while the page is on screen, until a look or
-    /// a call reaches it. Off screen it stops, and the page's return looks again.
+    /// a call reaches it. A node that isn't ready gets `nodeTimeout` before its looks count
+    /// (see `AppLoadGate.liveLook`). Off screen it stops, and the page's return looks again.
     private func watchCalls() {
         guard let node else { return }
         callLook?.cancel()
         callLook = Task { [weak self] in
+            let start = Date.now
             while true {
-                guard let self, calls.missedSince != nil, isOnScreen, !stopped, !Task.isCancelled else { return }
-                let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
-                guard !Task.isCancelled, calls.missedSince != nil else { return }
-                if reach != .unreachable { return callsReached() }
-                calls.lookMissed(at: .now)
+                guard let self, calls.missedSince != nil, !stopped, !Task.isCancelled else { return }
+                guard isOnScreen else { return pauseCalls() }
+                switch AppLoadGate.liveLook(node.state, online: NetworkPath.shared.isSatisfied) {
+                case .stop:
+                    return endCalls()
+                case .probe:
+                    let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
+                    guard !Task.isCancelled, calls.missedSince != nil else { return }
+                    if reach != .unreachable { return callsReached() }
+                    calls.lookMissed(at: .now)
+                case .wait:
+                    if Date.now.timeIntervalSince(start) >= AppLoadGate.nodeTimeout { calls.lookMissed(at: .now) }
+                }
                 guard (try? await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval))) != nil else { return }
             }
         }
@@ -1192,13 +1205,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func callsReached() {
         let wasFailing = calls.failing
-        endCalls()
+        callLook?.cancel()
+        calls.reached(at: .now)
         if wasFailing { backLive += 1 }
+    }
+
+    /// The look stops as the page leaves the screen or Ovenlight goes away (see
+    /// `CallWatch.paused`).
+    private func pauseCalls() {
+        callLook?.cancel()
+        calls.paused()
     }
 
     private func endCalls() {
         callLook?.cancel()
-        if calls != CallWatch() { calls = CallWatch() }
+        calls = CallWatch()
     }
 
     /// A live page back on screen whose computer no longer answers gives way to its copy,
@@ -1221,17 +1242,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             checking: while true {
                 guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped,
                       isOnScreen else { return }
-                switch node.state {
-                case .needsLogin, .awaitingApproval:
-                    // Sign-in and approval have their own screens.
+                switch AppLoadGate.liveLook(node.state, online: NetworkPath.shared.isSatisfied) {
+                case .stop:
                     return
-                case .ready where NetworkPath.shared.isSatisfied:
+                case .probe:
                     let since = probingSince ?? .now
                     probingSince = since
                     if await node.canReach(app) != .unreachable { return }
                     if ContinuousClock.now - since >= .seconds(AppLoadGate.reachTimeout) { break checking }
-                default:
-                    // Connecting, starting again, failed, or the phone offline.
+                case .wait:
                     probingSince = nil
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }

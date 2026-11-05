@@ -860,7 +860,8 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     val dark = isSystemInDarkTheme()
     val copyMade by page.copyMade.collectAsState()
     val looking by page.lookingForLive.collectAsState()
-    val calls by page.calls.collectAsState()
+    // Only what the chrome shows of the calls recomposes it.
+    val calls by remember(page) { page.calls.map { it.shown }.distinctUntilChanged() }.collectAsState(page.calls.value.shown)
     val online by TailnetCore.online.collectAsState()
     var notSaved by remember { mutableStateOf(false) }
     var aboutCopy by remember { mutableStateOf(false) }
@@ -892,10 +893,11 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         }
     }
     LaunchedEffect(page) { page.backLive.drop(1).collect { launch { announcer.say(ConnectionCopy.liveAgain(app.name)) } } }
-    // And as calls stop reaching the computer, and again after each Try again that still can't.
+    // And as calls stop reaching the computer, and again after each Try again that still can't,
+    // unless the Can't Reach alert over the page just said so.
     LaunchedEffect(page) {
         page.calls.map { it.failing && !it.looking }.distinctUntilChanged().drop(1).collect { cantReach ->
-            if (cantReach) launch { announcer.say(ConnectionCopy.cantReachComputer(app.sharedBy)) }
+            if (cantReach && !page.cantReachAlert.value) launch { announcer.say(ConnectionCopy.cantReachComputer(app.sharedBy)) }
         }
     }
     LaunchedEffect(calls.failing) { if (!calls.failing) aboutCalls = false }
@@ -955,7 +957,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         header,
         label = copyMade?.takeIf { loaded }?.let { made ->
             CopyLabel.of(made, app.sharedBy, looking, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
-        } ?: if (calls.failing && copyMade == null && loaded) CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online) else null,
+        } ?: if (calls.failing) CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online) else null,
     )
     val made = copyMade
     if (aboutCopy && made != null) {

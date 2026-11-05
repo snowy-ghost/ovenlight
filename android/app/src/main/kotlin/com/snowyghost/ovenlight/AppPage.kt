@@ -118,7 +118,7 @@ class AppPage(
 
     /** The app's own page shows, live, with nothing wrong over it: a moment of success for the rating prompt. */
     val opened: Boolean
-        get() = opened(loaded.value, mutableCopyMade.value, error.value, cantReachAlert.value)
+        get() = opened(loaded.value, mutableCopyMade.value, error.value, cantReachAlert.value, mutableCalls.value.failing)
 
     /** While Try again or Reload looks for the computer under a copy (see [lookAgain]). */
     private val mutableLookingForLive = MutableStateFlow(false)
@@ -1109,17 +1109,17 @@ class AppPage(
             while (true) {
                 delay(1_000)
                 if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
-                val state = node.state.value
-                // Sign-in and approval have their own screens.
-                if (state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval) return@launch
-                if (state == NodeState.Ready && TailnetCore.online.value) {
-                    val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
-                    if (node.canReach(app) != Reach.Unreachable) return@launch
-                    if (since.elapsedNow() >= AppLoadGate.reachTimeout) break
-                } else {
-                    // Connecting, starting again, failed, or the phone offline.
-                    probingSince = null
-                    if (start.elapsedNow() >= AppLoadGate.nodeTimeout) break
+                when (AppLoadGate.liveLook(node.state.value, TailnetCore.online.value)) {
+                    LiveLook.Stop -> return@launch
+                    LiveLook.Probe -> {
+                        val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
+                        if (node.canReach(app) != Reach.Unreachable) return@launch
+                        if (since.elapsedNow() >= AppLoadGate.reachTimeout) break
+                    }
+                    LiveLook.Wait -> {
+                        probingSince = null
+                        if (start.elapsedNow() >= AppLoadGate.nodeTimeout) break
+                    }
                 }
             }
             val touched = view.lastTouch?.let { it >= back } == true
@@ -1131,11 +1131,13 @@ class AppPage(
     /**
      * The page left the screen, or Ovenlight left: the check ends, since off screen it would
      * swap a pooled page for its copy, and away it would count the time away against the
-     * computer. So does the look after a call that missed. The next [appeared] starts both again.
+     * computer. So does the look after a call that missed (see [CallWatch.paused]). The next
+     * [appeared] starts both again.
      */
     internal fun endLiveCheck() {
         liveCheck?.cancel()
         callLook?.cancel()
+        mutableCalls.value = mutableCalls.value.paused()
     }
 
     /**
@@ -1178,12 +1180,16 @@ class AppPage(
      * One of the live page's own calls to its host reached the computer or didn't, as the core's
      * proxy saw it ([TailnetCore.called]). One that missed starts a look for the computer; the
      * chrome says it can't be reached only once a look still can't, a moment later (see
-     * [CallWatch]). Only a live page counts: a copy's calls never reach the core, and the gate
-     * speaks for a page still loading.
+     * [CallWatch]). Only a live page on screen counts: a copy's calls never reach the core, the
+     * gate speaks for a page still loading, and the look on return checks a page that was away.
      */
     internal fun called(reached: Boolean) {
         if (reached) return callsReached()
-        if (!loaded.value || copyMade.value != null || mutableGate.value != AppLoadGate.Ready || node == null || destroyed) return
+        if (!loaded.value || copyMade.value != null || mutableGate.value != AppLoadGate.Ready || node == null || destroyed ||
+            !shown || pool.timersPaused
+        ) {
+            return
+        }
         mutableCalls.value.missed(TimeSource.Monotonic.markNow())?.let {
             mutableCalls.value = it
             watchCalls()
@@ -1203,16 +1209,27 @@ class AppPage(
         watchCalls()
     }
 
-    /** Looks for the computer every few seconds while a call's miss stands and the page is on screen. */
+    /**
+     * Looks for the computer every few seconds while a call's miss stands and the page is on
+     * screen. A node that isn't ready gets [AppLoadGate.nodeTimeout] before its looks count (see
+     * [AppLoadGate.liveLook]).
+     */
     private fun watchCalls() {
         val node = node ?: return
         callLook?.cancel()
         callLook = scope.launch {
+            val start = TimeSource.Monotonic.markNow()
             while (mutableCalls.value.missedSince != null && shown && !destroyed) {
-                val reach = if (nodeMayCarry) node.canReach(app) else Reach.Unreachable
-                if (mutableCalls.value.missedSince == null) return@launch
-                if (reach != Reach.Unreachable) return@launch callsReached()
-                mutableCalls.value = mutableCalls.value.lookMissed()
+                when (AppLoadGate.liveLook(node.state.value, TailnetCore.online.value)) {
+                    LiveLook.Stop -> return@launch endCalls()
+                    LiveLook.Probe -> {
+                        val reach = if (nodeMayCarry) node.canReach(app) else Reach.Unreachable
+                        if (mutableCalls.value.missedSince == null) return@launch
+                        if (reach != Reach.Unreachable) return@launch callsReached()
+                        mutableCalls.value = mutableCalls.value.lookMissed()
+                    }
+                    LiveLook.Wait -> if (start.elapsedNow() >= AppLoadGate.nodeTimeout) mutableCalls.value = mutableCalls.value.lookMissed()
+                }
                 delay(AppLoadGate.quietRetryInterval)
             }
         }
@@ -1220,7 +1237,8 @@ class AppPage(
 
     private fun callsReached() {
         val wasFailing = mutableCalls.value.failing
-        endCalls()
+        callLook?.cancel()
+        mutableCalls.value = mutableCalls.value.reached(TimeSource.Monotonic.markNow())
         if (wasFailing) mutableBackLive.value += 1
     }
 
@@ -1467,8 +1485,8 @@ class AppPage(
         private val lossesTogether = 60.seconds
 
         /** See [opened]: a loaded page counts only live, never as a Keep Warm copy, an error or Can't Reach. */
-        fun opened(loaded: Boolean, copyMade: Instant?, error: String?, cantReach: Boolean): Boolean =
-            loaded && copyMade == null && error == null && !cantReach
+        fun opened(loaded: Boolean, copyMade: Instant?, error: String?, cantReach: Boolean, callsFailing: Boolean): Boolean =
+            loaded && copyMade == null && error == null && !cantReach && !callsFailing
 
         /** See [reopened]: a page that didn't load tries again, unless its renderer keeps ending. */
         fun retriesOnReopen(loaded: Boolean, unreachable: Boolean, error: String?, rendererStopped: Boolean): Boolean =

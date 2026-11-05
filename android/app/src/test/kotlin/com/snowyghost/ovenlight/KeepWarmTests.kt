@@ -147,11 +147,15 @@ class KeepWarmTests {
     /** Only a live page is an opening the rating prompt counts: never the app's copy, an error or Can't Reach. */
     @Test
     fun testACopyIsNoOpeningToRate() {
-        assertTrue("the live page", AppPage.opened(loaded = true, copyMade = null, error = null, cantReach = false))
-        assertFalse("the copy, with the computer down", AppPage.opened(loaded = true, copyMade = Instant.ofEpochSecond(1_000), error = null, cantReach = false))
-        assertFalse("can't reach after it loaded", AppPage.opened(loaded = true, copyMade = null, error = null, cantReach = true))
-        assertFalse("an error", AppPage.opened(loaded = true, copyMade = null, error = "Can't open", cantReach = false))
-        assertFalse("not loaded yet", AppPage.opened(loaded = false, copyMade = null, error = null, cantReach = false))
+        assertTrue("the live page", AppPage.opened(loaded = true, copyMade = null, error = null, cantReach = false, callsFailing = false))
+        assertFalse(
+            "the copy, with the computer down",
+            AppPage.opened(loaded = true, copyMade = Instant.ofEpochSecond(1_000), error = null, cantReach = false, callsFailing = false),
+        )
+        assertFalse("can't reach after it loaded", AppPage.opened(loaded = true, copyMade = null, error = null, cantReach = true, callsFailing = false))
+        assertFalse("its calls can't reach the computer", AppPage.opened(loaded = true, copyMade = null, error = null, cantReach = false, callsFailing = true))
+        assertFalse("an error", AppPage.opened(loaded = true, copyMade = null, error = "Can't open", cantReach = false, callsFailing = false))
+        assertFalse("not loaded yet", AppPage.opened(loaded = false, copyMade = null, error = null, cantReach = false, callsFailing = false))
     }
 
     /**

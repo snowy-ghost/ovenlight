@@ -558,8 +558,7 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 - **The open app** starts below a band at the top (`AppChrome.bandBelowSafeArea`), the
   status bar's height under an island or notch, where the handle sits below the cutout.
   The band adds the handle's 20 points (`AppChrome.handleHeight`) under a Home button's
-  status bar, under a label's tag (a copy, or calls that can't reach the computer), on a
-  phone on its side, and on the iPhone Duo below the top 20
+  status bar, over a copy, on a phone on its side, and on the iPhone Duo below the top 20
   points iOS keeps for the status bar there though the bar runs down a side
   (`AppChrome.statusBarTaps`). It is painted in the page's header color: its
   `theme-color`, else its background, and before the first load the one remembered from
@@ -579,7 +578,7 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   back. The status bar takes the taps on it, and a pull from the screen's top edge opens
   Notification Center, so the handle's tap and pull also reach 28 points into the
   page at its middle, 120 wide (`AppChrome.reachesIntoPage`). A band wholly below a status
-  bar at the top, a Home button's or under a tag, needs no reach. Tapping the status bar
+  bar at the top, a Home button's or over a copy, needs no reach. Tapping the status bar
   scrolls the page to the top, as iOS does, and leaves the chrome alone. Ovenlight removes
   WebRTC and WebTransport from the page in every frame
   (`WebViewPool.noDirectConnections`), with the gaps that security.md names. Over a Keep
@@ -592,10 +591,17 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   proxy reports each to the page (`FrontProxy.calls`, `WebViewPool.called`); a copy's
   calls and cut tunnels report nothing. A miss starts a look every 3 seconds, and only one
   still missing 3 seconds after the miss makes the capsule and handle say Can't reach
-  (`CallWatch`); one call that failed never shows. Its tap explains, with Try Again, which
-  looks at once and leaves the page as it is. Any call or look that reaches the computer
-  clears it, and VoiceOver hears both changes. Reload and the page unloading start it
-  over, and the look stops off screen or away.
+  (`CallWatch`); one call that failed never shows, nor a miss within 3 seconds of a reach.
+  A look goes to the computer only through a ready node with the network up. While the
+  node is starting it waits, up to `AppLoadGate.nodeTimeout`, and sign-in or approval
+  ends it, since they have their own screens (`AppLoadGate.liveLook`, which the still-live
+  check shares). Over a live page the band never grows: the handle's tag hangs just below
+  the status bar, in the strip the handle reaches into. Its tap explains, with Try Again,
+  which looks at once and leaves the page as it is. A new connection that reaches the
+  computer, or a look, clears it, and VoiceOver hears both changes. Reload and the page
+  unloading start it over. Misses off screen are ignored, and the look stops off screen
+  or away, dropping a miss it hadn't confirmed. A Can't reach already showing clears
+  there, and the look on return says it again or clears it quietly.
 - **Lock.** What locking holds back is in [security.md](security.md#on-the-phone).
   `WebViewPool.stopCapture` ends the microphone and camera streams already running.
 - **Permissions.** Besides the camera (scanning invite codes, and pages when allowed) and
