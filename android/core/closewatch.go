@@ -25,10 +25,12 @@ var (
 // watchClose starts the watch and returns what ends it. The first stacks are read here, before
 // the close moves them, which waits on nothing but the runtime, unless the node is already
 // closed. A close of a closed node is still watched, as it can wait behind a hung one. The
-// stacks are written on goroutines of their own, so a log that sticks can't hold a close up.
+// stacks are written on goroutines of their own, so a log that sticks can't hold a close up,
+// to the sink this close started with, which they never read again.
 func watchClose(id string, closed bool) (done func()) {
 	began := time.Now()
-	sink := func(line string) { closeSink(id + ": " + line) }
+	log := closeSink
+	sink := func(line string) { log(id + ": " + line) }
 	if !closed {
 		go logStacks(sink, "close is starting", readStacks())
 	}
