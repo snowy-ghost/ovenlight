@@ -17,8 +17,8 @@ struct AppChromeActions {
     /// Apps someone shared: leave all of that person's apps.
     var leave: (owner: String, action: () -> Void)?
     var lock: () -> Void
-    /// While a copy shows: what it is, and Try Again.
-    var aboutCopy: () -> Void = {}
+    /// While the chrome has a label (`AppChrome.label`): what it means, and Try Again.
+    var aboutLabel: () -> Void = {}
     /// Apps served by an Ovenlight connector: whether this iPhone takes the app's
     /// notifications (Pilot Light), whether iOS Settings has them off for all of Ovenlight,
     /// and the switch.
@@ -42,11 +42,11 @@ struct AppChrome: View {
 
     /// How far the band reaches below the top safe area. Under a status bar with an island or
     /// a notch, the handle fits in the bar's area below it, so the page starts right under the
-    /// bar. A copy's tag doesn't fit there. Beside a status bar down one side, the band holds
+    /// bar. A label's tag doesn't fit there. Beside a status bar down one side, the band holds
     /// the handle below the top the status bar keeps.
-    static func bandBelowSafeArea(_ insets: EdgeInsets, copy: Bool) -> CGFloat {
+    static func bandBelowSafeArea(_ insets: EdgeInsets, tag: Bool) -> CGFloat {
         if insets.statusBarEdge != nil { return statusBarTaps + handleHeight }
-        return insets.top > statusBarTaps && !copy ? 0 : handleHeight
+        return insets.top > statusBarTaps && !tag ? 0 : handleHeight
     }
 
     /// Whether the handle reaches into the page: where the band isn't wholly below a status bar
@@ -62,8 +62,9 @@ struct AppChrome: View {
     /// The color under the handle, which takes the tone that reads on it.
     let header: Color
     let actions: AppChromeActions
-    /// What the chrome says of a copy on screen, if one is.
-    var copy: CopyLabel?
+    /// What the chrome says of a copy on screen, or of a live page's calls that can't reach
+    /// its computer.
+    var label: CopyLabel?
     /// `bandBelowSafeArea` and `reachesIntoPage`, for the handle.
     let band: CGFloat
     let reachesIntoPage: Bool
@@ -98,7 +99,7 @@ struct AppChrome: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
             if !isShown && !voiceOver {
-                ChromeHandle(header: header, band: band, reachesIntoPage: reachesIntoPage, copyTag: copy?.tag) { reveal() }
+                ChromeHandle(header: header, band: band, reachesIntoPage: reachesIntoPage, tag: label) { reveal() }
                     .transition(.opacity)
                     .modifier(PullsDown(back: actions.home))
             }
@@ -192,10 +193,10 @@ struct AppChrome: View {
                     Button(action: actions.lock) { Label("Lock Ovenlight", systemImage: "lock") }
                 }
             } label: {
-                // Beside a copy's label, the icon alone: the capsule has no room for the name.
+                // Beside a label, the icon alone: the capsule has no room for the name.
                 HStack(spacing: 7) {
                     AppIconView(app: app, image: icon, size: 22)
-                    if copy == nil {
+                    if label == nil {
                         Text(app.name)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
@@ -213,9 +214,9 @@ struct AppChrome: View {
             // The name alone: the viewer would draw the app's icon as a flat silhouette.
             .accessibilityShowsLargeContentViewer { Text(app.name) }
 
-            if let copy {
+            if let label {
                 Divider().frame(height: 18)
-                CopyLabelButton(label: copy, action: actions.aboutCopy)
+                CopyLabelButton(label: label, action: actions.aboutLabel)
             }
         }
         .foregroundStyle(.primary)
@@ -265,7 +266,7 @@ struct ChromeTip: Tip {
 
 /// What stays of the chrome while it's tucked away: a small handle at the top center, at the
 /// foot of the band, its whole width taking the tap. It works on any page, however the page
-/// scrolls. Over a copy, the handle is the copy's tag.
+/// scrolls. With a label, the handle is the label's tag.
 ///
 /// The status bar takes the taps on it (to scroll the page to the top), up to the handle's
 /// mark under an island, and a pull from the screen's top edge opens Notification Center, so
@@ -277,7 +278,7 @@ private struct ChromeHandle: View {
     /// the mark sits at the foot of the status bar's area, under the island or notch.
     let band: CGFloat
     let reachesIntoPage: Bool
-    let copyTag: String?
+    let tag: CopyLabel?
     let reveal: () -> Void
 
     @Environment(\.self) private var environment
@@ -286,8 +287,8 @@ private struct ChromeHandle: View {
         Button(action: reveal) {
             VStack(spacing: 0) {
                 Group {
-                    if let copyTag {
-                        CopyTag(tag: copyTag)
+                    if let tag {
+                        CopyTag(tag: tag.tag, symbol: tag.symbol)
                     } else {
                         // 3:1 or more against any band, at its worst a mid grey: the threshold
                         // where dark and light marks contrast equally.
@@ -310,9 +311,9 @@ private struct ChromeHandle: View {
         }
         .buttonStyle(.plain)
         .offset(y: band - AppChrome.handleHeight)
-        .accessibilityLabel(copyTag.map { "\($0). Show App Menu" } ?? "Show App Menu")
+        .accessibilityLabel(tag.map { "\($0.tag). Show App Menu" } ?? "Show App Menu")
         .accessibilityShowsLargeContentViewer {
-            if let copyTag { Label(copyTag, systemImage: CopyLabel.symbol) } else { Text("Show App Menu") }
+            if let tag { Label(tag.tag, systemImage: tag.symbol) } else { Text("Show App Menu") }
         }
     }
 }
