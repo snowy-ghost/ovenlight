@@ -102,10 +102,9 @@ start() { # avd port extra-flags...
 		> "$run/$serial.log" 2>&1 &
 	pid=$!
 	echo "$pid" > "$pidfile"
-	# Anything that fails from here, even an interrupt, stops this emulator. The port is
-	# expanded now: inside die, bash's sh would read $port as die's own. Callers that keep the
-	# emulator running clear the trap once they are done.
-	trap "stop $port" EXIT
+	# Anything that fails from here, even an interrupt, stops this emulator. Callers that keep
+	# the emulator running clear the trap once they are done.
+	trap 'stop "$port"' EXIT
 	i=0
 	until [ "$(sh_ getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
 		if ! kill -0 "$pid" 2> /dev/null; then
@@ -114,7 +113,7 @@ start() { # avd port extra-flags...
 			die "the emulator exited; see $run/$serial.log"
 		fi
 		i=$((i + 1))
-		[ "$i" -lt 300 ] || { stop "$port"; trap - EXIT; die "$serial didn't finish booting"; }
+		[ "$i" -lt 300 ] || die "$serial didn't finish booting"
 		sleep 1
 	done
 }
