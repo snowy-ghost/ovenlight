@@ -3,9 +3,9 @@ import ImageIO
 import LocalAuthentication
 import SwiftUI
 
-/// Face ID (or the passcode) before anything that changes who can open an app. An iPhone
-/// with no passcode has nothing to ask for, and Ovenlight already opens without one there
-/// (see `LockManager`).
+/// Face ID (or the passcode) before creating an invite, removing a guest or their device, moving a
+/// device or turning off Ovenlight's lock. An iPhone with no passcode has nothing to ask for, and
+/// Ovenlight already opens without one there (see `LockManager`).
 @MainActor
 enum OwnerAuth {
     /// The prompt is up. It makes Ovenlight inactive, which is no reason for the privacy

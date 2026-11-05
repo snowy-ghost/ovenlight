@@ -82,7 +82,7 @@ private struct AppPage: View {
     var body: some View {
         let icon = registry.icon(for: app)
         // The page's header once it has loaded, and the one from its last load until then.
-        let band = (coordinator.hasLoadedOnce ? coordinator.headerColor.map(Color.init) : StatusBarTint.color(for: app, in: colorScheme))
+        let band = (coordinator.pageShows ? coordinator.headerColor.map(Color.init) : StatusBarTint.color(for: app, in: colorScheme))
             ?? Color(.systemBackground)
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
@@ -103,14 +103,14 @@ private struct AppPage: View {
                     // it, and takes no touches until it has loaded.
                     WebViewContainer(webView: webView, onWindow: {
                         coordinator.appeared()
-                        webView.becomeFirstResponder()
+                        if nodeAction == nil { webView.becomeFirstResponder() }
                     })
                         .ignoresSafeArea(edges: coordinator.fitsCover
                                          ? Edge.Set([.bottom, .horizontal]).subtracting(statusBarEdge.map(Edge.Set.init) ?? [])
                                          : .bottom)
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
-                        .allowsHitTesting(coordinator.hasLoadedOnce && nodeAction == nil)
+                        .allowsHitTesting(coordinator.pageShows && nodeAction == nil)
                         // A page under the node's screen is out of reach, for VoiceOver too.
                         .accessibilityHidden(nodeAction != nil)
                     // A zIndex keeps each of these over the page as it fades out: without one,
@@ -130,7 +130,7 @@ private struct AppPage: View {
                             onClose()
                         }
                         .zIndex(1)
-                    } else if !coordinator.hasLoadedOnce && coordinator.loadError == nil {
+                    } else if !coordinator.pageShows && coordinator.loadError == nil {
                         if let failure = gateFailure {
                             LoadErrorView(title: failure.title, message: failure.message,
                                           retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
@@ -138,8 +138,9 @@ private struct AppPage: View {
                                 .transition(.opacity)
                                 .zIndex(1)
                         } else {
+                            // Up at once and opaque, so nothing under it shows as it changes.
                             LaunchPlaceholder(app: app, icon: icon)
-                                .transition(.opacity)
+                                .transition(.asymmetric(insertion: .identity, removal: .opacity))
                                 .zIndex(1)
                         }
                     }
@@ -155,16 +156,15 @@ private struct AppPage: View {
                 app: app,
                 icon: icon,
                 webView: webView,
-                isLoaded: coordinator.hasLoadedOnce,
+                isLoaded: coordinator.pageShows,
                 header: band,
                 actions: AppChromeActions(
                     home: onClose,
                     reload: { coordinator.reload() },
                     share: shareAction,
-                    sendFeedback: app.hasConnector && coordinator.hasLoadedOnce && coordinator.copyMade == nil
+                    sendFeedback: app.hasConnector && coordinator.pageShows && canReachComputer
                         ? { Task { await captureFeedback() } } : nil,
-                    // A copy can't reach the computer that would take the note.
-                    sendFeedbackUnavailable: app.hasConnector && coordinator.copyMade != nil
+                    sendFeedbackUnavailable: app.hasConnector && computerMissing
                         ? ConnectionCopy.feedbackWhenBack(owner: app.sharedBy) : nil,
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
@@ -235,13 +235,21 @@ private struct AppPage: View {
         .onChange(of: callsLabel != nil && !coordinator.calls.looking) { _, cantReach in
             if cantReach { AccessibilityNotification.Announcement(ConnectionCopy.cantReachComputer(owner: app.sharedBy)).post() }
         }
+        // The page under the node's screen takes no keys, nor keeps its keyboard up.
+        .onChange(of: nodeAction != nil) { _, covered in
+            if covered { webView.endEditing(true) }
+        }
+        // The alert's Try Again does nothing once the calls recover.
+        .onChange(of: coordinator.calls.failing) { _, failing in
+            if !failing { aboutCalls = false }
+        }
         .animation(.easeOut(duration: 0.25), value: coordinator.notice)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
-        .animation(.easeOut(duration: 0.25), value: coordinator.hasLoadedOnce)
+        .animation(.easeOut(duration: 0.25), value: coordinator.pageShows)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)
         .animation(.easeOut(duration: 0.25), value: coordinator.gate)
-        .onChange(of: coordinator.hasLoadedOnce ? coordinator.headerColor : nil, initial: true) { _, header in
+        .onChange(of: coordinator.pageShows ? coordinator.headerColor : nil, initial: true) { _, header in
             if let header { StatusBarTint.remember(header, for: app, in: colorScheme) }
         }
         // All but the bottom, which the keyboard moves.
@@ -313,13 +321,24 @@ private struct AppPage: View {
             case .failed(let message): return message
             }
         }
-        guard !coordinator.hasLoadedOnce, let failure = gateFailure else { return nil }
+        guard !coordinator.pageShows, let failure = gateFailure else { return nil }
         return "\(failure.title). \(failure.message)"
     }
 
+    /// Whether the computer is what a note can't reach: from a copy, under failing calls or a failed
+    /// node action. Under sign-in or approval it is the person's step that is missing, not the computer.
+    private var computerMissing: Bool {
+        if coordinator.copyMade != nil || coordinator.calls.failing { return true }
+        if case .failed = nodeAction?.action { return true }
+        return false
+    }
+
+    /// Whether a note to the computer could get there: not when it is missing, nor under the node's screen.
+    private var canReachComputer: Bool { !computerMissing && nodeAction == nil }
+
     /// What the chrome says of the copy on screen, if one is.
     private var copyLabel: CopyLabel? {
-        guard let made = coordinator.copyMade, coordinator.hasLoadedOnce else { return nil }
+        guard let made = coordinator.copyMade, coordinator.pageShows else { return nil }
         // Offline, the phone is what can't reach the computer, as Try Again's alert just said.
         return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive && network.isSatisfied, notSaved: notSaved,
                          downApp: coordinator.copyLooksForLive ? nil : app.name)

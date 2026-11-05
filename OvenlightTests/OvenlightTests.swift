@@ -1985,15 +1985,18 @@ final class AppRegistryTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? FileManager.default.moveItem(at: state, to: aside)
         defer { try? FileManager.default.moveItem(at: aside, to: state) }
-        let hook = nodes.onOwnerForgotten, logout = nodes.owner.sendLogout
-        defer {
-            nodes.onOwnerForgotten = hook
-            nodes.owner.sendLogout = logout
-        }
+        let (hook, logout, apps) = (nodes.onOwnerForgotten, nodes.owner.sendLogout, nodes.owner.launcherApps)
+        defer { (nodes.onOwnerForgotten, nodes.owner.sendLogout, nodes.owner.launcherApps) = (hook, logout, apps) }
         nodes.owner.sendLogout = { _ in }
         var states: [NodeState] = []
         let watch = nodes.owner.$state.sink { states.append($0) }
         defer { watch.cancel() }
+        // The removals read the apps once they start: the node is up by then, not only by the end.
+        var startedBeforeRemovals: Bool?
+        nodes.owner.launcherApps = {
+            if startedBeforeRemovals == nil { startedBeforeRemovals = states.contains(.starting) }
+            return []
+        }
         var startedFirst: Bool?
         nodes.onOwnerForgotten = { startedFirst = states.contains(.starting) }
 
@@ -2006,6 +2009,7 @@ final class AppRegistryTests: XCTestCase {
         nodes.pretend(ownerEnabled: false)
         XCTAssertFalse(nodes.owner.isRunning)
         await nodes.finishSignOut()
+        XCTAssertEqual(startedBeforeRemovals, true, "the removals began with the node down")
         XCTAssertEqual(startedFirst, true, "the node came up only to log out, with nothing to tell the computers through")
         XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "the saved login didn't log out")
         XCTAssertFalse(nodes.owner.isRunning)

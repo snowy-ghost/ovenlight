@@ -1457,6 +1457,12 @@ final class KeepWarmWebTests: XCTestCase {
         return try await connection.receive(exactly: 2)
     }
 
+    /// A name asked for in any spelling is the host the app's address names: what the pool's
+    /// calls and the copy's routing compare it with.
+    func testASocksTargetsNameIsTheNormalizedHost() {
+        XCTAssertEqual(SOCKS5.Target(address: .name("Recipe-Box.tailabc.ts.net."), port: 443).host, "recipe-box.tailabc.ts.net")
+    }
+
     /// A connection arriving as the copy server stops is closed, not left open.
     func testAConnectionArrivingAsTheCopyServerStopsIsClosed() async throws {
         let server = try await showCopy()
@@ -2758,17 +2764,99 @@ final class KeepWarmSessionTests: XCTestCase {
             let kept = try await run("return String(window.kept)", in: webView)
             XCTAssertNotEqual(kept, "yes", "the live page stayed at the copy's address")
             XCTAssertTrue(webView.allowsBackForwardNavigationGestures, "swipes stayed off")
+            for _ in 0..<200 where !coordinator.pageShows { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(coordinator.pageShows, "the cover stayed over the copy's page")
         } else {
             XCTAssertNil(coordinator.copyMade, "the pill over the live page")
             try await Task.sleep(for: WebCoordinator.clearingWait)
             if try await run("return String(window.kept)", in: webView) == "yes" {
-                if tapped { XCTAssertTrue(coordinator.hasLoadedOnce, "the live page went") }
+                if tapped { XCTAssertTrue(coordinator.pageShows, "the live page went, or stayed under the cover") }
             } else {
                 XCTAssertFalse(coordinator.hasLoadedOnce, "the empty page passed for the live one")
                 XCTAssertNotEqual(coordinator.gate, .ready, "the empty page stayed, with nothing on its way")
             }
         }
         return (webView, opened)
+    }
+
+    /// The guest's app open in Ovenlight's own screen for it, in a window that stays up, its
+    /// live page loaded: the page, its coordinator, and the window.
+    private func openScreen(body: String) async throws -> (WKWebView, WebCoordinator, UIWindow, MembershipNode) {
+        try await waitOutTheLaunchSweep()
+        let (guest, node) = try await guestApp()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: guest.name, host: appHost, slug: "recipes", membershipID: try XCTUnwrap(guest.membershipID),
+                                                   sharedBy: "Riley", dataStoreID: guest.dataStoreID))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: AppHostView(app: app, onClose: {}, onLeave: {})
+            .environmentObject(registry)
+            .environmentObject(NodeManager.shared)
+            .environmentObject(LockManager()))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            WebViewPool.shared.discard(app.id)
+        }
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        for _ in 0..<50 where webView.window == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(webView.window, "the page isn't in the screen")
+        try await simulateLive("/", body, in: webView)
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        return (webView, coordinator, window, node)
+    }
+
+    /// The node's own screen over a loaded live page ends the page's typing: its keyboard goes,
+    /// and keys reach nothing under the screen.
+    func testTheNodesScreenEndsTheTypingInThePageItCovers() async throws {
+        let (webView, _, _, node) = try await openScreen(body: "<input id='f'>")
+        addTeardownBlock { @MainActor in node.pretend(.stop) }
+        func focused() async throws -> String {
+            try await webView.evaluateJavaScript("String(document.hasFocus() && document.activeElement.id)") as? String ?? ""
+        }
+        webView.becomeFirstResponder()
+        _ = try await webView.evaluateJavaScript("document.getElementById('f').focus(); 1")
+        for _ in 0..<30 where try await focused() != "f" { try await Task.sleep(for: .milliseconds(100)) }
+        let typing = try await focused()
+        XCTAssertEqual(typing, "f", "the field didn't take focus")
+        node.pretend(.error(ConnectionCopy.stuck))
+        for _ in 0..<30 where try await focused() == "f" { try await Task.sleep(for: .milliseconds(100)) }
+        let covered = try await focused()
+        XCTAssertNotEqual(covered, "f", "the page under the node's screen kept its field")
+    }
+
+    /// The chrome's Can't reach alert closes once a call reaches the computer, rather than
+    /// staying up with a Try Again that does nothing.
+    func testTheCantReachAlertClosesOnceTheCallsRecover() async throws {
+        let (_, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
+        computerAway(node)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing)
+        func find(_ object: NSObject, _ matches: (String) -> Bool) -> NSObject? {
+            if object.isAccessibilityElement, matches(object.accessibilityLabel ?? "") { return object }
+            for element in object.accessibilityElements ?? [] { if let element = element as? NSObject, let found = find(element, matches) { return found } }
+            for view in (object as? UIView)?.subviews ?? [] { if let found = find(view, matches) { return found } }
+            return nil
+        }
+        // The chrome is tucked away: the handle, tapped, brings the capsule and its label out.
+        let words = ConnectionCopy.cantReachComputer(owner: "Riley")
+        for _ in 0..<50 where find(window, { $0.hasSuffix("Show App Menu") }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let handle = try XCTUnwrap(find(window) { $0.hasSuffix("Show App Menu") }, "the handle isn't in the screen")
+        XCTAssertTrue(handle.accessibilityActivate())
+        for _ in 0..<50 where find(window, { $0 == words }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let label = try XCTUnwrap(find(window) { $0 == words }, "Can't reach isn't in the chrome")
+        XCTAssertTrue(label.accessibilityActivate(), "the label didn't take the tap")
+        for _ in 0..<100 where window.rootViewController?.presentedViewController == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let alert = try XCTUnwrap(window.rootViewController?.presentedViewController as? UIAlertController, "the alert didn't come up")
+        XCTAssertEqual(alert.title, ConnectionCopy.cantReach("Recipe Box"))
+        computerBack(node)
+        coordinator.called(reached: true)
+        for _ in 0..<50 where window.rootViewController?.presentedViewController != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(window.rootViewController?.presentedViewController, "the alert stayed up after the calls recovered")
     }
 
     /// Loads a live page of the app at `path`, as its computer would answer.
@@ -4113,6 +4201,17 @@ final class KeepWarmSessionTests: XCTestCase {
     /// and WebKit stops the page's loads before it asks, the copy's page among them.
     func testTheCopysPageComesAfterTheLivePageStepsBackAsItOpens() async throws {
         try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "history.back()")
+    }
+
+    /// The placeholder is up before the empty page replaces a live page that its copy opens
+    /// over, so the blank page's color is never the band's, nor remembered as the app's tint.
+    func testTheCoverIsUpBeforeTheEmptyPageStartsAsTheCopyOpens() async throws {
+        var shown: Bool?
+        let (_, opened) = try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "''", .started) { coordinator, _ in
+            shown = coordinator.pageShows
+        }
+        XCTAssertTrue(opened, "no copy")
+        XCTAssertEqual(shown, false, "the live page showed as the empty page started")
     }
 
     /// The live page adds an entry to its history (pushState) as its copy opens, and WebKit

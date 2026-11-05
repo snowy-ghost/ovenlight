@@ -484,7 +484,9 @@ final class PushRegistration: NSObject, ObservableObject {
             if let misses { CopyMisses(defaults: defaults).clear(misses, for: host) }
             remember(notifies: on ? notifies.union([host]) : notifies.subtracting([host]))
         case .unsupported:
-            // A connector without Pilot Light: asked again at the next look.
+            // A connector without Pilot Light: asked again at the next look. Copies missed
+            // meanwhile aren't owed to the one that comes with the update.
+            CopyMisses(defaults: defaults).forget { $0 == host }
             remember(notifies: notifies.subtracting([host]))
         case .refused(let status, _):
             log.info("notifications: \(host, privacy: .private(mask: .hash)) refused the registration with \(status)")
