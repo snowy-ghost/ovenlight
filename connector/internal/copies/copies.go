@@ -728,6 +728,27 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	return man, answered, dropped, refused, nil
 }
 
+// LandsInCopy reports whether the redirects of a copy's start page, when it holds one,
+// end on a page it holds on host. One that doesn't is only a dead end, so it's no copy.
+func LandsInCopy(entries []Entry, host string) bool {
+	held := map[string]Entry{}
+	for _, e := range entries {
+		held[e.Path] = e
+	}
+	e, ok := held["/"]
+	for hops := 0; ok && isRedirect(e.Status); hops++ {
+		base, err := url.Parse(e.Path)
+		loc, locErr := url.Parse(e.Headers["Location"])
+		if err != nil || locErr != nil || !sameOrigin(e.Headers["Location"], host) || hops == len(entries) {
+			return false
+		}
+		if e, ok = held[base.ResolveReference(loc).RequestURI()]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // fetchOne asks the app for one path, and returns the body of an answer to keep, which
 // replay keeps or not in turn.
 func fetchOne(ctx context.Context, r Request, host string, fetch Fetch) (result, []byte) {

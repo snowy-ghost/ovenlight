@@ -99,7 +99,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if a.rootMoved.Load() {
-			http.Redirect(w, r, "/home", http.StatusFound)
+			http.Redirect(w, r, "/home", http.StatusTemporaryRedirect)
 			return
 		}
 		fallthrough
@@ -429,6 +429,26 @@ func TestGuestCopies(t *testing.T) {
 	// Someone who isn't a guest of the app is refused before any of this.
 	if rec := getAs(n, kimDev, copyPath); rec.Code != http.StatusForbidden {
 		t.Errorf("kim: %d", rec.Code)
+	}
+}
+
+// A start page that redirects to a page no copy can keep, as / to a no-store /home, leaves
+// only a dead end: there's no copy until the page can be kept.
+func TestCopyOfAStartPageRedirectingOutOfIt(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	a.rootMoved.Store(true)
+	a.noStore.Store(true)
+	getAs(n, ownerID, "/")
+	getAs(n, ownerID, "/home")
+	if rec := getAs(n, ownerID, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
+		t.Errorf("/home no-store: %d %s", rec.Code, rec.Body)
+	}
+	a.noStore.Store(false)
+	n.copies.Now = func() time.Time { return wireT0.Add(copies.Fresh) }
+	getAs(n, ownerID, "/home")
+	if rec := getAs(n, ownerID, copyPath); rec.Code != http.StatusOK {
+		t.Errorf("/home kept: %d %s", rec.Code, rec.Body)
 	}
 }
 

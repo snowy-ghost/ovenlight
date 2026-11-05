@@ -2151,7 +2151,11 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
 		defer cancel()
-		return n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
+		man, err := n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
+		if err == nil && !copies.LandsInCopy(man.Entries, j.host) {
+			return nil, copies.ErrNoCopy // the phone's last copy goes
+		}
+		return man, err
 	}
 	if j.inv == nil {
 		j.man, j.err = once(j.userID)
@@ -2242,7 +2246,7 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	keep, _ := starterPaths(j)
 	same := *j.man
 	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool { return !keep[e.Path] })
-	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
+	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) || !copies.LandsInCopy(same.Entries, j.host) {
 		return nil
 	}
 	hold := r.rec.Slots[j.key].Hold

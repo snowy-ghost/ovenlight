@@ -5352,6 +5352,24 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 	}
 }
 
+// A copy whose start page redirects to a page it can't keep, as / to a no-store /home, is
+// a dead end: an off goes over the phone's last copy instead.
+func TestMailboxSendsNoDeadEndCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
+	a.rootMoved.Store(true)
+	a.noStore.Store(true)
+	getAs(n, ownerID, "/")
+	getAs(n, ownerID, "/home")
+	s.write("coach")
+	s.live(10 * time.Minute)
+	if got := s.manifest(owner).Kind; got != mailbox.KindOff {
+		t.Errorf("the owner's slot with / redirecting to a no-store page: %s", got)
+	}
+}
+
 // An off that landed stays for its month when a copy written ahead over it never lands and
 // the phone's registration is lost, also after rounds that owed nothing while Sam's build
 // failed: the relay still holds the off, not a copy.
@@ -6386,8 +6404,8 @@ func TestStarterRelativeRefs(t *testing.T) {
 		{"/app.js", []string{"/", "/app.js"}, []string{"/", "/app.js"}},
 		{"my%20list", []string{"/", "/my%20list"}, []string{"/", "/my%20list"}},
 		// A redirect with a query: its sibling without one, a page the owner opened, isn't
-		// where it redirects.
-		{"/home?view=public", []string{"/", "/home", "/app.js"}, []string{"/"}},
+		// where it redirects, and a starter of the redirect alone is a dead end: none.
+		{"/home?view=public", []string{"/", "/home", "/app.js"}, nil},
 		// A redirect to a redirect: the chain's last page is where a browser shows the app.
 		{"chain", []string{"/", "/app", "/app/", "/app/app.js"}, []string{"/", "/app", "/app/", "/app/app.js"}},
 		// The stylesheet's url(photo.png) is /assets/photo.png, never /photo.png, though
@@ -6414,11 +6432,13 @@ func TestStarterRelativeRefs(t *testing.T) {
 			sam := s.invite("coach", "Sam")
 			s.round(0)
 			man := s.starterOf(sam)
-			if man == nil {
+			if man == nil && c.want != nil {
 				t.Fatal("no starter")
 			}
-			if got := entryPaths(*man); !slices.Equal(got, c.want) {
-				t.Errorf("the starter holds %v, want %v", got, c.want)
+			if man != nil {
+				if got := entryPaths(*man); !slices.Equal(got, c.want) {
+					t.Errorf("the starter holds %v, want %v", got, c.want)
+				}
 			}
 			sam.gone = true
 			s.d.cancelInvite(sam.invite.ID)

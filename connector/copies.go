@@ -158,6 +158,9 @@ func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	man, err := n.copies.Build(r.Context(), c.userID(), n.DNSName(), n.whoami(c), n.replayAs(c))
+	if err == nil && !copies.LandsInCopy(man.Entries, n.DNSName()) {
+		err = copies.ErrNoCopy
+	}
 	switch {
 	case errors.Is(err, copies.ErrNoCopy):
 		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("Keep Warm keeps no copy of %s for you: you haven't opened it in 30 days, or its start page can't be kept", n.App().Name))
