@@ -908,9 +908,10 @@ func coversGuests(host string, hosts map[string]string) bool {
 	return classifySource(host, hosts) != srcNoGuests
 }
 
-// isAllowAll reports the rule a new tailnet starts with: "*" reaching "*" on every port.
+// isAllowAll reports the rule a new tailnet starts with: "*" reaching "*" on every port,
+// with nothing else, such as an app capability.
 func isAllowAll(r rule) bool {
-	if len(r.src) != 1 || r.src[0].value != "*" || len(r.dst) != 1 {
+	if len(r.src) != 1 || r.src[0].value != "*" || len(r.dst) != 1 || r.extra {
 		return false
 	}
 	if r.section == "acls" {
