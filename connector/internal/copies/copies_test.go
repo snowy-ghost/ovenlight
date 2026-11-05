@@ -518,6 +518,35 @@ func TestAStartPageElsewhere(t *testing.T) {
 	}
 }
 
+// A start page that redirects to a page the copy can't hold, as / to a no-store
+// /dashboard, leaves only a dead end, so it's no copy until the page can be kept.
+func TestAStartPageRedirectingOutOfTheCopyIsNoCopy(t *testing.T) {
+	s, c := storeIn(t)
+	var noStore atomic.Bool
+	noStore.Store(true)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/dashboard", http.StatusTemporaryRedirect)
+			return
+		}
+		if noStore.Load() {
+			w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	opens(t, s, "sam", "/", "text/html")
+	if man, err := build(); !errors.Is(err, ErrNoCopy) {
+		t.Errorf("man = %+v, err = %v", man, err)
+	}
+	noStore.Store(false)
+	opens(t, s, "sam", "/dashboard", "text/html")
+	c.add(Fresh)
+	if man, err := build(); err != nil || entry(man, "/dashboard") == nil {
+		t.Errorf("with /dashboard kept: man = %+v, err = %v", man, err)
+	}
+}
+
 // What the app refuses along with the start page keeps its last answer while the
 // refusal may be a moment's, and is asked for again.
 func TestPathsRefusedWithTheStartPage(t *testing.T) {

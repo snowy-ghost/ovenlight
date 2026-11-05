@@ -69,8 +69,9 @@ var ErrUnavailable = errors.New("the app isn't answering")
 var ErrNoAnswer = fmt.Errorf("%w: no request got an answer", ErrUnavailable)
 
 // ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, whose start
-// page the app refused or answered with something a copy can't keep, or who was deleted,
-// even while it waited: the member has no copy, and their last one goes.
+// page the app refused, answered with something a copy can't keep or redirected to a page
+// the copy doesn't hold, or who was deleted, even while it waited: the member has no copy,
+// and their last one goes.
 var ErrNoCopy = errors.New("no copy of the app is kept for this person")
 
 // errDeleted is a build's write after its member or the whole store was deleted.
@@ -724,8 +725,32 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 		}
 		return nil, nil, nil, refused, ErrUnavailable
 	}
+	if start >= 0 && requests[start].Opened && !landsInCopy(man.Entries) {
+		return nil, answered, dropped, refused, ErrNoCopy
+	}
 	slices.SortFunc(man.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
 	return man, answered, dropped, refused, nil
+}
+
+// landsInCopy reports whether the redirects of a copy's start page, when it holds one,
+// end on a page it holds. One that doesn't is only a dead end.
+func landsInCopy(entries []Entry) bool {
+	held := map[string]Entry{}
+	for _, e := range entries {
+		held[e.Path] = e
+	}
+	e, ok := held["/"]
+	for hops := 0; ok && isRedirect(e.Status); hops++ {
+		base, err := url.Parse(e.Path)
+		loc, locErr := url.Parse(e.Headers["Location"])
+		if err != nil || locErr != nil || hops == len(entries) {
+			return false
+		}
+		if e, ok = held[base.ResolveReference(loc).RequestURI()]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // fetchOne asks the app for one path, and returns the body of an answer to keep, which
