@@ -1016,6 +1016,8 @@ class WebViewPoolTests {
             pool.called(page.routeKey, host, reached = false)
         }
         waitFor("can't reach", 6_000) { onMain { page.calls.value.failing } }
+        // The pill's one-time tip would keep the chrome out, with no handle to tap.
+        PreferencesStore(context).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
         composeRule.setContent {
             OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null) }
         }
