@@ -463,6 +463,12 @@ Any iPhone simulator with iOS 18.1 or later works as the destination.
 scripts/build-tailscalekit.sh && xcodebuild test -scheme Ovenlight -destination "platform=iOS Simulator,name=iPhone 17,OS=latest"
 ```
 
+The pull-home UI test has a scheme of its own, since it replaces the simulator's saved apps:
+
+```sh
+xcodebuild test -scheme OvenlightUITests -destination "platform=iOS Simulator,name=iPhone 17,OS=latest"
+```
+
 ### Debug launch arguments
 
 Debug builds take these as launch arguments:
