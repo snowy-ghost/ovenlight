@@ -20,7 +20,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -993,6 +998,37 @@ class WebViewPoolTests {
     }
 
     /**
+     * The chrome's Can't reach alert closes once a call reaches the computer, rather than staying
+     * up with a Try again that does nothing.
+     */
+    @Test
+    fun testTheCantReachAlertClosesOnceTheCallsRecover() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val host = Discovery.normalizedHost(app.host)
+        val page = open(app, reachable = reachable::get) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        onMain {
+            pool.onScreen = app.id
+            // Only the calls' look: the live check would swap the page for its copy.
+            page.endLiveCheck()
+            pool.called(page.routeKey, host, reached = false)
+        }
+        waitFor("can't reach", 6_000) { onMain { page.calls.value.failing } }
+        composeRule.setContent {
+            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null) }
+        }
+        // The chrome is tucked away: the handle, tapped, brings the pill and its label out.
+        composeRule.onNodeWithContentDescription("Show app menu", substring = true).performClick()
+        composeRule.onNodeWithContentDescription(ConnectionCopy.cantReachComputer(app.sharedBy)).performClick()
+        composeRule.onNodeWithText(ConnectionCopy.cantReach(app.name)).assertIsDisplayed()
+        onMain { pool.called(page.routeKey, host, reached = true) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(ConnectionCopy.cantReach(app.name)).assertDoesNotExist()
+    }
+
+    /**
      * The look after a call that missed gives the phone's own node time to come up, as the check
      * on a page's return does: a node that isn't up isn't a computer that doesn't answer, and
      * sign-in and approval have their own screens.
@@ -1812,7 +1848,7 @@ class WebViewPoolTests {
         onMain { page.edges.quietDialogs() }
         val inner = onMain { page.view.webViewClient }
         // Every callback the page's own client takes passes through, so only the finish differs.
-        val forwards = HoldingFinish::class.java.declaredMethods.map { it.name to it.parameterTypes.toList() }.toSet()
+        val forwards = PassingOn::class.java.declaredMethods.map { it.name to it.parameterTypes.toList() }.toSet()
         val overrides = inner.javaClass.declaredMethods.filter { runCatching { WebViewClient::class.java.getMethod(it.name, *it.parameterTypes) }.isSuccess }
         assertTrue("no callbacks found", overrides.isNotEmpty())
         assertEquals("callbacks not passed on", emptyList<String>(), overrides.filter { (it.name to it.parameterTypes.toList()) !in forwards }.map { it.name })
@@ -1827,12 +1863,30 @@ class WebViewPoolTests {
         assertTrue("still stopped", onMain { page.edges.quiet })
     }
 
+    /** Passes each callback on to [inner], the page's own client. */
+    private open class PassingOn(protected val inner: WebViewClient) : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = inner.shouldInterceptRequest(view, request)
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = inner.shouldOverrideUrlLoading(view, request)
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = inner.onPageStarted(view, url, favicon)
+
+        override fun onPageFinished(view: WebView, url: String?) = inner.onPageFinished(view, url)
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) = inner.onReceivedError(view, request, error)
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) = inner.onReceivedHttpError(view, request, response)
+
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) = inner.onReceivedHttpAuthRequest(view, handler, host, realm)
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = inner.onRenderProcessGone(view, detail)
+    }
+
     /**
-     * Passes each callback on to [inner], the page's own client, holding back the finish of the
-     * first page to commit once [armed], the empty page, until the wait for it has passed and half
-     * a second more.
+     * Holds back the finish of the first page to commit once [armed], the empty page, until the
+     * wait for it has passed and half a second more.
      */
-    private class HoldingFinish(private val inner: WebViewClient, private val copyMade: () -> Boolean) : WebViewClient() {
+    private class HoldingFinish(inner: WebViewClient, private val copyMade: () -> Boolean) : PassingOn(inner) {
         @Volatile
         var armed = false
         private var holding = false
@@ -1840,10 +1894,6 @@ class WebViewPoolTests {
         /** Whether the copy had opened as the held finish went on. */
         @Volatile
         var copyAsItFinished: Boolean? = null
-
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = inner.shouldInterceptRequest(view, request)
-
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = inner.shouldOverrideUrlLoading(view, request)
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (armed) {
@@ -1862,14 +1912,46 @@ class WebViewPoolTests {
                 inner.onPageFinished(view, url)
             }, (AppPage.CLEARING_WAIT + 500.milliseconds).inWholeMilliseconds)
         }
+    }
 
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) = inner.onReceivedError(view, request, error)
+    /**
+     * As the copy opens, the placeholder is up before the empty page that takes the live page's
+     * place can show: the page stops counting as loaded as the empty page starts. The empty
+     * page's blank look never becomes the band's color, nor the app's remembered tint.
+     */
+    @Test
+    fun testTheCoverIsUpBeforeTheEmptyPageStartsAsTheCopyOpens() {
+        val notes = liveNotes("<p>Notes</p>")
+        val page = notes.page
+        val watching = WatchingTheEmptyPage(onMain { page.view.webViewClient }, page)
+        onMain { page.view.webViewClient = watching }
+        notes.computerGoes()
+        watching.armed = true
+        waitFor("the copy", 60_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("the copy was made before the empty page started", false, watching.copyMadeAsItStarted)
+        assertEquals("the live page showed as the empty page started", false, watching.loadedAsItStarted)
+    }
 
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) = inner.onReceivedHttpError(view, request, response)
+    /** Whether [page] had its copy as the first page to start once [armed], the empty page, started, and whether it counted as loaded as it did. */
+    private class WatchingTheEmptyPage(inner: WebViewClient, private val page: AppPage) : PassingOn(inner) {
+        @Volatile
+        var armed = false
 
-        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) = inner.onReceivedHttpAuthRequest(view, handler, host, realm)
+        @Volatile
+        var copyMadeAsItStarted: Boolean? = null
 
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = inner.onRenderProcessGone(view, detail)
+        @Volatile
+        var loadedAsItStarted: Boolean? = null
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            val watching = armed
+            if (watching) {
+                armed = false
+                copyMadeAsItStarted = page.copyMade.value != null
+            }
+            inner.onPageStarted(view, url, favicon)
+            if (watching) loadedAsItStarted = page.hasLoadedOnce.value
+        }
     }
 
     /** A pooled page whose app was renamed since it was made: its copy's own words name the app as it's named now. */
@@ -1950,6 +2032,28 @@ class WebViewPoolTests {
         val page = onMain { model.pool.page(listed) }
         assertFalse(onMain { page.hasLoadedOnce.value })
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, onMain { page.view.importantForAccessibility })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * The node's screen, here its sign-in, ends the typing in the page under it: the page takes
+     * no focus, not even the focus it asks for as it joins its window.
+     */
+    @Test
+    fun testTheNodesScreenEndsTheTypingInThePageItCovers() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://typing.tail0000.ts.net/")) }
+        composeRule.setContent { OvenlightTheme { AppHostView(model, listed, onClose = {}) } }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        assertSame("the owner's node carries the page", onMain { model.nodes.owner }, page.node)
+        // With owner mode off the node is idle, or with it on and no login it asks for one: either way, its sign-in.
+        waitFor("the node's sign-in", 30_000) {
+            onMain { NodeActionOverlay.action(model.nodes.owner.state.value, listed, model.nodes.ownerEnabled.value) } == NodeActionOverlay.Action.SignIn
+        }
+        composeRule.waitForIdle()
+        assertTrue("the page under the node's screen takes keys", onMain { !page.view.isFocusable && !page.view.hasFocus() })
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }

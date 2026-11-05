@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.graphics.Bitmap
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -192,11 +193,15 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 // The activity's context before the view joins its window, where WebView registers its
                 // component callbacks through it: they come off through the same context as it leaves,
                 // or the application would hold every page ever shown. Focused as it joins, so a
-                // keyboard reaches the page without a tap first.
+                // keyboard reaches the page without a tap first, unless the node's screen covers it.
                 factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
                 // Above the soft keyboard, so the field being typed into stays in view on every Android.
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)),
-                update = { it.importantForAccessibility = if (covered) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO },
+                update = {
+                    it.importantForAccessibility = if (covered) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    // The page under the node's screen takes no keys, nor keeps its keyboard up.
+                    it.takeKeys(showing !is Cover.Node)
+                },
             )
             // Its background keeps an empty web view's white from showing as the covers fade.
             if (covered) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
@@ -249,6 +254,19 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     }
     CapturePrompt(page.capture, page.edges, app.name)
     DownloadSheet(model, page)
+}
+
+/**
+ * Whether the page takes keys. One under the node's screen gives up its focus and its keyboard
+ * (iOS's endEditing). It becomes focusable again once the screen goes, and a tap focuses it, as on iOS.
+ */
+internal fun View.takeKeys(take: Boolean) {
+    if (isFocusable == take) return
+    isFocusable = take
+    isFocusableInTouchMode = take
+    if (take) return
+    clearFocus()
+    context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
 }
 
 internal sealed interface Cover {

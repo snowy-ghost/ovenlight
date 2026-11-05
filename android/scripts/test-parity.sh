@@ -57,6 +57,7 @@ testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: t
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testTheFrontProxySaysWhetherACallReachedTheComputer  # iPhone only: no front proxy. The one proxy says it: proxy_test.go, TestTheProxySaysWhetherAnAppsCallReachedItsHost
 testACallLeftUnansweredSaysItDidntReachTheComputer   # iPhone only, as above: proxy_test.go, TestAnUnansweredCallOnAnOpenTunnelSaysSo
+testASocksTargetsNameIsTheNormalizedHost        # iPhone only: the front proxy's SOCKS5 target. Android's one proxy takes CONNECT and reports a call's host as it resolved it (proxy_test.go, TestTheProxyReportsACallsHostAsItResolvedIt)
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above

@@ -218,11 +218,11 @@ class PushTests {
     /**
      * A connector without Pilot Light takes no copy misses, so its answer forgets what opens
      * counted against it, which its first registration after an update would book under one day.
-     * One that refuses keeps them.
+     * One that refuses keeps them, and another computer's stay.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun testAConnectorWithoutPilotLightForgetsTheCopiesMissed() = runTest {
+    fun testAConnectorWithoutPilotLightKeepsNoMisses() = runTest {
         val nodes = NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
@@ -232,8 +232,9 @@ class PushTests {
             keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler),
         )
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val other = WebApp("Guide", URI("https://guide.example.ts.net/"), discovered = true)
         val misses = CopyMisses(preferences)
-        misses.note(CopyMisses.Kind.None, app.host)
+        for (host in listOf(app.host, other.host)) misses.note(CopyMisses.Kind.None, host)
         var answer = FetchResponse(503)
         val send: Send = { answer }
         push.registerIfDue(app) { send }
@@ -243,6 +244,7 @@ class PushTests {
         push.registerIfDue(app) { send }
         runCurrent()
         assertNull("a connector without Pilot Light", misses.counts(app.host))
+        assertNotNull("another computer's misses stay", misses.counts(other.host))
     }
 
     @Test

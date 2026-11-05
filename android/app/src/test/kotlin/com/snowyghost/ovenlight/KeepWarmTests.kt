@@ -3,7 +3,11 @@ package com.snowyghost.ovenlight
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
+import android.os.Looper
 import android.security.keystore.UserNotAuthenticatedException
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -50,6 +54,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -1891,6 +1896,27 @@ class KeepWarmTests {
         KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
         assertNotNull("the fetch that ended counted as a try", KeepWarmSession.fetches[page.dataStoreID])
         KeepWarmSession.removing(asking.dataStoreID) {}
+    }
+
+    /**
+     * The node's own screen over a loaded live page ends the page's typing (AppPageView takes its
+     * keys while the screen is up): its keyboard goes, and keys reach nothing under the screen.
+     */
+    @Test
+    fun testTakeKeysEndsTheTypingInAView() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        // A field stands in for the page: Robolectric's WebView never takes focus.
+        val page = EditText(activity).also(activity::setContentView)
+        shadowOf(Looper.getMainLooper()).idle()
+        val keyboard = activity.getSystemService(InputMethodManager::class.java)
+        assertTrue("the page didn't take focus", page.requestFocus())
+        keyboard.showSoftInput(page, 0)
+        page.takeKeys(false)
+        assertFalse("the page under the node's screen kept its focus", page.hasFocus())
+        assertFalse("its keyboard stayed up", shadowOf(keyboard).isSoftInputVisible)
+        assertFalse("keys could reach it under the screen", page.requestFocus())
+        page.takeKeys(true)
+        assertTrue("the page takes keys again once the screen goes", page.requestFocus())
     }
 
     /**
