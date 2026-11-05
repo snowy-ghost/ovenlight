@@ -265,6 +265,7 @@ final class PushRegistration: NSObject, ObservableObject {
                 while pending[slot]?.body != nil, node.state.isBusy, !Task.isCancelled {
                     await WebCoordinator.change(of: node, before: nil)
                 }
+                guard !Task.isCancelled else { return }
                 await sendRemoval(at: slot)?.value
             }
         }
