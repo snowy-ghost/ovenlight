@@ -211,7 +211,7 @@ final class PilotLightStore: ObservableObject {
 
     /// Whatever covered this phone first (a purchase here or restored, Ask to Buy approved
     /// later, or one through another store), the question is owed.
-    private func coverageChanged() {
+    func coverageChanged() {
         owesAlertsQuestion = coverage != .none && !UserDefaults.standard.bool(forKey: Self.askedKey)
     }
 
@@ -230,10 +230,10 @@ final class PilotLightStore: ObservableObject {
     static func askOnce(defaults: UserDefaults, _ ask: @escaping @MainActor () async -> Void) async {
         if let asking { return await asking.value }
         guard !defaults.bool(forKey: askedKey) else { return }
-        defaults.set(true, forKey: askedKey)
         let task = Task { await ask() }
         asking = task
         await task.value
+        defaults.set(true, forKey: askedKey)
         asking = nil
     }
 

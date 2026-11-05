@@ -1337,6 +1337,37 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: PilotLightStore.askedKey))
     }
 
+    /// A flag carried over while iOS holds no answer (Reset All Settings, or a restore) owes
+    /// both questions again; one under an answer on record stays.
+    @MainActor
+    func testNoAnswerOnRecordOwesTheQuestionsAgain() async {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: PilotLightStore.askedKey)
+        defaults.set(true, forKey: PushRegistration.guestAskedKey)
+        PushRegistration.unanswered(.provisional, defaults: defaults)
+        XCTAssertTrue(defaults.bool(forKey: PilotLightStore.askedKey), "an answer on record keeps it")
+        PushRegistration.unanswered(.notDetermined, defaults: defaults)
+        XCTAssertFalse(defaults.bool(forKey: PushRegistration.guestAskedKey))
+        var asked = 0
+        await PilotLightStore.askOnce(defaults: defaults) { asked += 1 }
+        XCTAssertEqual(asked, 1, "asked again")
+    }
+
+    /// The flag is set once the question has been asked, so one Ovenlight was killed under
+    /// comes again.
+    @MainActor
+    func testTheQuestionIsMarkedAskedOnlyOnceItReturns() async {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var duringAsk: Bool?
+        await PilotLightStore.askOnce(defaults: defaults) { duringAsk = defaults.bool(forKey: PilotLightStore.askedKey) }
+        XCTAssertEqual(duringAsk, false)
+        XCTAssertTrue(defaults.bool(forKey: PilotLightStore.askedKey))
+    }
+
     /// The relay answers 200 whatever the push service said, so the test counts as sent only
     /// when its result is `sent`; until then it stays owed, and goes again at the next refresh.
     func testTheTestIsSentOnlyWhenItReachesThePhone() {

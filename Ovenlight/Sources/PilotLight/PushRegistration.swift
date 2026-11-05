@@ -115,10 +115,21 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         #endif
         Task {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: Self.authorizationOptions.union(.provisional))
+            let center = UNUserNotificationCenter.current()
+            Self.unanswered(await center.notificationSettings().authorizationStatus, defaults: defaults)
+            _ = try? await center.requestAuthorization(options: Self.authorizationOptions.union(.provisional))
             await readAuthorization()
             UIApplication.shared.registerForRemoteNotifications()
         }
+    }
+
+    /// The asked flags mean "asked under the answer iOS has on record". With none on record
+    /// (Reset All Settings clears it and keeps defaults), both questions are owed again.
+    static func unanswered(_ status: UNAuthorizationStatus, defaults: UserDefaults) {
+        guard status == .notDetermined else { return }
+        defaults.removeObject(forKey: PilotLightStore.askedKey)
+        defaults.removeObject(forKey: guestAskedKey)
+        PilotLightStore.shared.coverageChanged()
     }
 
     /// What Ovenlight asks iOS for, quietly at launch and in full later. No badge: nothing here
