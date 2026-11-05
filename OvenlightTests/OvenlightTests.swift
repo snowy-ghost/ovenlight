@@ -1994,7 +1994,7 @@ final class AppRegistryTests: XCTestCase {
         // The removals read the apps once they start: the node is up by then, not only by the end.
         var startedBeforeRemovals: Bool?
         nodes.owner.launcherApps = {
-            startedBeforeRemovals = states.contains(.starting)
+            if startedBeforeRemovals == nil { startedBeforeRemovals = states.contains(.starting) }
             return []
         }
         var startedFirst: Bool?
