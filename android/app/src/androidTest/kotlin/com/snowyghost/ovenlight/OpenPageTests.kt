@@ -61,6 +61,9 @@ class OpenPageTests {
     /** The shared model's lock delay, kept long here so the trips out don't lock on return. */
     private var lockAfter: Int? = null
 
+    /** The composer pages loaded so far, which number their titles (see [loadComposerPage]). */
+    private var composerLoads = 0
+
     /** Unlocks as a fingerprint would. */
     private val fingerprint = object : Authenticator {
         override suspend fun authenticate() = Authenticator.Result.Success
@@ -543,9 +546,11 @@ class OpenPageTests {
      */
     private fun loadComposerPage(cover: Boolean) {
         val fit = if (cover) ", viewport-fit=cover" else ""
+        // Numbered, so the wait below can't pass on the composer page this one replaces.
+        val title = "composer ${++composerLoads}"
         val composer = """
             <!doctype html><meta name=viewport content='width=device-width, initial-scale=1$fit'>
-            <title>composer</title><body style='margin:0'><div style='height:calc(100vh - 248px)'>Messages</div>
+            <title>$title</title><body style='margin:0'><div style='height:calc(100vh - 248px)'>Messages</div>
             <input id=inflow aria-label='Field' style='display:block;width:100%;height:48px;box-sizing:border-box;font-size:20px'>
             <div style='height:3000px'></div>
             <div id=bar style='position:fixed;left:0;right:0;bottom:0;padding-bottom:env(safe-area-inset-bottom)'>
@@ -553,7 +558,9 @@ class OpenPageTests {
             </div>
         """.trimIndent()
         onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), composer, "text/html", "utf-8", null) }
-        waitFor("the composer page") { evaluate("document.title") == "\"composer\"" && onMain { page.look.value.cover == cover } }
+        waitFor("the composer page") {
+            evaluate("document.readyState == 'complete' && document.title") == "\"$title\"" && onMain { page.look.value.cover == cover }
+        }
     }
 
     /** Lets the soft keyboard show on the emulator, which has a hardware keyboard, and restores the setting after [block]. */
