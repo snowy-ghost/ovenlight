@@ -318,7 +318,7 @@ func clockAt(t, now time.Time) string {
 // hold, or guests' copies paced to the day's writes, and fix, what the owner can do when
 // the purchase's spending brought it. Empty while nothing holds it back.
 func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
-	const fewer = "Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."
+	const fewer = "Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."
 	day := clockAt(dayEnd(now), now)
 	switch {
 	case v.MailboxHeldUntil != nil && v.MailboxRemovalsHeld:
@@ -333,13 +333,13 @@ func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	case v.MailboxHeldUntil != nil:
 		return fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay refused it (%s).", clockAt(*v.MailboxHeldUntil, now), v.MailboxHeldFor), ""
 	case v.Copies == copiesThinned:
-		return fmt.Sprintf("Guests' copies update less often so the relay's daily writes last until 00:00 UTC (%s). Yours go first.", day), fewer
+		return fmt.Sprintf("Copies update less often so the relay's daily writes last until 00:00 UTC (%s). Yours go first.", day), fewer
 	}
 	return "", ""
 }
 
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
-// paused mailbox or guests' copies paced (see mailboxLine), the last refusal and the last sleep-alert check-in. None for a field
+// paused mailbox or copies paced (see mailboxLine), the last refusal and the last sleep-alert check-in. None for a field
 // that isn't set.
 func pilotRelayLines(v *pilotView, now time.Time) []string {
 	if v == nil {

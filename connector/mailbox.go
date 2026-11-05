@@ -125,7 +125,7 @@ type mailboxState struct {
 	revoked  bool           // a revocation's own 429 brought it (see send)
 	seen     time.Time      // the wall clock as last read (see setBack)
 	writes   mailbox.Writes // the relay's last word on the day's writes (see budget and saveWrites)
-	shortAt  time.Time      // when a round last held a guest's copy or starter back for the budget
+	shortAt  time.Time      // when a round last held a copy or starter back for the budget
 	tooLarge map[string]bool
 	gen      uint64                 // counts writes and pokes, so a round knows which came after it began
 	wrote    map[string]stamp       // each app's last write through it, or member's first opening
@@ -1245,11 +1245,12 @@ func (r *boxRound) writeAhead() {
 }
 
 // unwrite takes the bodies written ahead for a copy or starter whose PUT never went back
-// off its slot, since no manifest the relay may hold names them, but for those that went
-// up with no refusal, which the relay may hold under their names for its next try (see
-// send). It forgets the bodies no slot names then, which the relay holds nothing under, so
-// an index without them is no change. While the relay doesn't answer, or refuses what
-// goes, each round writes ahead anew, so the ledger holds at most one round's.
+// off its slot, since no manifest the relay may hold names them, but for those the relay
+// took, which its next try then needn't send again. One with no answer may have landed
+// too, but forgetting it is safe: the next index deletes it, as no manifest names it. It
+// forgets the bodies no slot names then, so an index without them is no change. While the
+// relay doesn't answer, or refuses what goes, each round writes ahead anew, so the ledger
+// holds at most one round's.
 func (r *boxRound) unwrite() {
 	unsent := slices.DeleteFunc(slices.Clone(r.ahead), func(t *boxTarget) bool { return t.sent || len(t.added) == 0 })
 	if len(unsent) == 0 {
@@ -1257,8 +1258,7 @@ func (r *boxRound) unwrite() {
 	}
 	held := func(h string) bool {
 		err, tried := r.uploaded[h]
-		var e *push.Error
-		return tried && !(errors.As(err, &e) && e.Status < 500)
+		return tried && err == nil
 	}
 	box := r.d.pilot.box
 	var gone map[string]bool
@@ -1486,9 +1486,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				r.hold(t, r.now) // until the next round, which knows
 				continue
 			case !goes:
-				if asGuest {
-					p.box.short(now)
-				}
+				p.box.short(now)
 				r.hold(t, at.Add(paceOf(now).Add(mailboxPace).Sub(now)))
 				continue
 			}
@@ -1777,9 +1775,10 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, fl
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
 	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace)
-	// The room for each other computer's owner and guest floors, a write each a pace (see
-	// floor), so that every computer of the purchase lasts to 00:00 as one would alone.
-	room := 2 * max(b.writes.Computers-1, 0) * paces
+	// The room for each other computer's owner and guest floors (see floor), two writes
+	// each a pace, a manifest and a start page, so that every computer of the purchase
+	// lasts to 00:00 as one would alone.
+	room := 2 * 2 * max(b.writes.Computers-1, 0) * paces
 	share := (max(b.writes.PaceLeft-room, 0) + paces - 1) / paces
 	return share - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, room < b.writes.Left, true
 }
@@ -1883,8 +1882,8 @@ func dayEnd(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add
 
 // copies is how the budget treats copies at now, in the relay's time, under proof:
 // copiesWaiting once the relay said none of its day's writes are left, so no copy goes,
-// the owner's too, copiesThinned while a round of this pace or the last held a guest's
-// back for the budget, and empty otherwise.
+// the owner's too, copiesThinned while a round of this pace or the last held a copy back
+// for the budget, the owner's or a guest's, and empty otherwise.
 func (b *mailboxState) copies(now time.Time, proof string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

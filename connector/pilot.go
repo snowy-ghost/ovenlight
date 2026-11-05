@@ -450,8 +450,8 @@ type pilotView struct {
 	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
 	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
-	// Copies is copiesThinned while a round of this pace or the last held a guest's copy
-	// back for the budget, and copiesWaiting once the relay said none of its day's writes
+	// Copies is copiesThinned while a round of this pace or the last held a copy back for
+	// the budget, and copiesWaiting once the relay said none of its day's writes
 	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies), which shows as
 	// a copies-only hold too.
 	Copies string `json:"copies,omitempty"`
