@@ -3068,6 +3068,23 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotEqual(coordinator.gateTask, shown, "opened again, the copy doesn't look for its computer")
     }
 
+    /// A live page's calls that miss because the owner stopped sharing the app, which its
+    /// computer answers as "not invited", take the app away as the load gate does, rather
+    /// than counting the computer reached and leaving a page whose calls all fail.
+    func testALivePagesLookThatFindsTheShareEndedTakesTheAppAway() async throws {
+        let (app, node, _) = try samsPhone(withCopy: false)
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
+        node.pretend(readyWith: StubProtocol.session())
+        coordinator.called(reached: false)
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "the look counted an unshared app's computer as reached")
+    }
+
     /// The app's computer answers, and its app too, through `node`.
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
