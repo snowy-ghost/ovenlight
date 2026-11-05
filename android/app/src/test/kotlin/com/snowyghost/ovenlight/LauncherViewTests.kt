@@ -395,6 +395,17 @@ class LauncherViewTests {
         assertFalse("the message is cut short", layouts.single().hasVisualOverflow)
     }
 
+    /** A failed start with a Try again keeps its message whole on a narrow phone, wrapped, as the stuck one does. */
+    @Test
+    @Config(qualifiers = "w280dp-h915dp")
+    fun testTheFailedPillWrapsItsMessageRatherThanDroppingIt() {
+        show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.couldNotStart)))
+        val message = composeRule.onNodeWithText(ConnectionCopy.couldNotStart, useUnmergedTree = true).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        message.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertFalse("the message is cut short beside Try again", layouts.single().hasVisualOverflow)
+    }
+
     @Test
     fun testTheStuckCardOverAnAppOffersNoRetry() {
         composeRule.setContent {

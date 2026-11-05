@@ -420,6 +420,8 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
         else -> null
     }
     val pill = Modifier.minimumInteractiveComponentSize().height(32.dp).clip(CircleShape).background(colors.surfaceContainerHigh)
+    // A message takes the lines it needs.
+    val block = Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh)
     val text = MaterialTheme.typography.labelLarge
     // TalkBack reads it out as it comes and changes, as it does a sharing error.
     AnimatedContent(
@@ -438,10 +440,9 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
                 }
                 Text(if (current == Pill.Offline) ConnectionCopy.offline else ConnectionCopy.connecting, style = text, color = colors.onSurfaceVariant, maxLines = 1)
             }
-            // Nothing to try, and the message is the instruction: it takes the lines it needs.
+            // Nothing to try, and the message is the instruction.
             is Pill.Stuck -> Row(
-                Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh)
-                    .semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 6.dp),
+                block.semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
@@ -451,12 +452,11 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
                 val tryAgain = stringResource(R.string.try_again)
                 Row(
                     // Read as what it shows, "Try again" included.
-                    pill.clickable(role = Role.Button, onClick = retry).padding(horizontal = 14.dp),
+                    Modifier.minimumInteractiveComponentSize().then(block).clickable(role = Role.Button, onClick = retry).padding(horizontal = 14.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(18.dp))
-                    // The message gives way to Try again when the pill runs out of room.
-                    Text(current.message, style = text, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(current.message, style = text, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
                     Text(tryAgain, style = text, color = colors.primary, maxLines = 1)
                 }
             }
