@@ -1245,11 +1245,12 @@ func (r *boxRound) writeAhead() {
 }
 
 // unwrite takes the bodies written ahead for a copy or starter whose PUT never went back
-// off its slot, since no manifest the relay may hold names them, but for those that went
-// up with no refusal, which the relay may hold under their names for its next try (see
-// send). It forgets the bodies no slot names then, which the relay holds nothing under, so
-// an index without them is no change. While the relay doesn't answer, or refuses what
-// goes, each round writes ahead anew, so the ledger holds at most one round's.
+// off its slot, since no manifest the relay may hold names them, but for those the relay
+// took, which its next try then needn't send again. One with no answer may have landed
+// too, but forgetting it is safe: the next index deletes it, as no manifest names it. It
+// forgets the bodies no slot names then, so an index without them is no change. While the
+// relay doesn't answer, or refuses what goes, each round writes ahead anew, so the ledger
+// holds at most one round's.
 func (r *boxRound) unwrite() {
 	unsent := slices.DeleteFunc(slices.Clone(r.ahead), func(t *boxTarget) bool { return t.sent || len(t.added) == 0 })
 	if len(unsent) == 0 {
@@ -1257,8 +1258,7 @@ func (r *boxRound) unwrite() {
 	}
 	held := func(h string) bool {
 		err, tried := r.uploaded[h]
-		var e *push.Error
-		return tried && !(errors.As(err, &e) && e.Status < 500)
+		return tried && err == nil
 	}
 	box := r.d.pilot.box
 	var gone map[string]bool

@@ -1482,22 +1482,26 @@ func TestMailboxScenarios(t *testing.T) {
 			tablet := s.phone("coach", samDev, "Samuel", "b2", true)
 			s.round(0)
 			// The owner's new start page, which both their devices name, never goes up: it
-			// goes first, a smaller upload than Samuel's.
-			cut := ""
+			// goes first, a smaller upload than Samuel's, each round under a new name, since a
+			// body cut off is forgotten.
+			cut, tries := "", 0
 			s.refuseFor(func(path string) *push.Error {
 				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") && (cut == "" || cut == path) {
-					cut = path
+					cut, tries = path, tries+1
 					return errCut
 				}
 				return nil
 			})
 			s.write("coach")
 			for i := range 3 {
+				s.relay.mu.Lock()
+				cut = ""
+				s.relay.mu.Unlock()
 				s.round(mailboxPace)
 				s.relay.mu.Lock()
-				body := cut
+				got := tries
 				s.relay.mu.Unlock()
-				if got := len(s.relay.calls(body)); got != i+1 {
+				if got != i+1 {
 					t.Fatalf("tries of the body cut off after %d rounds: %d", i+1, got)
 				}
 				if !s.current(tablet) {
@@ -7958,19 +7962,22 @@ func (h *heldIndex) release(t *testing.T) {
 	res.Body.Close()
 }
 
-// While the relay doesn't answer, or its box is full, each round builds the copies due
-// again and writes them ahead, and the ledger keeps only one round's: a slot names the
-// bodies of its copy the relay holds, and mailbox.json stays the size it was, however long
-// it lasts. Once the relay answers again, every phone takes its copy.
+// While the relay doesn't answer, fails only the bodies, or its box is full, each round
+// builds the copies due again and writes them ahead, and the ledger keeps only one round's:
+// a slot names the bodies of its copy the relay holds, and mailbox.json stays the size it
+// was, however long it lasts. Once the relay answers again, every phone takes its copy.
 func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		refuse *push.Error
+		bodies bool // only the bodies' PUTs fail, the index answers
 		room   int
 	}{
-		{"down", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, 0},
-		{"cut", errCut, 0},
-		{"full", nil, 1},
+		{"down", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, false, 0},
+		{"cut", errCut, false, 0},
+		{"bodies failing", &push.Error{Status: http.StatusInternalServerError}, true, 0},
+		{"bodies busy", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, true, 0},
+		{"full", nil, false, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
@@ -7979,7 +7986,12 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 			s.phone("coach", samDev, "Sam", "b2", true)
 			s.converged()
 			s.apps["coach"].nonce.Store(true) // every build is a new copy
-			s.refuseFor(func(string) *push.Error { return c.refuse })
+			s.refuseFor(func(path string) *push.Error {
+				if c.bodies && !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+					return nil
+				}
+				return c.refuse
+			})
 			s.relay.mu.Lock()
 			s.relay.room = c.room
 			s.relay.mu.Unlock()
