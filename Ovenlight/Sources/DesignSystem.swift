@@ -83,18 +83,17 @@ struct AppIconView: View {
 /// iOS doesn't say where the island is, but the island, like the notch before it, sits at
 /// the center of the top edge. The light starts there and is soft at its source, so it
 /// needs no island measurements, and screenshots, which leave the island out, show only
-/// warm light. A screen whose status bar runs down one side instead (the iPhone Duo's) takes
-/// the light from that side when upright, as the Duo's cover is, and from the top when on its
-/// side, as the Duo is open. A phone with an island hides its status bar on its side, so the
-/// bar tells the two apart.
+/// warm light. A screen whose status bar runs down one side instead (the iPhone Duo's, its
+/// cover and open) takes the light from the top. A phone with an island hides its status bar
+/// on its side, so the bar tells the two apart, and there the light keeps to the island's side.
 struct LampLight: View {
     /// 0 is off, 1 is the lock screen asking for Face ID.
     var level: Double
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var source = LightSource.current
-    /// The side a status bar runs down, if it does.
-    @State private var statusBarSide: LightSource?
+    /// The side insets, while a status bar runs down one of them.
+    @State private var sideBarInsets: EdgeInsets?
 
     var body: some View {
         // Drawn on a square as long as the screen, so turning the phone never changes the
@@ -102,11 +101,15 @@ struct LampLight: View {
         // the old shape, a hard edge of light, until the turn ends.
         GeometryReader { geo in
             let side = max(geo.size.width, geo.size.height)
-            LightCone(level: level, source: source.besideStatusBar(statusBarSide), visible: geo.size)
+            // Beside the bar, the light leaves from the middle of the rest of the top.
+            LightCone(level: level, source: source.besideStatusBar(sideBarInsets != nil), visible: geo.size,
+                      shift: sideBarInsets.map { ($0.leading - $0.trailing) / 2 } ?? 0)
                 .frame(width: side, height: side)
         }
         .ignoresSafeArea()
-        .onGeometryChange(for: LightSource?.self) { LightSource.statusBarSide($0.safeAreaInsets) } action: { statusBarSide = $0 }
+        .onGeometryChange(for: EdgeInsets?.self) { geo in
+            geo.safeAreaInsets.statusBarEdge.map { _ in geo.safeAreaInsets }
+        } action: { sideBarInsets = $0 }
         // The square hangs off the screen's right or bottom edge; right to left, it would hang
         // off the left instead and take the light with it, and the insets' sides would swap.
         .environment(\.layoutDirection, .leftToRight)
@@ -140,15 +143,9 @@ enum LightSource {
 
     @MainActor static var current: LightSource { LightSource(scene?.effectiveGeometry.interfaceOrientation) }
 
-    /// The side a status bar runs down, if it does, with the layout left to right.
-    static func statusBarSide(_ insets: EdgeInsets) -> LightSource? {
-        insets.statusBarEdge.map { $0 == .trailing ? .right : .left }
-    }
-
-    /// Beside a status bar down one side: that side upright, the top on its side.
-    func besideStatusBar(_ side: LightSource?) -> LightSource {
-        guard let side else { return self }
-        return self == .top ? side : .top
+    /// Beside a status bar down one side, the top, however the screen is turned.
+    func besideStatusBar(_ downASide: Bool) -> LightSource {
+        downASide ? .top : self
     }
 
     /// The scene's geometry is observable, and changes as soon as the interface turns.
@@ -176,6 +173,8 @@ private struct LightCone: View, Animatable {
     let source: LightSource
     /// The screen's size, at the canvas's top left corner.
     let visible: CGSize
+    /// How far right of the top's middle the light leaves.
+    var shift: CGFloat = 0
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -204,7 +203,7 @@ private struct LightCone: View, Animatable {
                 context.rotate(by: .degrees(90))
             }
             // The island's middle, which the light leaves from.
-            let origin = CGPoint(x: across / 2, y: 30)
+            let origin = CGPoint(x: across / 2 + (sideways ? 0 : shift), y: 30)
             // The cone: about the island's width where it starts, past both edges at the far
             // end. Softer sideways, where a defined beam would cut through the labels.
             let start = sideways ? 132.0 : 96.0

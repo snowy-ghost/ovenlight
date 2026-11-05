@@ -1632,13 +1632,14 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertNil(iPhoneOnItsSide.statusBarEdge)
     }
 
-    func testTheLightTakesTheBarsSideUprightAndTheTopOnItsSide() {
-        let bar = LightSource.statusBarSide(duo)
-        XCTAssertEqual(LightSource(.portrait).besideStatusBar(bar), .right, "the Duo's cover")
+    func testTheLightComesFromTheTopBesideABarDownOneSide() {
+        let bar = duo.statusBarEdge != nil
+        XCTAssertEqual(LightSource(.portrait).besideStatusBar(bar), .top, "the Duo's cover")
+        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(bar), .top, "the Duo's cover on its side")
         XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(bar), .top, "the Duo open")
-        XCTAssertEqual(LightSource(.portrait).besideStatusBar(LightSource.statusBarSide(iPhone)), .top)
-        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(LightSource.statusBarSide(iPhoneOnItsSide)), .left, "the island's side")
-        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(LightSource.statusBarSide(iPhoneOnItsSide)), .right)
+        XCTAssertEqual(LightSource(.portrait).besideStatusBar(iPhone.statusBarEdge != nil), .top)
+        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(iPhoneOnItsSide.statusBarEdge != nil), .left, "the island's side")
+        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(iPhoneOnItsSide.statusBarEdge != nil), .right)
     }
 
     /// The band under the status bar: none under an island, the handle's height where the bar
