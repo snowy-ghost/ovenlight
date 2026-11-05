@@ -1551,29 +1551,32 @@ class WebViewPoolTests {
     /**
      * Android only: a page that sends a form as it opens, which can't reach the computer each
      * time, comes back after its first two losses and settles on Can't Reach after the third, with
-     * no copy to show, its loads stopped: the cap on loads lost one after another.
+     * no copy to show, its loads stopped: the cap on loads lost one after another. A lost load
+     * goes back to the last page whose GET finished, so that is the page sending the form.
      */
     @Test
     fun testAPageThatLosesItsLoadAgainAndAgainSettlesOnCantReach() {
         val app = recipes()
         CopyStore.shared.remove(app.dataStoreID)
+        val sending = AtomicBoolean(false)
         val loads = AtomicInteger()
         // The form's POST goes on to the proxy, whose node never comes up: it answers 503 after its 8 seconds.
         val page = open(app) { request ->
-            when (request.url.path) {
-                "/notes" -> WebResourceResponse(
+            when {
+                request.url.path == "/" && sending.get() -> WebResourceResponse(
                     "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
-                    ("<!doctype html><title>Notes</title><form id='gone' method='post' action='/delete'></form>" +
+                    ("<!doctype html><title>Form</title><form id='gone' method='post' action='/delete'></form>" +
                         "<script>document.getElementById('gone').submit()</script>").byteInputStream(),
                 ).also { loads.incrementAndGet() }
-                "/delete" -> null
+                request.url.path == "/delete" -> null
                 else -> live()
             }
         }
         onMain { pool.onScreen = app.id }
         waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
         waitFor("the live check's end", 20_000) { onMain { !page.checksStillLive } }
-        onMain { page.view.loadUrl("${app.startURL}notes") }
+        sending.set(true)
+        onMain { page.view.loadUrl(app.startURL.toString()) }
         waitFor("Can't Reach after the third loss", 90_000) { onMain { page.loadError.value != null } }
         assertEquals("the page and its two returns", 3, loads.get())
         Thread.sleep(6_000)
