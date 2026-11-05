@@ -111,7 +111,7 @@ private struct AppPage: View {
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
                         .allowsHitTesting(coordinator.hasLoadedOnce && nodeAction == nil)
-                        // A copy under the node's screen is out of reach, for VoiceOver too.
+                        // A page under the node's screen is out of reach, for VoiceOver too.
                         .accessibilityHidden(nodeAction != nil)
                     // A zIndex keeps each of these over the page as it fades out: without one,
                     // SwiftUI draws a view leaving a ZStack behind its siblings.
@@ -278,13 +278,11 @@ private struct AppPage: View {
         .accessibilityAction(.escape, onClose)
     }
 
-    /// The node's own screen, before the page has loaded, and over the app's copy for sign-in,
-    /// owner approval and a stuck node, which no looking for the computer gets past.
+    /// The node's own screen over the page (see `NodeActionOverlay.cover`).
     private var nodeAction: (node: MembershipNode, action: NodeActionOverlay.Action)? {
-        guard coordinator.loadError == nil, let appNode = coordinator.node,
-              !coordinator.hasLoadedOnce || coordinator.copyMade != nil,
-              let action = NodeActionOverlay.action(for: appNode.state, app: app, ownerEnabled: node.ownerEnabled,
-                                                    overCopy: coordinator.hasLoadedOnce)
+        guard let appNode = coordinator.node,
+              let action = NodeActionOverlay.cover(for: appNode.state, app: app, ownerEnabled: node.ownerEnabled,
+                                                   loaded: coordinator.hasLoadedOnce, loadError: coordinator.loadError)
         else { return nil }
         return (appNode, action)
     }
@@ -307,7 +305,7 @@ private struct AppPage: View {
     /// What the cover over the page says, for VoiceOver as it appears.
     private var coverStatus: String? {
         if let error = coordinator.loadError { return "\(ConnectionCopy.cantOpen(app.name)). \(error)" }
-        // The node's screen coming up over a copy, where VoiceOver was on the page.
+        // The node's screen coming up over a page that loaded, where VoiceOver was on the page.
         if coordinator.hasLoadedOnce, let nodeAction {
             switch nodeAction.action {
             case .signIn: return ConnectionCopy.signIn(toOpen: app.name)
@@ -433,10 +431,18 @@ struct NodeActionOverlay: View {
     /// The way home while the app hasn't loaded and its bar is tucked away.
     let close: () -> Void
 
-    /// Over a copy, only sign-in, owner approval and a stuck node, which no Try Again restarts:
-    /// another failed node starts again from the copy's Try Again (see `WebCoordinator.lookAgain`).
-    static func action(for state: NodeState, app: WebApp, ownerEnabled: Bool, overCopy: Bool = false) -> Action? {
-        if overCopy, case .failed = state, !state.isStuck { return nil }
+    /// The node's screen over an app's page: none under a load error, which says its own. Before
+    /// the page loads, any action. Over a page that loaded, live or its copy, sign-in, owner
+    /// approval and a stuck node, which no looking for the computer gets past.
+    static func cover(for state: NodeState, app: WebApp, ownerEnabled: Bool, loaded: Bool, loadError: String?) -> Action? {
+        loadError == nil ? action(for: state, app: app, ownerEnabled: ownerEnabled, overPage: loaded) : nil
+    }
+
+    /// Over a page, only sign-in, owner approval and a stuck node, which no Try Again restarts:
+    /// another failed node starts again from the copy's Try Again (see `WebCoordinator.lookAgain`)
+    /// or, under a live page's Can't reach, from its own (`WebCoordinator.tryCallsAgain`).
+    static func action(for state: NodeState, app: WebApp, ownerEnabled: Bool, overPage: Bool = false) -> Action? {
+        if overPage, case .failed = state, !state.isStuck { return nil }
         if app.isShared {
             switch state {
             case .failed(let message): return .failed(message)

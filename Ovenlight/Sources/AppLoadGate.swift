@@ -77,9 +77,10 @@ enum AppLoadGate: Equatable {
     /// What a look for a live page's computer makes of the node, for the check as the page
     /// comes back and the look after a call that missed (`checkStillLive`, `watchCalls`).
     /// Only a ready node on a phone that's online can tell whether the computer answers.
-    /// Sign-in and approval have their own screens. Anything else is the phone's side (the
-    /// node starting, connecting, retrying, failed, or the phone offline): the look waits,
-    /// up to `nodeTimeout`.
+    /// Sign-in and approval end it: the node's own screen covers the page for them
+    /// (`NodeActionOverlay.cover`). Otherwise (the node starting, connecting, retrying with no
+    /// computer answering yet, or failed, or the phone offline) the look waits, up to
+    /// `nodeTimeout`, before it counts.
     enum LiveLook { case probe, wait, stop }
 
     static func liveLook(_ state: NodeState, online: Bool) -> LiveLook {

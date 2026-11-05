@@ -593,15 +593,17 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   still missing 3 seconds after the miss makes the capsule and handle say Can't reach
   (`CallWatch`). One call that failed never shows, nor does a miss within 3 seconds of a
   reach. A look goes to the computer only through a ready node with the network up. While
-  the node is starting it waits, up to `AppLoadGate.nodeTimeout`, and sign-in or approval
-  ends it, since they have their own screens (`AppLoadGate.liveLook`, which the still-live
-  check shares). Over a live page the band never grows: the handle's tag hangs just below
-  the status bar, in the strip the handle reaches into. Its tap explains, with Try Again,
-  which looks at once and leaves the page as it is. A new connection that reaches the
-  computer, or a look, clears it, and VoiceOver hears both changes. Reload and the page
-  unloading start it over. Misses off screen are ignored, and the look stops off screen
-  or away, dropping a miss it hadn't confirmed. A Can't reach already showing clears
-  there, and the look on return says it again or clears it quietly.
+  the node is starting, connecting or retrying, or has failed, it waits, up to
+  `AppLoadGate.nodeTimeout`. Sign-in or approval ends it, and the node's own screen covers
+  the page, live or its copy, as it does a stuck node (`AppLoadGate.liveLook`, which the
+  still-live check shares, and `NodeActionOverlay.cover`). Over a live page the band never
+  grows: under an island or notch the handle's tag hangs just below the status bar, in the
+  strip the handle reaches into. Its tap explains, with Try Again, which looks at once and
+  leaves the page as it is. A new connection that reaches the computer, or a look, clears
+  it, and VoiceOver hears both changes. Reload and the page unloading start it over.
+  Misses off screen are ignored, and the look stops off screen or away, dropping a miss it
+  hadn't confirmed. A Can't reach already showing clears there, and the look on return
+  says it again or clears it quietly.
 - **Lock.** What locking holds back is in [security.md](security.md#on-the-phone).
   `WebViewPool.stopCapture` ends the microphone and camera streams already running.
 - **Permissions.** Besides the camera (scanning invite codes, and pages when allowed) and

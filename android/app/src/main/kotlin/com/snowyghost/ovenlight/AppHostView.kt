@@ -90,12 +90,12 @@ object NodeActionOverlay {
     }
 
     /**
-     * [overCopy]: the app shows its copy, which already says the computer is away, and whose Try
-     * again restarts a failed node, so a failure shows nothing over it. A stuck node, which no Try
-     * again restarts, still shows its words and Back to Apps.
+     * [overPage]: the app shows a page that loaded, live or its copy, whose Try again restarts a
+     * failed node (the copy's, or a live page's under Can't reach), so a failure shows nothing
+     * over it. A stuck node, which no Try again restarts, still shows its words and Back to Apps.
      */
-    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overCopy: Boolean = false): Action? {
-        if (overCopy && state is NodeState.Failed && !state.isStuck) return null
+    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overPage: Boolean = false): Action? {
+        if (overPage && state is NodeState.Failed && !state.isStuck) return null
         if (app.isShared) {
             // A lost login means the share ended; Ovenlight removes the app.
             return if (state is NodeState.Failed) Action.Failed(state.message) else null
@@ -173,21 +173,13 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
     val appNode: MembershipNode? = page.node
     val retryNode: () -> Unit = { appNode?.let { node -> model.scope.launch { node.restart() } } }
-    val action = appNode?.let { nodeState?.let { NodeActionOverlay.action(it, app, ownerEnabled, overCopy = copyMade != null) } }
-    // What each cover says goes with it, so one fading out keeps its words. Sign-in and approval
-    // show over the app's copy too, since no looking for the computer gets past them.
-    val showing = when {
-        error != null -> Cover.Error(error.orEmpty())
-        copyMade != null && action != null -> Cover.Node(action)
-        loaded -> Cover.None
-        gate == AppLoadGate.Offline -> Cover.Offline
-        action != null -> Cover.Node(action)
-        gate == AppLoadGate.Unreachable -> Cover.CantReach(ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected))
-        else -> Cover.Placeholder
+    // What each cover says goes with it, so one fading out keeps its words.
+    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled) {
+        ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected)
     }
     // Behind three-button navigation: the page's background, or the covers' until it shows.
     val behindButtons = if (showing == Cover.None) color(look.background) ?: plain else plain
-    // The page takes nothing until it has loaded, or while sign-in or approval covers its copy:
+    // The page takes nothing until it has loaded, or while the node's screen covers it:
     // no touches, and TalkBack doesn't reach it either. The placeholder or overlay over it does.
     val covered = !loaded || showing is Cover.Node
     SystemBarIcons(band, behindButtons)
@@ -257,13 +249,38 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     DownloadSheet(model, page)
 }
 
-private sealed interface Cover {
+internal sealed interface Cover {
     data object None : Cover
     data object Placeholder : Cover
     data class CantReach(val detail: String) : Cover
     data object Offline : Cover
     data class Error(val message: String) : Cover
     data class Node(val action: NodeActionOverlay.Action) : Cover
+
+    companion object {
+        /**
+         * What covers an app's page. A load error says its own. The node's screen covers a page
+         * that loaded, live or its copy, for sign-in, approval and a stuck node, which no looking
+         * for the computer gets past ([NodeActionOverlay.action]). Before the page loads, it comes
+         * after You're offline and shows any action.
+         */
+        fun of(
+            error: String?, loaded: Boolean, copyShown: Boolean, gate: AppLoadGate, node: NodeState?, app: WebApp,
+            ownerEnabled: Boolean, cantReachDetail: () -> String,
+        ): Cover {
+            val overPage = loaded || copyShown
+            val action = node?.let { NodeActionOverlay.action(it, app, ownerEnabled, overPage) }
+            return when {
+                error != null -> Cover.Error(error)
+                overPage && action != null -> Cover.Node(action)
+                loaded -> Cover.None
+                gate == AppLoadGate.Offline -> Cover.Offline
+                action != null -> Cover.Node(action)
+                gate == AppLoadGate.Unreachable -> Cover.CantReach(cantReachDetail())
+                else -> Cover.Placeholder
+            }
+        }
+    }
 }
 
 /** The status bar's icons over [band], and the navigation bar's over [behindButtons]: the colors behind them. */

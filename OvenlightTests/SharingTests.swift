@@ -1792,13 +1792,31 @@ final class GuestCleanupTests: XCTestCase {
     func testSignInAndApprovalShowOverACopy() {
         let own = app("coach.tailabc123.ts.net", in: nil)
         let login = NodeState.needsLogin(URL(string: "https://login.example/a")!)
-        XCTAssertEqual(NodeActionOverlay.action(for: login, app: own, ownerEnabled: true, overCopy: true), .signIn)
-        XCTAssertEqual(NodeActionOverlay.action(for: .awaitingApproval, app: own, ownerEnabled: true, overCopy: true), .ownerApproval)
-        XCTAssertNil(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true, overCopy: true))
-        XCTAssertEqual(NodeActionOverlay.action(for: .failed(ConnectionCopy.stuck), app: own, ownerEnabled: true, overCopy: true),
+        XCTAssertEqual(NodeActionOverlay.action(for: login, app: own, ownerEnabled: true, overPage: true), .signIn)
+        XCTAssertEqual(NodeActionOverlay.action(for: .awaitingApproval, app: own, ownerEnabled: true, overPage: true), .ownerApproval)
+        XCTAssertNil(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true, overPage: true))
+        XCTAssertEqual(NodeActionOverlay.action(for: .failed(ConnectionCopy.stuck), app: own, ownerEnabled: true, overPage: true),
                        .failed(ConnectionCopy.stuck))
         XCTAssertEqual(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true),
                        .failed("Ovenlight lost its connection."))
+    }
+
+    /// A live page that loaded gets the node's screen for sign-in, approval and a stuck node, as
+    /// its copy does, since its calls' look ends at them. Another failure stays quiet, for the
+    /// page's own Can't reach, and a load error says its own.
+    func testTheNodesScreenCoversALoadedLivePage() {
+        let own = app("coach.tailabc123.ts.net", in: nil)
+        let login = NodeState.needsLogin(URL(string: "https://login.example/a")!)
+        func cover(_ state: NodeState, loadError: String? = nil) -> NodeActionOverlay.Action? {
+            NodeActionOverlay.cover(for: state, app: own, ownerEnabled: true, loaded: true, loadError: loadError)
+        }
+        XCTAssertEqual(cover(login), .signIn, "a live page whose node needs sign-in says nothing")
+        XCTAssertEqual(cover(.awaitingApproval), .ownerApproval)
+        XCTAssertEqual(cover(.failed(ConnectionCopy.stuck)), .failed(ConnectionCopy.stuck))
+        XCTAssertNil(cover(.failed("x")))
+        XCTAssertNil(cover(.ready))
+        XCTAssertNil(cover(login, loadError: "x"))
+        XCTAssertEqual(NodeActionOverlay.cover(for: .failed("x"), app: own, ownerEnabled: true, loaded: false, loadError: nil), .failed("x"))
     }
 }
 

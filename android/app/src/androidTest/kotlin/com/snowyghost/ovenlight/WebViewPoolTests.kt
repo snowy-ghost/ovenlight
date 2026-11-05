@@ -1020,8 +1020,9 @@ class WebViewPoolTests {
     /**
      * A page off screen, or with Ovenlight away, counts no miss, and one that leaves the screen
      * before a look confirms its miss drops it, so its return doesn't start on a miss from before.
-     * One that leaves while it says Can't reach comes back saying nothing until a look: one that
-     * reaches the computer clears it quietly, since this visit never heard it fail.
+     * One that leaves while it says Can't reach comes back saying nothing until a look, which says
+     * it again while the computer is still away, and clears it quietly once the computer answers,
+     * since that visit never heard it fail.
      */
     @Test
     fun testACallThatMissedAwayFromThePageWaitsForItsReturn() {
@@ -1060,11 +1061,14 @@ class WebViewPoolTests {
                 assertNotNull("off screen, it forgot the computer didn't answer", page.calls.value.missedSince)
                 page.backLive.value
             }
-            reachable.set(true)
             onMain {
                 pool.onScreen = app.id
                 assertFalse("back on screen before a look", page.calls.value.failing)
             }
+            waitFor("the look on return, still missing, says so", 3_000) { onMain { page.calls.value.failing } }
+            onMain { pool.onScreen = null }
+            reachable.set(true)
+            onMain { pool.onScreen = app.id }
             waitFor("the look on return reached the computer", 3_000) { onMain { page.calls.value.missedSince == null } }
             assertEquals("live again, for a failure this visit never heard", back, onMain { page.backLive.value })
         } finally {
