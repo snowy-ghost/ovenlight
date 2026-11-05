@@ -46,10 +46,11 @@ struct AppChrome: View {
     /// behind the placeholder, so the copy's page loads at its height.
     /// A live page never moves: its calls' tag hangs in the strip the handle reaches into
     /// (`ChromeHandle`). Beside a status bar down one side, the band holds the handle below
-    /// the top the status bar keeps.
-    static func bandBelowSafeArea(_ insets: EdgeInsets, isCopy: Bool) -> CGFloat {
+    /// the top the status bar keeps. With VoiceOver on, the pill is always out over the page's
+    /// top, so the band holds the handle's height there too, and the page starts below it.
+    static func bandBelowSafeArea(_ insets: EdgeInsets, isCopy: Bool, voiceOver: Bool) -> CGFloat {
         if insets.statusBarEdge != nil { return statusBarTaps + handleHeight }
-        return insets.top > statusBarTaps && !isCopy ? 0 : handleHeight
+        return insets.top > statusBarTaps && !isCopy && !voiceOver ? 0 : handleHeight
     }
 
     /// Whether the handle reaches into the page: where the band isn't wholly below a status bar

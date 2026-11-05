@@ -1645,17 +1645,19 @@ final class StatusBarSideTests: XCTestCase {
     /// The band under the status bar: none under an island, the handle's height where the bar
     /// has no room for it, and the top the bar keeps as well beside a bar down one side.
     func testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom() {
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false), 0, "a live page, whatever its calls' tag says")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: true), 20, "a copy's tag, from the moment the copy opens")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), isCopy: false), 20,
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: false), 0, "a live page, whatever its calls' tag says")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: true, voiceOver: false), 20, "a copy's tag, from the moment the copy opens")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), isCopy: false, voiceOver: false), 20,
                        "a Home button's status bar")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, isCopy: false), 20)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false), 40)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: true), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, isCopy: false, voiceOver: false), 20)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: false), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: true, voiceOver: false), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: true), 20, "VoiceOver's pill is always out over the page's top")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: true), 40)
         // The handle reaches into the page only where the status bar takes touches over it.
         for (insets, isCopy, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true),
                                           (duo, false, true), (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), false, false)] {
-            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, isCopy: isCopy)), reaches,
+            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, isCopy: isCopy, voiceOver: false)), reaches,
                            "\(insets) \(isCopy ? "copy" : "live")")
         }
     }
