@@ -434,7 +434,7 @@ absent() {
     sleep 1
   done
   [[ $i != 5 || -n $out || $1 != screen_text ]] || fail "couldn't check, the screen dump stayed empty: $msg"
-  ! printf '%s' "$out" | grep "${args[@]}" > /dev/null || fail "$msg"
+  ! printf '%s' "$out" | LC_ALL=C grep "${args[@]}" > /dev/null || fail "$msg"
 }
 # The bounds, "x1 y1 x2 y2", of the first element whose text or description is exactly $2, or
 # with class=text whose class is $2 (android.widget.EditText, say), or with match=text whose text
