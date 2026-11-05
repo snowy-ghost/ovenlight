@@ -429,9 +429,9 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Takes a removal's answer: any but the connector's own failure (5xx) or its not knowing
     /// this iPhone's node yet (`unknown_caller`) is the last. Through
     /// the owner's node an answer without Pilot Light from a computer that took this iPhone's
-    /// registration isn't either: it may have been rolled back to 1.1.3, which its next update
-    /// brings back with the registration. A guest's node, which stays while one is owed, isn't
-    /// kept for that.
+    /// registration isn't either: it may have been rolled back to a connector without Pilot
+    /// Light, which its next update brings back with the registration. A guest's node, which
+    /// stays while one is owed, isn't kept for that.
     func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
         case nil, .refused(500..., _), .refused(_, .unknownCaller):
