@@ -483,10 +483,10 @@ runs only while the page is on screen.
 The computer can also go away while a page is open. Opening a page, reloading or sending a
 form then opens the copy if there is one. If not, Ovenlight says it can't reach the
 computer. A fetch or WebSocket from the page already open fails as it would in any
-browser, with no answer, so catch it and keep what the person entered. Ovenlight sees it
-too, and a call the computer leaves unanswered: when the computer still can't be reached a
-few seconds later, Ovenlight's pill and handle say so, with Try again, and leave the page
-as it is.
+browser, with no answer, so catch it and keep what the person entered. Ovenlight watches
+those calls too. When one fails or goes unanswered and the computer still can't be reached
+a few seconds later, Ovenlight's pill and handle say so and offer to try again, and the page
+stays as it is.
 
 ## Receive a share
 

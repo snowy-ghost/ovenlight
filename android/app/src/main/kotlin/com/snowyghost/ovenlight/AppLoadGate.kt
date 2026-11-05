@@ -201,16 +201,16 @@ object ConnectionCopy {
         else -> "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
     }
 
-    // PLACEHOLDER words, until app review approves them: the chrome's label, its handle's tag,
-    // its TalkBack click label and its dialog's text, while a live page's own calls can't reach
-    // its computer (see CallWatch). The dialog's title is cantReach.
+    // The chrome's label, its handle's tag, its TalkBack click label and its dialog's text, while
+    // a live page's own calls can't reach its computer (see CallWatch). The dialog's title is
+    // cantReach.
     fun cantReachComputer(owner: String?) = "Can’t reach ${computer(owner)}"
     const val cantReachTag = "Can’t reach"
-    const val aboutCantReach = "Show why the computer can’t be reached"
+    const val aboutCantReach = "Show what this means"
     fun callsDetail(app: String, owner: String?, offline: Boolean): String {
-        if (offline) return "This phone is offline, so $app can’t save or load anything for now. The page stays as it is until you’re back online."
+        if (offline) return "This phone is offline, so $app can’t save or load anything until it’s back online. Ovenlight leaves the page as it is."
         val whose = owner?.let { "$it’s computer" } ?: "Your computer"
-        return "$whose isn’t answering, so $app can’t save or load anything for now. The page stays as it is until it’s back."
+        return "$whose isn’t answering, so $app can’t save or load anything until it’s back. Ovenlight leaves the page as it is."
     }
 
     /** The phone's own connection never came up, so no computer was asked. */

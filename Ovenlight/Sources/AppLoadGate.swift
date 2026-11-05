@@ -168,16 +168,16 @@ enum ConnectionCopy {
     static func connecting(to app: String) -> String { "Connecting to \(app)…" }
     static func cantReach(_ app: String) -> String { "Can’t Reach \(app)" }
 
-    // PLACEHOLDER words, until app review approves them: the chrome's label, its handle's
-    // tag, its VoiceOver hint and its alert's message, while a live page's own calls can't
-    // reach its computer (see `CallWatch`). The alert's title is `cantReach`.
+    // The chrome's label, its handle's tag, its VoiceOver hint and its alert's message, while a
+    // live page's own calls can't reach its computer (see `CallWatch`). The alert's title is
+    // `cantReach`.
     static func cantReachComputer(owner: String?) -> String { "Can’t reach \(computer(of: owner))" }
     static let cantReachTag = "Can’t reach"
-    static let aboutCantReach = "Says Ovenlight can’t reach the computer, and offers Try Again."
+    static let aboutCantReach = "Says what that means, and offers Try Again."
     static func callsDetail(app: String, owner: String?, offline: Bool) -> String {
-        if offline { return "This \(device) is offline, so \(app) can’t save or load anything for now. The page stays as it is until you’re back online." }
+        if offline { return "This \(device) is offline, so \(app) can’t save or load anything until it’s back online. Ovenlight leaves the page as it is." }
         let whose = owner == nil ? "Your computer" : computer(of: owner)
-        return "\(whose) isn’t answering, so \(app) can’t save or load anything for now. The page stays as it is until it’s back."
+        return "\(whose) isn’t answering, so \(app) can’t save or load anything until it’s back. Ovenlight leaves the page as it is."
     }
     /// The owner's own app says what to do on their computer; one someone shared names them,
     /// since only they can wake its computer.
