@@ -2764,11 +2764,13 @@ final class KeepWarmSessionTests: XCTestCase {
             let kept = try await run("return String(window.kept)", in: webView)
             XCTAssertNotEqual(kept, "yes", "the live page stayed at the copy's address")
             XCTAssertTrue(webView.allowsBackForwardNavigationGestures, "swipes stayed off")
+            for _ in 0..<200 where !coordinator.pageShows { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(coordinator.pageShows, "the cover stayed over the copy's page")
         } else {
             XCTAssertNil(coordinator.copyMade, "the pill over the live page")
             try await Task.sleep(for: WebCoordinator.clearingWait)
             if try await run("return String(window.kept)", in: webView) == "yes" {
-                if tapped { XCTAssertTrue(coordinator.hasLoadedOnce, "the live page went") }
+                if tapped { XCTAssertTrue(coordinator.pageShows, "the live page went, or stayed under the cover") }
             } else {
                 XCTAssertFalse(coordinator.hasLoadedOnce, "the empty page passed for the live one")
                 XCTAssertNotEqual(coordinator.gate, .ready, "the empty page stayed, with nothing on its way")
@@ -2829,8 +2831,7 @@ final class KeepWarmSessionTests: XCTestCase {
     /// The chrome's Can't reach alert closes once a call reaches the computer, rather than
     /// staying up with a Try Again that does nothing.
     func testTheCantReachAlertClosesOnceTheCallsRecover() async throws {
-        let (webView, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
-        _ = webView
+        let (_, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
         computerAway(node)
         coordinator.called(reached: false)
         for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
