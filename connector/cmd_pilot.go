@@ -318,7 +318,7 @@ func clockAt(t, now time.Time) string {
 // hold, or guests' copies paced to the day's writes, and fix, what the owner can do when
 // the purchase's spending brought it. Empty while nothing holds it back.
 func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
-	const fewer = "Keep fewer apps warm for everyone (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."
+	const fewer = "Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner) to use fewer of the relay's writes each day."
 	day := clockAt(dayEnd(now), now)
 	switch {
 	case v.MailboxHeldUntil != nil && v.MailboxRemovalsHeld:
