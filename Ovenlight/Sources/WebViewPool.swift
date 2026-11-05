@@ -360,7 +360,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// One of them was just cancelled, which WebKit reports as a failed load.
     private var cancelledAppDown = false
     /// The page's latest navigation is a link the person tapped or a form they submitted (see
-    /// `isTap` and `isSubmit`), not one the page started itself.
+    /// `isTap`), not one the page started itself.
     private var tapped = false
     /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
     /// private, for tests.
@@ -1383,7 +1383,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             return decisionHandler(.cancel)
         }
-        if isMainFrame { tapped = Self.isTap(action) || Self.isSubmit(action) || notified }
+        if isMainFrame { tapped = Self.isTap(action, submit: true) || notified }
         switch decision {
         case .allow where action.shouldPerformDownload:
             // `<a download>`, of the app's own pages or of a blob or data URL. Answered at once:
@@ -1421,19 +1421,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// A link activated in the app's main frame. WebKit has no public "user gesture" flag,
-    /// and a script's `a.click()` counts too, so another app still opens only after
-    /// `openExternally` asks (or iOS does).
-    private static func isTap(_ action: WKNavigationAction) -> Bool {
+    /// A link activated in the app's main frame, or with `submit`, a form submitted there, which
+    /// counts as the person's own as a tap does (a script's `submit()` too; a resubmission is
+    /// never theirs: it's turned into a load of the page, see `decidePolicyFor`). WebKit has no
+    /// public "user gesture" flag, and a script's `a.click()` counts too, so another app still
+    /// opens only after `openExternally` asks (or iOS does).
+    private static func isTap(_ action: WKNavigationAction, submit: Bool = false) -> Bool {
         // sourceFrame is declared nonnull but can be nil for navigations the app started.
-        action.navigationType == .linkActivated && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
-    }
-
-    /// A form submitted in the app's main frame, which counts as the person's own as a tap does
-    /// (a script's `submit()` too). A resubmission is never theirs: it's turned into a load of
-    /// the page (see `decidePolicyFor`).
-    private static func isSubmit(_ action: WKNavigationAction) -> Bool {
-        action.navigationType == .formSubmitted && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
+        (action.navigationType == .linkActivated || submit && action.navigationType == .formSubmitted)
+            && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
     }
 
     /// A shared app answering 403 may have been unshared: ask its connector once. An
