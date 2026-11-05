@@ -690,6 +690,72 @@ class PushTests {
         assertNull("nothing left owed", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[earlier] })
     }
 
+    /**
+     * A Sign Out the process died during, with the owner's node down: the launch that finishes it
+     * brings the node up from its saved login and tells the computers through it, as a Sign Out
+     * does, before the node logs out.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testALaunchFinishingASignOutBringsTheOwnersNodeUpFirst() = runTest {
+        val clients = FakeClients()
+        val nodePreferences = MemoryStore()
+        val preferences = MemoryStore()
+        val nodes = NodeManager(
+            clients, nodePreferences, MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val app = WebApp("Coach", URI("https://coach.tailabc123.ts.net/"), discovered = true)
+        val push = PushRegistration(keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { listOf(app) })
+        val key = keys.key(app.host, owner = true, create = true)!!
+        nodes.onOwnerSigningOut = { push.ownerSigningOut(listOf(app)) }
+        val order = mutableListOf<String>()
+        clients.respond = { request ->
+            if (request.url.encodedPath == "/__ovenlight/push") order += okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+            FetchResponse(200, "{}".toByteArray())
+        }
+        clients.onLogout = { order += "logout" }
+        clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""")
+        // What the process left: the mark and the node's saved login, with no node up.
+        File(nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }, "tailscaled.state").writeText("""{"_machinekey":"bWs=","_profiles":"e30="}""")
+        nodePreferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        assertFalse(nodes.owner.isRunning)
+
+        nodes.finishSignOut()
+        assertEquals("the computer wasn't told before the logout", listOf(PushRegistration.removal(keys.publicKey(key)), "logout"), order)
+        assertNull("the removal is still owed", preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)[app.host] })
+        assertFalse(nodePreferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+    }
+
+    /**
+     * A Sign Out whose node is still coming up, as one started for a Sign Out finished at launch
+     * is, waits for it within the removals' cap, and the removal goes once it's up.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASignOutWaitsForTheOwnersNodeToComeUp() = runTest {
+        val rig = ownerRig("coach.tailabc123.ts.net", removalsWait = 5_000)
+        val order = mutableListOf<String>()
+        rig.clients.answering = { request ->
+            order += request.url.host
+            FetchResponse(200, "{}".toByteArray())
+        }
+        rig.clients.onLogout = { order += "logout" }
+        val running = rig.clients.status.getValue(Membership.ownerID)
+        rig.clients.status[Membership.ownerID] = status("Starting")
+        rig.nodes.owner.restart()
+        advanceTimeBy(1_000)
+        assertTrue(rig.nodes.owner.state.value.isBusy)
+
+        val signOut = launch { rig.nodes.disableOwner() }
+        advanceTimeBy(2_000)
+        assertTrue("the Sign Out didn't wait for the node", signOut.isActive)
+        rig.clients.status[Membership.ownerID] = running
+        signOut.join()
+        assertEquals(listOf("coach.tailabc123.ts.net", "logout"), order)
+        assertNull("the removal is still owed", rig.preferences.getString(PushRegistration.PENDING_KEY)?.let { json(it)["coach.tailabc123.ts.net"] })
+    }
+
     /** Android only: a registration that ends while a later app is forgotten, which the iPhone's forgets (they don't suspend) never allow, is followed by its removal all the same. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test

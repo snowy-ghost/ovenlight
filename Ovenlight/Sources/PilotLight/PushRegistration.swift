@@ -245,8 +245,9 @@ final class PushRegistration: NSObject, ObservableObject {
     /// found on them to forget this iPhone while the owner's node still reaches them, since a
     /// logged-out node sends nothing. Each removal owed through that node gets one try, after
     /// the registration on its way at its slot if there is one, or is the removal on its way
-    /// there, all at once and all within `removalsWait`. One still owed then stays owed for a
-    /// later sign-in to the same tailnet.
+    /// there, all at once and all within `removalsWait`, which a node still coming up (as one
+    /// started for a Sign Out finished at launch) spends waiting for it. One still owed then
+    /// stays owed for a later sign-in to the same tailnet.
     func forgetOwnersApps(in apps: [WebApp]) async {
         // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).
         let staying = Set(apps.filter { !$0.discovered || $0.isShared }.map { PushKeys.normalized($0.host) })
@@ -254,12 +255,16 @@ final class PushRegistration: NSObject, ObservableObject {
             forget(app, now: false)
         }
         let owed = pending.filter { $0.value.membershipID == nil }.map(\.key)
+        let node = NodeManager.shared.owner
         let tries = owed.map { slot in
             // A removal already on its way is the slot's one try.
             let tried = removing.contains(slot)
             return Task { [self] in
                 await sending[slot]?.value
                 guard !Task.isCancelled, !tried else { return }
+                while pending[slot]?.body != nil, node.state.isBusy, !Task.isCancelled {
+                    await WebCoordinator.change(of: node, before: nil)
+                }
                 await sendRemoval(at: slot)?.value
             }
         }

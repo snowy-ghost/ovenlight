@@ -1965,6 +1965,49 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
     }
 
+    /// A Sign Out a force quit cut short, with the owner's node down: the launch that finishes
+    /// it starts the node from its saved login, to tell the computers through it, before the
+    /// logout (`testASignOutWaitsForTheOwnersNodeToComeUp` has the removals wait for it).
+    func testALaunchFinishingASignOutBringsTheOwnersNodeUpFirst() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten, logout = nodes.owner.sendLogout
+        defer {
+            nodes.onOwnerForgotten = hook
+            nodes.owner.sendLogout = logout
+        }
+        nodes.owner.sendLogout = { _ in }
+        var states: [NodeState] = []
+        let watch = nodes.owner.$state.sink { states.append($0) }
+        defer { watch.cancel() }
+        var startedFirst: Bool?
+        nodes.onOwnerForgotten = { startedFirst = states.contains(.starting) }
+
+        // What the force quit left: the mark and the node's saved login, with no node up.
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try Data(#"{"_profiles":"e30="}"#.utf8).write(to: state.appendingPathComponent("tailscaled.state"))
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.removeObject(forKey: NodeManager.enableAfterSignOutKey)
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        nodes.pretend(ownerEnabled: false)
+        XCTAssertFalse(nodes.owner.isRunning)
+        await nodes.finishSignOut()
+        XCTAssertEqual(startedFirst, true, "the node came up only to log out, with nothing to tell the computers through")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "the saved login didn't log out")
+        XCTAssertFalse(nodes.owner.isRunning)
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+    }
+
     /// Use My Own Computers tapped while a Sign Out still tells the computers to forget this
     /// iPhone, before its node logs out: a force quit then leaves the Sign Out's mark and the
     /// tap (`testATapDuringASignOutAForceQuitCutShortIsKept` relaunches from there). A tap at a

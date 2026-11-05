@@ -519,8 +519,10 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   welcome when nothing else is saved. Apps added by hand and shared ones stay, and
   signing in again finds the owner's apps. Sign Out asks first, and so does Stop Using My
   Own Computers when it has apps to remove. A Sign Out cut short by a quit finishes at the
-  next launch. Both close every app view that went through the owner's node, kept in the
-  background included (`WebViewPool.discard(attachedTo:)`).
+  next launch through the same steps: the node comes back from its saved login for up to
+  20 seconds to tell the computers, then logs out. Both close every app view that went
+  through the owner's node, kept in the background included
+  (`WebViewPool.discard(attachedTo:)`).
 - **Memberships.** One embedded node per network: the owner's own tailnet (state in
   `Application Support/Ovenlight/tailscale/owner`) and one guest node per owner whose
   invite this iPhone accepted (`tailscale/<membership ID>`, listed in
