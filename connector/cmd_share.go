@@ -119,7 +119,7 @@ func cmdShare(args []string) error {
 		fence := newFence(othersChose) // as guests fences them, since agents reach this too
 		defer fence.noticeTo(os.Stderr)
 		fmt.Printf("Canceled invite %s for %s%s.\n", reply.Invite.ID, fence.invitee(*reply.Invite), keyFate(*reply.Invite))
-		if reply.Invite.Group && reply.StillJoined > 0 {
+		if reply.StillJoined > 0 {
 			fmt.Printf("The %d who joined with it keep the app; to remove them too: ovenlight revoke %s\n", reply.StillJoined, reply.Invite.ID)
 		}
 		return nil
