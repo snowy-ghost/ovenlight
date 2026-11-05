@@ -7958,6 +7958,62 @@ func (h *heldIndex) release(t *testing.T) {
 	res.Body.Close()
 }
 
+// While the relay doesn't answer, or its box is full, each round builds the copies due
+// again and writes them ahead, and the ledger keeps only one round's: a slot names the
+// bodies of its copy the relay holds, and mailbox.json stays the size it was, however long
+// it lasts. Once the relay answers again, every phone takes its copy.
+func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		refuse *push.Error
+		room   int
+	}{
+		{"down", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, 0},
+		{"cut", errCut, 0},
+		{"full", nil, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			s.phone("coach", samDev, "Sam", "b2", true)
+			s.converged()
+			s.apps["coach"].nonce.Store(true) // every build is a new copy
+			s.refuseFor(func(string) *push.Error { return c.refuse })
+			s.relay.mu.Lock()
+			s.relay.room = c.room
+			s.relay.mu.Unlock()
+			path := filepath.Join(s.d.stateDir, "mailbox.json")
+			size := func() int64 {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return info.Size()
+			}
+			s.write("coach")
+			s.live(time.Hour)
+			after := size()
+			s.live(11 * time.Hour)
+			for key, slot := range s.d.pilot.box.ledger.Read().Slots {
+				if len(slot.Bodies) > 2 {
+					t.Errorf("slot %s names %d bodies after 12 hours, its copy 2", key, len(slot.Bodies))
+				}
+			}
+			if got := size(); got > after {
+				t.Errorf("mailbox.json grew from %d bytes after an hour to %d after 12", after, got)
+			}
+			s.apps["coach"].nonce.Store(false)
+			s.refuseFor(nil)
+			s.relay.mu.Lock()
+			s.relay.room = 0
+			s.relay.mu.Unlock()
+			s.live(10 * time.Minute)
+			s.converged()
+		})
+	}
+}
+
 // An index refused stale, as after one the relay applied whose seq the connector lost, then
 // a clock set back, goes again a day ahead, and the round's copies go after it.
 func TestMailboxStaleIndexJumpsAhead(t *testing.T) {

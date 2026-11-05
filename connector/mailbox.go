@@ -362,6 +362,8 @@ type boxTarget struct {
 	job     *job               // a copy's or starter's
 	changed bool               // whether it differs from what the relay was confirmed to hold
 	seq     int64              // a changed one's, written ahead
+	added   []string           // the bodies writeAhead added to its slot
+	sent    bool               // whether its PUT went, so the relay may hold it, answered or not
 	landed  bool
 }
 
@@ -412,6 +414,9 @@ type boxRound struct {
 	sources map[string]bodySource // by SHA-256
 	jobs    map[string][]*job     // the jobs that may build, by app
 	targets []*boxTarget
+	ahead   []*boxTarget // those written ahead (see unwrite)
+	// uploaded is each body tried this round, and how it went.
+	uploaded map[string]error
 	// drop are the slots the relay should hold nothing in: they leave the index, and the
 	// ledger once the relay answered it. unname are those that keep their recipient.
 	drop, unname map[string]bool
@@ -478,6 +483,7 @@ func (d *daemon) mailboxRound() bool {
 	}
 	r.fit()
 	r.writeAhead()
+	defer r.unwrite()
 	conn := p.connectorID()
 	// Until the index answers, no starter's name is reserved, and one reserved since the
 	// plan read the ledger is named (see reserveStarter).
@@ -1210,14 +1216,14 @@ func (r *boxRound) writeAhead() {
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
 			slot.For, slot.Hold = t.to, t.expires
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
-			t.seq = slot.Seq
+			t.seq, t.added = slot.Seq, nil
 			if slot.Sent.IsZero() {
 				slot.Sent = r.now // so a slot never confirmed still ages out (see plan)
 			}
 			for _, h := range t.bodies() {
 				f.Bodies[h] = r.rec.Bodies[h]
 				if !slices.Contains(slot.Bodies, h) {
-					slot.Bodies = append(slot.Bodies, h)
+					slot.Bodies, t.added = append(slot.Bodies, h), append(t.added, h)
 				}
 			}
 			f.Slots[t.key] = slot
@@ -1231,10 +1237,46 @@ func (r *boxRound) writeAhead() {
 		}
 		return
 	}
+	r.ahead = ahead
 	bodies := r.rec.Bodies // the build's new names, for the copies left out
 	r.rec = box.ledger.Read()
 	maps.Copy(bodies, r.rec.Bodies)
 	r.rec.Bodies = bodies
+}
+
+// unwrite takes the bodies written ahead for a copy or starter whose PUT never went back
+// off its slot, since no manifest the relay may hold names them, but for those that went
+// up with no refusal, which the relay may hold under their names for its next try (see
+// send). It forgets the bodies no slot names then, which the relay holds nothing under, so
+// an index without them is no change. While the relay doesn't answer, or refuses what
+// goes, each round writes ahead anew, so the ledger holds at most one round's.
+func (r *boxRound) unwrite() {
+	unsent := slices.DeleteFunc(slices.Clone(r.ahead), func(t *boxTarget) bool { return t.sent || len(t.added) == 0 })
+	if len(unsent) == 0 {
+		return
+	}
+	held := func(h string) bool {
+		err, tried := r.uploaded[h]
+		var e *push.Error
+		return tried && !(errors.As(err, &e) && e.Status < 500)
+	}
+	box := r.d.pilot.box
+	var gone map[string]bool
+	err := box.ledger.Edit(func(f *mailbox.Record) {
+		for _, t := range unsent {
+			if slot, ok := f.Slots[t.key]; ok {
+				slot.Bodies = slices.DeleteFunc(slot.Bodies, func(h string) bool { return slices.Contains(t.added, h) && !held(h) })
+				f.Slots[t.key] = slot
+			}
+		}
+		gone = forgetUnnamed(f)
+	})
+	if err != nil {
+		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+	}
+	box.mu.Lock()
+	box.indexed = slices.DeleteFunc(slices.Clone(box.indexed), func(name string) bool { return gone[name] })
+	box.mu.Unlock()
 }
 
 func slotKey(reg keyed) string { return push.BoxManifest + "/" + seal.SlotName(reg.key) }
@@ -1410,7 +1452,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
 		return cmp.Or(cmp.Compare(guest(x), guest(y)), last(x).Compare(last(y)), cmp.Compare(uploads(x), uploads(y)), cmp.Compare(fresh(x), fresh(y)))
 	})
-	uploaded := map[string]error{} // each body tried this round, and how it went
+	r.uploaded = map[string]error{}
+	uploaded := r.uploaded
 	// What a copy or starter would spend: its manifest, and the bodies it names still to go.
 	writes := func(t *boxTarget) int {
 		n := 1
@@ -1590,6 +1633,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	kind, name, _ := strings.Cut(t.key, "/")
+	t.sent = true
 	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation() && !t.placeholder()); err != nil {
 		if t.job != nil && !errors.As(err, new(*push.Error)) {
 			r.pace(t, false) // no answer: it may have landed
@@ -1744,6 +1788,23 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, fl
 // at now. b.mu is held.
 func (b *mailboxState) knowsLocked(now time.Time, proof string) bool {
 	return b.writes.For == proofSum(proof) && b.writes.Day == now.Unix()/86_400
+}
+
+// forgetUnnamed drops the bodies no slot names, and returns their object names.
+func forgetUnnamed(f *mailbox.Record) map[string]bool {
+	named, gone := map[string]bool{}, map[string]bool{}
+	for _, slot := range f.Slots {
+		for _, h := range slot.Bodies {
+			named[h] = true
+		}
+	}
+	maps.DeleteFunc(f.Bodies, func(h string, c mailbox.Chunk) bool {
+		if !named[h] {
+			gone[push.BoxBody+"/"+c.Name] = true
+		}
+		return !named[h]
+	})
+	return gone
 }
 
 // proofSum is what the ledger keeps of a proof, its SHA-256 in hex: the proof is a bearer
@@ -1908,13 +1969,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 				f.Slots[key] = slot
 			}
 		}
-		named := map[string]bool{}
-		for _, slot := range f.Slots {
-			for _, h := range slot.Bodies {
-				named[h] = true
-			}
-		}
-		maps.DeleteFunc(f.Bodies, func(h string, _ mailbox.Chunk) bool { return !named[h] })
+		forgetUnnamed(f)
 	})
 	if err != nil {
 		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
