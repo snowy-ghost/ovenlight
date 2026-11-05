@@ -257,8 +257,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
 }
 
 /**
- * Whether the page takes keys. One under the node's screen gives up its focus and its keyboard,
- * and takes focus again only once the screen goes (iOS's endEditing).
+ * Whether the page takes keys. One under the node's screen gives up its focus and its keyboard
+ * (iOS's endEditing). It becomes focusable again once the screen goes, and a tap focuses it, as on iOS.
  */
 internal fun View.takeKeys(take: Boolean) {
     if (isFocusable == take) return
