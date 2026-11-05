@@ -1457,6 +1457,12 @@ final class KeepWarmWebTests: XCTestCase {
         return try await connection.receive(exactly: 2)
     }
 
+    /// A name asked for in any spelling is the host the app's address names: what the pool's
+    /// calls and the copy's routing compare it with.
+    func testASocksTargetsNameIsTheNormalizedHost() {
+        XCTAssertEqual(SOCKS5.Target(address: .name("Recipe-Box.tailabc.ts.net."), port: 443).host, "recipe-box.tailabc.ts.net")
+    }
+
     /// A connection arriving as the copy server stops is closed, not left open.
     func testAConnectionArrivingAsTheCopyServerStopsIsClosed() async throws {
         let server = try await showCopy()
