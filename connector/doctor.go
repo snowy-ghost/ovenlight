@@ -35,7 +35,7 @@ type Check struct {
 	URL     string `json:"url,omitempty"`
 
 	unanswered   string // the request the app didn't answer, for checkApp
-	startNoStore bool   // the start page answered with no-store, for appChecks
+	startNoStore string // the first page from / to the start page that answered no-store, for appChecks
 }
 
 const (
@@ -218,9 +218,13 @@ func appChecks(app App, host string, quote func(string) string) []Check {
 	checks = append(checks, Check{ID: "port-listening", App: app.Slug, Status: statusOK, Message: addr + " accepts connections"})
 	up := upstreamCheck(app, host, quote)
 	checks = append(checks, bindCheck(app), up)
-	if up.startNoStore && app.KeepWarm != keepWarmOff {
+	if up.startNoStore != "" && app.KeepWarm != keepWarmOff {
+		page := "start page"
+		if up.startNoStore != "/" {
+			page = "start page, " + quote(clip(up.startNoStore, 80)) + ", which / redirects to,"
+		}
 		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent,
-			Message: fmt.Sprintf("%s's start page answers with Cache-Control: no-store, so no phone keeps a copy of it for when this computer can't be reached", app.Name),
+			Message: fmt.Sprintf("%s's %s answers with Cache-Control: no-store, so no phone keeps a copy of it for when this computer can't be reached", app.Name, page),
 			Fix:     noCacheFix})
 	}
 	return checks
@@ -356,7 +360,11 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	status := quote(clip(resp.Status, 80)) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
-		c.startNoStore = copies.NoStore(resp.Header)
+		if copies.NoStore(resp.Header) {
+			c.startNoStore = "/"
+		} else if resp.StatusCode >= 300 {
+			_, _, c.startNoStore, _ = fetchHome(app, host, quote) // a copy holds the page / leads to
+		}
 		return c
 	}
 	c.Status, c.Message, c.Actor = statusFail, "GET / returned "+status, actorAgent

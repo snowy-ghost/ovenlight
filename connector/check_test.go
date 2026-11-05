@@ -90,6 +90,28 @@ func TestCheckWarnsOfANoStoreStartPage(t *testing.T) {
 	}
 }
 
+// A copy must hold the page / redirects to, so check warns of a no-store one there too,
+// naming it. This is how a Next.js app answers when next.config.js redirects / (a 307
+// with no Cache-Control) to a page rendered dynamically.
+func TestCheckWarnsWhenTheRedirectedStartPageIsNoStore(t *testing.T) {
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Location", "/dashboard")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		case "/dashboard":
+			w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body><h1>Hi</h1></body></html>`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	if c := findCheck(t, checkApp(app, "", plain), "keep-warm"); c.Status != statusWarn || !strings.Contains(c.Message, "start page, /dashboard, which / redirects to,") {
+		t.Errorf("check = %+v", c)
+	}
+}
+
 // The upstream check asks the app as the phone's requests reach it: with the node's
 // tailnet Host and the proxy's forwarding headers.
 func TestUpstreamCheckSendsTailnetHost(t *testing.T) {
