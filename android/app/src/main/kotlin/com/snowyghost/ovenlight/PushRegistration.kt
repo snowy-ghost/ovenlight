@@ -268,8 +268,12 @@ class PushRegistration(
                         replied(host, outcome.push, outcome.notifies)
                     }
                     is Outcome.Refused -> log("$host refused the registration with ${outcome.status}")
-                    // A connector without Pilot Light: asked again at the next look.
-                    Outcome.Unsupported -> if (host in notifying) notifying = notifying - host
+                    // A connector without Pilot Light: asked again at the next look. It takes no misses, which
+                    // would book the whole backlog under one day at its first registration after an update.
+                    Outcome.Unsupported -> {
+                        misses.forget { it == host }
+                        if (host in notifying) notifying = notifying - host
+                    }
                     // Not reached: asked again at the next look.
                     null -> {}
                 }

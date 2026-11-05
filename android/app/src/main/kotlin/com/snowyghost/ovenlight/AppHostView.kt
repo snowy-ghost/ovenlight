@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -193,7 +194,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 // or the application would hold every page ever shown. Focused as it joins, so a
                 // keyboard reaches the page without a tap first.
                 factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
-                modifier = if (look.cover) Modifier.fillMaxSize() else Modifier.fillMaxSize().windowInsetsPadding(insideBars),
+                // Above the soft keyboard, so the field being typed into stays in view on every Android.
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)),
                 update = { it.importantForAccessibility = if (covered) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO },
             )
             // Its background keeps an empty web view's white from showing as the covers fade.
@@ -232,7 +234,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, exits)
+        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }
@@ -302,6 +304,10 @@ private fun SystemBarIcons(band: Color, behindButtons: Color) {
         }
     }
 }
+
+/** The soft keyboard, which a page stops above. Its inset includes the navigation bar under it. */
+private val keyboard: WindowInsets
+    @Composable get() = WindowInsets.ime.only(WindowInsetsSides.Bottom)
 
 /**
  * Where a page that doesn't cover the screen sits below the band: inside the cutout and side bars,

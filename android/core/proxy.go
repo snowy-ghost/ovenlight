@@ -338,7 +338,7 @@ func (p *proxy) called(key, target string, reached bool) {
 	if err != nil {
 		return
 	}
-	p.calls(key, strings.TrimSuffix(lowerASCII(host), "."), reached)
+	p.calls(key, strings.TrimRight(lowerASCII(host), "."), reached)
 }
 
 // answerWatch runs unanswered when the client sent and the computer sent nothing
