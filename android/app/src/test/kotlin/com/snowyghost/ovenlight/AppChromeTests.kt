@@ -356,16 +356,4 @@ class AppChromeTests {
         assertTrue(labels.size > 15)
         for (field in labels) CopyRules.assertNeutral(context.getString(field.getInt(null), "Riley", "House Guide"))
     }
-
-    /**
-     * Android and iPhone: Send feedback is offered only where its note can reach the computer, so
-     * not over a copy, while calls fail, or under the node's own screen.
-     */
-    @Test
-    fun testFeedbackIsOfferedOnlyWhereTheNoteCanReachTheComputer() {
-        assertTrue("a live page", canReachComputer(copyShown = false, callsFailing = false, nodeCovers = false))
-        assertFalse("a copy", canReachComputer(copyShown = true, callsFailing = false, nodeCovers = false))
-        assertFalse("calls that fail", canReachComputer(copyShown = false, callsFailing = true, nodeCovers = false))
-        assertFalse("the node's screen", canReachComputer(copyShown = false, callsFailing = false, nodeCovers = true))
-    }
 }

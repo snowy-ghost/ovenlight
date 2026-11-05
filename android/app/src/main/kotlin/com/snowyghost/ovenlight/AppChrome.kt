@@ -837,17 +837,14 @@ private suspend fun WebView.evaluate(script: String): String? = suspendCancellab
     evaluateJavascript(script) { if (done.isActive) done.resume(it) }
 }
 
-/** Whether the computer that would take a note from the page on screen can be reached: not as its copy, with its calls getting through, and no node screen over it. */
-internal fun canReachComputer(copyShown: Boolean, callsFailing: Boolean, nodeCovers: Boolean) = !copyShown && !callsFailing && !nodeCovers
-
 /**
  * The chrome over one open app, from the model: the pill and its menu, the page watched for the
  * pill to follow, the header color remembered as each load reads it, Send feedback, Report a
- * problem and Leave. [app] is as the registry lists it now, so a rename shows. [nodeCovers]: the
- * node's own screen is over the page.
+ * problem and Leave. [app] is as the registry lists it now, so a rename shows. [nodeAction]: what the
+ * node's own screen over the page asks, if it is over it.
  */
 @Composable
-fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeCovers: Boolean) {
+fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val loaded by page.hasLoadedOnce.collectAsState()
@@ -922,7 +919,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }
-    val canReachComputer = canReachComputer(copyMade != null, calls.failing, nodeCovers)
+    val canReachComputer = copyMade == null && !calls.failing && nodeAction == null
     AppChrome(
         app, icon, loaded,
         AppChromeActions(
@@ -947,8 +944,9 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
                 null
             },
             reportProblem = { noMailApp = MailDraft.problemReport(context, model.nodes, model.pool, app).takeUnless { it.send(context) } },
-            // Nor can a copy, calls that fail, or the node's own screen: the note could only fail.
-            sendFeedbackUnavailable = if (app.hasConnector && !canReachComputer) ConnectionCopy.feedbackWhenBack(app.sharedBy) else null,
+            // Nor can a copy, calls that fail, or a failed node: the note could only fail. Under sign-in or
+            // approval the computer isn't what's missing, so nothing says when it is back.
+            sendFeedbackUnavailable = if (app.hasConnector && (copyMade != null || calls.failing || nodeAction is NodeActionOverlay.Action.Failed)) ConnectionCopy.feedbackWhenBack(app.sharedBy) else null,
             leave = membership?.let { owner -> AppChromeActions.Leave(owner.ownerName) { leaving = owner } },
             lock = model.lock::lock,
             aboutLabel = { if (copyMade != null) aboutCopy = true else aboutCalls = true },

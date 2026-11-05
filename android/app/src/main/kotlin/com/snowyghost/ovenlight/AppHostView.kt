@@ -234,7 +234,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, exits, nodeCovers = showing is Cover.Node)
+        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }
