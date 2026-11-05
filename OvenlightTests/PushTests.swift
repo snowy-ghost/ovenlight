@@ -975,6 +975,24 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(misses.counts(for: kept.host), CopyMisses.Counts(none: 1))
     }
 
+    /// A connector without Pilot Light can't take the copies an app missed: they aren't kept
+    /// to be booked under one day when the update brings it.
+    func testAConnectorWithoutPilotLightKeepsNoMisses() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let misses = CopyMisses(defaults: defaults)
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let other = WebApp(name: "Guide", startURL: URL(string: "https://guide.example.ts.net/")!, discovered: true)
+        for host in [app.host, other.host] { misses.note(.none, for: host) }
+        let registration = PushRegistration(defaults: defaults)
+        let body = try XCTUnwrap(registration.due(app)?.body)
+        registration.answered(.unsupported, for: app.host, body: body, misses: nil)
+        XCTAssertNil(misses.counts(for: app.host))
+        XCTAssertNotNil(misses.counts(for: other.host), "another computer's misses stay")
+    }
+
     /// A removal through the owner's node stays owed when a computer that took this iPhone's
     /// registration answers without Pilot Light, as one rolled back to 1.1.3 does, until an
     /// update brings Pilot Light back there.
