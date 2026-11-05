@@ -162,10 +162,9 @@ private struct AppPage: View {
                     home: onClose,
                     reload: { coordinator.reload() },
                     share: shareAction,
-                    sendFeedback: app.hasConnector && coordinator.pageShows && coordinator.copyMade == nil
+                    sendFeedback: app.hasConnector && coordinator.pageShows && canReachComputer
                         ? { Task { await captureFeedback() } } : nil,
-                    // A copy can't reach the computer that would take the note.
-                    sendFeedbackUnavailable: app.hasConnector && coordinator.copyMade != nil
+                    sendFeedbackUnavailable: app.hasConnector && !canReachComputer
                         ? ConnectionCopy.feedbackWhenBack(owner: app.sharedBy) : nil,
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
@@ -324,6 +323,12 @@ private struct AppPage: View {
         }
         guard !coordinator.pageShows, let failure = gateFailure else { return nil }
         return "\(failure.title). \(failure.message)"
+    }
+
+    /// Whether a note to the computer could get there: not from a copy, under failing calls, or
+    /// under the node's own screen.
+    private var canReachComputer: Bool {
+        coordinator.copyMade == nil && !coordinator.calls.failing && nodeAction == nil
     }
 
     /// What the chrome says of the copy on screen, if one is.
