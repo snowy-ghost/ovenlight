@@ -531,6 +531,127 @@ class OpenPageTests {
         waitFor("the page scrolled") { number("window.scrollY") > 0 }
     }
 
+    // The soft keyboard and the bottom safe area
+
+    /** The open app's window insets of [type], in pixels. */
+    private fun inset(type: Int) = onMain { ViewCompat.getRootWindowInsets(page.view)?.getInsets(type) ?: error("no insets") }
+
+    /** A page with a composer fixed to its bottom, as a chat's is, padded by the bottom safe area. */
+    private fun loadComposerPage(cover: Boolean) {
+        val fit = if (cover) ", viewport-fit=cover" else ""
+        val composer = """
+            <!doctype html><meta name=viewport content='width=device-width, initial-scale=1$fit'>
+            <title>composer</title><body style='margin:0'><div style='height:3000px'>Messages</div>
+            <div id=bar style='position:fixed;left:0;right:0;bottom:0;padding-bottom:env(safe-area-inset-bottom)'>
+              <input id=composer aria-label='Composer' style='display:block;width:100%;height:48px;box-sizing:border-box;font-size:20px'>
+            </div>
+        """.trimIndent()
+        onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), composer, "text/html", "utf-8", null) }
+        waitFor("the composer page") { evaluate("document.title") == "\"composer\"" && onMain { page.look.value.cover == cover } }
+    }
+
+    /** Lets the soft keyboard show on the emulator, which has a hardware keyboard, and restores the setting after [block]. */
+    private fun withSoftKeyboard(block: () -> Unit) {
+        val was = String(shell("settings get secure show_ime_with_hard_keyboard")).trim()
+        shell("settings put secure show_ime_with_hard_keyboard 1")
+        try {
+            block()
+        } finally {
+            shell(if (was == "null" || was.isEmpty()) "settings delete secure show_ime_with_hard_keyboard" else "settings put secure show_ime_with_hard_keyboard $was")
+        }
+    }
+
+    /**
+     * Android only: the soft keyboard never covers the field it types into. A composer fixed to
+     * the bottom of a page, once tapped, shows above the keyboard, and the part of the page a
+     * person sees (the visual viewport) ends where the keyboard starts: on a page that covers the
+     * screen and one that doesn't, behind the gesture handle and three-button navigation.
+     */
+    @Test
+    fun testTheKeyboardKeepsTheFocusedFieldInView() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val density = onMain { page.view.resources.displayMetrics.density }
+        val ime = WindowInsetsCompat.Type.ime()
+        // innerHeight, the visual viewport's height, offset and scale, and the composer's top and
+        // bottom, in CSS pixels; then the view's top and the keyboard's, in screen pixels.
+        fun state(): List<Double> {
+            val seen = evaluate(
+                "(r => [innerHeight, visualViewport.height, visualViewport.offsetTop, visualViewport.scale, r.top, r.bottom])" +
+                    "(document.getElementById('composer').getBoundingClientRect()).join(' ')",
+            )?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
+            val keyboardTop = onMain { page.view.rootView.height } - inset(ime).bottom
+            return seen + viewTop().toDouble() + keyboardTop.toDouble()
+        }
+        val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
+        // Every case runs and each miss is named, so one run shows which of the four the keyboard covers.
+        val misses = mutableListOf<String>()
+        withSoftKeyboard {
+            try {
+                for (mode in listOf("gestural", "threebutton")) for (cover in listOf(true, false)) {
+                    val how = "${if (cover) "a cover page" else "a plain page"}, $mode navigation"
+                    navigation(mode)
+                    loadComposerPage(cover)
+                    val innerBefore = number("innerHeight")
+                    tap(element("composer"))
+                    waitFor("the composer focused, $how") { evaluate("document.activeElement.id") == "\"composer\"" }
+                    onMain { WindowCompat.getInsetsController(window, page.view).show(ime) }
+                    waitFor("the keyboard, $how", millis = 30_000) { inset(ime).bottom > 0 }
+                    // Settled: the same twice, half a second apart, past the keyboard's animation and WebView's 200 ms throttle.
+                    var last = emptyList<Double>()
+                    waitFor("the page to settle, $how") {
+                        Thread.sleep(400)
+                        val now = state()
+                        (now == last).also { last = now }
+                    }
+                    val inner = last[0]
+                    val seen = last[1]
+                    val offset = last[2]
+                    val px = density * last[3]
+                    val top = last[4]
+                    val bottom = last[5]
+                    val viewAt = last[6]
+                    val keyboardTop = last[7]
+                    val facts = "$how: innerHeight $innerBefore then $inner, visualViewport $seen tall at offset $offset, " +
+                        "composer $top to $bottom, view at $viewAt px, keyboard at $keyboardTop px, density $density"
+                    if (bottom > inner + 1) misses += "the composer below the layout viewport: $facts"
+                    if (top < offset - 1) misses += "the composer above the visual viewport: $facts"
+                    if (viewAt + (bottom - offset) * px > keyboardTop + 2) misses += "the composer under the keyboard: $facts"
+                    if (viewAt + seen * px > keyboardTop + 2) misses += "the visual viewport runs under the keyboard: $facts"
+                    onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
+                    waitFor("the keyboard gone, $how", millis = 30_000) { inset(ime).bottom == 0 }
+                    evaluate("document.activeElement.blur()")
+                }
+            } finally {
+                navigation(if (wasGestural) "gestural" else "threebutton")
+            }
+        }
+        assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
+     * A page that covers the screen gets the navigation bar's height as `env(safe-area-inset-bottom)`
+     * to pad its own bottom bar by, behind the gesture handle and three-button navigation, as
+     * building-apps.md tells its authors.
+     */
+    @Test
+    fun testACoverPageGetsTheBottomSafeArea() {
+        val density = onMain { page.view.resources.displayMetrics.density.toDouble() }
+        val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
+        try {
+            for (mode in listOf("gestural", "threebutton")) {
+                navigation(mode)
+                loadComposerPage(cover = true)
+                val bar = inset(WindowInsetsCompat.Type.navigationBars()).bottom / density
+                assertTrue("$mode navigation has a bottom bar: $bar dp", bar > 0)
+                val env = { number("parseFloat(getComputedStyle(document.getElementById('bar')).paddingBottom)") }
+                waitFor("env(safe-area-inset-bottom) at the bar's $bar dp with $mode navigation") { kotlin.math.abs(env() - kotlin.math.ceil(bar)) <= 1 }
+            }
+        } finally {
+            navigation(if (wasGestural) "gestural" else "threebutton")
+        }
+    }
+
     @Test
     fun testTheKeyboardReachesNothingInThePageUnderTheLock() {
         evaluate("document.getElementById('field').focus()")
