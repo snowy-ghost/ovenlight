@@ -536,12 +536,17 @@ class OpenPageTests {
     /** The open app's window insets of [type], in pixels. */
     private fun inset(type: Int) = onMain { ViewCompat.getRootWindowInsets(page.view)?.getInsets(type) ?: error("no insets") }
 
-    /** A page with a composer fixed to its bottom, as a chat's is, padded by the bottom safe area. */
+    /**
+     * A page with a composer fixed to its bottom, as a chat's is, padded by the bottom safe area,
+     * and a field in the page's flow about 200 px above where the page's bottom starts.
+     */
     private fun loadComposerPage(cover: Boolean) {
         val fit = if (cover) ", viewport-fit=cover" else ""
         val composer = """
             <!doctype html><meta name=viewport content='width=device-width, initial-scale=1$fit'>
-            <title>composer</title><body style='margin:0'><div style='height:3000px'>Messages</div>
+            <title>composer</title><body style='margin:0'><div style='height:calc(100vh - 248px)'>Messages</div>
+            <input id=inflow aria-label='Field' style='display:block;width:100%;height:48px;box-sizing:border-box;font-size:20px'>
+            <div style='height:3000px'></div>
             <div id=bar style='position:fixed;left:0;right:0;bottom:0;padding-bottom:env(safe-area-inset-bottom)'>
               <input id=composer aria-label='Composer' style='display:block;width:100%;height:48px;box-sizing:border-box;font-size:20px'>
             </div>
@@ -563,9 +568,10 @@ class OpenPageTests {
 
     /**
      * Android only: the soft keyboard never covers the field it types into. A composer fixed to
-     * the bottom of a page, once tapped, shows above the keyboard, and the part of the page a
-     * person sees (the visual viewport) ends where the keyboard starts: on a page that covers the
-     * screen and one that doesn't, behind the gesture handle and three-button navigation.
+     * the bottom of a page, and a field in its flow low on the screen, once tapped, show above the
+     * keyboard, and the part of the page a person sees (the visual viewport) ends where the
+     * keyboard starts: on a page that covers the screen and one that doesn't, behind the gesture
+     * handle and three-button navigation.
      */
     @Test
     fun testTheKeyboardKeepsTheFocusedFieldInView() {
@@ -573,35 +579,35 @@ class OpenPageTests {
         scenario.onActivity { window = it.window }
         val density = onMain { page.view.resources.displayMetrics.density }
         val ime = WindowInsetsCompat.Type.ime()
-        // innerHeight, the visual viewport's height, offset and scale, and the composer's top and
+        // innerHeight, the visual viewport's height, offset and scale, and the field's top and
         // bottom, in CSS pixels; then the view's top and the keyboard's, in screen pixels.
-        fun state(): List<Double> {
+        fun state(field: String): List<Double> {
             val seen = evaluate(
                 "(r => [innerHeight, visualViewport.height, visualViewport.offsetTop, visualViewport.scale, r.top, r.bottom])" +
-                    "(document.getElementById('composer').getBoundingClientRect()).join(' ')",
+                    "(document.getElementById('$field').getBoundingClientRect()).join(' ')",
             )?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
             val keyboardTop = onMain { page.view.rootView.height } - inset(ime).bottom
             return seen + viewTop().toDouble() + keyboardTop.toDouble()
         }
         val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
-        // Every case runs and each miss is named, so one run shows which of the four the keyboard covers.
+        // Every case runs and each miss is named, so one run shows which the keyboard covers.
         val misses = mutableListOf<String>()
         withSoftKeyboard {
             try {
-                for (mode in listOf("gestural", "threebutton")) for (cover in listOf(true, false)) {
-                    val how = "${if (cover) "a cover page" else "a plain page"}, $mode navigation"
+                for (mode in listOf("gestural", "threebutton")) for (cover in listOf(true, false)) for (field in listOf("composer", "inflow")) {
+                    val how = "the $field, ${if (cover) "a cover page" else "a plain page"}, $mode navigation"
                     navigation(mode)
                     loadComposerPage(cover)
                     val innerBefore = number("innerHeight")
-                    tap(element("composer"))
-                    waitFor("the composer focused, $how") { evaluate("document.activeElement.id") == "\"composer\"" }
+                    tap(element(field))
+                    waitFor("the field focused, $how") { evaluate("document.activeElement.id") == "\"$field\"" }
                     onMain { WindowCompat.getInsetsController(window, page.view).show(ime) }
                     waitFor("the keyboard, $how", millis = 30_000) { inset(ime).bottom > 0 }
                     // Settled: the same twice, half a second apart, past the keyboard's animation and WebView's 200 ms throttle.
                     var last = emptyList<Double>()
                     waitFor("the page to settle, $how") {
                         Thread.sleep(400)
-                        val now = state()
+                        val now = state(field)
                         (now == last).also { last = now }
                     }
                     val inner = last[0]
@@ -613,11 +619,12 @@ class OpenPageTests {
                     val viewAt = last[6]
                     val keyboardTop = last[7]
                     val facts = "$how: innerHeight $innerBefore then $inner, visualViewport $seen tall at offset $offset, " +
-                        "composer $top to $bottom, view at $viewAt px, keyboard at $keyboardTop px, density $density"
-                    if (bottom > inner + 1) misses += "the composer below the layout viewport: $facts"
-                    if (top < offset - 1) misses += "the composer above the visual viewport: $facts"
-                    if (viewAt + (bottom - offset) * px > keyboardTop + 2) misses += "the composer under the keyboard: $facts"
+                        "field $top to $bottom, view at $viewAt px, keyboard at $keyboardTop px, density $density"
+                    if (bottom > inner + 1) misses += "the field below the layout viewport: $facts"
+                    if (top < offset - 1) misses += "the field above the visual viewport: $facts"
+                    if (viewAt + (bottom - offset) * px > keyboardTop + 2) misses += "the field under the keyboard: $facts"
                     if (viewAt + seen * px > keyboardTop + 2) misses += "the visual viewport runs under the keyboard: $facts"
+                    if (viewAt + seen * px < keyboardTop - 2) misses += "the visual viewport stops short of the keyboard: $facts"
                     onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
                     waitFor("the keyboard gone, $how", millis = 30_000) { inset(ime).bottom == 0 }
                     evaluate("document.activeElement.blur()")
