@@ -1549,10 +1549,11 @@ class WebViewPoolTests {
     }
 
     /**
-     * Android only: a page that sends a form as it opens, which can't reach the computer each
-     * time, comes back after its first two losses and settles on Can't Reach after the third, with
-     * no copy to show, its loads stopped: the cap on loads lost one after another. A lost load
-     * goes back to the last page whose GET finished, so that is the page sending the form.
+     * Android only: a page that sends a form soon after it opens, which can't reach the computer
+     * each time, comes back after its first two losses and settles on Can't Reach after the third,
+     * with no copy to show, its loads stopped: the cap on loads lost one after another. A lost
+     * load goes back to the last page whose GET finished, so that page sends the form, a moment
+     * after it has loaded, so it counts as on screen.
      */
     @Test
     fun testAPageThatLosesItsLoadAgainAndAgainSettlesOnCantReach() {
@@ -1566,7 +1567,7 @@ class WebViewPoolTests {
                 request.url.path == "/" && sending.get() -> WebResourceResponse(
                     "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
                     ("<!doctype html><title>Form</title><form id='gone' method='post' action='/delete'></form>" +
-                        "<script>document.getElementById('gone').submit()</script>").byteInputStream(),
+                        "<script>addEventListener('load', () => setTimeout(() => document.getElementById('gone').submit(), 2000))</script>").byteInputStream(),
                 ).also { loads.incrementAndGet() }
                 request.url.path == "/delete" -> null
                 else -> live()
