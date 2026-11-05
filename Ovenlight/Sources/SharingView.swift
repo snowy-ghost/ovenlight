@@ -3,7 +3,7 @@ import ImageIO
 import LocalAuthentication
 import SwiftUI
 
-/// Face ID (or the passcode) before anything that changes who can open an app. An iPhone
+/// Face ID (or the passcode) before creating an invite, removing a guest or moving a device. An iPhone
 /// with no passcode has nothing to ask for, and Ovenlight already opens without one there
 /// (see `LockManager`).
 @MainActor
