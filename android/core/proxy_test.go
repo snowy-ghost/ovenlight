@@ -964,3 +964,15 @@ func TestRefusesTheRoutersPublicAddress(t *testing.T) {
 		t.Errorf("another node's endpoint: got %d, want 200", code)
 	}
 }
+
+// A call to a host spelled with trailing dots is told to the platform under the host the
+// proxy resolved, without any, as the platform compares it with the app's own.
+func TestTheProxyReportsACallsHostAsItResolvedIt(t *testing.T) {
+	h, _, _ := newHarness(t)
+	if status := h.status(t, "app-recipes", "Recipe-Box.tailabc123.ts.net..:443"); status != 200 {
+		t.Fatalf("status %d", status)
+	}
+	if got := h.heard(1); len(got) != 1 || got[0] != "app-recipes recipe-box.tailabc123.ts.net true" {
+		t.Errorf("heard %q", got)
+	}
+}
