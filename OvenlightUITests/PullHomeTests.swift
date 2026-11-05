@@ -36,9 +36,13 @@ final class PullHomeTests: XCTestCase {
     func testThePageKeepsItsPullsAndTheChromeGoesHome() throws {
         app.launch()
         let locked = app.otherElements["Ovenlight is locked"]
+        let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
         for _ in 0..<10 where locked.exists {
             notify_post("com.apple.BiometricKit_Sim.pearl.match")
-            _ = locked.waitForNonExistence(timeout: 2)
+            if locked.waitForNonExistence(timeout: 2) { break }
+            // A new install asks to send notifications as it opens, which takes the launch's
+            // Face ID away: once the ask is answered, the lock's button asks for Face ID again.
+            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() } else { app.buttons["Unlock with Face ID"].tap() }
         }
         XCTAssertFalse(locked.exists, "Face ID didn't unlock Ovenlight")
         let icon = app.buttons[appName], handle = app.buttons["Show App Menu"], allApps = app.buttons["All Apps"]
