@@ -215,6 +215,36 @@ class PushTests {
         assertEquals("and the copies missed since", CopyMisses.Counts(old = 1), registration(preferences).due(app)?.second)
     }
 
+    /**
+     * A connector without Pilot Light takes no copy misses, so its answer forgets what opens
+     * counted against it, which its first registration after an update would book under one day.
+     * One that refuses keeps them.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAConnectorWithoutPilotLightForgetsTheCopiesMissed() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val preferences = MemoryStore()
+        val push = PushRegistration(
+            keys, preferences, nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler),
+        )
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val misses = CopyMisses(preferences)
+        misses.note(CopyMisses.Kind.None, app.host)
+        var answer = FetchResponse(503)
+        val send: Send = { answer }
+        push.registerIfDue(app) { send }
+        runCurrent()
+        assertEquals("a refusal keeps them", CopyMisses.Counts(none = 1), misses.counts(app.host))
+        answer = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray())
+        push.registerIfDue(app) { send }
+        runCurrent()
+        assertNull("a connector without Pilot Light", misses.counts(app.host))
+    }
+
     @Test
     fun testPostingReadsTheConnectorsAnswer() = runTest {
         val body = PushRegistration.body("k", FakeAddress.fid(1) to "g", alerts = true, sleep = true)
