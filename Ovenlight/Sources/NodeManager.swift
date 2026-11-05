@@ -353,6 +353,9 @@ final class MembershipNode: ObservableObject {
                 await self?.ensureFront()
             }
         }
+        front.calls = { store, host, reached in
+            Task { @MainActor in WebViewPool.shared.called(store: store, host: host, reached: reached) }
+        }
     }
 
     var isRunning: Bool { node != nil }
@@ -1323,8 +1326,11 @@ final class NodeManager: ObservableObject {
     }
 
     private func forgetOwnerSteps() async {
+        // A Sign Out finished at launch finds the node down: it starts from its saved login, as
+        // the logout would start it anyway, and the removals wait for it to come up.
+        if !Self.hasNoLogin(in: Self.stateDirectory(for: Membership.ownerID)) { await owner.start() }
         // While the node still reaches the computers, which would otherwise go on notifying
-        // this iPhone. A Sign Out finished at launch has no node up to send them.
+        // this iPhone.
         await PushRegistration.shared.forgetOwnersApps(in: owner.launcherApps())
         await owner.forget()
         // Once the node has stopped, so no discovery from before can bring them back.
@@ -1359,13 +1365,14 @@ final class NodeManager: ObservableObject {
     /// after a force quit.
     static let enableAfterSignOutKey = "ownerEnableAfterSignOut"
 
-    /// Finishes a Sign Out that Ovenlight quit during, at launch: the owner's node state and
-    /// the apps found on the owner's computers go. Before the first unlock the mark reads as
-    /// unset, and the next launch finishes it.
+    /// Finishes a Sign Out that Ovenlight quit during, at launch: the computers are told to
+    /// forget this iPhone through the node its saved login brings back, then the owner's node
+    /// state and the apps found on the owner's computers go. Before the first unlock the mark
+    /// reads as unset, and the next launch finishes it.
     func finishSignOut() async {
         // Use My Own Computers tapped before this ran waits for its end (`enableOwner`).
         guard signingOut else { return }
-        // Through the same steps as `disableOwner`: a saved login logs out first, so the device
+        // Through the same steps as `disableOwner`: a saved login logs out too, so the device
         // doesn't stay listed.
         await forgetOwner()
     }

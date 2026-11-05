@@ -64,7 +64,8 @@ class AppPage(
         internal set
 
     private val profileName = WebProfiles.profileName(app.dataStoreID)
-    private val routeKey = ProxyChallenge.routeKey(profileName)
+    /** Its route's name in the core, which says what became of the page's calls by it (see [called]). */
+    internal val routeKey = ProxyChallenge.routeKey(profileName)
 
     /** Null for an app Keep Warm can't serve. */
     private val keepWarm: KeepWarmSession? = KeepWarmSession.create(app, node, scope)
@@ -127,9 +128,16 @@ class AppPage(
     private val mutableRefusedWrites = MutableStateFlow(0)
     val refusedWrites: StateFlow<Int> = mutableRefusedWrites
 
-    /** Live pages that loaded after a copy, so TalkBack can say the app is live again. */
-    private val mutableLiveAfterCopy = MutableStateFlow(0)
-    val liveAfterCopy: StateFlow<Int> = mutableLiveAfterCopy
+    /**
+     * Times the app came back live: a live page that loaded after a copy, or calls that reach the
+     * computer again after it couldn't be reached, so TalkBack can say the app is live again.
+     */
+    private val mutableBackLive = MutableStateFlow(0)
+    val backLive: StateFlow<Int> = mutableBackLive
+
+    /** Whether the live page's own calls reach its computer (see [called]). */
+    private val mutableCalls = MutableStateFlow(CallWatch())
+    val calls: StateFlow<CallWatch> = mutableCalls
 
     /**
      * Whether the copy showing looks for the computer by itself (see [showCopy]). It doesn't
@@ -218,6 +226,9 @@ class AppPage(
 
     /** Ends Try again's "Looking for" over a copy (see [lookAgain]). */
     private var looking: Job? = null
+
+    /** Looks for the computer after a call missed it (see [watchCalls]). */
+    private var callLook: Job? = null
 
     /**
      * Where the live app picks up after a copy (see [leaveCopy]), which [loadStart] keeps
@@ -362,6 +373,7 @@ class AppPage(
         } else if (loaded.value) {
             keepWarm?.refreshIfDue()
             checkStillLive()
+            if (mutableCalls.value.missedSince != null) watchCalls()
         }
     }
 
@@ -391,6 +403,7 @@ class AppPage(
         cameBack = null
         error.value = null
         mutableNeverConnected.value = false
+        endCalls()
         if (copyMade.value != null) return lookAgain()
         // A copy opening shows in a moment, and whoever opened it looks for the computer: a new
         // gate meanwhile wouldn't know the copy is there.
@@ -820,8 +833,7 @@ class AppPage(
             if (shareFailingOverPage || !appsOwn) return
             // WebView puts its error page where the page was, where iOS keeps the page, so the
             // page is gone whoever started the load, and goes on as one that didn't load.
-            loaded.value = false
-            unloads += 1
+            unload()
             if (copyMade.value == null) {
                 // The live app picks up where a load that couldn't reach the computer was going,
                 // else on the page it left: never a form's POST or the share again.
@@ -1012,8 +1024,7 @@ class AppPage(
             mutableCopyMade.value = null
             mutableLookingForLive.value = false
             copyLanding = null
-            loaded.value = false
-            unloads += 1
+            unload()
             return true
         } finally {
             leavingCopy = false
@@ -1027,8 +1038,7 @@ class AppPage(
     private suspend fun clearCopysPage(): Boolean {
         val server = keepWarm?.server ?: return true
         server.leaving = true
-        loaded.value = false
-        unloads += 1
+        unload()
         return clearPage(server)
     }
 
@@ -1121,10 +1131,11 @@ class AppPage(
     /**
      * The page left the screen, or Ovenlight left: the check ends, since off screen it would
      * swap a pooled page for its copy, and away it would count the time away against the
-     * computer. The next [appeared] starts a new one.
+     * computer. So does the look after a call that missed. The next [appeared] starts both again.
      */
     internal fun endLiveCheck() {
         liveCheck?.cancel()
+        callLook?.cancel()
     }
 
     /**
@@ -1161,6 +1172,70 @@ class AppPage(
         watchForLive()
     }
 
+    // The live page's calls
+
+    /**
+     * One of the live page's own calls to its host reached the computer or didn't, as the core's
+     * proxy saw it ([TailnetCore.called]). One that missed starts a look for the computer; the
+     * chrome says it can't be reached only once a look still can't, a moment later (see
+     * [CallWatch]). Only a live page counts: a copy's calls never reach the core, and the gate
+     * speaks for a page still loading.
+     */
+    internal fun called(reached: Boolean) {
+        if (reached) return callsReached()
+        if (!loaded.value || copyMade.value != null || mutableGate.value != AppLoadGate.Ready || node == null || destroyed) return
+        mutableCalls.value.missed(TimeSource.Monotonic.markNow())?.let {
+            mutableCalls.value = it
+            watchCalls()
+        }
+    }
+
+    /**
+     * The chrome's Try again: looks at once, and the label says so until the look's answer. The
+     * page stays as it is, so nothing typed in it is lost. A node that failed starts again from
+     * here, as under a copy (see [lookAgain]).
+     */
+    fun tryCallsAgain() {
+        val node = node ?: return
+        if (!mutableCalls.value.failing) return
+        if (node.state.value is NodeState.Failed) scope.launch { node.restart() }
+        mutableCalls.value = mutableCalls.value.copy(looking = true)
+        watchCalls()
+    }
+
+    /** Looks for the computer every few seconds while a call's miss stands and the page is on screen. */
+    private fun watchCalls() {
+        val node = node ?: return
+        callLook?.cancel()
+        callLook = scope.launch {
+            while (mutableCalls.value.missedSince != null && shown && !destroyed) {
+                val reach = if (nodeMayCarry) node.canReach(app) else Reach.Unreachable
+                if (mutableCalls.value.missedSince == null) return@launch
+                if (reach != Reach.Unreachable) return@launch callsReached()
+                mutableCalls.value = mutableCalls.value.lookMissed()
+                delay(AppLoadGate.quietRetryInterval)
+            }
+        }
+    }
+
+    private fun callsReached() {
+        val wasFailing = mutableCalls.value.failing
+        endCalls()
+        if (wasFailing) mutableBackLive.value += 1
+    }
+
+    private fun endCalls() {
+        callLook?.cancel()
+        mutableCalls.value = CallWatch()
+    }
+
+    /** The page on screen no longer counts as loaded, nor does what its calls found. */
+    private fun unload() {
+        loaded.value = false
+        unloads += 1
+        endCalls()
+    }
+
     // Leaving
 
     /** The pool dropped this page: its route goes nowhere, its view stops and goes. */
@@ -1172,6 +1247,7 @@ class AppPage(
         gateJob?.cancel()
         liveCheck?.cancel()
         looking?.cancel()
+        callLook?.cancel()
         endClearing(false)
         // What its copy's page still sends meets the cleared route (see KeepWarmSession.drop).
         keepWarm?.drop()
@@ -1237,8 +1313,7 @@ class AppPage(
             if (empty && (clearing != null || clearingLate)) {
                 clearingStarted = true
                 // The page from before is gone, and the placeholder covers the empty one.
-                loaded.value = false
-                unloads += 1
+                unload()
             } else if (clearing != null && copyMade.value == null) {
                 // As the copy opens, a page of the live app's own took the empty page's place.
                 endClearing(false)
@@ -1312,7 +1387,7 @@ class AppPage(
                     // A POST's own answer is no page to load again, nor the share's.
                     if (byGet && landed == null) livePage = url
                     if (lostLoads > 0 && cameBack == null) cameBack = SystemClock.elapsedRealtime()
-                    if (returnTo != null) mutableLiveAfterCopy.value += 1
+                    if (returnTo != null) mutableBackLive.value += 1
                     returnTo = null
                     firstPage = null
                     keepWarm?.refreshIfDue()

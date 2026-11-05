@@ -88,6 +88,10 @@ type pilotState struct {
 	// Until is when Proof's purchase stops counting, as the relay last answered: none
 	// before its first answer.
 	Until *time.Time `json:"until,omitempty"`
+	// Pass is the pass the relay last answered a check-in or stop for Proof's purchase,
+	// which each one under it carries, so a flood from the computer's address can't hold
+	// them off at the relay, even right after a restart (see push.Relay.Pass).
+	Pass string `json:"pass,omitempty"`
 	// Connector is this connector's ID with the relay, made once.
 	Connector string `json:"connector"`
 	// Sign is the seed of this connector's Ed25519 key, made once, which signs the
@@ -336,7 +340,7 @@ func openPilot(stateDir string) (*pilot, error) {
 			return nil, err
 		}
 	}
-	p.relay.Answered, p.relay.Hold, p.relay.Done, p.relay.Dated = p.answered, p.hold, p.paid, p.dated
+	p.relay.Answered, p.relay.Hold, p.relay.Done, p.relay.Dated, p.relay.Pass = p.answered, p.hold, p.paid, p.dated, p.pass
 	if p.box, err = openMailbox(stateDir); err != nil {
 		return nil, err
 	}
@@ -699,7 +703,7 @@ func (p *pilot) setProof(proof string) error {
 		}
 		return nil
 	}
-	if err := p.saveLocked(func(st *pilotState) { st.Proof, st.Until = proof, nil }); err != nil {
+	if err := p.saveLocked(func(st *pilotState) { st.Proof, st.Until, st.Pass = proof, nil, "" }); err != nil {
 		return err
 	}
 	p.ask, p.heard, p.upNext, p.upWait = true, time.Time{}, time.Time{}, allClearWait
@@ -720,7 +724,7 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	p.heard, p.ask = p.now().Round(0), false
 	st := p.st
 	if newer != "" && push.CheckProof(newer) == nil {
-		st.Proof = newer
+		st.Proof, st.Pass = newer, ""
 	}
 	if !until.IsZero() && (st.Until == nil || !st.Until.Equal(until)) {
 		st.Until = &until
@@ -739,8 +743,19 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	p.st = st
 }
 
+// pass is the pass a check-in or stop under proof carries: the stored purchase's, and
+// none under another.
+func (p *pilot) pass(proof string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if proof != p.st.Proof {
+		return ""
+	}
+	return p.st.Pass
+}
+
 func (p *pilot) forgetProof() error {
-	return p.update(func(st *pilotState) { st.Proof, st.Until = "", nil })
+	return p.update(func(st *pilotState) { st.Proof, st.Until, st.Pass = "", nil, "" })
 }
 
 func (p *pilot) update(change func(*pilotState)) error {
@@ -1642,6 +1657,11 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			log.Printf("Pilot Light: the relay's %d-phone line keeps the sleep alert from %s of the owner's", push.SleepLinePhones, plural(len(held), "phone"))
 		}
 		p.refused, p.lineFull, p.watchedElsewhere = "", "", false
+		// The answer is about the newer proof it holds, which answered keeps in place of the
+		// one sent, if any.
+		if beat.Pass != "" && cmp.Or(beat.Proof, proof) == st.Proof {
+			st.Pass = beat.Pass
+		}
 		if len(down) > 0 && len(held) == len(down) {
 			p.lineFull = line
 		}

@@ -28,7 +28,7 @@ struct OfflineBadge: View {
     var body: some View {
         Group {
             if opensCopy {
-                Image(systemName: CopyLabel.symbol)
+                Image(systemName: CopyLabel.copySymbol)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 17, height: 17)

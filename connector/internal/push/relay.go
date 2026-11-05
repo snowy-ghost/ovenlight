@@ -103,6 +103,10 @@ type Relay struct {
 	Done func(proof string, err error)
 	// Dated, when set, takes the relay's time as each answer's Date header puts it.
 	Dated func(time.Time)
+	// Pass, when set, gives the pass a check-in or stop under proof carries, "" for none:
+	// the one the relay last answered for its purchase (Beat.Pass), which counts it in that
+	// purchase's own lane there, apart from whatever else the computer's address sends.
+	Pass func(proof string) string
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
@@ -158,6 +162,11 @@ type Beat struct {
 	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
 	// on every check-in and stop after that until one echoes it as heard: none otherwise.
 	AlertedAt int64 `json:"alertedAt"`
+	// Pass is what the relay answers a Play purchase's check-ins and stops for the later
+	// ones to carry (Relay.Pass). It's for Proof, the newer proof the answer holds, or for
+	// the one sent when that's "".
+	Pass  string `json:"pass"`
+	Proof string `json:"proof"`
 }
 
 // Heartbeat checks in for the next every, with the sleep alert the relay sends if no
@@ -176,9 +185,7 @@ func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every ti
 	if heard != 0 {
 		body["alertedAt"] = heard
 	}
-	var beat Beat
-	err := r.post(ctx, "/v1/heartbeat", proof, body, &beat)
-	return beat, err
+	return r.checkIn(ctx, "/v1/heartbeat", proof, body)
 }
 
 // Stop tells the relay to stop watching the connector, as for an uninstall, so no sleep
@@ -188,8 +195,18 @@ func (r *Relay) Stop(ctx context.Context, proof, connector string, heard int64) 
 	if heard != 0 {
 		body["alertedAt"] = heard
 	}
+	return r.checkIn(ctx, "/v1/heartbeat/stop", proof, body)
+}
+
+// checkIn posts a check-in or stop with the pass Pass gives for proof.
+func (r *Relay) checkIn(ctx context.Context, path, proof string, body map[string]any) (Beat, error) {
+	if r.Pass != nil {
+		if pass := r.Pass(proof); pass != "" {
+			body["pass"] = pass
+		}
+	}
 	var beat Beat
-	err := r.post(ctx, "/v1/heartbeat/stop", proof, body, &beat)
+	err := r.post(ctx, path, proof, body, &beat)
 	return beat, err
 }
 

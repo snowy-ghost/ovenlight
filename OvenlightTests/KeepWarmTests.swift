@@ -799,8 +799,10 @@ final class KeepWarmTrustTests: XCTestCase {
     /// The handle's tag keeps to the strip the docs leave it, at any text size.
     @MainActor
     func testTheTagKeepsToTheHandlesStrip() {
-        for tag in ["Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag] {
-            let view = CopyTag(tag: tag).environment(\.dynamicTypeSize, .accessibility5)
+        let cantReach = CopyLabel(cantReach: nil, looking: false)
+        for (tag, symbol) in ["Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
+                + [(cantReach.tag, cantReach.symbol)] {
+            let view = CopyTag(tag: tag, symbol: symbol).environment(\.dynamicTypeSize, .accessibility5)
             let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 1000))
             XCTAssertLessThanOrEqual(size.width, 120, tag)
             XCTAssertLessThanOrEqual(size.height, 20, tag)
@@ -819,11 +821,17 @@ final class FakeNodeProxy: @unchecked Sendable {
     private var _connects: [String] = []
     private var _received: [String: Int] = [:]
     private var _accepts = false
+    private var _echoes = false
     var connects: [String] { lock.withLock { _connects } }
     var received: [String: Int] { lock.withLock { _received } }
     var accepts: Bool {
         get { lock.withLock { _accepts } }
         set { lock.withLock { _accepts = newValue } }
+    }
+    /// It sends back what it gets, as a computer answers, rather than nothing.
+    var echoes: Bool {
+        get { lock.withLock { _echoes } }
+        set { lock.withLock { _echoes = newValue } }
     }
     private(set) var port: UInt16 = 0
 
@@ -861,7 +869,10 @@ final class FakeNodeProxy: @unchecked Sendable {
             guard accepts else { return try await connection.send(SOCKS5.reply(.hostUnreachable)) }
             try await connection.send(SOCKS5.reply(.succeeded))
             var count = 0
-            while let data = try? await connection.receive(atMost: 64 * 1024) { count += data.count }
+            while let data = try? await connection.receive(atMost: 64 * 1024) {
+                count += data.count
+                if echoes { try await connection.send(data) }
+            }
             lock.withLock { _received[name] = count }
         } catch {}
     }
@@ -1335,6 +1346,100 @@ final class KeepWarmWebTests: XCTestCase {
         let refused = try await frontProxyAnswer(username: old.username, password: old.password)
         XCTAssertEqual(refused, Data([1, 1]))
         XCTAssertNotNil(front.configuration(for: ownView))
+    }
+
+    /// What became of a page's calls to its app's host, as the front proxy tells it.
+    private final class Calls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _seen: [Bool] = []
+        var seen: [Bool] { lock.withLock { _seen } }
+        func add(_ reached: Bool) { lock.withLock { _seen.append(reached) } }
+    }
+
+    private func watchCalls() -> Calls {
+        let calls = Calls()
+        let store = ownView
+        front.calls = { view, host, reached in if view == store, host == appHost { calls.add(reached) } }
+        return calls
+    }
+
+    /// Waits a little for `calls` to have seen `count`.
+    private func wait(for count: Int, in calls: Calls) async throws {
+        for _ in 0..<40 where calls.seen.count < count { try await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// A call to the app's host through the front proxy, as WebKit makes one: the CONNECT, and
+    /// once it's let through, a TLS record. The connection, and whether it was let through.
+    private func call() async throws -> (NWConnection, Bool) {
+        let credential = try XCTUnwrap(front.proxy(for: ownView))
+        let connection = NWConnection(host: "127.0.0.1", port: credential.port, using: .tcp)
+        try await connection.start(on: DispatchQueue(label: "call-test"), timeout: 5)
+        try await connection.send(Data([5, 1, 2]))
+        _ = try await connection.receive(exactly: 2)
+        try await connection.send(SOCKS5.credentials(username: credential.username, password: credential.password))
+        _ = try await connection.receive(exactly: 2)
+        try await connection.send(Data([5, 1, 0]) + SOCKS5.Target(address: .name(appHost), port: 443).encoded)
+        let head = try await connection.receive(exactly: 3)
+        _ = try await SOCKS5.readTarget(from: connection)
+        let through = head[1] == SOCKS5.Reply.succeeded.rawValue
+        if through { try await connection.send(Data([0x16, 3, 1, 0, 0])) }
+        return (connection, through)
+    }
+
+    /// The front proxy tells whether a page's call reached its computer: a dial the node
+    /// couldn't make, or no node at all, says it didn't, and one it made says it did. A call
+    /// to a copy says nothing, since the copy says it can't reach the computer itself.
+    func testTheFrontProxySaysWhetherACallReachedTheComputer() async throws {
+        let calls = watchCalls()
+        let (refused, refusedThrough) = try await call()
+        refused.cancel()
+        XCTAssertFalse(refusedThrough)
+        try await wait(for: 1, in: calls)
+        XCTAssertEqual(calls.seen, [false], "the node couldn't dial it")
+        node.accepts = true
+        let (reached, reachedThrough) = try await call()
+        reached.cancel()
+        XCTAssertTrue(reachedThrough)
+        try await wait(for: 2, in: calls)
+        XCTAssertEqual(calls.seen, [false, true])
+        front.setUpstream(nil)
+        let (noNode, _) = try await call()
+        noNode.cancel()
+        try await wait(for: 3, in: calls)
+        XCTAssertEqual(calls.seen, [false, true, false], "no node to dial it")
+        _ = try await showCopy()
+        let (copy, copyThrough) = try await call()
+        copy.cancel()
+        XCTAssertTrue(copyThrough)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(calls.seen, [false, true, false], "a call to the copy")
+    }
+
+    /// A call on a connection the node made that the computer leaves unanswered says the call
+    /// didn't reach it: a computer gone to sleep under a connection a page keeps using fails no
+    /// dial. One the computer answers, or that the page closes, says nothing more.
+    func testACallLeftUnansweredSaysItDidntReachTheComputer() async throws {
+        front.answerWait = 0.3
+        let calls = watchCalls()
+        node.accepts = true
+        let (silent, _) = try await call()
+        defer { silent.cancel() }
+        try await wait(for: 2, in: calls)
+        XCTAssertEqual(calls.seen, [true, false], "the computer never answered")
+
+        node.echoes = true
+        let (answered, _) = try await call()
+        defer { answered.cancel() }
+        _ = try await answered.receive(atMost: 64)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(calls.seen, [true, false, true], "the computer answered")
+
+        node.echoes = false
+        let (closed, _) = try await call()
+        closed.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        try await Task.sleep(for: .milliseconds(600))
+        closed.cancel()
+        XCTAssertEqual(calls.seen, [true, false, true, true], "the page closed its connection")
     }
 
     /// What the front proxy answers a credential: [1, 0] lets it in.
@@ -2708,6 +2813,46 @@ final class KeepWarmSessionTests: XCTestCase {
         holder.addSubview(webView)
         coordinator.appeared()
         XCTAssertNotEqual(coordinator.liveCheck, check, "opened again, the page doesn't check")
+    }
+
+    /// A live page's calls that stop reaching its computer say so, once a look a few seconds on
+    /// still can't reach it, and a call that reaches it clears that at once, for VoiceOver to
+    /// say the app is live again. Try Again looks at once. Before the page has loaded, the gate
+    /// says Can't Reach itself.
+    func testALivePagesCallsThatCantReachItsComputerSaySo() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.called(reached: false)
+        XCTAssertEqual(coordinator.calls, CallWatch(), "a miss before the path answered")
+        coordinator.pretend(gate: .ready)
+        coordinator.called(reached: false)
+        XCTAssertEqual(coordinator.calls, CallWatch(), "a miss before the page loaded")
+        coordinator.hasLoadedOnce = true
+        coordinator.pretend(gate: .probing)
+        coordinator.called(reached: false)
+        XCTAssertEqual(coordinator.calls, CallWatch(), "a miss while Reload checks the path")
+        coordinator.pretend(gate: .ready)
+        coordinator.called(reached: false)
+        XCTAssertNotNil(coordinator.calls.missedSince)
+        XCTAssertFalse(coordinator.calls.failing, "one call that missed")
+        // Its node isn't up, so no look reaches the computer.
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing)
+        let back = coordinator.backLive
+        coordinator.called(reached: true)
+        XCTAssertEqual(coordinator.calls, CallWatch())
+        XCTAssertEqual(coordinator.backLive, back + 1)
+
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        computerBack(node)
+        coordinator.tryCallsAgain()
+        XCTAssertTrue(coordinator.calls.looking)
+        for _ in 0..<30 where coordinator.calls != CallWatch() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.calls, CallWatch(), "Try Again reached the computer")
+        XCTAssertEqual(coordinator.backLive, back + 2)
     }
 
     /// A copy shown because the app on its computer isn't responding, down or with pages that

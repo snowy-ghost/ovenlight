@@ -1645,17 +1645,17 @@ final class StatusBarSideTests: XCTestCase {
     /// The band under the status bar: none under an island, the handle's height where the bar
     /// has no room for it, and the top the bar keeps as well beside a bar down one side.
     func testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom() {
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, copy: false), 0)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, copy: true), 20, "a copy's tag")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), copy: false), 20,
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, tag: false), 0)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, tag: true), 20, "a label's tag")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), tag: false), 20,
                        "a Home button's status bar")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, copy: false), 20)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, copy: false), 40)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, copy: true), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, tag: false), 20)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, tag: false), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, tag: true), 40)
         // The handle reaches into the page only where the status bar takes touches over it.
-        for (insets, copy, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true), (duo, false, true),
+        for (insets, tag, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true), (duo, false, true),
                                         (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), false, false)] {
-            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, copy: copy)), reaches, "\(insets) copy \(copy)")
+            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, tag: tag)), reaches, "\(insets) tag \(tag)")
         }
     }
 }
@@ -1962,6 +1962,49 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.owner.isRunning, "a node started for a tap nobody made")
         XCTAssertFalse(nodes.ownerEnabled)
         XCTAssertFalse(defaults.bool(forKey: "ownTailnetEnabled"))
+        XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
+    }
+
+    /// A Sign Out a force quit cut short, with the owner's node down: the launch that finishes
+    /// it starts the node from its saved login, to tell the computers through it, before the
+    /// logout (`testASignOutWaitsForTheOwnersNodeToComeUp` has the removals wait for it).
+    func testALaunchFinishingASignOutBringsTheOwnersNodeUpFirst() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.enableAfterSignOutKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten, logout = nodes.owner.sendLogout
+        defer {
+            nodes.onOwnerForgotten = hook
+            nodes.owner.sendLogout = logout
+        }
+        nodes.owner.sendLogout = { _ in }
+        var states: [NodeState] = []
+        let watch = nodes.owner.$state.sink { states.append($0) }
+        defer { watch.cancel() }
+        var startedFirst: Bool?
+        nodes.onOwnerForgotten = { startedFirst = states.contains(.starting) }
+
+        // What the force quit left: the mark and the node's saved login, with no node up.
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try Data(#"{"_profiles":"e30="}"#.utf8).write(to: state.appendingPathComponent("tailscaled.state"))
+        defaults.removeObject(forKey: "ownTailnetEnabled")
+        defaults.removeObject(forKey: NodeManager.enableAfterSignOutKey)
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        nodes.pretend(ownerEnabled: false)
+        XCTAssertFalse(nodes.owner.isRunning)
+        await nodes.finishSignOut()
+        XCTAssertEqual(startedFirst, true, "the node came up only to log out, with nothing to tell the computers through")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "the saved login didn't log out")
+        XCTAssertFalse(nodes.owner.isRunning)
         XCTAssertFalse(defaults.bool(forKey: NodeManager.signOutPendingKey))
     }
 
@@ -3204,6 +3247,22 @@ final class AppLoadGateTests: XCTestCase {
                                               now: t0.addingTimeInterval(130)))
         XCTAssertEqual(AppLoadGate.nodeDeadline(busySince: &since, state: .starting, now: t0.addingTimeInterval(160)),
                        t0.addingTimeInterval(190), "a new busy stretch after Try Again")
+    }
+
+    /// A live page's call that missed its computer starts one look at a time, and says so only
+    /// once a look still can't reach the computer a few seconds after the miss: one call that
+    /// failed, and the look right after it, say nothing.
+    func testACallThatMissedSaysSoOnlyOnceALookStillCantReachTheComputer() {
+        let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+        var watch = CallWatch()
+        XCTAssertTrue(watch.missed(at: t0), "the first miss starts a look")
+        XCTAssertFalse(watch.missed(at: t0.addingTimeInterval(1)), "a look is already under way")
+        watch.lookMissed(at: t0.addingTimeInterval(1))
+        XCTAssertFalse(watch.failing, "a look right after the miss")
+        watch.looking = true
+        watch.lookMissed(at: t0.addingTimeInterval(CallWatch.confirm))
+        XCTAssertTrue(watch.failing)
+        XCTAssertFalse(watch.looking, "Try Again's look has its answer")
     }
 
     private func run(_ events: [AppLoadGate.Event], from gate: AppLoadGate = .waiting) -> AppLoadGate {

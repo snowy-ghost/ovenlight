@@ -649,7 +649,7 @@ private fun OfflineBadge(opensCopy: Boolean, modifier: Modifier = Modifier) {
             .background(MaterialTheme.colorScheme.outline, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (opensCopy) Icon(painterResource(CopyLabel.icon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(12.dp))
+        if (opensCopy) Icon(painterResource(CopyLabel.copyIcon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(12.dp))
     }
 }
 

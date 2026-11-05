@@ -62,6 +62,7 @@ private struct AppPage: View {
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
     @State private var aboutCopy = false
+    @State private var aboutCalls = false
     /// For a moment after the copy turns a change down, its label says so.
     @State private var notSaved = false
     /// Changes the copy turned down while this screen is up, so reopening the app says nothing.
@@ -85,7 +86,7 @@ private struct AppPage: View {
             ?? Color(.systemBackground)
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
-        let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, copy: copyLabel != nil)
+        let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, tag: label != nil)
         ZStack {
             (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
                 .ignoresSafeArea()
@@ -168,10 +169,10 @@ private struct AppPage: View {
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
                     lock: { lock.lock() },
-                    aboutCopy: { aboutCopy = true },
+                    aboutLabel: { if copyLabel != nil { aboutCopy = true } else { aboutCalls = true } },
                     notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
-                copy: copyLabel,
+                label: label,
                 band: bandBelowSafeArea,
                 reachesIntoPage: AppChrome.reachesIntoPage(safeArea, band: bandBelowSafeArea)
             )
@@ -182,6 +183,12 @@ private struct AppPage: View {
             } message: { made in
                 Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made, offline: !network.isSatisfied,
                                                appDown: !coordinator.copyLooksForLive))
+            }
+            .alert(ConnectionCopy.cantReach(app.name), isPresented: $aboutCalls) {
+                Button("Try Again") { coordinator.tryCallsAgain() }
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(ConnectionCopy.callsDetail(app: app.name, owner: app.sharedBy, offline: !network.isSatisfied))
             }
             // VoiceOver reaches the way home first, not after the whole page.
             .accessibilitySortPriority(1)
@@ -220,11 +227,17 @@ private struct AppPage: View {
         .onChange(of: coordinator.copyMade) { old, new in
             if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
         }
-        .onChange(of: coordinator.liveAfterCopy) {
+        .onChange(of: coordinator.backLive) {
             AccessibilityNotification.Announcement(ConnectionCopy.liveAgain(app.name)).post()
+        }
+        // And as a live page's calls stop reaching its computer, and after each Try Again that
+        // still can't, where nothing else would tell them.
+        .onChange(of: callsLabel != nil && !coordinator.calls.looking) { _, cantReach in
+            if cantReach { AccessibilityNotification.Announcement(ConnectionCopy.cantReachComputer(owner: app.sharedBy)).post() }
         }
         .animation(.easeOut(duration: 0.25), value: coordinator.notice)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
+        .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
         .animation(.easeOut(duration: 0.25), value: coordinator.hasLoadedOnce)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)
         .animation(.easeOut(duration: 0.25), value: coordinator.gate)
@@ -313,6 +326,15 @@ private struct AppPage: View {
         return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive && network.isSatisfied, notSaved: notSaved,
                          downApp: coordinator.copyLooksForLive ? nil : app.name)
     }
+
+    /// What the chrome says of a live page whose calls can't reach its computer (see `CallWatch`).
+    private var callsLabel: CopyLabel? {
+        guard coordinator.calls.failing, coordinator.copyMade == nil, coordinator.hasLoadedOnce else { return nil }
+        return CopyLabel(cantReach: app.sharedBy, looking: coordinator.calls.looking && network.isSatisfied)
+    }
+
+    /// The chrome's label: the copy's, else the calls'.
+    private var label: CopyLabel? { copyLabel ?? callsLabel }
 
     /// Share, for the owner's own apps the connector says are shareable.
     private var shareAction: (() -> Void)? {

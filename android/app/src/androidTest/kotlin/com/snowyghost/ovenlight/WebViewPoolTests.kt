@@ -940,6 +940,53 @@ class WebViewPoolTests {
     }
 
     /**
+     * A live page whose own calls stop reaching its computer says so once a look still can't
+     * reach it a moment later, never for a call before the page loaded, nor for another
+     * host's. A call that reaches it clears it, and so does Try again once the computer is back.
+     */
+    @Test
+    fun testALivePagesCallsThatCantReachItsComputerSaySo() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val host = Discovery.normalizedHost(app.host)
+        lateinit var before: CallWatch
+        val page = open(app, reachable = reachable::get, then = {
+            pool.called(routeKey, host, reached = false)
+            before = calls.value
+        }) { live() }
+        assertEquals("a miss before the page loaded", CallWatch(), before)
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        val back = onMain {
+            pool.onScreen = app.id
+            // Only the calls' look: the live check would swap the page for its copy.
+            page.endLiveCheck()
+            pool.called(page.routeKey, "cdn.example.com", reached = false)
+            pool.called("app-another", host, reached = false)
+            assertEquals("another host's call, and another page's", CallWatch(), page.calls.value)
+            pool.called(page.routeKey, host, reached = false)
+            assertNotNull(page.calls.value.missedSince)
+            assertFalse("one call that missed", page.calls.value.failing)
+            page.backLive.value
+        }
+        waitFor("can't reach", 6_000) { onMain { page.calls.value.failing } }
+        onMain {
+            pool.called(page.routeKey, host, reached = true)
+            assertEquals(CallWatch(), page.calls.value)
+            assertEquals(back + 1, page.backLive.value)
+            pool.called(page.routeKey, host, reached = false)
+        }
+        waitFor("can't reach again", 6_000) { onMain { page.calls.value.failing } }
+        reachable.set(true)
+        onMain {
+            page.tryCallsAgain()
+            assertTrue(page.calls.value.looking)
+        }
+        waitFor("Try again reached the computer", 3_000) { onMain { page.calls.value == CallWatch() } }
+        assertEquals(back + 2, onMain { page.backLive.value })
+    }
+
+    /**
      * A copy shown because the app on its computer is down doesn't look for the computer by
      * itself, but it looks once each time it comes back on screen, as reopening the error screen
      * tried again, and goes live once the app is back.

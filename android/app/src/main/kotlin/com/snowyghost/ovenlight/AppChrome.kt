@@ -126,7 +126,9 @@ import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
@@ -149,8 +151,8 @@ data class AppChromeActions(
     /** Apps someone shared: leave all of that person's apps. */
     val leave: Leave? = null,
     val lock: () -> Unit = {},
-    /** While a copy shows: what it is, and Try again. */
-    val aboutCopy: () -> Unit = {},
+    /** While the chrome has a label (a copy, or calls that can't reach the computer): what it means, and Try again. */
+    val aboutLabel: () -> Unit = {},
     /** Apps served by an Ovenlight connector: whether the app's notifications show on this phone (Pilot Light), read as the menu opens, and the switch. */
     val notifications: Notifications? = null,
 ) {
@@ -561,8 +563,8 @@ fun AppChrome(
     controller: ChromeController,
     /** The color under the handle, which takes the tone that reads on it. */
     header: Color,
-    /** What the chrome says of the copy on screen, if one is. */
-    copy: CopyLabel? = null,
+    /** What the chrome says of the copy on screen, or of calls that can't reach the computer. */
+    label: CopyLabel? = null,
     touchExploration: Boolean = rememberTouchExploration(),
 ) {
     // Tucked away the moment the page appears, so it never sits over the page on its own.
@@ -584,7 +586,7 @@ fun AppChrome(
                 scaleIn(initialScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
             exit = slideOutVertically { -it } + fadeOut() + scaleOut(targetScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
         ) {
-            ChromePill(app, icon, actions, controller, touchExploration, copy)
+            ChromePill(app, icon, actions, controller, touchExploration, label)
         }
         AnimatedVisibility(
             visible = !controller.isShown && !touchExploration,
@@ -592,7 +594,7 @@ fun AppChrome(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            ChromeHandle(header, copy?.tag) { controller.reveal() }
+            ChromeHandle(header, label) { controller.reveal() }
         }
     }
 }
@@ -604,7 +606,7 @@ fun AppChrome(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, touchExploration: Boolean, copy: CopyLabel?) {
+private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, touchExploration: Boolean, label: CopyLabel?) {
     val tip = rememberTooltipState(isPersistent = true)
     val reader = LocalDensity.current
     LaunchedEffect(controller.tipShowing, touchExploration) { if (controller.tipShowing && !touchExploration) tip.show() else tip.dismiss() }
@@ -625,12 +627,12 @@ private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, co
         enableUserInput = false,
         hasAction = true,
     ) {
-        CappedFontScale { Pill(app, icon, actions, controller, reader, copy) }
+        CappedFontScale { Pill(app, icon, actions, controller, reader, label) }
     }
 }
 
 @Composable
-private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, reader: Density, copy: CopyLabel?) {
+private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, reader: Density, label: CopyLabel?) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Surface(
@@ -675,9 +677,9 @@ private fun Pill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controll
                     }
                 }
             }
-            copy?.let {
+            label?.let {
                 VerticalDivider(Modifier.height(18.dp), color = colors.outlineVariant)
-                CopyLabelButton(it, actions.aboutCopy, Modifier.weight(1f, fill = false))
+                CopyLabelButton(it, actions.aboutLabel, Modifier.weight(1f, fill = false))
             }
         }
     }
@@ -752,9 +754,9 @@ val chromeTop: WindowInsets
  * however the page scrolls.
  */
 @Composable
-private fun ChromeHandle(header: Color, copyTag: String?, reveal: () -> Unit) {
+private fun ChromeHandle(header: Color, tag: CopyLabel?, reveal: () -> Unit) {
     val menu = stringResource(R.string.chrome_show_menu)
-    val label = copyTag?.let { "$it. $menu" } ?: menu
+    val label = tag?.let { "${it.tag}. $menu" } ?: menu
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.align(Alignment.TopCenter).size(width = 120.dp, height = 48.dp).pointerInput(reveal) { detectTapGestures { reveal() } })
         Box(
@@ -765,9 +767,9 @@ private fun ChromeHandle(header: Color, copyTag: String?, reveal: () -> Unit) {
                 .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
-            // Over a copy, the handle is the copy's tag.
-            if (copyTag != null) {
-                CopyTag(copyTag)
+            // With a label, the handle is its tag.
+            if (tag != null) {
+                CopyTag(tag.tag, icon = tag.icon)
             } else {
                 // At 80 percent the mark keeps 3:1 against any band (3.2 at worst, a saturated red).
                 val mark = if (header.isLight()) Color.Black else Color.White
@@ -858,9 +860,11 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     val dark = isSystemInDarkTheme()
     val copyMade by page.copyMade.collectAsState()
     val looking by page.lookingForLive.collectAsState()
+    val calls by page.calls.collectAsState()
     val online by TailnetCore.online.collectAsState()
     var notSaved by remember { mutableStateOf(false) }
     var aboutCopy by remember { mutableStateOf(false) }
+    var aboutCalls by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val announcer = remember(page) { CopyAnnouncer() }
 
@@ -887,7 +891,14 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
             was = made
         }
     }
-    LaunchedEffect(page) { page.liveAfterCopy.drop(1).collect { launch { announcer.say(ConnectionCopy.liveAgain(app.name)) } } }
+    LaunchedEffect(page) { page.backLive.drop(1).collect { launch { announcer.say(ConnectionCopy.liveAgain(app.name)) } } }
+    // And as calls stop reaching the computer, and again after each Try again that still can't.
+    LaunchedEffect(page) {
+        page.calls.map { it.failing && !it.looking }.distinctUntilChanged().drop(1).collect { cantReach ->
+            if (cantReach) launch { announcer.say(ConnectionCopy.cantReachComputer(app.sharedBy)) }
+        }
+    }
+    LaunchedEffect(calls.failing) { if (!calls.failing) aboutCalls = false }
     CopyAnnouncements(announcer)
     // The header for the next launch, saved under the appearance it was read in: from each load
     // while the app is open, never from the look already there, which an app reopened after a
@@ -933,7 +944,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
             sendFeedbackUnavailable = if (app.hasConnector && copyMade != null) ConnectionCopy.feedbackWhenBack(app.sharedBy) else null,
             leave = membership?.let { owner -> AppChromeActions.Leave(owner.ownerName) { leaving = owner } },
             lock = model.lock::lock,
-            aboutCopy = { aboutCopy = true },
+            aboutLabel = { if (copyMade != null) aboutCopy = true else aboutCalls = true },
             notifications = if (app.hasConnector) {
                 AppChromeActions.Notifications({ model.push.alerts(app) }) { model.setNotifications(it, app, context) }
             } else {
@@ -942,9 +953,9 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         ),
         controller,
         header,
-        copy = copyMade?.takeIf { loaded }?.let { made ->
+        label = copyMade?.takeIf { loaded }?.let { made ->
             CopyLabel.of(made, app.sharedBy, looking, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
-        },
+        } ?: if (calls.failing && copyMade == null && loaded) CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online) else null,
     )
     val made = copyMade
     if (aboutCopy && made != null) {
@@ -958,6 +969,21 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
                 TextButton(onClick = {
                     aboutCopy = false
                     page.reload()
+                }) { Text(stringResource(R.string.try_again)) }
+            },
+        )
+    }
+    if (aboutCalls) {
+        CoversPage()
+        AlertDialog(
+            onDismissRequest = { aboutCalls = false },
+            title = { Text(ConnectionCopy.cantReach(app.name)) },
+            text = { DialogText(ConnectionCopy.callsDetail(app.name, app.sharedBy, offline = !online)) },
+            confirmButton = { TextButton(onClick = { aboutCalls = false }) { Text(stringResource(R.string.ok)) } },
+            dismissButton = {
+                TextButton(onClick = {
+                    aboutCalls = false
+                    page.tryCallsAgain()
                 }) { Text(stringResource(R.string.try_again)) }
             },
         )

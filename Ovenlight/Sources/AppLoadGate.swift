@@ -121,6 +121,33 @@ enum AppLoadGate: Equatable {
     }
 }
 
+/// Whether a live page's own calls (its fetches, sockets and loads) reach its computer,
+/// from what the node saw of them (`FrontProxy.calls`). A call that missed starts a look
+/// for the computer, and only a look that still can't reach it `confirm` after the miss
+/// makes it `failing`, so one call that failed doesn't flash a word. A call or a look that
+/// reaches it clears it at once.
+struct CallWatch: Equatable {
+    static let confirm = AppLoadGate.quietRetryInterval
+
+    private(set) var missedSince: Date?
+    private(set) var failing = false
+    /// Try Again is looking, until the look's answer.
+    var looking = false
+
+    /// A call that missed. True when it starts a look: one is already under way otherwise.
+    mutating func missed(at now: Date) -> Bool {
+        guard missedSince == nil else { return false }
+        missedSince = now
+        return true
+    }
+
+    /// A look that couldn't reach the computer.
+    mutating func lookMissed(at now: Date) {
+        looking = false
+        if let missedSince, now.timeIntervalSince(missedSince) >= Self.confirm { failing = true }
+    }
+}
+
 /// Words for connection states. None of them names Tailscale or the tailnet, so a guest, who
 /// never signs in, can be shown any of them; those for the owner's own apps (`sharedBy` nil,
 /// and `notOnThisAccount`) say what to do on their computers or account. Copy that asks the
@@ -140,6 +167,18 @@ enum ConnectionCopy {
 
     static func connecting(to app: String) -> String { "Connecting to \(app)…" }
     static func cantReach(_ app: String) -> String { "Can’t Reach \(app)" }
+
+    // PLACEHOLDER words, until app review approves them: the chrome's label, its handle's
+    // tag, its VoiceOver hint and its alert's message, while a live page's own calls can't
+    // reach its computer (see `CallWatch`). The alert's title is `cantReach`.
+    static func cantReachComputer(owner: String?) -> String { "Can’t reach \(computer(of: owner))" }
+    static let cantReachTag = "Can’t reach"
+    static let aboutCantReach = "Says Ovenlight can’t reach the computer, and offers Try Again."
+    static func callsDetail(app: String, owner: String?, offline: Bool) -> String {
+        if offline { return "This \(device) is offline, so \(app) can’t save or load anything for now. The page stays as it is until you’re back online." }
+        let whose = owner == nil ? "Your computer" : computer(of: owner)
+        return "\(whose) isn’t answering, so \(app) can’t save or load anything for now. The page stays as it is until it’s back."
+    }
     /// The owner's own app says what to do on their computer; one someone shared names them,
     /// since only they can wake its computer.
     static func cantReachDetail(sharedBy owner: String?) -> String {

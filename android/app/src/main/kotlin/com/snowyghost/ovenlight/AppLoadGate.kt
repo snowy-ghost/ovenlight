@@ -125,6 +125,30 @@ enum class AppLoadGate {
 }
 
 /**
+ * Whether a live page's own calls (its fetches, sockets and loads) reach its computer, from what
+ * the core's proxy saw of them ([TailnetCore.called]). A call that missed starts a look for the
+ * computer, and only a look that still can't reach it [confirm] after the miss makes it
+ * [failing], so one call that failed doesn't flash a word. A call or a look that reaches it
+ * clears it at once.
+ */
+data class CallWatch(
+    val missedSince: TimeMark? = null,
+    val failing: Boolean = false,
+    /** Try again is looking, until the look's answer. */
+    val looking: Boolean = false,
+) {
+    /** A call that missed: the watch with a look starting, or null when one is already under way. */
+    fun missed(now: TimeMark): CallWatch? = if (missedSince != null) null else copy(missedSince = now)
+
+    /** A look that couldn't reach the computer. */
+    fun lookMissed(): CallWatch = copy(looking = false, failing = failing || missedSince?.let { it.elapsedNow() >= confirm } == true)
+
+    companion object {
+        val confirm: Duration = AppLoadGate.quietRetryInterval
+    }
+}
+
+/**
  * The gate's [AppLoadGate.nodeTimeout], counted only while the node is busy: a sign-in or an
  * approval waits for the owner as long as they take, and the time starts over after one.
  */
@@ -175,6 +199,18 @@ object ConnectionCopy {
         app.isShared -> cantReachDetail(app.sharedBy)
         refused -> "${app.name} isn’t on the account you’re signed in to. Sign in with the account it’s on, or remove it."
         else -> "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
+    }
+
+    // PLACEHOLDER words, until app review approves them: the chrome's label, its handle's tag,
+    // its TalkBack click label and its dialog's text, while a live page's own calls can't reach
+    // its computer (see CallWatch). The dialog's title is cantReach.
+    fun cantReachComputer(owner: String?) = "Can’t reach ${computer(owner)}"
+    const val cantReachTag = "Can’t reach"
+    const val aboutCantReach = "Show why the computer can’t be reached"
+    fun callsDetail(app: String, owner: String?, offline: Boolean): String {
+        if (offline) return "This phone is offline, so $app can’t save or load anything for now. The page stays as it is until you’re back online."
+        val whose = owner?.let { "$it’s computer" } ?: "Your computer"
+        return "$whose isn’t answering, so $app can’t save or load anything for now. The page stays as it is until it’s back."
     }
 
     /** The phone's own connection never came up, so no computer was asked. */
