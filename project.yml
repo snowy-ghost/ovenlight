@@ -189,11 +189,18 @@ schemes:
       targets:
         Ovenlight: all
         OvenlightTests: [test]
-        OvenlightUITests: [test]
     run:
       # Buying Pilot Light from Xcode, without App Store Connect.
       storeKitConfiguration: OvenlightTests/PilotLight.storekit
     test:
       targets:
         - OvenlightTests
+  # A scheme of its own, out of Ovenlight's tests: it replaces the simulator's saved apps.
+  OvenlightUITests:
+    build:
+      targets:
+        Ovenlight: all
+        OvenlightUITests: [test]
+    test:
+      targets:
         - OvenlightUITests
