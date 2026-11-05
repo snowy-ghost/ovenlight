@@ -609,17 +609,20 @@ final class PushRegistration: NSObject, ObservableObject {
             return try? JSONDecoder().decode(Binding.self, from: data)
         }
         set {
-            // Marked in defaults first, so a write lost there can't leave it untrusted, and
-            // cleared only once the Keychain let it go. Marked in the folder once it took it.
+            // Marked in defaults and in the folder first, so a kill before the Keychain takes it
+            // can't leave an item the getter throws away as an earlier install's; a mark with no
+            // item reads as none. Cleared in defaults only once the Keychain let it go.
             let data = newValue.flatMap { try? JSONEncoder().encode($0) }
-            if data != nil { defaults.set(true, forKey: Self.bindingKey) }
-            guard PushKeys.setBinding(data) else { return }
-            if newValue != nil, !FileManager.default.fileExists(atPath: bindingMark.path) {
-                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                FileManager.default.createFile(atPath: bindingMark.path, contents: Data())
-                var mark = bindingMark
-                mark.excludeFromBackup()
+            if data != nil {
+                defaults.set(true, forKey: Self.bindingKey)
+                if !FileManager.default.fileExists(atPath: bindingMark.path) {
+                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    FileManager.default.createFile(atPath: bindingMark.path, contents: Data())
+                    var mark = bindingMark
+                    mark.excludeFromBackup()
+                }
             }
+            guard PushKeys.setBinding(data) else { return }
             if data == nil { defaults.set(false, forKey: Self.bindingKey) }
         }
     }
