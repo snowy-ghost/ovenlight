@@ -340,8 +340,8 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                                 ) {
                                     Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    // Announced as it turns to Copied, which Android 12 and earlier don't confirm.
-                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                                    // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
+                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
                                 }
                             }
                         }

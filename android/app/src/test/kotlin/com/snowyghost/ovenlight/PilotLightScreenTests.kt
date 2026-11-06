@@ -88,6 +88,8 @@ class PilotLightScreenTests {
         composeRule.mainClock.advanceTimeByFrame()
         assertShows(PilotLightCopy.COPY_LINE)
         assertLacks(PilotLightCopy.COPIED)
+        // Going back is silent.
+        composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         composeRule.mainClock.autoAdvance = true
         active = true
         assertLacks(PilotLightCopy.COPY_LINE)
