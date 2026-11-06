@@ -170,7 +170,14 @@ func handleMCP(msg rpcMessage, p *paths) (any, *rpcError) {
 		if err := json.Unmarshal(msg.Params, &params); err != nil {
 			return nil, &rpcError{-32602, "invalid params"}
 		}
-		data, err := callTool(params.Name, params.Arguments, p)
+		var data any
+		var err error
+		if params.Name != "guide" {
+			err = refuseSandboxed() // before the tool reads the connector's files
+		}
+		if err == nil {
+			data, err = callTool(params.Name, params.Arguments, p)
+		}
 		if errors.Is(err, errUnknownTool) {
 			return nil, &rpcError{-32602, err.Error()}
 		}
@@ -579,11 +586,6 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 			slug = Slugify(args.Name)
 		}
 		return nil, fmt.Errorf("%w. This server can't set the command the connector runs for an app, which would run as the person. %s", err, runNote(p, slug))
-	}
-	if name != "guide" {
-		if err := refuseSandboxed(); err != nil {
-			return nil, err
-		}
 	}
 	switch name {
 	case "guide":

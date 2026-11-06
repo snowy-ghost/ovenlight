@@ -38,8 +38,8 @@ func peerRefusal(sameUser, appContainer bool, integrity uint32) error {
 var inSandbox = ownSandbox
 
 // refuseSandboxed is the error of a process in a Windows sandbox, which can neither read the
-// connector's files nor reach it. The CLI checks it before any command but mcp, guide and
-// version, and the MCP server before each tool but guide.
+// connector's files nor reach it. runCommand checks it before any command but mcp, guide
+// and version, and the MCP server before each tool call but guide.
 func refuseSandboxed() error {
 	if which := inSandbox(); which != "" {
 		return sandboxedError{which}

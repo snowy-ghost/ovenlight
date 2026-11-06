@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,12 +50,12 @@ func TestSandboxedError(t *testing.T) {
 	}
 }
 
-// A sandboxed MCP server says why in App Review's MCP words, from each tool that reaches
-// the connector.
+// A sandboxed MCP server says why in App Review's MCP words, from each tool that reads
+// the connector's files or reaches it, before reading any: here the config can't be read.
 func TestMCPSandboxedError(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
-	if err := (&Config{}).Save(p.config); err != nil {
+	if err := os.Mkdir(p.config, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	defer func(was func() string) { inSandbox = was }(inSandbox)
@@ -64,12 +65,33 @@ func TestMCPSandboxedError(t *testing.T) {
 	} {
 		inSandbox = func() string { return which }
 		wantJSON, _ := json.Marshal(map[string]any{"content": []map[string]any{{"type": "text", "text": want}}, "isError": true})
-		for _, tool := range []string{"status", "doctor"} {
-			res, rerr := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(`{"name": "` + tool + `"}`)}, p)
+		for tool, args := range map[string]string{"status": `{}`, "doctor": `{}`, "check_app": `{"slug": "notes"}`, "publish": `{"port": 4317, "name": "Notes"}`, "logs": `{"slug": "notes"}`} {
+			res, rerr := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(`{"name": "` + tool + `", "arguments": ` + args + `}`)}, p)
 			got, _ := json.Marshal(res)
 			if rerr != nil || string(got) != string(wantJSON) {
 				t.Errorf("%s, %s:\n got %s, %v\nwant %s", which, tool, got, rerr, wantJSON)
 			}
+		}
+	}
+}
+
+// The sandboxed CLI's twin: status and check say why before reading the config.
+func TestCLISandboxedError(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	if err := os.Mkdir(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer func(was func() string) { inSandbox = was }(inSandbox)
+	inSandbox = func() string { return "below medium integrity" }
+	paths := []string{"--config", config, "--state", filepath.Join(dir, "state")}
+	for cmd, run := range map[string]func([]string) error{"status": cmdStatus, "check": cmdCheck} {
+		args := paths
+		if cmd == "check" {
+			args = append([]string{"notes"}, paths...)
+		}
+		if err := runCommand(cmd, run, args); err == nil || err.Error() != (sandboxedError{"below medium integrity"}).Error() {
+			t.Errorf("%s: %v, want the sandbox line", cmd, err)
 		}
 	}
 }
