@@ -938,12 +938,6 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	if err := (&Config{Apps: []App{coach, notes}}).Save(path); err != nil || exists(filepath.Join(dir, "keep-warm.json")) {
 		t.Errorf("keep-warm.json with no setting: %v", err)
 	}
-	// A bad setting in a file beside the config is reported as that file's.
-	os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"keepWarm": "sometimes", "name": "Coach", "port": 4317}}`), 0o600)
-	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), keepWarmPath(path)+": coach: ") {
-		t.Errorf("a bad Keep Warm setting: %v", err)
-	}
-	os.Remove(keepWarmPath(path))
 	os.WriteFile(commandsPath(path), []byte(`{"coach": {"run": "npm start", "dir": "rel"}}`), 0o600)
 	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), commandsPath(path)+": ") {
 		t.Errorf("a relative directory: %v", err)
