@@ -639,13 +639,19 @@ func isLocalHost(host string) bool {
 // unkeptAnswer is copies.Unkept of the app's answer to check's GET of page. Asked without
 // the app's name (host ""), an app that spells a redirect in full from the request's Host
 // names page's own origin where a copy's request names the app, so that Location is judged
-// by the path it leads to.
+// by what follows its origin, spelled as the app sent it.
 func unkeptAnswer(page *url.URL, resp *http.Response, host string, size int) string {
 	h := resp.Header
-	if loc, err := url.Parse(h.Get("Location")); err == nil && host == "" && loc.IsAbs() && origin(loc) == origin(page) {
-		loc.Scheme, loc.Host = "", ""
+	raw := h.Get("Location")
+	if loc, err := url.Parse(raw); err == nil && host == "" && loc.IsAbs() && origin(loc) == origin(page) {
+		_, rest, _ := strings.Cut(raw, "//")
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			rest = rest[i:]
+		} else {
+			rest = "/"
+		}
 		h = h.Clone()
-		h.Set("Location", loc.String())
+		h.Set("Location", rest)
 	}
 	return copies.Unkept(resp.StatusCode, h, host, size)
 }

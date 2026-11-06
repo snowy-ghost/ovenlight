@@ -132,6 +132,15 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 			w.WriteHeader(status)
 		}
 	}
+	fromHost := func(path string) http.HandlerFunc { // as Next.js middleware and Rails spell a redirect
+		return func(w http.ResponseWriter, r *http.Request) {
+			proto := "http"
+			if r.Header.Get("X-Forwarded-Proto") == "https" {
+				proto = "https"
+			}
+			redirect(http.StatusFound, proto+"://"+r.Host+path)(w, r)
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		h    http.HandlerFunc
@@ -155,13 +164,9 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"a query that may hold a secret", redirect(http.StatusFound, "/app?session=abc"), "redirects with a query that may hold a secret"},
 		{"a port", redirect(http.StatusFound, "https://"+testHost+":443/app"), "redirects with a Location that isn't a path on the app"},
 		{"another website", redirect(http.StatusFound, "https://example.com/app"), "redirects with a Location that isn't a path on the app"},
-		{"a full URL from the request's Host", func(w http.ResponseWriter, r *http.Request) {
-			proto := "http"
-			if r.Header.Get("X-Forwarded-Proto") == "https" {
-				proto = "https"
-			}
-			redirect(http.StatusFound, proto+"://"+r.Host+"/app")(w, r)
-		}, ""},
+		{"a full URL from the request's Host", fromHost("/app"), ""},
+		{"a full URL from the request's Host with an empty fragment", fromHost("/app#"), "redirects with a fragment"},
+		{"a full URL from the request's Host with a backslash", fromHost(`/\app`), "redirects with a Location that isn't a path on the app"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := appServer(t, tc.h)
@@ -190,6 +195,22 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				t.Errorf("the copy kept / %v: %+v, %v", kept, man, err)
 			}
 		})
+	}
+}
+
+// Asked without the app's name, a redirect to the app's own full URL is judged by what
+// follows its origin, as the copy's request spells it after https://<node>.
+func TestUnkeptAnswerJudgesAFullURLByWhatFollowsItsOrigin(t *testing.T) {
+	page := homeURL(3000, "")
+	for loc, want := range map[string]string{
+		"http://127.0.0.1:3000":     "",
+		"http://u@127.0.0.1:3000/x": "",
+		"http://127.0.0.1:3001/app": "redirects with a Location that isn't a path on the app",
+	} {
+		resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {loc}}}
+		if got := unkeptAnswer(page, resp, "", 0); got != want {
+			t.Errorf("Location %q: %q, want %q", loc, got, want)
+		}
 	}
 }
 

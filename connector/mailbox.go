@@ -1423,9 +1423,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 	}
 	// The owner's go first, so a short budget reaches them, then guests'. Each by its last
-	// copy, the longest waiting first, so a short budget goes round them. Of two sent in the
-	// same round, one the relay holds no copy of goes first: a slot written ahead carries the
-	// round's time, as one whose copy landed in it does. Then what uploads the fewest bytes:
+	// copy, the longest waiting first, so a short budget goes round them. Of two with the same
+	// Sent, one the relay holds no copy of goes first: a write-ahead stamps the round's time,
+	// as a copy that lands in that round does. Then what uploads the fewest bytes:
 	// with the box full, a smaller body may still fit where a larger one didn't, and what
 	// uploads none surely does.
 	uploads := func(t *boxTarget) (bytes int64) {
