@@ -24,9 +24,9 @@ The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wher
 
 On Windows, the install needs an administrator PowerShell, which you can't open. Give the
 person [the Windows install](connector.md#install) to run, signed in as the account that
-will own the apps. Once they have, the connector is
-`$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe` in PowerShell: use it in place of
-`ovenlight` below.
+will own the apps. Once they have, run the connector in place of `ovenlight` below as
+`& "$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in PowerShell, or
+`"$LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in Git Bash.
 
 ## 2. Node, for the starter app
 
@@ -37,28 +37,31 @@ The starter app needs Node 22.13 or later. If `node --version` is older or missi
   `.tar.xz`, since a minimal Linux may have no `xz`) from
   https://nodejs.org/dist/latest-v24.x/, check it against `SHASUMS256.txt` there, unpack
   it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and add
-  `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (`~/.zprofile` for
-  zsh on a Mac, `~/.profile` on Linux). The connector starts apps with the login shell's
-  PATH, which `~/.zshrc` and `~/.bashrc` don't set.
+  `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (usually
+  `~/.zprofile` on a Mac and `~/.profile` on Linux). The connector starts apps with the
+  login shell's PATH, which `~/.zshrc` and `~/.bashrc` don't set.
 
 On Windows, ask the person to install Node's LTS from https://nodejs.org.
 
 ## 3. Connect the MCP server
 
-If Ovenlight's Claude Code plugin is installed, it already has the server: ask the person
-to reconnect `ovenlight` in `/mcp`, and skip the rest of this step.
+If Ovenlight's Claude Code plugin is installed (`claude plugin list` shows it), it already
+has the server: ask the person to reconnect `ovenlight` in `/mcp`, and skip the rest of
+this step.
 
 Otherwise, add the server with the binary's full path, written as here (with `$HOME`,
 never `~`):
 
 - Mac: `"$HOME/Library/Application Support/ovenlight/bin/ovenlight"`
 - Linux: `"${XDG_STATE_HOME:-$HOME/.local/state}/ovenlight/bin/ovenlight"`
-- Windows, in PowerShell: `"$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"`
+- Windows: `"$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in PowerShell, or
+  `"$LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in Git Bash
 
 In Claude Code, run `claude mcp add --scope user ovenlight -- <path> mcp`. In Codex, run
 `codex mcp add ovenlight -- <path> mcp`.
 
-The tools appear in a new session. Until then, use the `ovenlight` command.
+The tools appear in a new session, or once `ovenlight` is reconnected in `/mcp`. Until
+then, use the `ovenlight` command.
 
 ## 4. The starter app
 
@@ -68,8 +71,8 @@ ovenlight new "Family List" --dir ~/src
 
 Publish it with the `ovenlight publish` line it prints, and give the person the login link
 it prints (below). Then run `ovenlight doctor` and `ovenlight check family-list` and fix
-what they report, leaving each fix marked `(you, not an agent)` to the person. Read `ovenlight guide`
-before you change the app.
+what they report, leaving each fix marked `(you, not an agent)` to the person. Read
+`ovenlight guide` before you change the app.
 
 ## Steps only the person can do
 
@@ -84,7 +87,8 @@ work around them.
 3. **The phone.** The person installs Ovenlight from the App Store or Google Play
    (https://ovenlight.app shows both), chooses Use My Own Computers, taps Connect and
    signs in with the same Tailscale account. If their tailnet has device approval on,
-   they approve the phone and the app in the admin console (Machines). Family List then
+   they approve the phone and the app (listed as `family-list`) in the admin console
+   (Machines). Family List then
    appears.
 
 [Steps only the person can do](building-apps.md#steps-only-the-person-can-do) has the
@@ -93,6 +97,6 @@ ones that come later, such as sharing.
 ## When it's done
 
 Tell the person that Family List opens in Ovenlight on their phone, that the computer must
-stay on and awake for it to open ([what the computer needs](connector.md#what-the-computer-needs)),
-and that they can ask you to build and publish their own apps the same way.
+stay on and awake for it to open
+([what the computer needs](connector.md#what-the-computer-needs)), and that they can ask you to build and publish their own apps the same way.
 [Uninstall](connector.md#uninstall) has how to remove the connector.
