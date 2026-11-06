@@ -689,3 +689,45 @@ func TestPlanRejectsNonASCIIKeys(t *testing.T) {
 		}
 	}
 }
+
+// Stopping sharing an app keeps an owner's comment between two of its tags or rules,
+// with trailing commas or without.
+func TestRemovalKeepsACommentBetweenWhatGoes(t *testing.T) {
+	in := `{
+	"tagOwners": {
+		"tag:nas": ["autogroup:admin"],
+		"tag:ovenlight-app-coach": ["autogroup:admin"],
+		// the NAS's tag goes above this line
+		"tag:ovenlight-guest-coach": ["autogroup:admin"],
+	},
+	"grants": [
+		{"src": ["autogroup:member"], "dst": ["tag:nas"], "ip": ["tcp:445"]},
+		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
+		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]},
+		// keep the coach rules together
+		// Ovenlight: guests invited to coach reach only its node, on port 443.
+		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},
+	],
+}
+`
+	want := `{
+	"tagOwners": {
+		"tag:nas": ["autogroup:admin"],
+		// the NAS's tag goes above this line
+	},
+	"grants": [
+		{"src": ["autogroup:member"], "dst": ["tag:nas"], "ip": ["tcp:445"]},
+		// keep the coach rules together
+	],
+}
+`
+	noTrailing := strings.NewReplacer(`["autogroup:admin"],`+"\n\t},", `["autogroup:admin"]`+"\n\t},", `["tcp:443"]},`+"\n\t],", `["tcp:443"]}`+"\n\t],",
+		`["tcp:445"]},`+"\n\t\t// keep the coach rules together\n\t],", `["tcp:445"]}`+"\n\t\t// keep the coach rules together\n\t],",
+		`["autogroup:admin"],`+"\n\t\t// the NAS's tag goes above this line\n\t},", `["autogroup:admin"]`+"\n\t\t// the NAS's tag goes above this line\n\t},")
+	for name, c := range map[string][2]string{"trailing commas": {in, want}, "no trailing commas": {noTrailing.Replace(in), noTrailing.Replace(want)}} {
+		got, _, _, err := Plan([]byte(c[0]), untaggedDevices, caseConfig(nil, oneApp))
+		if err != nil || string(got) != c[1] {
+			t.Errorf("%s: %v\n%s\nwant\n%s", name, err, got, c[1])
+		}
+	}
+}
