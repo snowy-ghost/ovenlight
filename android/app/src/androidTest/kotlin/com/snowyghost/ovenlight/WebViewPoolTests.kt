@@ -523,6 +523,29 @@ class WebViewPoolTests {
         assertEquals(1, shares.get())
     }
 
+    /**
+     * The start page that comes after a share's 204 is no answer to the share: one that answers
+     * 204 too is asked for once, not again without end.
+     */
+    @Test
+    fun testAShareAnsweredWithNoContentLoadsTheStartPageOnce() {
+        val app = recipes()
+        val starts = AtomicInteger()
+        val shares = AtomicInteger()
+        open(app, then = { share(shareTo(app)) }) { request ->
+            noContent().also {
+                when (request.url.path) {
+                    "/share" -> shares.incrementAndGet()
+                    "/" -> starts.incrementAndGet()
+                }
+            }
+        }
+        waitFor("the app's start page", 30_000) { starts.get() >= 1 }
+        Thread.sleep(2_000)
+        assertEquals("the start page loaded again", 1, starts.get())
+        assertEquals(1, shares.get())
+    }
+
     /** A share dropped for another to the same address still finishes, and that's no answer to the second. */
     @Test
     fun testASecondShareIsntClearedByTheOneItDropped() {
