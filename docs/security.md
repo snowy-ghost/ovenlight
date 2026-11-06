@@ -262,19 +262,19 @@ a node's key expires within 30 days.
   starter copy. Its key is deleted once the tenth device has claimed, when it's canceled,
   or by the sync once it expires. Revoking the invite's ID removes every device that
   joined with it.
-- A leaked group link is bounded twice. Its places cap who can join the app. And while
-  its key works, any number of devices can join your tailnet with it without claiming,
-  each a tagged device the connector refuses. So the sync cancels a group link, deleting
-  its key, once more of the app's guest devices that joined after the link was made have
-  stayed unclaimed than it and the app's other open invites have places left. A device
-  counts only after 5 minutes
-  unclaimed, timed while this computer is awake, since Ovenlight claims within seconds of
-  joining and keeps trying for 25. `guests` and Ovenlight's People & Sharing show why it
-  was canceled. The connector doesn't delete those devices: Tailscale doesn't say which
-  key a device joined with, so it can't tell a stranger's from a phone that joined with
-  another invite and hasn't claimed yet. They stay listed as unclaimed for you to remove
-  in the admin console, and reach nothing meanwhile. Each counts as a tagged device
-  toward your Tailscale plan's allowance, which charges for more, until you remove it.
+- A leaked group link is bounded twice. Its places cap who can join the app. And while its
+  key works, any number of devices can join your tailnet with it without claiming, each a
+  tagged device the connector refuses. So the sync cancels a group link, deleting its key,
+  once more of the app's guest devices that joined after the link was made have stayed
+  unclaimed than there are places left on it and on the app's open invites that aren't
+  group links. A device counts only after 5 minutes unclaimed, timed while this computer
+  is awake, since Ovenlight claims within seconds of joining and keeps trying for 25.
+  `guests` and Ovenlight's People & Sharing show why it was canceled. The connector
+  doesn't delete those devices: Tailscale doesn't say which key a device joined with, so
+  it can't tell a stranger's from a phone that joined with another invite and hasn't
+  claimed yet. They stay listed as unclaimed for you to remove in the admin console, and
+  reach nothing meanwhile. Each counts as a tagged device toward your Tailscale plan's
+  allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
