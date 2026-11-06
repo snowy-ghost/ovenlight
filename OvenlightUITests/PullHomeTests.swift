@@ -98,6 +98,8 @@ final class PullHomeTests: XCTestCase {
         field.typeText("https://ovenlight.app/support\n")
         let warning = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This isn'")).firstMatch
         XCTAssert(warning.waitForExistence(timeout: 5), "no warning for a link that isn't an invite")
+        // Return submitted the field and ended its editing.
+        field.tap()
         field.typeText("/more")
         XCTAssert(warning.waitForNonExistence(timeout: 5), "the warning stayed under a changed link")
     }
