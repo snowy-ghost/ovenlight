@@ -724,7 +724,33 @@ func TestRemovalKeepsACommentBetweenWhatGoes(t *testing.T) {
 	noTrailing := strings.NewReplacer(`["autogroup:admin"],`+"\n\t},", `["autogroup:admin"]`+"\n\t},", `["tcp:443"]},`+"\n\t],", `["tcp:443"]}`+"\n\t],",
 		`["tcp:445"]},`+"\n\t\t// keep the coach rules together\n\t],", `["tcp:445"]}`+"\n\t\t// keep the coach rules together\n\t],",
 		`["autogroup:admin"],`+"\n\t\t// the NAS's tag goes above this line\n\t},", `["autogroup:admin"]`+"\n\t\t// the NAS's tag goes above this line\n\t},")
-	for name, c := range map[string][2]string{"trailing commas": {in, want}, "no trailing commas": {noTrailing.Replace(in), noTrailing.Replace(want)}} {
+	// A comment after a rule that goes, on its line, goes with it, and the last rule's edit
+	// starts where that line ended: a comment glued to the last rule stays.
+	tagOwners := `{
+	"tagOwners": {
+		"tag:nas": ["autogroup:admin"],
+		"tag:ovenlight-app-coach": ["autogroup:admin"],
+		"tag:ovenlight-guest-coach": ["autogroup:admin"]
+	},
+	"grants": [
+`
+	coach := `		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
+		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]}, // owner note
+		// Ovenlight: guests invited to coach reach only its node, on port 443.
+		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]}/* end */
+	]
+}
+`
+	nas := `		{"src": ["autogroup:member"], "dst": ["tag:nas"], "ip": ["tcp:445"]}`
+	kept := `{
+	"tagOwners": {
+		"tag:nas": ["autogroup:admin"]
+	},
+	"grants": [
+`
+	for name, c := range map[string][2]string{"trailing commas": {in, want}, "no trailing commas": {noTrailing.Replace(in), noTrailing.Replace(want)},
+		"a comment after a rule, a kept rule before": {tagOwners + nas + ",\n" + coach, kept + nas + "\n/* end */\n\t]\n}\n"},
+		"a comment after a rule, the rules alone":    {tagOwners + coach, kept + "/* end */\n\t]\n}\n"}} {
 		got, _, _, err := Plan([]byte(c[0]), untaggedDevices, caseConfig(nil, oneApp))
 		if err != nil || string(got) != c[1] {
 			t.Errorf("%s: %v\n%s\nwant\n%s", name, err, got, c[1])

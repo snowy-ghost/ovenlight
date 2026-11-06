@@ -319,6 +319,7 @@ func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 		}
 	}
 	var edits []edit
+	done := 0 // where the last run's edits end: a line break they took isn't the next one's
 	for i := 0; i < len(sp); {
 		if !del[i] {
 			i++
@@ -367,15 +368,16 @@ func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 				edits = append(edits, edit{pos: k, del: sp[b].end - k})
 				break
 			}
-			from := l.commentLineStart(sp[a].start) - 1 // and the line break before it
+			from := max(l.commentLineStart(sp[a].start)-1, done) // and the line break before it
 			edits = append(edits, edit{pos: k, del: 1}, edit{pos: from, del: sp[b].end - from})
 		default:
 			from := sp[a].start
 			if ownLine {
-				from = l.commentLineStart(sp[a].start) - 1
+				from = max(l.commentLineStart(sp[a].start)-1, done)
 			}
 			edits = append(edits, edit{pos: from, del: sp[b].end - from})
 		}
+		done = edits[len(edits)-1].pos + edits[len(edits)-1].del
 	}
 	return edits
 }
