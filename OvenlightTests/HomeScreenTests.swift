@@ -319,6 +319,13 @@ final class TapAndVoiceOverTests: XCTestCase {
         return try XCTUnwrap(find(try show(root).view), "no \(label)", file: file, line: line)
     }
 
+    /// The invite scanner's Cancel, its only way out, takes a tap 44 points tall, not only one
+    /// on its word.
+    func testTheScannersCancelTakesAWholeTap() throws {
+        let cancel = try frame(of: "Cancel", in: InviteScannerView(found: { _ in }, cancel: {}))
+        XCTAssertGreaterThanOrEqual(cancel.height, 44)
+    }
+
     /// Why a typed name waits is said to VoiceOver as it shows, as the errors beside it are.
     func testANameProblemIsSaidAsItShows() throws {
         var said: [String] = []

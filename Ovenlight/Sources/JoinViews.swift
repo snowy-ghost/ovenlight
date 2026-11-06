@@ -445,11 +445,10 @@ struct InviteScannerView: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 Spacer()
-                Button("Cancel", action: cancel)
+                Button(action: cancel) { Text("Cancel").minimumHitArea() }
                     .font(.subheadline.weight(.semibold))
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 12)
             .ovenlightGlass(in: Capsule())
             .padding(.horizontal, 16)
             .padding(.top, 8)
