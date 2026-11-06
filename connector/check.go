@@ -673,7 +673,7 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 		judge(len(body))
 		body = body[:min(len(body), maxMetaBody)]
 		location := resp.Header.Get("Location")
-		if resp.StatusCode >= 300 && resp.StatusCode < 400 && location != "" {
+		if copies.Followed(resp.StatusCode) && location != "" {
 			next, err := page.Parse(location)
 			if err != nil {
 				return nil, nil, unkeptAt, unkept, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %s, which isn't a URL", quote(clip(page.RequestURI(), 80)), quote(clip(location, 80))),
