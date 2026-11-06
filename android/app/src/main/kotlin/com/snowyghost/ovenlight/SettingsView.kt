@@ -97,7 +97,7 @@ data class SharedOwner(
     val membershipID: String,
     val ownerName: String,
     val appNames: List<String>,
-    /** Invites still joining, before any app is here: each app's name, and why joining failed (null while it goes on). */
+    /** Invites still joining, before any app is here: each app's name, and why joining stopped (null while it goes on). */
     val joining: List<Pair<String, String?>> = emptyList(),
 )
 
@@ -174,9 +174,9 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
         lockAfterSeconds = lockAfter,
         noScreenLock = noScreenLock,
         shared = memberships.map { membership ->
-            // As the launcher's banner says it: a failed invite shows why.
+            // As the launcher's banner says it: a stopped invite shows why.
             val joining = membership.pendingClaims.map { it.invite }.distinctBy { it.invite }.map { invite ->
-                invite.name to (phases[invite.invite] as? JoinPhase.Failed)?.error?.title(invite.owner, invite.name)
+                invite.name to phases[invite.invite]?.stopReason(invite.owner, invite.name)
             }
             SharedOwner(membership.id, membership.ownerName, apps.filter { it.membershipID == membership.id }.map { it.name }, joining)
         },

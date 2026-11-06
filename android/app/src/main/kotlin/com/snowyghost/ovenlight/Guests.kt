@@ -117,6 +117,16 @@ sealed class JoinPhase {
 
     /** Someone in the owner's network already has the name typed for a group invite: the join waits for another. */
     data class NameTaken(val name: String) : JoinPhase()
+
+    /**
+     * Why a join stopped, in the join screen's title, for a line about it: the launcher's banner
+     * and Settings' Shared with You. Null while it's under way or done.
+     */
+    fun stopReason(owner: String, app: String): String? = when (this) {
+        is Failed -> error.title(owner, app)
+        is NameTaken -> ConnectionCopy.nameTakenTitle
+        Joining, Claiming, is Joined -> null
+    }
 }
 
 /** The connector's names for an app: its answer to `POST /__ovenlight/claim`, and to `GET /__ovenlight/whoami` too. */

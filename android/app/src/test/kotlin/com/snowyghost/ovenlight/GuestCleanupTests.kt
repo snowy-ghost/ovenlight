@@ -35,6 +35,20 @@ class GuestCleanupTests {
         )
     }
 
+    /**
+     * A join waiting on a new name, or one that failed, says why on its line in Settings' Shared
+     * with You and the launcher's banner, as the join screen's title does, rather than that it's
+     * still joining.
+     */
+    @Test
+    fun testAStoppedJoinSaysWhyOnItsLine() {
+        assertEquals("Choose another name", JoinPhase.NameTaken("Annie").stopReason("Riley", "Chores"))
+        assertEquals("Can’t reach Riley’s Chores", JoinPhase.Failed(JoinError.Network).stopReason("Riley", "Chores"))
+        for (phase in listOf(JoinPhase.Joining, JoinPhase.Claiming, JoinPhase.Joined(java.util.UUID.randomUUID()))) {
+            assertNull(phase.toString(), phase.stopReason("Riley", "Chores"))
+        }
+    }
+
     private fun app(host: String, membershipID: String?) = WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID)
 
     @Test
