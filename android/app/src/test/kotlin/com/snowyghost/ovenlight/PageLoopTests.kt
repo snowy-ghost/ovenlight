@@ -67,8 +67,11 @@ class PageLoopTests {
     /** One of Ovenlight's own surfaces is up over the page: the app's menu, as [cover] composes it. */
     private var menuUp by mutableStateOf(false)
     private val locked = MutableStateFlow(false)
+
+    /** The page is the one on screen; a pool page kept off screen runs its script all the same. */
+    @Volatile private var onScreen = true
     private val edges: PageEdges = PageEdges(
-        app, WebView(activity), activity, scope, locked, lifecycle, capture, isShown = { true }, covered = OvenlightCovers::up,
+        app, WebView(activity), activity, scope, locked, lifecycle, capture, isShown = { onScreen }, covered = OvenlightCovers::up,
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
         inStarter = { false },
     )
@@ -705,6 +708,27 @@ class PageLoopTests {
         cover(false)
         downloads.download(2)
         assertEquals("the download didn't start with the page on top", listOf("2.txt"), shelf(1))
+        emptyShelf()
+    }
+
+    /**
+     * A page the pool keeps off screen starts no download, under a sheet of Ovenlight's own
+     * (another page's included) or not: the one on screen only does.
+     */
+    @Test
+    fun testNoDownloadStartsOffScreenUnderAnotherPagesShareSheet() {
+        val downloads = downloads()
+        composeRule.setContent { Cover() }
+        onScreen = false
+        cover(true)
+        downloads.download(1)
+        cover(false)
+        downloads.download(2)
+        Thread.sleep(200)
+        assertEquals("a page off screen downloaded", emptyList<String>(), DownloadShelf.waiting.value[app.id].orEmpty().map { it.file.name })
+        onScreen = true
+        downloads.download(3)
+        assertEquals("the one on screen downloads", listOf("3.txt"), shelf(1))
         emptyShelf()
     }
 }
