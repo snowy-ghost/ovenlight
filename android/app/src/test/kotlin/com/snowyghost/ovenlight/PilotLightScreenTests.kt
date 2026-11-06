@@ -75,8 +75,16 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.COPY_LINE)
         composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
         composeRule.onNodeWithContentDescription("Copy a line for your agent about book-club").assertExists()
+        // Held, so Copied is seen before the clock takes it back.
+        composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithText(PilotLightCopy.COPIED).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule.mainClock.advanceTimeBy(2_000)
+        composeRule.mainClock.advanceTimeByFrame()
+        assertShows(PilotLightCopy.COPY_LINE)
+        assertLacks(PilotLightCopy.COPIED)
+        composeRule.mainClock.autoAdvance = true
         active = true
         assertLacks(PilotLightCopy.COPY_LINE)
     }

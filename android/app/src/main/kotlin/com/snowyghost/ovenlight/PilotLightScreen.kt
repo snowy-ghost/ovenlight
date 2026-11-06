@@ -68,6 +68,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
@@ -318,6 +320,8 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                     for (counts in computer.status.apps) {
                         val name = state.name(counts.slug, host)
                         var copied by remember(host, counts.slug) { mutableStateOf(false) }
+                        // Back to Copy a line, so a second copy is announced again.
+                        LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
                         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(name, style = MaterialTheme.typography.titleSmall)
                             Text(PilotLightCopy.counts(counts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
