@@ -3,7 +3,9 @@ import GameplayKit
 import Network
 import os
 import StoreKitTest
-import SwiftUI
+import protocol SwiftUI.View
+import struct SwiftUI.ObservedObject
+import class SwiftUI.UIHostingController
 import UserNotifications
 import XCTest
 @testable import Ovenlight

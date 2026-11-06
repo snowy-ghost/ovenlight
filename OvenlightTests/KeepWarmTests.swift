@@ -3453,9 +3453,11 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
         session.close()
         // The count of fetches falls off the main actor (see `stopShowing`).
-        let gone = await within {
+        var gone = false
+        for _ in 0..<50 where !gone {
             CopyStore.shared.warm(now: now.addingTimeInterval(2))
-            return !CopyStore.shared.exists(app.dataStoreID)
+            gone = !CopyStore.shared.exists(app.dataStoreID)
+            if !gone { try await Task.sleep(for: .milliseconds(100)) }
         }
         XCTAssertTrue(gone, "the copy outlived its age once the page left it")
     }
