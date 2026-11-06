@@ -832,6 +832,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // An ended page's process comes back as it shows, and the load then is the share's.
         guard gate == .ready, !endedUnseen else { return }
         guard routeIsCurrent(), nodeMayCarry else { return failShare() }
+        // A wait to try the app again would load the start page over the share.
+        if appDownLoads > 0 { gateTask?.cancel(); appDownLoads = 0 }
         load()
     }
 
