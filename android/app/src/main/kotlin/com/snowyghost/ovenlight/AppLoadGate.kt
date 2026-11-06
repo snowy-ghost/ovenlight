@@ -289,7 +289,7 @@ object ConnectionCopy {
         }
     }
     const val nameRefused = "Try a shorter name, or one without hidden characters or “=?”."
-    const val nameDash = "The name can’t start with “-”, which commands would read as an option."
+    const val nameDash = "Try a name that doesn’t start with “-”."
     const val nameTakenTitle = "Choose another name"
     fun nameTaken(name: String) = "Someone already joined as $name. Try another name, like adding a last initial."
     const val chooseName = "Choose a name"
