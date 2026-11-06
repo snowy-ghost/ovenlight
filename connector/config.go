@@ -89,7 +89,8 @@ func keepWarmPath(configPath string) string { return besideConfig(configPath, "k
 // keepWarmEntry is an app's Keep Warm setting, as the Keep Warm file keeps it by slug,
 // with the name and port of the app it was set for. A connector rolled back to 1.1.4
 // leaves the file alone while apps are unpublished and others published under their slug,
-// so a setting applies only to the app it was set for.
+// so a setting applies only to the app it was set for, but for an off, which never keeps
+// more.
 type keepWarmEntry struct {
 	KeepWarm string `json:"keepWarm"`
 	Name     string `json:"name"`
@@ -190,7 +191,7 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 			return nil, true, fmt.Errorf("%s: %w", commandsPath(path), err)
 		}
 		if kw, ok := keepWarm[app.Slug]; ok {
-			if kw.Name == app.Name && kw.Port == app.Port {
+			if kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff {
 				app.KeepWarm = kw.KeepWarm
 			} else {
 				log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for an app with another name or port", keepWarmPath(path), app.Slug)

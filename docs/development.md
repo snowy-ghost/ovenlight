@@ -33,7 +33,8 @@ in `connector/go.mod`.
   connector runs for apps are in `commands.json` beside the app list, and their Keep Warm
   settings in `keep-warm.json`, each with the name and port of the app it was set for, so an
   app published later under that slug with another name or port starts without it. A
-  rename or port change made by an older connector drops it too. `publish` edits them all
+  rename or port change made by an older connector drops it too, but an off stays, since it
+  never keeps more. `publish` edits them all
   and reloads the running connector over its control socket, as does `kill -HUP` on macOS and Linux.
 - **Per-system code** sits in files named for it: `lock_*.go` (flock, or LockFileEx on
   Windows), `listen_*.go` (what listens on an app's port, for `doctor`),

@@ -942,6 +942,17 @@ func TestKeepWarmSettingStaysWithItsApp(t *testing.T) {
 		}
 		(&Config{Apps: []App{coach}}).Save(path)
 	}
+	// An off stays with whatever app takes the slug: it never keeps more.
+	coachOff := coach
+	coachOff.KeepWarm = keepWarmOff
+	(&Config{Apps: []App{coachOff}}).Save(path)
+	logs.Reset()
+	data, _ := json.Marshal(Config{Apps: []App{{Name: "Notes", Slug: "coach", Port: 4318}}})
+	os.WriteFile(path, data, 0o600)
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != keepWarmOff || logs.Len() > 0 {
+		t.Errorf("an off: %+v, %v, %q", cfg, err, logs.String())
+	}
+	(&Config{Apps: []App{coach}}).Save(path)
 	// The file as the release candidates wrote it holds no settings, and doesn't stop the
 	// connector.
 	logs.Reset()
