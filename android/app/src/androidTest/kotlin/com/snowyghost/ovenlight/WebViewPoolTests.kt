@@ -43,6 +43,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
@@ -339,6 +340,37 @@ class WebViewPoolTests {
         assertEquals(shareTo(app).url, onMain { page.view.url })
         assertEquals("tried again over the share", 1, downLoads.get())
         assertNull(pool.shareFailure.value)
+    }
+
+    /**
+     * A share during the load a wait for a down app ended in takes the tries left, rather than a
+     * fresh set: the wait after its own answer is the second of the tries, not the first.
+     */
+    @Test
+    fun testAShareDuringAnAppDownRetryTakesOnlyTheTriesLeft() {
+        val app = recipes()
+        val starts = AtomicInteger()
+        val shared = AtomicLong()
+        val after = AtomicLong()
+        val page = open(app) { request ->
+            when {
+                request.url.path == "/share" -> appDown().also { shared.set(SystemClock.elapsedRealtime()) }
+                request.isForMainFrame -> {
+                    if (shared.get() != 0L) after.compareAndSet(0, SystemClock.elapsedRealtime())
+                    starts.incrementAndGet()
+                    Thread.sleep(1_000)
+                    appDown()
+                }
+                else -> null
+            }
+        }
+        // Inside the load the first wait ended in.
+        waitFor("the app tried again", 30_000) { starts.get() == 2 }
+        Thread.sleep(300)
+        onMain { page.share(shareTo(app)) }
+        waitFor("the app tried again after the share", 30_000) { after.get() != 0L }
+        val waited = after.get() - shared.get()
+        assertTrue("the share started the tries over: waited $waited ms", waited >= AppLoadGate.appDownRetries[1].inWholeMilliseconds - 200)
     }
 
     /** A first load that fails goes on as the app's own start page, with the share gone. */
