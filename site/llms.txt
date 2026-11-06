@@ -45,9 +45,8 @@ Ovenlight on their phone.
 ## Setting it up for the person
 
 When the person asks you to set up Ovenlight, follow
-https://ovenlight.app/docs/agent-setup.md: install the connector, install Node if the
-starter app needs it, connect the MCP server and publish the starter app, asking the person
-only for the steps it says are theirs.
+https://ovenlight.app/docs/agent-setup.md: install the connector, install Node if it's
+missing or older than 22.13, connect the MCP server and publish the starter app.
 
 Some steps are only the person's: opening a login link, storing a Tailscale API token (in
 their own terminal, never pasted to you), connecting the phone and sharing an app. Ask for
@@ -127,6 +126,8 @@ claude mcp add --scope user ovenlight -- "$env:LOCALAPPDATA\ovenlight\bin\ovenli
 ## Links
 
 - [Ovenlight](https://ovenlight.app/): what it is, what it needs and where to get it
+- [Set up with a coding agent](https://ovenlight.app/docs/agent-setup.md): the steps an
+  agent runs to set Ovenlight up, and the ones only the person can do
 - [Set up your computer](https://ovenlight.app/support#own-computer): the connector, publishing, and the phone
 - [Support](https://ovenlight.app/support): invites, sharing, and common problems
 - [Privacy Policy for iPhone](https://ovenlight.app/privacy)
