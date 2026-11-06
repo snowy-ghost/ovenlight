@@ -346,6 +346,21 @@ func (m *member) openedLately(now time.Time) bool {
 	return now.Sub(m.LastOpened) <= requestTTL
 }
 
+// Keeps reports whether the store keeps the member a copy that lands on host, as their
+// next Build would find it with the app unchanged: they opened the app within requestTTL,
+// and their last build made a copy (one that found none saved nil). It asks the app
+// nothing, and the member's file outlasts a restart.
+func (s *Store) Keeps(userID, host string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleted {
+		return false
+	}
+	s.loadLocked()
+	m := s.members[userID]
+	return m != nil && m.openedLately(s.Now()) && m.Manifest != nil && LandsInCopy(m.Manifest.Entries, host)
+}
+
 // settle moves the times noted while the clock ran ahead back to now, so they age from
 // when it was set right. A copy made ahead becomes one made Fresh ago, so it isn't handed
 // out as new, in a new manifest since a handler may still be writing the old one. A failed

@@ -5372,8 +5372,8 @@ func TestMailboxSendsNoDeadEndCopy(t *testing.T) {
 
 // What a guest's slot holds is worked out each round from what holds then: what the relay
 // may hold there, whether Sam reaches the app and as whom, whether the phone is
-// registered, and whether the app keeps Sam a copy (Keep Warm, or a build that found
-// none), never from what the slot owed before. Each row is a sequence that once went
+// registered, and whether the app keeps Sam a copy (Keep Warm, and the copies store),
+// never from what the slot owed before. Each row is a sequence that once went
 // wrong, or one next to it, then an hour with the relay answering.
 func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 	const unnamed = "unnamed"
@@ -5398,8 +5398,17 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		a.refuses = name
 		a.mu.Unlock()
 	}
+	// keepWarm changes the setting as a config reload does, which deletes the copies it
+	// keeps no more (sweepCopies).
+	keepWarm := func(w world, setting string) {
+		w.keepWarm("coach", setting)
+		w.d.mu.Lock()
+		w.d.loaded = true
+		w.d.mu.Unlock()
+		w.d.sweepCopies()
+	}
 	ownerOnly := func(w world) {
-		w.keepWarm("coach", keepWarmOwner)
+		keepWarm(w, keepWarmOwner)
 		w.live(10 * time.Minute)
 	}
 	noCopy := func(w world) { // the app refuses Sam's start page
@@ -5425,6 +5434,12 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		w.t.Helper()
 		if err := w.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != w.dev.DeviceID }); err != nil {
 			w.t.Fatal(err)
+		}
+	}
+	unnamedNow := func(w world) {
+		w.t.Helper()
+		if got := w.d.pilot.box.ledger.Read().Slots[w.slot]; w.relay.object(w.slot) != nil || got.Kind != "" || got.As == "" {
+			w.t.Fatalf("Sam's slot isn't unnamed: %+v", got)
 		}
 	}
 	restart := func(w world) {
@@ -5482,15 +5497,45 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 			owed(w, noCopy)
 			unregister(w)
 		}, mailbox.KindOff},
+		// Keep Warm for the owner deleted Sam's copies, so the app keeps Sam none until Sam
+		// opens it again: a live phone gets off for that too.
 		{"DC-CON3-3: Keep Warm back to everyone as the registration goes", func(w world) {
 			owed(w, ownerOnly)
-			w.keepWarm("coach", keepWarmEveryone)
+			keepWarm(w, keepWarmEveryone)
 			unregister(w)
-		}, unnamed},
-		{"Keep Warm back to everyone alone", func(w world) {
+		}, mailbox.KindOff},
+		{"Keep Warm back to everyone alone, then Sam opens the app", func(w world) {
 			owed(w, ownerOnly)
-			w.keepWarm("coach", keepWarmEveryone)
+			keepWarm(w, keepWarmEveryone)
+			w.send("coach", w.dev, http.MethodGet, "/", "")
 		}, mailbox.KindCopy},
+		{"the registration goes alone", unregister, unnamed},
+		{"DC-CON4-1: the registration goes, then Keep Warm for the owner", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			keepWarm(w, keepWarmOwner)
+		}, mailbox.KindOff},
+		{"DC-CON4-1: the registration goes, then Sam's phone finds the app refuses Sam", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			refuses(w, "Sam")
+			code := 0
+			for range 2 { // refused 10 minutes apart, the start page ends the copy
+				w.write("coach")
+				code = w.send("coach", w.dev, http.MethodGet, copyPath, "").Code
+				w.round(mailboxPace)
+			}
+			if code != http.StatusNotFound {
+				w.t.Fatalf("Sam's copy with the start page refused: %d", code)
+			}
+		}, mailbox.KindOff},
+		{"DC-CON4-2: an off owed for a build that found no copy, a restart, then the registration goes", func(w world) {
+			owed(w, noCopy)
+			restart(w)
+			unregister(w)
+		}, mailbox.KindOff},
 		{"a restart while the off is owed, then the registration goes", func(w world) {
 			owed(w, ownerOnly)
 			restart(w)
@@ -5498,10 +5543,10 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		}, mailbox.KindOff},
 		{"DC-CON3-3 across a restart", func(w world) {
 			owed(w, ownerOnly)
-			w.keepWarm("coach", keepWarmEveryone)
+			keepWarm(w, keepWarmEveryone)
 			restart(w)
 			unregister(w)
-		}, unnamed},
+		}, mailbox.KindOff},
 		{"R2-04-1: a removal after a month-old off", func(w world) {
 			monthOldOff(w)
 			w.remove(w.sam)
