@@ -2349,6 +2349,23 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(webView.url?.path, "/share")
     }
 
+    /// A share during the load a wait for a down app ended in takes the tries left, rather than
+    /// a fresh set: the app's error comes after as many tries as without the share.
+    func testAShareDuringAnAppDownRetryTakesOnlyTheTriesLeft() async throws {
+        let server = try await PageServer(["/": .init(delay: 1, body: "", appDown: true), "/share": .init(body: "", appDown: true)])
+        defer { server.stop() }
+        let (coordinator, _) = open(server)
+        defer { coordinator.stop() }
+        let trying = await within { server.requests(to: "/") == 2 }
+        XCTAssertTrue(trying, "the app wasn't tried again")
+        try await Task.sleep(for: .milliseconds(300))
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let failed = await within(30) { coordinator.loadError != nil }
+        XCTAssertTrue(failed, "the app's error never came")
+        XCTAssertEqual(server.requests(to: "/") + server.requests(to: "/share"), AppLoadGate.appDownRetries.count + 2,
+                       "the share started the tries over")
+    }
+
     /// As the first page, a 204 leaves nothing on screen, so the app's start page comes.
     func testAShareTheAppAnswersWithNoContentAsTheFirstPageLeavesTheAppsStart() async throws {
         let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "", noContent: true)])

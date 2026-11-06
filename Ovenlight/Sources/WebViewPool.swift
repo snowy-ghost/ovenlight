@@ -357,6 +357,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var endedUnseen = false
     /// First pages the connector answered for because the app itself was down.
     private var appDownLoads = 0
+    /// A wait to try the app again is pending, until the load it ends in starts.
+    private var appDownWaiting = false
     /// One of them was just cancelled, which WebKit reports as a failed load.
     private var cancelledAppDown = false
     /// The page's latest navigation is a link the person tapped or a form they submitted (see
@@ -738,6 +740,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     private func load() {
+        appDownWaiting = false
         guard routeIsCurrent(), nodeMayCarry, let webView else { return }
         if shareStarted { pendingShare = nil }
         if let pendingShare {
@@ -832,8 +835,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // An ended page's process comes back as it shows, and the load then is the share's.
         guard gate == .ready, !endedUnseen else { return }
         guard routeIsCurrent(), nodeMayCarry else { return failShare() }
-        // A wait to try the app again would load the start page over the share.
-        if appDownLoads > 0 { gateTask?.cancel(); appDownLoads = 0 }
+        // A wait to try the app again would load the start page over the share. The try's own
+        // load under way counts, and the share's answer takes the tries left.
+        if appDownWaiting { gateTask?.cancel(); appDownLoads = 0 }
         load()
     }
 
@@ -1516,6 +1520,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         appDownLoads += 1
         Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): the app is down, trying again in \(delay) s")
         gateTask?.cancel()
+        appDownWaiting = true
         gateTask = Task { [weak self] in
             // Where the load was going: the page a copy gave way to keeps its place.
             guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self else { return }
