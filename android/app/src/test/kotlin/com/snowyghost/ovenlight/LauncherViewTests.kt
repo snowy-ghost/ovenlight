@@ -30,6 +30,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -383,6 +384,18 @@ class LauncherViewTests {
         composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertIsDisplayed().assert(hasText("Try again")).performClick()
         assertAnnounced(ConnectionCopy.couldNotStart)
         assertTrue(retried)
+    }
+
+    /**
+     * As on the iPhone: the failed pill's Try again takes a tap 48 dp tall, though the pill draws
+     * smaller. Its touch bounds are the frame TalkBack gives it too.
+     */
+    @Test
+    fun testTheFailedPillsTryAgainTakesAWholeTap() {
+        show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.couldNotStart), retry = {}))
+        val retry = composeRule.onNode(hasText(ConnectionCopy.couldNotStart) and hasClickAction()).fetchSemanticsNode().touchBoundsInRoot
+        val tall = with(composeRule.density) { retry.height.toDp() }
+        assertTrue("Try again takes a tap $tall tall", tall >= 48.dp)
     }
 
     /** Stuck, a retry does nothing, so the pill offers none, nor does the card over an app (below), and the message is whole even on a narrow phone. */
