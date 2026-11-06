@@ -155,8 +155,8 @@ app's home page (`/`) and its web manifest:
 The manifest is found through `<link rel="manifest">` on the home page. The connector
 fetches from `http://127.0.0.1:<port>` with `X-Forwarded-Proto: https`, as its proxy does
 on every request, so the manifest and icon URLs must be relative (`/icon-512.png`,
-`icons/app.png`) or built from that request's scheme and host. Any other absolute URL,
-even one naming the app's `ts.net` host, is ignored.
+`icons/app.png`) or name `127.0.0.1:<port>`, as a URL built from that request does. Any
+other absolute URL, even one naming the app's `ts.net` host, is ignored.
 
 The connector reads all this when the app's node starts and when its config reloads,
 and again only after a failed read. After changing the icon or color, run
