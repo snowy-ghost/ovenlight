@@ -44,7 +44,7 @@ const (
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
 	requestTTL   = 30 * 24 * time.Hour // a member who hasn't opened the app, a path they haven't used, or a copy made, this long ago is dropped (see Keep)
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
-	maxBody      = 8 << 20
+	MaxBody      = 8 << 20
 	maxCopy      = 32 << 20
 	maxManifest  = push.MaxManifest - 1<<10 // less 1 KiB for the manifest's fields besides its entries and whoami
 	parallel     = 4
@@ -763,19 +763,18 @@ func fetchOne(ctx context.Context, r Request, host string, fetch Fetch) (result,
 	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests {
 		return result{outcome: failed}, nil
 	}
-	headers, ok := keptHeaders(resp, host)
-	if !keptStatus(resp.StatusCode) || NoStore(resp.Header) || isStream(resp.Header) || !ok {
+	if Unkept(resp.StatusCode, resp.Header, host, 0) != "" { // before reading a body, since a stream's never ends
 		return result{outcome: gone}, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	switch {
 	case err != nil:
 		return result{outcome: failed}, nil
-	case len(body) > maxBody:
+	case Unkept(resp.StatusCode, resp.Header, host, len(body)) != "":
 		return result{outcome: gone}, nil
 	}
 	sum := sha256.Sum256(body)
-	e := &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	e := &Entry{Path: r.Path, Status: resp.StatusCode, Headers: keptHeaders(resp), Body: hex.EncodeToString(sum[:]), Size: int64(len(body))}
 	return result{outcome: kept, entry: e}, body
 }
 
@@ -801,10 +800,8 @@ var copiedHeaders = []string{"Content-Type", "Content-Language", "Content-Securi
 	"X-Frame-Options", "Referrer-Policy", "Permissions-Policy", "Cross-Origin-Opener-Policy",
 	"Cross-Origin-Embedder-Policy", "Cross-Origin-Resource-Policy"}
 
-// keptHeaders picks the headers a copy keeps. A redirect keeps its Location, and is kept
-// only when that stays on the app's own host, with no query that may hold a secret and
-// no fragment, where a token can come too (as OAuth's implicit flow puts it).
-func keptHeaders(resp *http.Response, host string) (map[string]string, bool) {
+// keptHeaders picks the headers a copy keeps, and a redirect's Location.
+func keptHeaders(resp *http.Response) map[string]string {
 	h := map[string]string{}
 	for _, name := range copiedHeaders {
 		if vs := resp.Header.Values(name); len(vs) > 0 {
@@ -812,14 +809,44 @@ func keptHeaders(resp *http.Response, host string) (map[string]string, bool) {
 		}
 	}
 	if isRedirect(resp.StatusCode) {
-		loc := resp.Header.Get("Location")
-		u, err := url.Parse(loc)
-		if !sameOrigin(loc, host) || err != nil || secretQuery(u.RawQuery) || strings.Contains(loc, "#") {
-			return nil, false
-		}
-		h["Location"] = loc
+		h["Location"] = resp.Header.Get("Location")
 	}
-	return h, true
+	return h
+}
+
+// WhyNoStore is what Unkept says of an answer marked no-store.
+const WhyNoStore = "answers with Cache-Control: no-store"
+
+// Unkept is why no copy keeps the app's answer to a GET on host, the app's name, with
+// size bytes of body (0 before it's read), or "" when one can: one that isn't in full (a
+// 2xx but a partial one) or a 301, 302, 303, 307 or 308 redirect, one marked no-store, a
+// stream, one over MaxBody, and a redirect off the app's own host, with a query that may
+// hold a secret, or with a fragment, where a token can come too (as OAuth's implicit flow
+// puts it). It completes a sentence about the page, as check says it.
+func Unkept(status int, h http.Header, host string, size int) string {
+	switch {
+	case !keptStatus(status):
+		return fmt.Sprintf("answers with status %d", status)
+	case NoStore(h):
+		return WhyNoStore
+	case isStream(h):
+		return "answers with a stream (text/event-stream)"
+	case size > MaxBody:
+		return "is over 8 MB"
+	case !isRedirect(status):
+		return ""
+	}
+	loc := h.Get("Location")
+	u, err := url.Parse(loc)
+	switch {
+	case !sameOrigin(loc, host) || err != nil:
+		return "redirects with a Location that isn't a path on the app"
+	case secretQuery(u.RawQuery):
+		return "redirects with a query that may hold a secret"
+	case strings.Contains(loc, "#"):
+		return "redirects with a fragment (#) in its Location"
+	}
+	return ""
 }
 
 // sameOrigin reports whether a Location stays on https://host: a path, or a full URL

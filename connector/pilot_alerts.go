@@ -458,8 +458,15 @@ func (d *daemon) allClear(ctx context.Context) {
 	msg := push.UpMessage{V: 1, Kind: "up", Computer: computerName(), Key: key, ID: owed.ID, At: owed.At}
 	var outs []push.Outgoing
 	devices, _ := d.ownerDevices()
+	to := owed.To
+	if to == nil {
+		// Owed to all of them: each one reached now, so one it can't seal for stays owed.
+		for _, reg := range devices {
+			to = append(to, reg.To.ID())
+		}
+	}
 	for _, reg := range sealable(devices) {
-		if owed.To != nil && !slices.Contains(owed.To, reg.To.ID()) {
+		if !slices.Contains(to, reg.To.ID()) {
 			continue
 		}
 		sealed, err := push.Seal(reg.key, msg)
@@ -488,7 +495,7 @@ func (d *daemon) allClear(ctx context.Context) {
 		log.Printf("Pilot Light: forgetting the addresses of phones that no longer take the all-clear: %v", err)
 	}
 	// The phones owed it that weren't reachable stay owed, besides those to try again.
-	left := slices.DeleteFunc(slices.Clone(owed.To), func(id string) bool {
+	left := slices.DeleteFunc(slices.Clone(to), func(id string) bool {
 		return slices.ContainsFunc(outs, func(out push.Outgoing) bool { return out.To.ID() == id })
 	})
 	left = append(left, again...)

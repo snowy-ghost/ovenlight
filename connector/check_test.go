@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -18,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 )
 
 const testHost = "coach.tail1.ts.net"
@@ -108,6 +111,124 @@ func TestCheckWarnsWhenTheRedirectedStartPageIsNoStore(t *testing.T) {
 		}
 	})
 	if c := findCheck(t, checkApp(app, "", plain), "keep-warm"); c.Status != statusWarn || !strings.Contains(c.Message, "'s / redirects to /dashboard, which answers with Cache-Control: no-store, so no phone keeps a copy of its start page for") {
+		t.Errorf("check = %+v", c)
+	}
+}
+
+// Check warns of each start page a copy can't keep, as a copy's own fetch refuses it,
+// and of none it keeps.
+func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
+	page := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte("<h1>Hi</h1>"))
+	}
+	redirect := func(status int, loc string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				page(w, r)
+				return
+			}
+			w.Header().Set("Location", loc)
+			w.WriteHeader(status)
+		}
+	}
+	fromHost := func(path string) http.HandlerFunc { // as Next.js middleware and Rails spell a redirect
+		return func(w http.ResponseWriter, r *http.Request) {
+			proto := "http"
+			if r.Header.Get("X-Forwarded-Proto") == "https" {
+				proto = "https"
+			}
+			redirect(http.StatusFound, proto+"://"+r.Host+path)(w, r)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		h    http.HandlerFunc
+		why  string // in the warning, "" for none
+	}{
+		{"a page", page, ""},
+		{"a redirect to a path", redirect(http.StatusFound, "/app"), ""},
+		{"no-store", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Cache-Control", "no-store"); page(w, r) }, copies.WhyNoStore},
+		{"a partial answer", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusPartialContent) }, "answers with status 206"},
+		{"a 300", redirect(http.StatusMultipleChoices, "/app"), "answers with status 300"},
+		{"a 305", redirect(http.StatusUseProxy, "/app"), "answers with status 305"},
+		{"a stream", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Write([]byte("data: hi\n\n"))
+		}, "answers with a stream"},
+		{"over 8 MB", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write(bytes.Repeat([]byte("x"), copies.MaxBody+1))
+		}, "is over 8 MB"},
+		{"a fragment", redirect(http.StatusFound, "/app#x"), "redirects with a fragment"},
+		{"a query that may hold a secret", redirect(http.StatusFound, "/app?session=abc"), "redirects with a query that may hold a secret"},
+		{"a port", redirect(http.StatusFound, "https://"+testHost+":443/app"), "redirects with a Location that isn't a path on the app"},
+		{"another website", redirect(http.StatusFound, "https://example.com/app"), "redirects with a Location that isn't a path on the app"},
+		{"a full URL from the request's Host", fromHost("/app"), ""},
+		{"a full URL from the request's Host with an empty fragment", fromHost("/app#"), "redirects with a fragment"},
+		{"a full URL from the request's Host with a backslash", fromHost(`/\app`), "redirects with a Location that isn't a path on the app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := appServer(t, tc.h)
+			for _, host := range []string{testHost, ""} { // "" as publish, restart and doctor without the node ask
+				checks := appChecks(app, host, plain)
+				if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "keep-warm" }); tc.why == "" && i >= 0 ||
+					tc.why != "" && (i < 0 || checks[i].Status != statusWarn || !strings.Contains(checks[i].Message, "start page "+tc.why)) {
+					t.Errorf("host %q: checks = %+v", host, checks)
+				}
+			}
+			s := copies.Open(t.TempDir())
+			t.Cleanup(s.Flush)
+			s.Opened(t.Context(), "alex")
+			s.Record(t.Context(), "alex", "/", "text/html")
+			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, path, accept string) (*http.Response, error) {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
+				if err != nil {
+					return nil, err
+				}
+				req.Host = testHost // as the node's replayAs asks
+				req.Header.Set("X-Forwarded-Proto", "https")
+				return client.Do(req)
+			})
+			if kept := err == nil && slices.ContainsFunc(man.Entries, func(e copies.Entry) bool { return e.Path == "/" }); kept != (tc.why == "") {
+				t.Errorf("the copy kept / %v: %+v, %v", kept, man, err)
+			}
+		})
+	}
+}
+
+// Asked without the app's name, a redirect to the app's own full URL is judged by what
+// follows its origin, as the copy's request spells it after https://<node>.
+func TestUnkeptAnswerJudgesAFullURLByWhatFollowsItsOrigin(t *testing.T) {
+	page := homeURL(3000, "")
+	for loc, want := range map[string]string{
+		"http://127.0.0.1:3000":     "",
+		"http://u@127.0.0.1:3000/x": "",
+		"http://127.0.0.1:3001/app": "redirects with a Location that isn't a path on the app",
+	} {
+		resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {loc}}}
+		if got := unkeptAnswer(page, resp, "", 0); got != want {
+			t.Errorf("Location %q: %q, want %q", loc, got, want)
+		}
+	}
+}
+
+// Check warns of a stream that / redirects to, as a copy's build refuses it on its
+// headers, though its body never ends.
+func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
+	defer func(c *http.Client) { appClient = c }(appClient)
+	appClient = &http.Client{Timeout: 300 * time.Millisecond, CheckRedirect: appClient.CheckRedirect}
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/live", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	if c := findCheck(t, appChecks(app, "", plain), "keep-warm"); !strings.Contains(c.Message, "redirects to /live, which answers with a stream") {
 		t.Errorf("check = %+v", c)
 	}
 }

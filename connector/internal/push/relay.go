@@ -162,9 +162,9 @@ type Beat struct {
 	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
 	// on every check-in and stop after that until one echoes it as heard: none otherwise.
 	AlertedAt int64 `json:"alertedAt"`
-	// Pass is what the relay answers a Play purchase's check-ins and stops for the later
-	// ones to carry (Relay.Pass). It's for Proof, the newer proof the answer holds, or for
-	// the one sent when that's "".
+	// Pass is what the relay answers a Play purchase's check-ins with for the later
+	// check-ins and stops to carry (Relay.Pass). It's for Proof, the newer proof the answer
+	// holds, or for the one sent when that's "".
 	Pass  string `json:"pass"`
 	Proof string `json:"proof"`
 }

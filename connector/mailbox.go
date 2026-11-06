@@ -653,8 +653,7 @@ func (r *boxRound) plan() {
 			// A removal it reaches the app past (invited again) turns off: the phone may hold
 			// anyone's copy, and keeps its access.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && (slot.Kind == mailbox.KindOff || !slot.Owed.IsZero()):
-			// Owed, the relay may still hold a revocation under a copy written ahead.
+		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked):
 			r.revoke(key, slot, mailbox.KindOff)
 		case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 			r.drop[key] = true
@@ -1424,11 +1423,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 	}
 	// The owner's go first, so a short budget reaches them, then guests'. Each by its last
-	// copy, the longest waiting first, so a short budget goes round them. Then what uploads
-	// the fewest bytes: with the box full, a smaller body may still fit where a larger one
-	// didn't, and what uploads none surely does. Among equals, what overwrites an object the
-	// relay holds goes before a new one, which takes room of its own where an overwrite that
-	// doesn't grow takes none.
+	// copy, the longest waiting first, so a short budget goes round them. Of two with the same
+	// Sent, one the relay holds no copy of goes first: a write-ahead stamps the round's time,
+	// as a copy that lands in that round does. Then what uploads the fewest bytes:
+	// with the box full, a smaller body may still fit where a larger one didn't, and what
+	// uploads none surely does.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
@@ -1451,7 +1450,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	}
 	last := func(t *boxTarget) time.Time { return r.rec.Slots[t.key].Sent }
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
-		return cmp.Or(cmp.Compare(guest(x), guest(y)), last(x).Compare(last(y)), cmp.Compare(uploads(x), uploads(y)), cmp.Compare(fresh(x), fresh(y)))
+		return cmp.Or(cmp.Compare(guest(x), guest(y)), last(x).Compare(last(y)), cmp.Compare(fresh(y), fresh(x)), cmp.Compare(uploads(x), uploads(y)))
 	})
 	r.uploaded = map[string]error{}
 	uploaded := r.uploaded
@@ -1645,7 +1644,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	t.landed = true
-	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Hold: t.expires}
+	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
 	if t.revocation() {
 		now.Owed = r.now // its month starts again, whatever it owed before
 	}
@@ -1960,8 +1959,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 			}
 		}
 		for key, slot := range f.Slots {
-			// A revocation stays owed until a copy lands over it, not once one is written ahead.
-			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() && (owes || slot.Sum != "" && slot.Kind == mailbox.KindCopy) {
+			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() {
 				slot.Owed = time.Time{}
 				if owes {
 					slot.Owed = r.now
@@ -2141,7 +2139,8 @@ func rateLimited(err error) bool {
 // build makes the job's copy, each build within buildWait. A starter is built as the
 // person invited, after the owner's copy it's matched against, which it builds only when
 // the round has none: a second build of the owner's would leave the owner's job naming
-// bodies the store no longer keeps.
+// bodies the store no longer keeps. It's matched against even as a dead end, which no
+// phone is sent: the starter is checked for one itself (see starter).
 func (r *boxRound) build(ctx context.Context, j *job) {
 	n, owner := j.n, j.n.ownerLogin()
 	once := func(userID string) (*copies.Manifest, error) {
@@ -2151,14 +2150,13 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
 		defer cancel()
-		man, err := n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
-		if err == nil && !copies.LandsInCopy(man.Entries, j.host) {
-			return nil, copies.ErrNoCopy // the phone's last copy goes
-		}
-		return man, err
+		return n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
 	}
 	if j.inv == nil {
 		j.man, j.err = once(j.userID)
+		if j.err == nil && !copies.LandsInCopy(j.man.Entries, j.host) {
+			j.man, j.err = nil, copies.ErrNoCopy // the phone's last copy goes
+		}
 		return
 	}
 	if j.owner == nil {
@@ -2380,7 +2378,7 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 		if file, ok := j.n.copies.Body(j.userID, e.Body); ok {
 			if body, err := os.ReadFile(file); err == nil {
 				bases := []string{e.Path}
-				if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); t != "application/manifest+json" && (strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json")) {
+				if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); slices.Contains(jsTypes, t) || t != "application/manifest+json" && strings.HasSuffix(t, "json") {
 					bases = append(bases, page)
 				}
 				bodies = append(bodies, kept{string(body), bases})
@@ -2485,6 +2483,10 @@ func namesPath(body, path string) bool {
 		i = at + 1
 	}
 }
+
+// jsTypes are the JavaScript MIME type essences a browser runs a script as (WHATWG MIME
+// Sniffing).
+var jsTypes = []string{"application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript"}
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.
 func isPage(e copies.Entry) bool {

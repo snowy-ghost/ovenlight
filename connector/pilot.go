@@ -88,9 +88,9 @@ type pilotState struct {
 	// Until is when Proof's purchase stops counting, as the relay last answered: none
 	// before its first answer.
 	Until *time.Time `json:"until,omitempty"`
-	// Pass is the pass the relay last answered a check-in or stop for Proof's purchase,
-	// which each one under it carries, so a flood from the computer's address can't hold
-	// them off at the relay, even right after a restart (see push.Relay.Pass).
+	// Pass is the pass the relay last answered a check-in for Proof's purchase with, which
+	// each check-in and stop under it carries, so a flood from the computer's address
+	// can't hold them off at the relay, even right after a restart (see push.Relay.Pass).
 	Pass string `json:"pass,omitempty"`
 	// Connector is this connector's ID with the relay, made once.
 	Connector string `json:"connector"`
@@ -743,15 +743,20 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	p.st = st
 }
 
-// pass is the pass a check-in or stop under proof carries: the stored purchase's, and
-// none under another.
+// pass is passFor, taking p.mu.
 func (p *pilot) pass(proof string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if proof != p.st.Proof {
+	return p.st.passFor(proof)
+}
+
+// passFor is the pass a check-in or stop under proof carries: the stored purchase's, and
+// none under another.
+func (st *pilotState) passFor(proof string) string {
+	if proof != st.Proof {
 		return ""
 	}
-	return p.st.Pass
+	return st.Pass
 }
 
 func (p *pilot) forgetProof() error {

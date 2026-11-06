@@ -302,7 +302,8 @@ func lineLeadingBlanks(b []byte, offset int) string {
 
 // deleteElements removes the array elements or object members at the given indexes,
 // with their commas, and each one's "// Ovenlight:" comment line. An element on its own
-// line takes its whole line with it.
+// line takes its whole line with it. A run of them goes as one, but for an owner's
+// comment between two, which stays.
 func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 	src := l.src
 	type span struct{ start, end int }
@@ -318,16 +319,21 @@ func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 		}
 	}
 	var edits []edit
+	done := 0 // where the last run's edits end: a line break they took isn't the next one's
 	for i := 0; i < len(sp); {
 		if !del[i] {
 			i++
 			continue
 		}
 		a := i
-		for i < len(sp) && del[i] {
+		for i < len(sp) && del[i] && (i == a || ovenlightLinesOnly(string(src[sp[i-1].end:sp[i].start]))) {
 			i++
 		}
 		b := i - 1
+		p := a - 1 // the last element kept before them
+		for p >= 0 && del[p] {
+			p--
+		}
 		_, ownLine := lineIndent(src, sp[a].start)
 		ownLine = ownLine && l.multiline
 		j := skipExtra(src, sp[b].end)
@@ -351,22 +357,27 @@ func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 				}
 			}
 			edits = append(edits, edit{pos: from, del: to - from})
-		case a > 0:
-			// The last elements go: the comma before them goes too.
-			k := skipExtra(src, sp[a-1].end)
+		case p >= 0:
+			// The last elements go: the comma before them goes too, but for a comment after it.
+			k := skipExtra(src, sp[p].end)
+			if !ownLine && p < a-1 {
+				edits = append(edits, edit{pos: k, del: 1}, edit{pos: sp[a].start, del: sp[b].end - sp[a].start})
+				break
+			}
 			if !ownLine {
 				edits = append(edits, edit{pos: k, del: sp[b].end - k})
 				break
 			}
-			from := l.commentLineStart(sp[a].start) - 1 // and the line break before it
+			from := max(l.commentLineStart(sp[a].start)-1, done) // and the line break before it
 			edits = append(edits, edit{pos: k, del: 1}, edit{pos: from, del: sp[b].end - from})
 		default:
 			from := sp[a].start
 			if ownLine {
-				from = l.commentLineStart(sp[a].start) - 1
+				from = max(l.commentLineStart(sp[a].start)-1, done)
 			}
 			edits = append(edits, edit{pos: from, del: sp[b].end - from})
 		}
+		done = edits[len(edits)-1].pos + edits[len(edits)-1].del
 	}
 	return edits
 }
@@ -398,7 +409,13 @@ func onlyOvenlightComments(src []byte, v *hujson.Value) bool {
 		}
 	}
 	between = append(between, src[at:v.EndOffset-1]...)
-	for _, line := range strings.Split(string(between), "\n") {
+	return ovenlightLinesOnly(string(between))
+}
+
+// ovenlightLinesOnly reports whether text holds nothing but blanks, commas and the
+// "// Ovenlight:" lines Ovenlight wrote.
+func ovenlightLinesOnly(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
 		if t := strings.Trim(line, " \t\r,"); t != "" && !strings.HasPrefix(t, "// Ovenlight:") {
 			return false
 		}

@@ -174,6 +174,9 @@ func TestWireFiles(t *testing.T) {
 	got["whoami-owner"] = whoami(wireOwner)
 	got["whoami-guest"] = whoami(Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nSamPhone", DeviceName: "sam-iphone"})
 	got["site-manifest"] = siteManifestAnswer(t, n)
+	if h := got["site-manifest"].Header(); h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Cache-Control") != "no-store" { // as every JSON answer
+		t.Errorf("ovenlight.json's headers: %v", h)
+	}
 	got["copy"] = copyAnswer(t, d)
 	expires := wireT0.Add(30 * 24 * time.Hour).Truncate(time.Millisecond)
 	got["pilot-light"] = encoded(pilotAdminView{pilotView{Refused: true, Expires: &expires, Alerts: true, AlertsDefault: true, Quiet: &quietHours{"23:00", "07:00"}, UTCOffset: -420, Computer: "Studio Mac", Devices: 2, SleepPhoneLimit: 1,

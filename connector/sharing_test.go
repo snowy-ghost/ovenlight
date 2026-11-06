@@ -1098,6 +1098,34 @@ func TestReconcileCancelsALeakedGroupLink(t *testing.T) {
 	}
 }
 
+// A device that joined with one of the app's open invites and hasn't claimed yet, as while
+// this computer slept, isn't a stray: a group link is canceled only past the places those
+// invites have left too, whenever they were made. Another app's don't count.
+func TestReconcileLeavesTheAppsOpenInvitesPlaces(t *testing.T) {
+	st := sharingState{
+		Groups:  []Invite{groupInvite()},
+		Invites: []Invite{sentInvite("i1", "Sam", "coach", "key-sam"), sentInvite("i2", "Kim", "notes", "key-kim")},
+		Guests:  []Guest{{DeviceID: "nAnnie", Person: "p-annie", Name: "Annie", App: "coach", InviteID: "g1"}},
+	}
+	st.Invites[0].Created = t0.Add(-time.Hour) // before the link
+	stray := func(i int) tsapi.Device {
+		return tsapi.Device{NodeID: fmt.Sprint("nStray", i), Tags: []string{guestTag}, Created: t0.Add(time.Minute).UTC().Format(time.RFC3339)}
+	}
+	devices := []tsapi.Device{{NodeID: "nAnnie", Tags: []string{guestTag}, Created: t0.Format(time.RFC3339)}, {NodeID: "ncoach", Tags: []string{appTag}}}
+	for i := range groupInviteDevices { // the link's places left, and Sam's
+		devices = append(devices, stray(i))
+	}
+	st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute))
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute+strayAfter)); len(r.Leaked) != 0 || !st.Groups[0].open() {
+		t.Fatalf("canceled with Sam's invite open: %+v", st.Groups[0])
+	}
+	devices = append(devices, stray(99))
+	st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute))
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute+strayAfter)); len(r.Leaked) != 1 || st.Groups[0].State != inviteCanceled {
+		t.Fatalf("one past them all: %+v %+v", r, st.Groups[0])
+	}
+}
+
 // A phone already in the tailnet, holding notes, claims a group invite to coach through
 // notes' node, as its person, and is then tagged for coach.
 func TestClaimGroupInviteThroughAnotherApp(t *testing.T) {

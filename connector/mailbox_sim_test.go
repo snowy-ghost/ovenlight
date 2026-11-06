@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -40,7 +41,7 @@ func TestMailboxSimulator(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}}
+				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
 			// 40 minutes either way. The day's writes run short enough that pacing decides.
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -79,6 +80,10 @@ type sim struct {
 	// empty one that holds the name, which goes as a revocation does.
 	starters map[string]*starter
 	forgot   map[string]bool // the starter names whose holds a lost ledger took with it
+	owed     map[string]bool // the starters a lost ledger forgot, each owed one turn on the guests' floor
+	// lostSeqs is the seq the relay held for each box object as a ledger lost its word of it:
+	// while the relay holds no later one, a stale refusal under it is the lost ledger's.
+	lostSeqs map[string]int64
 	inviting bool            // whether an invite is being made, whose starter name put doesn't know yet
 	failed   map[string]bool // the checks that failed, each reported once
 	// mu is held by put, which runs on the relay's goroutine and may outlive its request,
@@ -110,6 +115,7 @@ type sim struct {
 	probeDay   time.Time            // its relay day
 	crash      int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
 	cutAt      time.Time            // when it did
+	cutSeqs    map[string]int64     // the seqs the relay held then
 	unsettled  map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	atProbe    simReading           // the day's writes left as the probe's answer said
 	holds      map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
@@ -138,6 +144,8 @@ type simPut struct {
 	cost, left            int
 	counts, refused, kept bool
 	stale                 bool // refused for its seq
+	lost                  bool // refused for a seq the relay held from before a ledger lost it
+	again                 bool // the at-once resend of a manifest the relay just refused stale
 	copy                  int  // the copy it is a write of (see copyID)
 }
 
@@ -677,9 +685,10 @@ func (m *sim) restart(lost bool) {
 		// And the holds of the starters made so far, which only the ledger keeps: the next
 		// index drops them.
 		for key := range m.starters {
-			m.forgot[key] = true
+			m.forgot[key], m.owed[key] = true, true
 		}
 		clear(m.held)
+		m.loseSeqs(nil)
 	} else {
 		m.note("restart")
 	}
@@ -710,6 +719,18 @@ func (m *sim) restart(lost bool) {
 	m.sync() // the mailbox's first round waits for it
 }
 
+// loseSeqs notes the seqs the relay holds that a ledger lost its word of: every one, or
+// with saved, the ones the relay took since it held saved.
+func (m *sim) loseSeqs(saved map[string]int64) {
+	m.relay.mu.Lock()
+	defer m.relay.mu.Unlock()
+	for name, seq := range m.relay.seqs {
+		if was, ok := saved[name]; saved == nil || !ok || seq != was {
+			m.lostSeqs[name] = seq
+		}
+	}
+}
+
 // cut restarts the connector from the ledger as the probe's answer left it, the round's
 // settle lost: it keeps the day's word, as conn-m saves it on the answer (the probe
 // invariant), and the copies that landed after it go again.
@@ -724,6 +745,7 @@ func (m *sim) cut() {
 	m.restore(filepath.Join(m.d.stateDir, "mailbox.json"), m.failing["mailbox.json"])
 	delete(m.failing, "mailbox.json")
 	reading := m.atProbe
+	m.loseSeqs(m.cutSeqs)
 	m.restart(false)
 	m.reading, m.restarts = reading, append(m.restarts, m.relayNow())
 }
@@ -781,6 +803,9 @@ func (m *sim) put(name, proof string, object []byte) {
 		path := filepath.Join(m.d.stateDir, "mailbox.json")
 		saved, _ := os.ReadFile(path)
 		m.crash, m.cutAt, m.failing["mailbox.json"] = 2, m.relayNow(), saved
+		m.relay.mu.Lock()
+		m.cutSeqs = maps.Clone(m.relay.seqs)
+		m.relay.mu.Unlock()
 		m.unsave(path)
 	}
 	at := m.relayNow()
@@ -795,7 +820,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	case push.BoxManifest, push.BoxStarter:
 		// A manifest the relay refused stale goes again at once, as the same copy.
 		if name == m.retry {
-			w.copy = m.copyID - 1
+			w.copy, w.again = m.copyID-1, true
 		} else {
 			m.copyID++
 		}
@@ -805,7 +830,9 @@ func (m *sim) put(name, proof string, object []byte) {
 		stale := func(seq int64) bool {
 			m.relay.mu.Lock()
 			defer m.relay.mu.Unlock()
-			return seq <= m.relay.seqs[name]
+			held := m.relay.seqs[name]
+			w.lost = seq <= held && held == m.lostSeqs[name]
+			return seq <= held
 		}
 		for _, p := range m.phones {
 			if name != slotOf(m.t, p.device) {
@@ -1138,21 +1165,43 @@ func (m *sim) watch() {
 		}
 	}
 	jumped := !m.seen1.IsZero() && now.Sub(m.seen1) > 2*time.Minute
+	// A relay clock that drifts back across a pace's start leaves that pace minutes in, too
+	// soon to judge (invariant 1), and the pace it goes back into begins again.
+	back := now.Before(m.seen1)
 	m.seen1 = now
 	day := now.UTC().Truncate(24 * time.Hour)
 	if pace := now.Truncate(mailboxPace); !pace.Equal(m.paceAt) {
 		// No hold while there is room (invariant 1).
-		if s := m.first; s != nil && !jumped && !m.landed && s.since.Equal(m.firstAt) {
+		if s := m.first; s != nil && !jumped && !back && !m.landed && s.since.Equal(m.firstAt) {
 			m.fail("pace %s, slot %s: stale since %s as the pace began, with the day's writes to cover it, and no copy landed in the pace (invariant 1)",
 				paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"))
 		}
 		m.paceAt, m.landed, m.first = pace, false, nil
 	}
 	for _, w := range m.puts[m.watched:] {
-		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.stale {
+		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused {
+			continue
+		}
+		if w.stale {
+			// A copy resent a day ahead at once and refused stale again, under a seq the relay
+			// held for its slot from before a ledger lost it, went all the same, and the next
+			// goes a day nearer it (see boxRound.jump). That is no hold (invariant 1). Any other
+			// stale refusal lands nothing.
+			m.landed = m.landed || w.lost && w.again
 			continue
 		}
 		m.landed = true
+		// A starter a lost ledger forgot, or a copy the ledger lost the landing of, takes a turn
+		// once as a stale slot's does: each slot of its kind waiting behind it waits a pace more
+		// (invariant 2). Any other starter or resend earns none.
+		if w.kind == mailbox.KindStarter && m.owed[w.slot] || m.unsettled[w.slot] {
+			delete(m.owed, w.slot)
+			for key, o := range m.slots {
+				if key != w.slot && o.guest == w.guest && !o.since.IsZero() {
+					o.behind++
+				}
+			}
+		}
 		s := m.slots[w.slot]
 		if s == nil {
 			continue

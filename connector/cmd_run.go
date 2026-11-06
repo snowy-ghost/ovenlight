@@ -501,7 +501,7 @@ func restartChecks(app App, quote func(string) string) []Check {
 	if up := findID(checks, "upstream"); !reached(checks) || up != nil && up.unanswered != "" {
 		return checks
 	}
-	page, body, _, _ := fetchHome(app, "", quote)
+	page, body, _, _, _ := fetchHome(app, "", quote)
 	for _, c := range []Check{servedFilesCheck(app, "", page, body, quote), corsCheck(app, quote)} {
 		c.App = app.Slug
 		checks = append(checks, c)

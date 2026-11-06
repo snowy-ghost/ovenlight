@@ -16,6 +16,10 @@ func FuzzPlan(f *testing.F) {
 		}
 	}
 	f.Add([]byte(`{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`))
+	// The allow-all rule with something Ovenlight doesn't write beside it (isAllowAll).
+	f.Add([]byte(`{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"], "srcPosture": ["posture:latest"]}]}`))
+	f.Add([]byte(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "app": {"tailscale.com/cap/drive": [{"shares": ["*"], "access": "rw"}]}}]}`))
+	f.Add([]byte(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`))
 	cfg := Config{Owner: "alex@example.com", Apps: []string{"coach"}}
 	f.Fuzz(func(t *testing.T, current []byte) {
 		planned, _, _, err := Plan(current, nil, cfg)

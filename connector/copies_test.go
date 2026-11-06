@@ -31,6 +31,7 @@ type copyApp struct {
 	relRef    atomic.Value      // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
 	down      atomic.Bool       // every path answers 503
 	refuses   string            // the user whose start page is 403
+	private   string            // the user whose / redirects to /private, which is no-store
 	fails     string            // the user every path answers 500
 	notesCSP  string            // when set, the Content-Security-Policy of every /notes/ page
 	hang      chan struct{}     // while set, every path waits for it to close
@@ -51,7 +52,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
-	refuses, fails, hang, after, csp := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP
+	refuses, fails, hang, after, csp, private := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private
 	if a.hangFor != "" && r.Header.Get("Ovenlight-User") != a.hangFor {
 		hang = nil
 	}
@@ -80,7 +81,15 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	if r.URL.Path == "/" && private != "" && r.Header.Get("Ovenlight-User") == private {
+		http.Redirect(w, r, "/private", http.StatusFound)
+		return
+	}
 	switch r.URL.Path {
+	case "/private":
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<h1>Your dashboard</h1><script src="/app.js"></script>`))
 	case "/":
 		if ref, _ := a.relRef.Load().(string); ref == "home" || ref == "my%20list" || ref == "chain" || strings.HasPrefix(ref, "/home?") {
 			if ref == "chain" {
@@ -135,8 +144,8 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/app.js", "/app(1).js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte(`fetch("/data.json").then(start)`))
-	case "/js/app.js":
-		w.Header().Set("Content-Type", "text/javascript")
+	case "/js/app.js", "/js/ecma.js", "/js/text-ecma.js":
+		w.Header().Set("Content-Type", map[string]string{"/js/app.js": "text/javascript", "/js/ecma.js": "application/ecmascript", "/js/text-ecma.js": "text/ecmascript"}[r.URL.Path])
 		w.Write([]byte(`fetch("data.json").then(start)`))
 	case "/static/app.webmanifest":
 		w.Header().Set("Content-Type", "application/manifest+json")

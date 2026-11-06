@@ -266,7 +266,8 @@ a node's key expires within 30 days.
   its key works, any number of devices can join your tailnet with it without claiming,
   each a tagged device the connector refuses. So the sync cancels a group link, deleting
   its key, once more of the app's guest devices that joined after the link was made have
-  stayed unclaimed than it has places left. A device counts only after 5 minutes
+  stayed unclaimed than it and the app's other open invites have places left. A device
+  counts only after 5 minutes
   unclaimed, timed while this computer is awake, since Ovenlight claims within seconds of
   joining and keeps trying for 25. `guests` and Ovenlight's People & Sharing show why it
   was canceled. The connector doesn't delete those devices: Tailscale doesn't say which

@@ -5421,6 +5421,77 @@ func TestMailboxKeepsAnOffUnderACopyThatNeverLanded(t *testing.T) {
 	}
 }
 
+// A revocation the slot comes to owe gets its own month, however long ago the slot's last
+// off landed: a removal, or a move to another person, after an off that landed a month
+// ago with no copy landed over it since still goes.
+func TestMailboxRevocationAfterAMonthOldOffGoes(t *testing.T) {
+	for _, move := range []bool{false, true} {
+		t.Run(fmt.Sprintf("move %v", move), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			sam := s.guest("coach", "Sam", samDev)
+			phone := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(time.Hour)
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.refuses = "Sam"
+			a.mu.Unlock()
+			for range 2 {
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+			if got := s.manifest(phone).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot once the app refused Sam: %s", got)
+			}
+			for range 62 {
+				s.round(mailboxRefresh)
+			}
+			if got := s.manifest(phone).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot a month on: %s", got)
+			}
+			// The app has Sam's copy again and Sam opens it, but the relay doesn't take the copy
+			// yet: it's written ahead over the off.
+			slot := slotOf(t, phone.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+				}
+				return nil
+			})
+			a.mu.Lock()
+			a.refuses = ""
+			a.mu.Unlock()
+			s.send("coach", samDev, http.MethodGet, "/", "")
+			s.live(mailboxPace)
+			if got := s.manifest(phone).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot on the relay under the refusal: %s", got)
+			}
+			if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Sum != "" {
+				t.Fatalf("Sam's copy wasn't written ahead: %s %q", got.Kind, got.Sum)
+			}
+			s.refusePut(nil)
+			want := mailbox.KindRemoved
+			if move {
+				want = mailbox.KindOff
+				if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s.remove(sam)
+			}
+			s.tick(0)
+			if s.relay.object(slot) == nil {
+				t.Fatalf("Sam's slot was dropped, with no %s", want)
+			}
+			if got := s.manifest(phone).Kind; got != want {
+				t.Errorf("Sam's slot: %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // An off that lands during a lost ledger's rebuild stays named by the index that ends it,
 // though a copy written ahead over it hasn't landed: the relay holds the record there, not
 // a copy from before.
@@ -6419,6 +6490,9 @@ func TestStarterRelativeRefs(t *testing.T) {
 		{`<img srcset="small.png 1x, img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
 		// A script's relative fetch resolves against the page, where a browser resolves it.
 		{"/js/app.js", []string{"/", "/js/app.js", "/data.json"}, []string{"/", "/data.json", "/js/app.js"}},
+		// ... whatever JavaScript MIME type labels the script.
+		{"/js/ecma.js", []string{"/", "/js/ecma.js", "/data.json"}, []string{"/", "/data.json", "/js/ecma.js"}},
+		{"/js/text-ecma.js", []string{"/", "/js/text-ecma.js", "/data.json"}, []string{"/", "/data.json", "/js/text-ecma.js"}},
 		// A web app manifest's icons resolve against the manifest alone.
 		{"/static/app.webmanifest", []string{"/", "/static/app.webmanifest", "/static/icons/192.png", "/icons/192.png"}, []string{"/", "/static/app.webmanifest", "/static/icons/192.png"}},
 	} {
@@ -6444,6 +6518,37 @@ func TestStarterRelativeRefs(t *testing.T) {
 			s.d.cancelInvite(sam.invite.ID)
 		})
 	}
+}
+
+// An owner whose / redirects to a page no copy keeps, as a signed-in dashboard, gets no
+// copy, but the person invited, whose / is a public page naming /app.js, still gets a
+// starter: the owner's answers are matched against, never sent.
+func TestStarterWhenTheOwnersStartPageIsADeadEnd(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
+	a.mu.Lock()
+	a.private = "Alex"
+	a.mu.Unlock()
+	for _, p := range []string{"/", "/private", "/app.js"} {
+		getAs(n, ownerID, p)
+	}
+	sam := s.invite("coach", "Sam")
+	s.write("coach")
+	s.live(10 * time.Minute)
+	if got := s.manifest(owner).Kind; got != mailbox.KindOff {
+		t.Errorf("the owner's slot with / redirecting to a no-store page: %s", got)
+	}
+	man := s.starterOf(sam)
+	if man == nil {
+		t.Fatal("no starter for Sam, whose / is a page a copy keeps")
+	}
+	if got := entryPaths(*man); !slices.Equal(got, []string{"/", "/app.js"}) {
+		t.Errorf("the starter holds %v, want [/ /app.js]", got)
+	}
+	sam.gone = true
+	s.d.cancelInvite(sam.invite.ID)
 }
 
 // Once an invite's starter landed, its name stays held, with an empty starter, until 30
@@ -7193,6 +7298,32 @@ func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
 	if !turns {
 		t.Errorf("the guests' copies over four paces: %v, want one a pace in turn", went)
 	}
+}
+
+// A guest's first copy goes before another guest's copy goes again. Kim's slot is written
+// ahead in the round Sam's copy lands in, so both carry that round as their last, and the
+// floor sends one guest's copy a pace.
+func TestMailboxBudgetSendsAGuestsFirstCopyBeforeAnotherAgain(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam")
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG1", DeviceName: "guest-1-iphone"}
+	s.guest("coach", "Kim", dev)
+	kim := s.phone("coach", dev, "Kim", "c001", true)
+	sam, slot := guests[0], slotOf(t, kim.device)
+	var went []string
+	for range 2 {
+		s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+		from := s.requests()
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+		puts := s.manifestPuts(from)
+		if slices.Contains(puts, slot) {
+			return
+		}
+		if slices.Contains(puts, slotOf(t, sam.device)) {
+			went = append(went, sam.name)
+		}
+	}
+	t.Errorf("two paces since Kim's phone registered: %v's copies went, Kim's none", went)
 }
 
 // A guest's copy that doesn't go, its person removed while its bodies upload, leaves the
