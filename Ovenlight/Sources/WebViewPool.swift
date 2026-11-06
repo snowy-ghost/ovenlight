@@ -1211,10 +1211,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .probe:
                     let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
                     guard !Task.isCancelled, calls.missedSince != nil else { return }
-                    // The owner stopped sharing it: Ovenlight takes the app away, as the load gate does.
-                    if reach == .notInvited { GuestManager.shared.accessEnded(for: [app]) }
-                    if reach != .unreachable { return callsReached() }
-                    calls.lookMissed(at: .now)
+                    switch reach {
+                    case .reached:
+                        return callsReached()
+                    case .notInvited:
+                        // The owner stopped sharing it: Ovenlight takes the app away, as the load
+                        // gate does. One still being claimed stays, its calls failing until the
+                        // claim lands.
+                        GuestManager.shared.accessEnded(for: [app])
+                        guard GuestManager.shared.isClaiming(app) else { return }
+                        calls.lookMissed(at: .now)
+                    case .unreachable:
+                        calls.lookMissed(at: .now)
+                    }
                 case .wait:
                     if Date.now.timeIntervalSince(start) >= AppLoadGate.nodeTimeout { calls.lookMissed(at: .now) }
                 }

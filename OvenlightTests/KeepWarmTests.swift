@@ -3210,7 +3210,8 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A live page's calls that miss because the owner stopped sharing the app, which its
     /// computer answers as "not invited", take the app away as the load gate does, rather
-    /// than counting the computer reached and leaving a page whose calls all fail.
+    /// than counting the computer reached and leaving a page whose calls all fail. Calls that
+    /// were failing aren't said to be live again as it goes.
     func testALivePagesLookThatFindsTheShareEndedTakesTheAppAway() async throws {
         let (app, node, _) = try samsPhone(withCopy: false)
         let registry = try XCTUnwrap(GuestManager.shared.registry)
@@ -3218,11 +3219,16 @@ final class KeepWarmSessionTests: XCTestCase {
         defer { coordinator.stop() }
         coordinator.pretend(gate: .ready)
         coordinator.hasLoadedOnce = true
+        computerAway(node)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing, "the calls weren't failing")
+        let back = coordinator.backLive
         StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
         node.pretend(readyWith: StubProtocol.session())
-        coordinator.called(reached: false)
-        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<100 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "the look counted an unshared app's computer as reached")
+        XCTAssertEqual(coordinator.backLive, back, "the app taken away was said to be live again")
     }
 
     /// The app's computer answers, and its app too, through `node`.
