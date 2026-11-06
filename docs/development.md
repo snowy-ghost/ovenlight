@@ -445,9 +445,11 @@ release on `android/core/go.mod`'s `go` line itself. On top of upstream it:
   `scripts/libtailscale`, which dials only the node's peers and the internet by the
   Android core's rules ([security.md](security.md#on-the-phone)), and runs its tests
   before each build;
-- builds against the `tailscale.com` that `android/core/go.mod` pins, in place of
-  libtailscale's own, and raises `golang.org/x` modules past what it requires when they
-  have security fixes;
+- builds every module it links, `tailscale.com` included, at the version
+  `android/core/go.mod` resolves, in place of libtailscale's own, so both phones link the
+  same versions, and ship-testflight's `govulncheck` of the framework covers what only the
+  iPhone reaches; it stops when the iPhone would link a module outside the core's module
+  graph, or needs one above the core's version;
 - adds a privacy manifest to the framework, which Apple requires of a framework that
   calls a required-reason API;
 - ends a node's waits for Up when it closes, and writes the stacks of every goroutine, with

@@ -10,9 +10,6 @@ LIBTAILSCALE_REPO=https://github.com/tailscale/libtailscale.git
 LIBTAILSCALE_COMMIT=d1dc45d039edb7759ecbee6ba2aea0c4bca884b8
 # -trimpath keeps the build machine's file paths, such as /Users/<name>/go, out of the binary.
 GO_FLAGS=-trimpath
-# Modules raised past what TAILSCALE_VERSION requires, for security fixes (govulncheck). Drop
-# an entry once it requires that version: go get would otherwise move it back down.
-GO_UPGRADES=""
 # ts_omit_debug drops the node's debug LocalAPI, pprof and debug HTTP handlers, which
 # Ovenlight never calls. ts_omit_peerapiserver drops the server other nodes reach the phone
 # through: nothing uses it, and its DNS endpoint answers any untagged node of the same user,
@@ -55,10 +52,10 @@ GO_TOOLCHAIN="$(awk '$1 == "go" { print "go" $2 }' "$root/android/core/go.mod")"
 out="$root/Frameworks/TailscaleKit.xcframework"
 stamp="$root/Frameworks/.tailscalekit-pin"
 src="$root/build/libtailscale"
-# A change to this script, the tailscale.com pin, the notices script or the patch rebuilds
+# A change to this script, android/core's modules, the notices script or the patch rebuilds
 # the framework.
-inputs_sum="$(cat "$0" "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
-want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $GO_UPGRADES $NO_LOGS_FILE $NOTICES $inputs_sum"
+inputs_sum="$(cat "$0" "$root/android/core/go.mod" "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
+want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $NO_LOGS_FILE $NOTICES $inputs_sum"
 
 if [ "${1:-}" != "--force" ] && [ -d "$out" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
   echo "TailscaleKit.xcframework is current ($LIBTAILSCALE_COMMIT)"
@@ -93,18 +90,41 @@ sed -i '' 's/:= s\.s\.Loopback()/:= guardedLoopback(s.s)/; s/:= s\.s\.Up(context
 [ "$(grep -c -e 'guardedLoopback(s\.s)' -e 'upServer(s\.s)' -e 'closeServer(s\.s)' "$src/tailscale.go")" = 3 ] &&
   ! grep -q -e 's\.s\.Loopback()' -e 's\.s\.Up(' -e 's\.s\.Close()' "$src/tailscale.go" ||
   { echo "couldn't point libtailscale's loopback, up and close at the guarded proxy" >&2; exit 1; }
+export GOTOOLCHAIN="$GO_TOOLCHAIN"
+(cd "$src" && go get "tailscale.com@$TAILSCALE_VERSION" &&
+  [ "$(go list -m tailscale.com)" = "tailscale.com $TAILSCALE_VERSION" ]) ||
+  { echo "raising tailscale.com to $TAILSCALE_VERSION failed or left another tailscale.com; check the pin" >&2; exit 1; }
+# Every module the iPhone links is at android/core's version, so a version raised there
+# raises both phones. ship-testflight's govulncheck of the framework (.shipit.conf) finds what
+# only the iPhone reaches. A module android/core lacks, or one libtailscale needs above
+# android/core's version, stops the build until android/core requires it.
+linked() {
+  (cd "$src" && GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -deps -tags "$BUILD_TAGS" \
+    -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' . | LC_ALL=C sort -u)
+}
+core_modules="$(cd "$root/android/core" && go list -m -f '{{.Path}}@{{with .Replace}}{{.Version}}{{else}}{{.Version}}{{end}}' all)"
+at_core() { awk -F@ 'NR == FNR { v[$1] = $2; next } { print $1 "@" ($1 in v ? v[$1] : "none") }' <(echo "$core_modules") -; }
+want_modules="$(linked | at_core)"
+missing="$(sed -n 's/@none$//p' <<<"$want_modules")"
+[ -z "$missing" ] || { printf 'the iPhone links modules outside the module graph of android/core, which no scan of android/core covers; make android/core import them (a require alone goes at the next go mod tidy):\n%s\n' "$missing" >&2; exit 1; }
 # shellcheck disable=SC2086
-(cd "$src" && GOTOOLCHAIN="$GO_TOOLCHAIN" go get "tailscale.com@$TAILSCALE_VERSION" $GO_UPGRADES &&
-  [ "$(GOTOOLCHAIN="$GO_TOOLCHAIN" go list -m tailscale.com)" = "tailscale.com $TAILSCALE_VERSION" ]) ||
-  { echo "raising tailscale.com to $TAILSCALE_VERSION and $GO_UPGRADES failed or left another tailscale.com; check the pins" >&2; exit 1; }
+got="$(cd "$src" && go get $want_modules 2>&1)" || { echo "$got" >&2; exit 1; }
+[ -z "$got" ] || echo "$got" >&2
+if grep -q '^go: downgraded' <<<"$got"; then
+  echo "libtailscale needs these above android/core's versions: raise them in android/core/go.mod" >&2
+  exit 1
+fi
+now="$(linked)"
+[ "$now" = "$(at_core <<<"$now")" ] ||
+  { echo "the iPhone still links modules at other versions than android/core's:" >&2; diff <(echo "$now") <(at_core <<<"$now") >&2; exit 1; }
 # On this computer, so without the ios tag. The end-to-end test runs its own control
 # server, and skips the public site when offline.
-(cd "$src" && GOTOOLCHAIN="$GO_TOOLCHAIN" go test -count=1 -run '^TestOvenlight|^TestConn$' -tags "${BUILD_TAGS#ios,}" .) ||
+(cd "$src" && go test -count=1 -run '^TestOvenlight|^TestConn$' -tags "${BUILD_TAGS#ios,}" .) ||
   { echo "the guarded loopback proxy's tests failed" >&2; exit 1; }
 
 # The device slice is arm64 and the simulator's arm64 and x86_64; they link the same modules.
 for arch in arm64 amd64; do
-  (cd "$src" && GOOS=ios GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN="$GO_TOOLCHAIN" \
+  (cd "$src" && GOOS=ios GOARCH="$arch" CGO_ENABLED=1 \
     "$root/scripts/third-party-notices.sh" . -tags "$BUILD_TAGS") > "$src/notices-$arch.txt"
 done
 cmp -s "$src/notices-arm64.txt" "$src/notices-amd64.txt" ||
@@ -119,7 +139,7 @@ cmp -s "$src/notices-arm64.txt" "$src/notices-amd64.txt" ||
 
 echo "building TailscaleKit at $LIBTAILSCALE_COMMIT with $GO_TOOLCHAIN, tags $BUILD_TAGS (several minutes)"
 # Apple's tools first: libtailscale's scripts expect Xcode's clang and rsync.
-(cd "$src/swift" && PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" GOTOOLCHAIN="$GO_TOOLCHAIN" GOFLAGS="$GO_FLAGS" make ios-fat)
+(cd "$src/swift" && PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" GOFLAGS="$GO_FLAGS" make ios-fat)
 
 built="$src/swift/build/Build/Products/Release-iphonefat/TailscaleKit.xcframework"
 [ -d "$built" ] || { echo "no xcframework at $built" >&2; exit 1; }
