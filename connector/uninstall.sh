@@ -13,12 +13,23 @@ set -euo pipefail
 # tells it itself. An older connector has nothing to say.
 stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "$support" >/dev/null 2>&1 || true; }
 
+# The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME on
+# Linux): a loaded service running a binary from another place is another install's, which
+# this would stop and leave unable to start, so it changes nothing.
+refuse_foreign() {
+  if [ -n "$1" ] && [ "$1" != "$support/bin/ovenlight" ]; then
+    echo "uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. That happens when HOME (or XDG_STATE_HOME on Linux) differs from the install that's running: run the uninstall script of that install." >&2
+    exit 1
+  fi
+}
+
 case "$(uname -s)" in
 Darwin)
   label=com.snowyghost.ovenlight.connector
   support="$HOME/Library/Application Support/ovenlight"
   data=("$support" "$HOME/.config/ovenlight" "$HOME/Library/Logs/ovenlight.log" "$HOME/Library/Logs/ovenlight.log.1"
     "$HOME/Library/Logs/ovenlight.stderr.log" "$HOME/Library/Logs/ovenlight")
+  refuse_foreign "$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | sed -n 's/^[[:space:]]*program = //p' | head -n 1)"
   stop_sleep_watch
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/$label.plist"
@@ -31,6 +42,7 @@ Linux)
     echo "uninstall.sh can't reach your user's systemd to stop the connector: run it in a login of your own (a desktop or SSH login, not sudo or su)" >&2
     exit 1
   fi
+  refuse_foreign "$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null | sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' | head -n 1)"
   stop_sleep_watch
   systemctl --user disable --now --quiet "$label" 2>/dev/null || true
   # Where install.sh put the unit: where your user's systemd looks, by its own environment.
