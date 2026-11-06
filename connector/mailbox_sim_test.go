@@ -119,6 +119,7 @@ type sim struct {
 	unsettled  map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	atProbe    simReading           // the day's writes left as the probe's answer said
 	holds      map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
+	paces      map[string]pace      // the mailbox's paces as the last watch left them
 	landings   map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
 	ahead      bool                 // whether the relay holds an index seq more than a day ahead
 	slow       time.Duration        // how long each body takes to upload
@@ -1206,8 +1207,15 @@ func (m *sim) watch() {
 		if s == nil {
 			continue
 		}
-		// No overtaking among guests (invariant 3).
+		// No overtaking among guests (invariant 3). A probe goes as the first copy due, whatever
+		// the budget, while one the budget held before its round waits for the next pace all
+		// the same (see boxRound.hold): the probe passing it takes it no turn.
+		probe := m.probeIDs[w.copy]
 		for _, o := range m.slots {
+			p, q := m.d.pilot.box.paced["coach "+o.who], m.paces["coach "+o.who]
+			if probe && p.early && !p.at.Equal(p.copied) && p.at.Add(mailboxPace).After(m.clock.now()) && p.at.Equal(q.at) && p.gen == q.gen && p.copied.Equal(q.copied) {
+				continue
+			}
 			if s.guest && o.guest && o != s && !s.landed.IsZero() && !o.since.IsZero() && o.since.Before(s.landed) && !o.landed.After(s.landed.Add(-mailboxPace)) {
 				m.fail("pace %s, slot %s: landed at %s and again now, while %s, stale since %s with its last copy a pace older, landed none (invariant 3)",
 					paceName(now), s.who, s.landed.UTC().Format("15:04:05"), o.who, o.since.UTC().Format("15:04:05"))
@@ -1216,7 +1224,7 @@ func (m *sim) watch() {
 		s.landed, s.since = w.at, time.Time{}
 		delete(m.unsettled, w.slot)
 	}
-	m.watched = len(m.puts)
+	m.watched, m.paces = len(m.puts), maps.Clone(m.d.pilot.box.paced)
 	if !m.short.IsZero() && m.short.Before(day) {
 		m.short = time.Time{}
 		if !jumped {
