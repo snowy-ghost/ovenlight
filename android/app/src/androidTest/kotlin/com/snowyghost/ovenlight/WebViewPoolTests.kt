@@ -35,6 +35,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
+import java.util.UUID
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -997,6 +998,59 @@ class WebViewPoolTests {
             assertFalse(page.calls.value.looking)
             assertEquals(back + 2, page.backLive.value)
         }
+    }
+
+    /**
+     * A live page's calls that miss because the owner stopped sharing the app, which its computer
+     * answers as "not invited", take the app away as the load gate does, rather than counting
+     * the computer reached and leaving a page whose calls all fail.
+     */
+    @Test
+    fun testALivePagesLookThatFindsTheShareEndedTakesTheAppAway() {
+        // Its own registry: the app's real guests sweep a shared app that their membership store doesn't know.
+        val registry = AppRegistry(
+            File(temp.root, "guest-apps"), session = { null },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) {}
+                override suspend fun delete(store: UUID) {}
+                override suspend fun stores(): List<UUID> = emptyList()
+            },
+            iconPNG = { null }, scope = scope,
+        )
+        onMain { pool.guests = GuestManager(nodes, registry, Router(), scope, SystemClock::uptimeMillis, log = {}) }
+        val host = "laptop.tailabc123.ts.net"
+        val shared = AtomicBoolean(true)
+        clients.anyStatus = status("Running", peers = """"k1":{"HostName":"laptop","DNSName":"$host.","Online":true,"UserID":1}""")
+        clients.respond = { request ->
+            when (request.url.encodedPath) {
+                "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Sam"}""".toByteArray())
+                "/__ovenlight/whoami" ->
+                    if (shared.get()) FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
+                    else FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                else -> if (request.method == "HEAD") FetchResponse(200) else null
+            }
+        }
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=$host&invite=9d8c7b6a5f" +
+                    "&key=" + "tskey-auth-" + "kGuest1-NotReal" + "&name=Recipe+Box&owner=Riley&to=Sam&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        runBlocking(Dispatchers.Main) { pool.guests.accept(invite) }
+        waitFor("joined") { onMain { pool.guests.phases.value[invite.invite] is JoinPhase.Joined } }
+        val app = onMain { registry.apps.single() }
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        // The owner stops sharing it. Only the calls' look: the live check would swap the page for its copy.
+        shared.set(false)
+        onMain {
+            pool.onScreen = app.id
+            page.endLiveCheck()
+            pool.called(page.routeKey, Discovery.normalizedHost(app.host), reached = false)
+        }
+        waitFor("the app goes", 6_000) { onMain { registry.apps.none { it.id == app.id } } }
     }
 
     /**
