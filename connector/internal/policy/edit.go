@@ -320,6 +320,14 @@ func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 	}
 	var edits []edit
 	done := 0 // where the last run's edits end: a line break they took isn't the next one's
+	// lastLines spans the last elements' own lines and the line break before them, or the
+	// one after them when the run before took that line break.
+	lastLines := func(a, b int) (from, to int) {
+		if from = l.commentLineStart(sp[a].start) - 1; from >= done {
+			return from, sp[b].end
+		}
+		return done, restOfLine(src, sp[b].end)
+	}
 	for i := 0; i < len(sp); {
 		if !del[i] {
 			i++
@@ -368,14 +376,14 @@ func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 				edits = append(edits, edit{pos: k, del: sp[b].end - k})
 				break
 			}
-			from := max(l.commentLineStart(sp[a].start)-1, done) // and the line break before it
-			edits = append(edits, edit{pos: k, del: 1}, edit{pos: from, del: sp[b].end - from})
+			from, to := lastLines(a, b)
+			edits = append(edits, edit{pos: k, del: 1}, edit{pos: from, del: to - from})
 		default:
-			from := sp[a].start
+			from, to := sp[a].start, sp[b].end
 			if ownLine {
-				from = max(l.commentLineStart(sp[a].start)-1, done)
+				from, to = lastLines(a, b)
 			}
-			edits = append(edits, edit{pos: from, del: sp[b].end - from})
+			edits = append(edits, edit{pos: from, del: to - from})
 		}
 		done = edits[len(edits)-1].pos + edits[len(edits)-1].del
 	}
