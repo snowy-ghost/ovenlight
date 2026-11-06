@@ -2575,6 +2575,42 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(server.requests(to: "/share"), 1, "the share went twice")
     }
 
+    /// Reload loads the start page over the page a share's redirect landed on, and loads again
+    /// a page the person went to since, though it has the address a share went to.
+    func testReloadLoadsAgainALaterPageAtTheSharesAddress() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/post": .init(body: "", redirect: "/thanks"),
+                                           "/thanks": .init(body: "<h1>Thanks</h1>"), "/share": .init(body: "<h1>Share</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        var post = URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/post")))
+        post.httpMethod = "POST"
+        post.httpBody = Data("text=Soup".utf8)
+        coordinator.share(post)
+        let redirected = await within { coordinator.pendingShare == nil && webView.url?.path == "/thanks" && !webView.isLoading }
+        XCTAssertTrue(redirected)
+        coordinator.reload()
+        let home = await within { webView.url?.path == "/" && server.requests(to: "/") == 2 && !webView.isLoading }
+        XCTAssertTrue(home, "Reload over the redirect's page didn't load the start page")
+        XCTAssertEqual(server.requests(to: "/post"), 1, "the share went twice")
+
+        let shared = "/share?text=Soup"
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)\(shared)"))))
+        let landed = await within { coordinator.pendingShare == nil && webView.url?.path == "/share" && !webView.isLoading }
+        XCTAssertTrue(landed)
+        for (path, loads) in [("/thanks", 2), ("/share", 2)] {
+            _ = try await webView.evaluateJavaScript("location.href = '\(path == "/share" ? shared : path)'; 1")
+            let arrived = await within { server.requests(to: path) == loads && webView.url?.path == path && !webView.isLoading }
+            XCTAssertTrue(arrived, path)
+        }
+        coordinator.reload()
+        let again = await within { server.requests(to: "/share") == 3 && webView.url?.path == "/share" && !webView.isLoading }
+        XCTAssertTrue(again, "Reload left a later page at the share's address")
+        XCTAssertEqual(server.requests(to: "/"), 2, "Reload loaded the start page")
+    }
+
     /// A page whose process ends under the privacy cover or the lock screen loads nothing
     /// there, and loads again once the page shows: the pool tells its pages as the cover lifts
     /// and at the unlock (see `OverlayPresenter.update`).

@@ -195,11 +195,12 @@ struct InviteLink: Codable, Equatable, Hashable {
     /// A name typed for the connector, for a person, a group link or a group invite's guest,
     /// as the connector takes it: trimmed, and at most 64 scalars, which is what it counts.
     /// Nil for one it refuses: with no visible character, with a control character, a bidi
-    /// control that can make it read as another, a line or paragraph separator, or "=?",
-    /// which apps would read as an encoded name.
+    /// control that can make it read as another, a line or paragraph separator, "=?", which
+    /// apps would read as an encoded name, or a leading "-", which commands would read as an option.
     static func guestName(_ text: String) -> String? {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name.unicodeScalars.contains(where: isVisibleInName), name.unicodeScalars.count <= maxLabel, !name.contains("=?"),
+              !name.hasPrefix("-"),
               !name.unicodeScalars.contains(where: isRefusedInName) else { return nil }
         return name
     }

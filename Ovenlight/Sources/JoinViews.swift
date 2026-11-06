@@ -560,11 +560,8 @@ struct PendingInvitesBanner: View {
     }
 
     private func status(_ invite: InviteLink) -> String {
-        switch guests.phases[invite.invite] {
-        case .failed(let error): error.title(owner: invite.owner, app: invite.name)
-        case .nameTaken: ConnectionCopy.nameTakenTitle
-        default: ConnectionCopy.joining(owner: invite.owner, app: invite.name)
-        }
+        guests.phases[invite.invite]?.stopReason(owner: invite.owner, app: invite.name)
+            ?? ConnectionCopy.joining(owner: invite.owner, app: invite.name)
     }
 }
 

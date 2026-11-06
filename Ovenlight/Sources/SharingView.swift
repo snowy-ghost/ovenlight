@@ -107,6 +107,13 @@ enum SharingCopy {
         return "\(who) can’t open \(app) anymore. \(keptCopies) \(devices)"
     }
 
+    /// The menu item and screen lock's words for removing someone from one app, on its page as
+    /// on theirs: "Remove Sam" alone is removal from every app.
+    static func remove(_ who: String, from app: String?) -> String { "Remove \(who) from \(app ?? "the app")" }
+
+    /// The confirmation's title for `remove`, in title case as alert titles are.
+    static func removeTitle(_ who: String, from app: String?) -> String { "Remove \(who) from \(app ?? "the App")?" }
+
     /// Removing someone from every app.
     static func removal(_ who: String, copies: Bool) -> String {
         guard copies else { return "\(who) can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network." }
@@ -351,6 +358,14 @@ struct SharingAppView: View {
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
 
+    private var removalTitle: String { removing.map { SharingCopy.removeTitle($0.name, from: app?.name) } ?? "" }
+
+    private func removalMessage(_ person: GuestPerson) -> String {
+        SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
+            + SharingCopy.groupLinksCanceled(openGroups(person).count)
+            + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug, appName: app?.name ?? "the app")
+    }
+
     /// The group links still open that `person` joined this app through.
     private func openGroups(_ person: GuestPerson) -> [AdminInvite] {
         machine?.guests.openGroups(of: person.guests.filter { $0.app == slug }) ?? []
@@ -437,7 +452,7 @@ struct SharingAppView: View {
                             }
                             .contextMenu {
                                 Button("Add a Device for \(person.name)", systemImage: "plus.rectangle.on.rectangle") { compose(.person(person)) }
-                                Button("Remove \(person.name)", systemImage: "person.fill.xmark", role: .destructive) { removing = person }
+                                Button(SharingCopy.remove(person.name, from: app.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
                             }
                         }
                     } header: {
@@ -494,14 +509,12 @@ struct SharingAppView: View {
         .refreshable { await sharing.refresh(apps: registry.apps) }
         .task { await sharing.refreshIfStale(apps: registry.apps) }
         .sheet(item: $composing) { InviteComposer(machine: $0.machine, app: $0.app, target: $0.target) }
-        .alert(removing.map { "Remove \($0.name)?" } ?? "", isPresented: Binding(
+        .alert(removalTitle, isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { person in
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await remove(person) } }
         } message: { person in
-            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
-                 + SharingCopy.groupLinksCanceled(openGroups(person).count)
-                 + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug, appName: app?.name ?? "the app"))
+            Text(removalMessage(person))
         }
         .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil }, set: { if !$0 { cancelingReview = nil } }),
                presenting: cancelingReview) { invite in
@@ -513,7 +526,7 @@ struct SharingAppView: View {
     }
 
     private func remove(_ person: GuestPerson) async {
-        guard let machine, await OwnerAuth.confirm("Remove \(person.name)") else { return }
+        guard let machine, await OwnerAuth.confirm(SharingCopy.remove(person.name, from: app?.name)) else { return }
         guard let client = sharing.client(for: machine) else {
             error = AdminError.unreachable.message
             return

@@ -1073,7 +1073,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// The relay's wake: a background push, sent when a manifest in the mailbox changed. A
     /// revocation's carries its sealed record (`r`), taken first, with no network. Ovenlight
-    /// then checks its manifests, in the 30 seconds iOS gives it.
+    /// then checks its manifests, all in the 30 seconds iOS gives it (`MailboxRefresh.wake`).
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
         // The relay's challenge to a claim is a background push too, but no wake.
@@ -1093,13 +1093,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // iOS also brings an app's alert here while Ovenlight is in front: no wake, no pass.
         guard Self.isWake(userInfo) else { return done(.noData) }
         let record = (userInfo["r"] as? String).flatMap { Data(base64Encoded: $0) }
-        Task {
-            let revoked: Mailbox.Outcome? = if let record { await MailboxRefresh.revoke(record) } else { nil }
-            let outcomes = await MailboxRefresh.backgroundWork()
-            if revoked == .removed || revoked == .off
-                || outcomes.values.contains(where: { [.updated, .staged, .removed, .off].contains($0) }) { return done(.newData) }
-            done(outcomes.values.contains(.failed) ? .failed : .noData)
-        }
+        Task { done(await MailboxRefresh.wake(record)) }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {

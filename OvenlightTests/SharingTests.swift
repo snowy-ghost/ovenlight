@@ -251,6 +251,8 @@ final class InviteLinkTests: XCTestCase {
         }
         XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")
         XCTAssertNil(InviteLink.guestName("Annie =?utf-8?b?Qm9i?="), "read by apps as an encoded name")
+        XCTAssertNil(InviteLink.guestName(" -Sam"), "read by commands as an option")
+        XCTAssertEqual(InviteLink.guestName("Sam-Lee"), "Sam-Lee")
         for bidi in [0x061C, 0x200E, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029] {
             XCTAssertNil(InviteLink.guestName("Ann\(Character(Unicode.Scalar(bidi)!))ie"), String(bidi, radix: 16))
         }
@@ -268,7 +270,8 @@ final class InviteLinkTests: XCTestCase {
         for refused in [String(repeating: "a", count: 65), "An\u{7}nie", "\u{200B}", "Annie =?utf-8?b?Qm9i?="] {
             XCTAssertEqual(ConnectionCopy.nameProblem(refused), ConnectionCopy.nameRefused, refused)
         }
-        for taken in ["", " \n ", "Annie B", String(repeating: "a", count: 64)] {
+        XCTAssertEqual(ConnectionCopy.nameProblem(" -Sam"), "Try a name that doesn’t start with “-”.")
+        for taken in ["", " \n ", "Annie B", "Sam-Lee", String(repeating: "a", count: 64)] {
             XCTAssertNil(ConnectionCopy.nameProblem(taken), taken)
         }
     }
@@ -1273,6 +1276,17 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A join waiting on a new name, or one that failed, says why on its line in Settings'
+    /// Shared with You and the launcher's banner, as the join screen's title does, rather than
+    /// that it's still joining.
+    func testAStoppedJoinSaysWhyOnItsLine() {
+        XCTAssertEqual(JoinPhase.nameTaken("Annie").stopReason(owner: "Riley", app: "Chores"), "Choose Another Name")
+        XCTAssertEqual(JoinPhase.failed(.network).stopReason(owner: "Riley", app: "Chores"), "Can’t Reach Riley’s Chores")
+        for phase in [JoinPhase.joining, .claiming, .joined(UUID())] {
+            XCTAssertNil(phase.stopReason(owner: "Riley", app: "Chores"), "\(phase)")
+        }
+    }
+
     /// A group claim behind one whose name was taken waits for that one's rename, which carries
     /// it on, rather than failing as if the network were down.
     @MainActor
@@ -1826,6 +1840,16 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(cover(.ready))
         XCTAssertNil(cover(login, loadError: "x"))
         XCTAssertEqual(NodeActionOverlay.cover(for: .failed("x"), app: own, ownerEnabled: true, loaded: false, loadError: nil), .failed("x"))
+    }
+
+    /// The page is out of reach, for VoiceOver too, under each cover: the node's screen over a
+    /// page that shows, a load error over one, and the placeholder before one shows. Only a
+    /// page that shows with neither is in reach.
+    func testEachCoverTakesThePageOutOfReach() {
+        XCTAssertTrue(NodeActionOverlay.covers(nodeAction: .signIn, pageShows: true, loadError: nil), "the node's screen")
+        XCTAssertTrue(NodeActionOverlay.covers(nodeAction: nil, pageShows: true, loadError: "x"), "a load error")
+        XCTAssertTrue(NodeActionOverlay.covers(nodeAction: nil, pageShows: false, loadError: nil), "the placeholder")
+        XCTAssertFalse(NodeActionOverlay.covers(nodeAction: nil, pageShows: true, loadError: nil))
     }
 }
 
@@ -2872,6 +2896,15 @@ final class GuestActivityTests: XCTestCase {
                        "Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network.")
         XCTAssertEqual(SharingCopy.removal(deviceOf: "Sam", copies: true),
                        "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.")
+    }
+
+    /// Removing someone from one app names the app, on its page as on theirs: "Remove Sam"
+    /// alone is removal from every app.
+    func testRemovalFromOneAppNamesTheApp() {
+        XCTAssertEqual(SharingCopy.remove("Sam", from: "Book Club"), "Remove Sam from Book Club")
+        XCTAssertEqual(SharingCopy.removeTitle("Sam", from: "Book Club"), "Remove Sam from Book Club?")
+        XCTAssertEqual(SharingCopy.removeTitle("Sam", from: nil), "Remove Sam from the App?", "a title, in title case")
+        XCTAssertEqual(SharingCopy.remove("Sam", from: nil), "Remove Sam from the app")
     }
 
     /// The move sheet's footer says what goes with the device: the connector keeps the person

@@ -744,17 +744,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard routeIsCurrent(), nodeMayCarry, let webView else { return }
         if shareStarted { pendingShare = nil }
         if let pendingShare {
-            guard start(.request(pendingShare)) != nil else { return failShare() }
+            guard let navigation = start(.request(pendingShare)) else { return failShare() }
             shareStarted = true
-            sharedAddress = pendingShare.url
+            sharing = navigation
             opening = pendingShare.url
             return
         }
         let current = webView.backForwardList.currentItem?.url
-        // The share's page, by its address or the one a redirect left behind.
-        let shared = [current, webView.backForwardList.currentItem?.initialURL].contains { url in
-            url.flatMap { url in sharedAddress.map { Self.sameDocument(url, $0) } } == true
-        }
+        let shared = sharedItem != nil && webView.backForwardList.currentItem === sharedItem
         if let page = returnTo {
             // A load, never a reload, which would send again whatever the page on screen was
             // asked with. An address with a fragment in the document on screen, the copy's,
@@ -812,8 +809,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// It's on its way, and goes once: a load after this (Reload, Try Again) is the page's own,
     /// since the app may already have the share and a second POST could add it twice.
     private var shareStarted = false
-    /// The address the share went to, which Reload loads the start page over (see `load`).
-    private var sharedAddress: URL?
+    /// The share's load, until it commits, and the history entry it landed on, a redirect's
+    /// included, which Reload loads the start page over (see `load`). A later page at the same
+    /// address is an entry of its own, which Reload loads again.
+    private var sharing: WKNavigation?
+    private weak var sharedItem: WKBackForwardListItem?
     /// Its failure's words still owed to a page that wasn't on screen to say them.
     fileprivate(set) var shareFailureOwed: String?
 
@@ -1538,6 +1538,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A load that replaced the entry at its own address is on this side now, and the
         // crossing's first page, if one was on its way, has come (see `noteCrossing`).
         beforeCrossing.removeAll { $0 === webView.backForwardList.currentItem }
+        if let sharing, sharing === navigation {
+            sharedItem = webView.backForwardList.currentItem
+            self.sharing = nil
+        }
         webView.allowsBackForwardNavigationGestures = true
     }
 

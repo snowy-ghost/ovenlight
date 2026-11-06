@@ -524,6 +524,65 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
+    /// A wake ends within its limit, and with the revocation applied: no copy opens while its
+    /// store's revocation is under way, so a second open, begun while the one the revocation
+    /// closed was still under way, can't keep the copy showing past the limit and keep the
+    /// revoked copy for the next open.
+    @MainActor
+    func testAWakeEndsInItsLimitWithItsRevocationApplied() async throws {
+        let host = "reopen-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        app.membershipID = "m1"
+        let id = app.dataStoreID
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+            CopyStore.shared.remove(id)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: id)
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: id, fetched: .now, in: .shared)
+        let node = MembershipNode(id: "mailbox-wake-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let first = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let second = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        // Both opens wait at the store's fetch count until the second has begun.
+        let holding = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 20) }
+        }
+        holding.wait()
+        let opening = Task { await first.open(appName: app.name) }
+        while KeepWarmSession.showing[id] == nil { await Task.yield() }
+        let record = try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey)
+        let mailbox: Mailbox = self.mailbox, closedFirst = FirstResult<Void>()
+        let wake = Task {
+            await MailboxRefresh.wake(record, within: .seconds(5)) {
+                await MailboxRefresh.revoke($0, mailbox: mailbox) { _ in first.close(); closedFirst.offer(()) }
+            }
+        }
+        await closedFirst.value
+        let reopening = Task { await second.open(appName: app.name) }
+        // An open let through would wait at the fetch count with the first.
+        let refused = await FirstResult<Bool>.ended(Task { _ = await reopening.value }) { try? await Task.sleep(for: .seconds(2)) }
+        release.signal()
+        XCTAssertTrue(refused, "a copy opened while its revocation was under way")
+        let ended = await FirstResult<Bool>.ended(Task { _ = await wake.value }) { try? await Task.sleep(for: .seconds(10)) }
+        XCTAssertTrue(ended, "the wake waited on the copy past its limit")
+        let woke = await wake.value
+        XCTAssertEqual(woke, .newData, "the revocation was applied")
+        let made = await opening.value, shown = await reopening.value
+        XCTAssertNil(made, "the open the revocation closed came to nothing")
+        XCTAssertNil(shown, "the open begun during the revocation came to nothing")
+        second.close()
+        XCTAssertNil(KeepWarmSession.showing[id])
+        XCTAssertNil(store.copy(for: id, now: now), "the revoked copy is still there to open")
+    }
+
     /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
     /// a direct fetch: it would take the bodies brought so far, or the copy just committed.
     func testAnExpiryWaitsForTheMailboxsFetch() async throws {
