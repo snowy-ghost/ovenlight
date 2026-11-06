@@ -67,8 +67,11 @@ class PageLoopTests {
     /** One of Ovenlight's own surfaces is up over the page: the app's menu, as [cover] composes it. */
     private var menuUp by mutableStateOf(false)
     private val locked = MutableStateFlow(false)
+
+    /** The page is the one on screen; a pool page kept off screen runs its script all the same. */
+    @Volatile private var onScreen = true
     private val edges: PageEdges = PageEdges(
-        app, WebView(activity), activity, scope, locked, lifecycle, capture, isShown = { true }, covered = OvenlightCovers::up,
+        app, WebView(activity), activity, scope, locked, lifecycle, capture, isShown = { onScreen }, covered = OvenlightCovers::up,
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
         inStarter = { false },
     )
@@ -652,36 +655,80 @@ class PageLoopTests {
         composeRule.onNodeWithText("Allow Recipe Box to use the camera?").assertIsDisplayed()
     }
 
-    /**
-     * Downloads keep coming while the first one's sheet shows, since that sheet answers the
-     * page and isn't Ovenlight's own; under Ovenlight's own menu, none starts.
-     */
-    @Test
-    fun testDownloadsKeepComingWhileTheFirstSheetShows() {
+    /** The page's downloads, which start only while [PageEdges.mayDownload] says so. */
+    private fun downloads(): PageDownloads {
         val folder = File(activity.cacheDir, "downloads-${app.id}").apply { mkdirs() }
-        val downloads = PageDownloads(
+        return PageDownloads(
             app.id, app.startURL, folder, scope, mayStart = { edges.mayDownload },
             client = { OkHttpClient() }, freeBytes = { Long.MAX_VALUE / 2 },
         )
-        fun shelf(count: Int): List<String> {
-            repeat(200) {
-                if (DownloadShelf.waiting.value[app.id].orEmpty().size >= count) return@repeat
-                Thread.sleep(10)
-            }
-            return DownloadShelf.waiting.value[app.id].orEmpty().map { it.file.name }.sorted()
-        }
-        fun download(n: Int) {
-            downloads.clicked("data:text/plain,$n", "$n.txt")
-            downloads.onDownloadStart("data:text/plain,$n", "agent", null, "", 0)
-        }
-        composeRule.setContent { Cover() }
-        for (n in 1..3) download(n)
-        assertEquals(listOf("1.txt", "2.txt", "3.txt"), shelf(3))
+    }
 
+    private fun PageDownloads.download(n: Int) {
+        clicked("data:text/plain,$n", "$n.txt")
+        onDownloadStart("data:text/plain,$n", "agent", null, "", 0)
+    }
+
+    /** The files waiting on the shelf, once [count] have come or the wait gives up. */
+    private fun shelf(count: Int): List<String> {
+        repeat(200) {
+            if (DownloadShelf.waiting.value[app.id].orEmpty().size >= count) return@repeat
+            Thread.sleep(10)
+        }
+        return DownloadShelf.waiting.value[app.id].orEmpty().map { it.file.name }.sorted()
+    }
+
+    private fun emptyShelf() = DownloadShelf.waiting.value[app.id].orEmpty().forEach { DownloadShelf.remove(app.id, it) }
+
+    /**
+     * Downloads keep coming while the first one's sheet shows, since that sheet answers the
+     * page and isn't Ovenlight's own.
+     */
+    @Test
+    fun testDownloadsKeepComingWhileTheFirstSheetShows() {
+        val downloads = downloads()
+        composeRule.setContent { Cover() }
+        for (n in 1..3) downloads.download(n)
+        assertEquals(listOf("1.txt", "2.txt", "3.txt"), shelf(3))
+        emptyShelf()
+    }
+
+    /**
+     * No download starts under a menu, dialog or sheet of Ovenlight's own: a script's navigation
+     * to a file spends data for a page the person isn't looking at. With it gone, one starts.
+     */
+    @Test
+    fun testNoDownloadStartsUnderASheetOfOvenlights() {
+        val downloads = downloads()
+        composeRule.setContent { Cover() }
         cover(true)
-        download(4)
+        downloads.download(1)
         Thread.sleep(200)
-        assertEquals("none under Ovenlight's menu", 3, shelf(4).size)
-        DownloadShelf.waiting.value[app.id].orEmpty().forEach { DownloadShelf.remove(app.id, it) }
+        assertEquals("a download started under a sheet", emptyList<String>(), DownloadShelf.waiting.value[app.id].orEmpty().map { it.file.name })
+        cover(false)
+        downloads.download(2)
+        assertEquals("the download didn't start with the page on top", listOf("2.txt"), shelf(1))
+        emptyShelf()
+    }
+
+    /**
+     * A page the pool keeps off screen starts no download, under a sheet of Ovenlight's own
+     * (another page's included) or not: the one on screen only does.
+     */
+    @Test
+    fun testNoDownloadStartsOffScreenUnderAnotherPagesShareSheet() {
+        val downloads = downloads()
+        composeRule.setContent { Cover() }
+        onScreen = false
+        cover(true)
+        downloads.download(1)
+        cover(false)
+        downloads.download(2)
+        Thread.sleep(200)
+        assertEquals("a page off screen downloaded", emptyList<String>(), DownloadShelf.waiting.value[app.id].orEmpty().map { it.file.name })
+        onScreen = true
+        downloads.download(3)
+        assertEquals("the one on screen downloads", listOf("3.txt"), shelf(1))
+        emptyShelf()
     }
 }
