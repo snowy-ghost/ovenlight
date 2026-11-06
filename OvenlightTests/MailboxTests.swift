@@ -3,7 +3,7 @@ import GameplayKit
 import Network
 import os
 import StoreKitTest
-import class SwiftUI.UIHostingController
+import SwiftUI
 import UserNotifications
 import XCTest
 @testable import Ovenlight
