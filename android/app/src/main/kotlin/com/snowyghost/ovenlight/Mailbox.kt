@@ -533,7 +533,7 @@ class MailboxRefresh(
         val target = withContext(Dispatchers.IO) { target(app) } ?: return null
         val unlocked = !store.isLocked
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.refresh(target, unlocked) } ?: return null
-        handle(outcome, app)
+        handle(outcome, app, target)
         return outcome
     }
 
@@ -544,7 +544,7 @@ class MailboxRefresh(
             if (!currentCoroutineContext().isActive) return
             if (!mailbox.hasStaged(app.dataStoreID)) continue
             val target = withContext(Dispatchers.IO) { target(app) } ?: continue
-            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.finishStaged(target) }?.let { handle(it, app) }
+            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.finishStaged(target) }?.let { handle(it, app, target) }
         }
     }
 
@@ -567,7 +567,7 @@ class MailboxRefresh(
             KeepWarmSession.untilClosed(app.dataStoreID)
         }
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) } ?: return null
-        handle(outcome, app)
+        handle(outcome, app, target)
         return outcome
     }
 
@@ -603,11 +603,15 @@ class MailboxRefresh(
         mailbox.removeCopy(storeID)
     }
 
-    private fun handle(outcome: Mailbox.Outcome, app: WebApp) {
+    /** [opened]: the target the outcome was opened with. */
+    private suspend fun handle(outcome: Mailbox.Outcome, app: WebApp, opened: Mailbox.Target) {
         if (outcome in setOf(Mailbox.Outcome.Updated, Mailbox.Outcome.Staged, Mailbox.Outcome.Removed, Mailbox.Outcome.Off, Mailbox.Outcome.Refused)) {
             log("mailbox: ${app.host}: ${outcome.name.lowercase()}")
         }
-        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy.
-        if (outcome == Mailbox.Outcome.Removed && app.isShared) accessEnded(listOf(app))
+        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy. A
+        // `removed` opened with a key a claim of the app made anew since (PushRegistration.renew)
+        // came before that claim, and ends nothing.
+        if (outcome != Mailbox.Outcome.Removed || !app.isShared) return
+        if (withContext(Dispatchers.IO) { target(app) }?.slot == opened.slot) accessEnded(listOf(app))
     }
 }
