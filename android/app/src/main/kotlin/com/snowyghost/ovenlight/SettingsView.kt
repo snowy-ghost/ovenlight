@@ -292,7 +292,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                             val supporting = when {
                                 owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
                                 owner.joining.isEmpty() -> joining
-                                else -> owner.joining.map { (app, failed) -> stringResource(R.string.settings_joining_app, app, failed ?: joining) }.joinToString("\n")
+                                else -> owner.joining.map { (app, stopped) -> stringResource(R.string.settings_joining_app, app, stopped ?: joining) }.joinToString("\n")
                             }
                             SettingsRow(
                                 shape, owner.ownerName,
