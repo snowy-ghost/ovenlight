@@ -159,17 +159,22 @@ final class ShareTests: XCTestCase {
     }
 
     /// Done waits for the outcome, since ending the extension sooner could end it before the
-    /// share is saved.
+    /// share is saved. Until then a spinner shows it's at work.
     func testTheExtensionsDoneWaitsForTheOutcome() async throws {
         let controller = ShareViewController()
         controller.loadViewIfNeeded()
         let stack = try XCTUnwrap(controller.view.subviews.first as? UIStackView)
-        let message = try XCTUnwrap(stack.arrangedSubviews.first as? UILabel)
+        let message = try XCTUnwrap(stack.arrangedSubviews.first { $0 is UILabel } as? UILabel)
         let done = try XCTUnwrap(stack.arrangedSubviews.last as? UIButton)
+        let loading = try XCTUnwrap(stack.arrangedSubviews.first { $0 is UIActivityIndicatorView } as? UIActivityIndicatorView,
+                                    "nothing shows while the share loads")
         XCTAssertFalse(done.isEnabled)
+        XCTAssertTrue(loading.isAnimating)
         for _ in 0..<200 where message.text == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(message.text, "Ovenlight found no link or text in this share.", "with no extension context, nothing came")
         XCTAssertTrue(done.isEnabled)
+        XCTAssertFalse(loading.isAnimating)
+        XCTAssertTrue(loading.isHidden)
     }
 
     /// A share with no link or text in it isn't told it's a file: only a file is. One whose text

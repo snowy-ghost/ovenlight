@@ -10,6 +10,8 @@ import UserNotifications
 /// nothing to ask here. An extension may not open its app, so the person does.
 final class ShareViewController: UIViewController {
     let message = UILabel()
+    /// While the share sheet's items load, until the outcome takes its place.
+    let loading = UIActivityIndicatorView(style: .large)
     lazy var done: UIButton = {
         let done = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in
             self?.extensionContext?.completeRequest(returningItems: nil)
@@ -27,7 +29,8 @@ final class ShareViewController: UIViewController {
         message.adjustsFontForContentSizeCategory = true
         message.numberOfLines = 0
         message.textAlignment = .center
-        let stack = UIStackView(arrangedSubviews: [message, done])
+        loading.startAnimating()
+        let stack = UIStackView(arrangedSubviews: [loading, message, done])
         stack.axis = .vertical
         stack.spacing = 24
         stack.alignment = .center
@@ -62,6 +65,7 @@ final class ShareViewController: UIViewController {
 
     /// The outcome, where VoiceOver goes as it shows.
     private func say(_ words: String) {
+        loading.stopAnimating()
         message.text = words
         done.isEnabled = true
         UIAccessibility.post(notification: .screenChanged, argument: message)
