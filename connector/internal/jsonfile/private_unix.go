@@ -14,6 +14,9 @@ func MkdirPrivate(dir string) error { return os.MkdirAll(dir, 0o700) }
 // LabelPrivate is for Windows, whose sandboxed programs can otherwise read the owner's files.
 func LabelPrivate(string) error { return nil }
 
+// LabelReadable undoes LabelPrivate for a folder inside a private one, on Windows.
+func LabelReadable(string) error { return nil }
+
 // CheckPrivate refuses a file other users can read.
 func CheckPrivate(path string) error {
 	info, err := os.Stat(path)

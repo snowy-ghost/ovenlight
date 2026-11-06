@@ -172,7 +172,7 @@ func handleMCP(msg rpcMessage, p *paths) (any, *rpcError) {
 		}
 		var data any
 		var err error
-		if params.Name != "guide" {
+		if params.Name != "guide" && slices.ContainsFunc(mcpTools, func(t mcpTool) bool { return t.Name == params.Name }) {
 			err = refuseSandboxed() // before the tool reads the connector's files
 		}
 		if err == nil {

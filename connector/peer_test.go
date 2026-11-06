@@ -72,6 +72,10 @@ func TestMCPSandboxedError(t *testing.T) {
 				t.Errorf("%s, %s:\n got %s, %v\nwant %s", which, tool, got, rerr, wantJSON)
 			}
 		}
+		// A tool the server doesn't have is a JSON-RPC error, as outside a sandbox.
+		if res, rerr := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(`{"name": "nosuch"}`)}, p); rerr == nil || rerr.Code != -32602 {
+			t.Errorf("%s, nosuch: %v, %v, want error -32602", which, res, rerr)
+		}
 	}
 }
 
