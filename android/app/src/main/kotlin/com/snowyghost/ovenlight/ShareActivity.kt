@@ -23,7 +23,13 @@ class ShareActivity : Activity() {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
             // Every tap on Ovenlight's row gets an answer, as the share sheet gives no other.
-            Toast.makeText(applicationContext, if (intake == Intake.File) ShareCopy.notFiles else ShareCopy.cantTake, Toast.LENGTH_LONG).show()
+            val words = when (intake) {
+                Intake.File -> ShareCopy.notFiles
+                Intake.Nothing -> ShareCopy.noLinkOrText
+                // A text that didn't write: sharing it again may.
+                is Intake.Text -> ShareCopy.cantTake
+            }
+            Toast.makeText(applicationContext, words, Toast.LENGTH_LONG).show()
         }
         finish()
     }

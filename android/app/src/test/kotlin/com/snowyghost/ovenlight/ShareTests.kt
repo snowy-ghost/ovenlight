@@ -646,14 +646,17 @@ class ShareTests {
         assertNull(ShareHandoff(context).read())
     }
 
-    /** Android only: a share of text with nothing in it isn't told it's a file: it's told Ovenlight couldn't take it. */
+    /**
+     * Android only: a share of text with nothing in it isn't told it's a file, or to share it again, since
+     * the sending app put nothing in it: it's told Ovenlight found no link or text.
+     */
     @Test
     fun testAnEmptyTextShareIsNotCalledAFile() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val intent = Intent(context, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, "  ").putExtra(Intent.EXTRA_SUBJECT, "Empty note")
         Robolectric.buildActivity(ShareActivity::class.java, intent).create()
-        assertEquals(ShareCopy.cantTake, ShadowToast.getTextOfLatestToast())
+        assertEquals(ShareCopy.noLinkOrText, ShadowToast.getTextOfLatestToast())
         assertNull(ShareHandoff(context).read())
     }
 

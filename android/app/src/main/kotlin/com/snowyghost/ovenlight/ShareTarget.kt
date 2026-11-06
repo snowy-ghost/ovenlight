@@ -131,6 +131,7 @@ object ShareCopy {
     const val send = "Send"
     const val cantTake = "Ovenlight couldn’t take this. Share it again."
     const val notFiles = "Ovenlight takes links and text, not files."
+    const val noLinkOrText = "Ovenlight found no link or text in this share."
 
     fun tooLong(app: String) = "This is too long for $app."
 
