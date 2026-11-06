@@ -354,8 +354,9 @@ tailnet's devices:
   about 6 minutes);
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
-- a group link that more unclaimed devices joined with than it has places left is
-  canceled ([Invites](#invites));
+- a group link is canceled once more unclaimed devices joined with it than there are
+  places left on it and on the app's open invites that aren't group links
+  ([Invites](#invites));
 - a guest device whose tags don't match the apps it holds is put right.
 
 A guest device that never claimed an invite is listed as unclaimed (`unclaimed` in

@@ -403,8 +403,9 @@ It prints a link, a QR code and a message to send. The other sharing commands:
   holds another of your apps joins as the person it belongs to. Anyone who sees the link
   can join until it's full, so cancel it once everyone's in. Removing someone who joined
   with it cancels it, and `revoke` says how to make a new one for whoever hasn't joined
-  yet. If more strangers' phones join your tailnet with it than it has places left, the
-  connector cancels it for you ([security.md](security.md#invites)).
+  yet. If more strangers' phones join your tailnet with it than there are places left on
+  it and on the app's open invites that aren't group links, the connector cancels it for
+  you ([security.md](security.md#invites)).
 - `ovenlight guests --move <device ID> --to "Annie"`: when an invite was opened on
   someone else's phone (a link for Eugene that Annie tapped first), puts that phone, with
   every app it holds, under someone new, or with `--existing` (or `--person <ID>`
