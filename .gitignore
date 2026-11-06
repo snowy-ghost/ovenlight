@@ -31,3 +31,11 @@ keystore.properties
 /android/e2e/out/
 
 .DS_Store
+
+# Secrets and signing material
+.env*
+.dev.vars
+*.p8
+*.p12
+*.mobileprovision
+google-services.json
