@@ -181,17 +181,25 @@ final class ShareTests: XCTestCase {
         let file = NSExtensionItem(), image = NSExtensionItem()
         file.attachments = [NSItemProvider(object: URL(fileURLWithPath: "/tmp/March export.csv") as NSURL)]
         image.attachments = [NSItemProvider(item: Data([1, 2]) as NSData, typeIdentifier: UTType.png.identifier)]
-        let unreadable = NSExtensionItem(), failing = NSItemProvider()
-        failing.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
-            $0(nil, CocoaError(.fileReadUnknown))
-            return nil
+        func failing() -> NSItemProvider {
+            let failing = NSItemProvider()
+            failing.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+                $0(nil, CocoaError(.fileReadUnknown))
+                return nil
+            }
+            return failing
         }
-        unreadable.attachments = [failing]
+        let unreadable = NSExtensionItem(), captioned = NSExtensionItem()
+        unreadable.attachments = [failing()]
+        // The caption alone isn't the share.
+        captioned.attributedContentText = NSAttributedString(string: "Look at this")
+        captioned.attachments = [failing()]
         let handoff = handoff()
         defer { handoff.delete() }
         let files = "Ovenlight takes links and text, not files."
         for (items, words) in [([empty], "Ovenlight found no link or text in this share."), ([file], files), ([image], files),
-                               ([unreadable], "Ovenlight couldn’t take this. Share it again.")] {
+                               ([unreadable], "Ovenlight couldn’t take this. Share it again."),
+                               ([captioned], "Ovenlight couldn’t take this. Share it again.")] {
             let controller = ShareViewController()
             await controller.take(items, handoff: handoff) {}
             XCTAssertEqual(controller.message.text, words)
