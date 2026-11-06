@@ -371,6 +371,56 @@ final class MailboxFetchTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A fetch that set out under an app's old key, before a fresh invite's claim of the app
+    /// already here made its key anew (`AppRegistry.addShared`), answers a `removed` sealed to
+    /// that old key only after the claim landed: it ends nothing, and the app and its new key stay.
+    @MainActor
+    func testARemovedFetchedUnderTheOldKeyAfterAClaimEndsNothing() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let host = "rejoin-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley"))
+        await guests.cancel(invite.invite)
+        XCTAssertFalse(guests.isClaiming(app))
+        let old = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        PushRegistration.shared.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
+        defer { PushRegistration.shared.answered(.registered(notifies: false), for: host, body: Data(), misses: nil) }
+        let path = "/v1/box/m/\(MailboxSeal.slot(for: old.publicKey))"
+        StubProtocol.answers[path] = (200, [:], try sealedRecord("removed", host: host, seq: 7, made: "2026-10-23T18:45:00Z", to: old.publicKey))
+        // The relay holds the ask until the claim has landed.
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        StubProtocol.onRequest = { if $0.url?.path == path { asked.signal(); release.wait() } }
+        defer { StubProtocol.onRequest = nil }
+        let fetching = Task { await MailboxRefresh.fetch(app, mailbox: mailbox) }
+        var waited = 0
+        while asked.wait(timeout: .now()) == .timedOut, waited < 50 {
+            waited += 1
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertLessThan(waited, 50, "the fetch asks the old key's slot")
+
+        // The claim landing, as GuestManager's join ends it: the app already here, with a key made anew, and no claim waiting.
+        XCTAssertEqual(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley")?.id, app.id)
+        let fresh = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: false))
+        XCTAssertNotEqual(fresh.publicKey.rawRepresentation, old.publicKey.rawRepresentation, "the claim made the key anew")
+
+        release.signal()
+        _ = await fetching.value
+        for _ in 0..<10 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "the app just claimed again stays")
+        XCTAssertNil(guests.notice, "and nothing says access ended")
+        XCTAssertEqual(PushKeys.key(for: host, owner: false, create: false)?.publicKey.rawRepresentation, fresh.publicKey.rawRepresentation)
+        guests.notice = nil
+        await NodeManager.shared.removeGuest(membershipID)
+        PushKeys.delete(host: host)
+    }
+
     /// A wake's revocation is taken whatever this iPhone remembers of its computer's Pilot
     /// Light: a guest's iPhone that last registered before the owner bought it, and was
     /// removed since, never registers again to hear otherwise, and would keep the copy.
