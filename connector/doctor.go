@@ -421,6 +421,19 @@ func hostRejection(status int, body string) (server, fix string) {
 	return "", ""
 }
 
+// lingerCheck reads `loginctl show-user <user> -p Linger --value`. Without linger, systemd
+// stops the user's services when their last login ends, such as the SSH session that ran
+// the install, and starts them again only at the next login: the apps are offline in between
+// and after a restart.
+func lingerCheck(lingerOutput, user string) Check {
+	if strings.TrimSpace(lingerOutput) == "yes" {
+		return Check{ID: "linger", Status: statusOK, Message: "the connector keeps running with nobody logged in, and starts after a restart"}
+	}
+	return Check{ID: "linger", Status: statusWarn, Actor: actorPerson,
+		Message: "the connector runs only while " + user + " is logged in: it stops when the last login ends (an SSH session too), and your apps are offline until the next one",
+		Fix:     "Run `sudo loginctl enable-linger " + user + "` in a terminal"}
+}
+
 // sleepCheck reads `pmset -g` output and warns when the Mac sleeps on its own, which
 // takes every app offline. Something holding sleep off now (caffeinate, a Screen Sharing
 // session) still warns: the Mac sleeps once it lets go. With sleep disabled outright
@@ -573,6 +586,15 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		} else {
 			batt, _ := exec.Command("/usr/bin/pmset", "-g", "batt").Output()
 			checks = append(checks, sleepCheck(string(out), string(batt)))
+		}
+	case "linux":
+		// Only for the user service install.sh sets up: a connector run another way stops
+		// with whatever started it, linger or not.
+		if exec.Command("systemctl", "--user", "is-enabled", "--quiet", "ovenlight").Run() == nil {
+			u := cmp.Or(os.Getenv("USER"), os.Getenv("LOGNAME"))
+			if out, err := exec.Command("loginctl", "show-user", u, "-p", "Linger", "--value").Output(); err == nil && u != "" {
+				checks = append(checks, lingerCheck(string(out), u))
+			}
 		}
 	case "windows":
 		out, err := exec.Command(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE").Output()

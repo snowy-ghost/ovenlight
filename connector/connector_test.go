@@ -723,6 +723,16 @@ func TestBindAddressParsing(t *testing.T) {
 	}
 }
 
+func TestLingerCheck(t *testing.T) {
+	if c := lingerCheck("yes\n", "alex"); c.Status != statusOK {
+		t.Errorf("linger on: %+v", c)
+	}
+	c := lingerCheck("no\n", "alex")
+	if c.Status != statusWarn || c.Actor != actorPerson || !strings.Contains(c.Fix, "sudo loginctl enable-linger alex") {
+		t.Errorf("linger off: %+v", c)
+	}
+}
+
 func TestSleepCheck(t *testing.T) {
 	pmset := func(sleep string) string {
 		return "System-wide power settings:\nCurrently in use:\n standby              1\n Sleep On Power Button 1\n disksleep            10\n" +
