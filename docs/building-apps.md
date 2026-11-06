@@ -433,8 +433,8 @@ URL the page made) and a page load answered with `Content-Disposition: attachmen
 the share sheet, where the person saves or sends the file. On Android they open
 Ovenlight's own Save, Share and Open sheet (a PDF too), and Ovenlight fetches the file
 again as a GET with the page's cookies: serve downloads from GET links that answer the
-same twice, never from a form's POST. A `blob:` file may be up to 32 MB, a `data:` URL up
-to 2 MB.
+same twice, never from a form's POST. On Android, a `blob:` file may be up to 32 MB and a
+`data:` URL up to 2 MB.
 
 **Telling it runs in Ovenlight.** The user agent ends in `Ovenlight/<version>`. Use it
 only to adjust presentation: anyone can send that string.
