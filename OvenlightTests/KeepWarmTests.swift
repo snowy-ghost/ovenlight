@@ -1645,6 +1645,22 @@ final class CoordinatorLoadTests: XCTestCase {
         return (coordinator, webView)
     }
 
+    /// The page as Ovenlight's own window shows it, the screen's top, where a download may start.
+    private func inFront(_ webView: WKWebView) async throws {
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController {
+            await withCheckedContinuation { done in presented.dismiss(animated: false) { done.resume() } }
+            top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        }
+        webView.removeFromSuperview()
+        webView.frame = top.view.bounds
+        top.view.addSubview(webView)
+        addTeardownBlock { @MainActor in
+            webView.removeFromSuperview()
+            top.presentedViewController?.dismiss(animated: false)
+        }
+    }
+
     /// Puts `webView` in a window of its own, as an app's page is.
     private func inWindow(_ webView: WKWebView) {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
@@ -2069,7 +2085,7 @@ final class CoordinatorLoadTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in pool.discard(app.id) }
         let (webView, coordinator) = pool.webView(for: app)
-        inWindow(webView)
+        try await inFront(webView)
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
@@ -2089,6 +2105,62 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(coordinator.isDownloading, "the download ended")
         let again = await loaded(coordinator)
         XCTAssertTrue(again, "back in its window, the page didn't load")
+    }
+
+    /// No download starts under a sheet of Ovenlight's: a script's navigation to a file spends
+    /// data and holds a process assertion for a page the person isn't looking at.
+    func testNoDownloadStartsUnderASheetOfOvenlights() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        let cover = UIViewController()
+        await withCheckedContinuation { done in top.present(cover, animated: false) { done.resume() } }
+        XCTAssertFalse(coordinator.isOnTop)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(coordinator.isDownloading, "a download started under a sheet")
+        await withCheckedContinuation { done in cover.dismiss(animated: false) { done.resume() } }
+        XCTAssertTrue(coordinator.isOnTop)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "the download didn't start with the page on top")
+    }
+
+    /// A page's own share sheet lets its burst's later files through, but no other page's: one
+    /// the pool keeps off screen starts no download under it.
+    func testNoDownloadStartsOffScreenUnderAnotherPagesShareSheet() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let front = WebApp(name: "Front", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let away = WebApp(name: "Away", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(front.id); pool.discard(away.id) }
+        let (frontView, frontCoordinator) = pool.webView(for: front)
+        try await inFront(frontView)
+        let (awayView, awayCoordinator) = pool.webView(for: away)
+        let first = await loaded(frontCoordinator)
+        let second = await loaded(awayCoordinator)
+        XCTAssertTrue(first && second)
+        XCTAssertNil(awayView.window)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        let sheet = ShareSheet(activityItems: [], applicationActivities: nil)
+        await withCheckedContinuation { done in top.present(sheet, animated: false) { done.resume() } }
+        _ = try await awayView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
     }
 
     /// A share to a page whose process ended out of its window would go with the view that
@@ -2126,7 +2198,7 @@ final class CoordinatorLoadTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in pool.discard(app.id) }
         let (webView, coordinator) = pool.webView(for: app)
-        inWindow(webView)
+        try await inFront(webView)
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
@@ -2157,7 +2229,7 @@ final class CoordinatorLoadTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in pool.discard(app.id) }
         let (webView, coordinator) = pool.webView(for: app)
-        inWindow(webView)
+        try await inFront(webView)
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
@@ -2258,6 +2330,56 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertNil(coordinator.shareFailureOwed)
     }
 
+    /// A share that comes while the app's start page is down and waiting to be tried again
+    /// isn't loaded over by that wait, which would send it again.
+    func testAShareDuringAnAppDownWaitIsntLoadedOver() async throws {
+        let server = try await PageServer(["/": .init(body: "", appDown: true), "/share": .init(body: "<title>Thanks</title>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let down = await within { server.requests(to: "/") == 1 }
+        XCTAssertTrue(down, "the start page was never asked for")
+        try await Task.sleep(for: .milliseconds(300))
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let landed = await within { webView.url?.path == "/share" }
+        XCTAssertTrue(landed, "the share never loaded")
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(server.requests(to: "/"), 1, "the wait loaded the start page again")
+        XCTAssertEqual(server.requests(to: "/share"), 1, "the wait sent the share again")
+        XCTAssertEqual(webView.url?.path, "/share")
+    }
+
+    /// As the first page, a 204 leaves nothing on screen, so the app's start page comes.
+    func testAShareTheAppAnswersWithNoContentAsTheFirstPageLeavesTheAppsStart() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "", noContent: true)])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let started = await within { server.requests(to: "/") == 1 && coordinator.hasLoadedOnce }
+        XCTAssertTrue(started, "the app's start page never came")
+        XCTAssertNil(coordinator.loadError)
+        XCTAssertNil(coordinator.pendingShare)
+        XCTAssertEqual(webView.url?.path, "/")
+        XCTAssertFalse(webView.canGoBack, "Back goes to the share")
+        XCTAssertEqual(server.requests(to: "/share"), 1)
+    }
+
+    /// The start page that comes after a share's 204 is no answer to the share: one that answers
+    /// 204 too is asked for once, not again without end.
+    func testAShareAnsweredWithNoContentLoadsTheStartPageOnce() async throws {
+        let server = try await PageServer(["/": .init(body: "", noContent: true), "/share": .init(body: "", noContent: true)])
+        defer { server.stop() }
+        let (coordinator, _) = open(server)
+        defer { coordinator.stop() }
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let asked = await within { server.requests(to: "/") >= 1 }
+        XCTAssertTrue(asked, "the app's start page never came")
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(server.requests(to: "/"), 1, "the start page loaded again")
+        XCTAssertEqual(server.requests(to: "/share"), 1)
+    }
+
     /// The app answering a share with 204 has the words and shows nothing: the share is done, the
     /// page stays, and neither a failure after it nor a share after it is told as nothing sent.
     func testAShareTheAppAnswersWithNoContentIsntCalledFailed() async throws {
@@ -2337,6 +2459,24 @@ final class CoordinatorLoadTests: XCTestCase {
         try await Task.sleep(for: .seconds(3))
         XCTAssertEqual(server.requests(to: "/share"), 1, "the share went twice")
         XCTAssertNil(coordinator.pendingShare)
+    }
+
+    /// Reload over the page a share landed on loads the start page, not the share again, as on
+    /// Android: the app may add it twice.
+    func testAReloadOfAShareLoadsTheStartPage() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let landed = await within { coordinator.pendingShare == nil && webView.url?.path == "/share" && !webView.isLoading }
+        XCTAssertTrue(landed)
+        coordinator.reload()
+        let home = await within { webView.url?.path == "/" && server.requests(to: "/") == 2 && !webView.isLoading }
+        XCTAssertTrue(home, "Reload didn't load the start page")
+        XCTAssertEqual(server.requests(to: "/share"), 1, "the share went twice")
     }
 
     /// A page whose process ends under the privacy cover or the lock screen loads nothing
@@ -3068,6 +3208,23 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotEqual(coordinator.gateTask, shown, "opened again, the copy doesn't look for its computer")
     }
 
+    /// A live page's calls that miss because the owner stopped sharing the app, which its
+    /// computer answers as "not invited", take the app away as the load gate does, rather
+    /// than counting the computer reached and leaving a page whose calls all fail.
+    func testALivePagesLookThatFindsTheShareEndedTakesTheAppAway() async throws {
+        let (app, node, _) = try samsPhone(withCopy: false)
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
+        node.pretend(readyWith: StubProtocol.session())
+        coordinator.called(reached: false)
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "the look counted an unshared app's computer as reached")
+    }
+
     /// The app's computer answers, and its app too, through `node`.
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
@@ -3337,8 +3494,14 @@ final class KeepWarmSessionTests: XCTestCase {
         CopyStore.shared.warm(now: now.addingTimeInterval(2))
         XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the copy on screen went for its age")
         session.close()
-        CopyStore.shared.warm(now: now.addingTimeInterval(2))
-        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the copy outlived its age once the page left it")
+        // The count of fetches falls off the main actor (see `stopShowing`).
+        var gone = false
+        for _ in 0..<50 where !gone {
+            CopyStore.shared.warm(now: now.addingTimeInterval(2))
+            gone = !CopyStore.shared.exists(app.dataStoreID)
+            if !gone { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        XCTAssertTrue(gone, "the copy outlived its age once the page left it")
     }
 
     /// As a look finds the computers, at launch or back in front, each app's copy waits for

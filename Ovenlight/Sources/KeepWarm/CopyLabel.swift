@@ -11,8 +11,6 @@ struct CopyLabel: Equatable {
     var symbol = CopyLabel.copySymbol
     /// What tapping it does, for VoiceOver.
     var hint = "Says what the copy is, and offers Try Again."
-    /// A copy's, rather than a live page's calls' (see `AppChrome.bandBelowSafeArea`).
-    var isCopy = true
 
     static let copySymbol = "clock.arrow.circlepath"
 
@@ -31,7 +29,6 @@ struct CopyLabel: Equatable {
             : (ConnectionCopy.cantReachComputer(owner: owner), ConnectionCopy.cantReachTag)
         symbol = "desktopcomputer.trianglebadge.exclamationmark"
         hint = ConnectionCopy.aboutCantReach
-        isCopy = false
     }
 }
 

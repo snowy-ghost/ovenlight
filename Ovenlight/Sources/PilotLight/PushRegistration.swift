@@ -115,10 +115,21 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         #endif
         Task {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: Self.authorizationOptions.union(.provisional))
+            let center = UNUserNotificationCenter.current()
+            Self.unanswered(await center.notificationSettings().authorizationStatus, defaults: defaults)
+            _ = try? await center.requestAuthorization(options: Self.authorizationOptions.union(.provisional))
             await readAuthorization()
             UIApplication.shared.registerForRemoteNotifications()
         }
+    }
+
+    /// The asked flags mean "asked under the answer iOS has on record". With none on record
+    /// (Reset All Settings clears it and keeps defaults), both questions are owed again.
+    static func unanswered(_ status: UNAuthorizationStatus, defaults: UserDefaults) {
+        guard status == .notDetermined else { return }
+        defaults.removeObject(forKey: PilotLightStore.askedKey)
+        defaults.removeObject(forKey: guestAskedKey)
+        PilotLightStore.shared.coverageChanged()
     }
 
     /// What Ovenlight asks iOS for, quietly at launch and in full later. No badge: nothing here
@@ -418,9 +429,9 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Takes a removal's answer: any but the connector's own failure (5xx) or its not knowing
     /// this iPhone's node yet (`unknown_caller`) is the last. Through
     /// the owner's node an answer without Pilot Light from a computer that took this iPhone's
-    /// registration isn't either: it may have been rolled back to 1.1.3, which its next update
-    /// brings back with the registration. A guest's node, which stays while one is owed, isn't
-    /// kept for that.
+    /// registration isn't either: it may have been rolled back to a connector without Pilot
+    /// Light, which its next update brings back with the registration. A guest's node, which
+    /// stays while one is owed, isn't kept for that.
     func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
         case nil, .refused(500..., _), .refused(_, .unknownCaller):
@@ -598,17 +609,20 @@ final class PushRegistration: NSObject, ObservableObject {
             return try? JSONDecoder().decode(Binding.self, from: data)
         }
         set {
-            // Marked in defaults first, so a write lost there can't leave it untrusted, and
-            // cleared only once the Keychain let it go. Marked in the folder once it took it.
+            // Marked in defaults and in the folder first, so a kill before the Keychain takes it
+            // can't leave an item the getter throws away as an earlier install's; a mark with no
+            // item reads as none. Cleared in defaults only once the Keychain let it go.
             let data = newValue.flatMap { try? JSONEncoder().encode($0) }
-            if data != nil { defaults.set(true, forKey: Self.bindingKey) }
-            guard PushKeys.setBinding(data) else { return }
-            if newValue != nil, !FileManager.default.fileExists(atPath: bindingMark.path) {
-                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                FileManager.default.createFile(atPath: bindingMark.path, contents: Data())
-                var mark = bindingMark
-                mark.excludeFromBackup()
+            if data != nil {
+                defaults.set(true, forKey: Self.bindingKey)
+                if !FileManager.default.fileExists(atPath: bindingMark.path) {
+                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    FileManager.default.createFile(atPath: bindingMark.path, contents: Data())
+                    var mark = bindingMark
+                    mark.excludeFromBackup()
+                }
             }
+            guard PushKeys.setBinding(data) else { return }
             if data == nil { defaults.set(false, forKey: Self.bindingKey) }
         }
     }

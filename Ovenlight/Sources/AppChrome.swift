@@ -42,13 +42,15 @@ struct AppChrome: View {
 
     /// How far the band reaches below the top safe area. Under a status bar with an island or
     /// a notch, the handle fits in the bar's area below it, so the page starts right under the
-    /// bar. A copy's tag doesn't fit there, and comes with the copy, behind its placeholder.
+    /// bar. A copy's tag doesn't fit there, and the band grows as the copy opens (`isCopy`),
+    /// behind the placeholder, so the copy's page loads at its height.
     /// A live page never moves: its calls' tag hangs in the strip the handle reaches into
     /// (`ChromeHandle`). Beside a status bar down one side, the band holds the handle below
-    /// the top the status bar keeps.
-    static func bandBelowSafeArea(_ insets: EdgeInsets, label: CopyLabel?) -> CGFloat {
+    /// the top the status bar keeps. With VoiceOver on, the pill is always out over the page's
+    /// top, so the band holds the handle's height there too, and the page starts below it.
+    static func bandBelowSafeArea(_ insets: EdgeInsets, isCopy: Bool, voiceOver: Bool) -> CGFloat {
         if insets.statusBarEdge != nil { return statusBarTaps + handleHeight }
-        return insets.top > statusBarTaps && label?.isCopy != true ? 0 : handleHeight
+        return insets.top > statusBarTaps && !isCopy && !voiceOver ? 0 : handleHeight
     }
 
     /// Whether the handle reaches into the page: where the band isn't wholly below a status bar

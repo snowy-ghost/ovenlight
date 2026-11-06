@@ -601,7 +601,7 @@ enum MailboxRefresh {
         guard PushRegistration.shared.hasPilotLight(app.host), let target = target(for: app) else { return nil }
         let unlocked = UIApplication.shared.isProtectedDataAvailable
         let outcome = await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.refresh(target, unlocked: unlocked) }
-        if let outcome { handle(outcome, for: app) }
+        if let outcome { handle(outcome, for: app, opened: target) }
         return outcome
     }
 
@@ -612,7 +612,7 @@ enum MailboxRefresh {
         for app in apps() where !Task.isCancelled {
             guard let target = target(for: app), mailbox.hasStaged(target),
                   case let outcome?? = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
-            handle(outcome, for: app)
+            handle(outcome, for: app, opened: target)
         }
     }
 
@@ -625,9 +625,13 @@ enum MailboxRefresh {
                        close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
                 .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
-        if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) { close(app) }
+        if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
+            close(app)
+            // A copy still opening counts until its open ends, and the fetch below would find it showing.
+            await KeepWarmSession.untilClosed(app.dataStoreID)
+        }
         guard let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
-        handle(outcome, for: app)
+        handle(outcome, for: app, opened: target)
         return outcome
     }
 
@@ -664,15 +668,18 @@ enum MailboxRefresh {
         }
     }
 
-    private static func handle(_ outcome: Mailbox.Outcome, for app: WebApp) {
+    /// `opened`: the target the outcome was opened with.
+    private static func handle(_ outcome: Mailbox.Outcome, for app: WebApp, opened: Mailbox.Target) {
         switch outcome {
         case .updated, .staged, .removed, .off, .refused:
             log.notice("mailbox: \(app.host, privacy: .private(mask: .hash)): \(String(describing: outcome), privacy: .public)")
         default:
             break
         }
-        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy.
-        if outcome == .removed, app.isShared { GuestManager.shared.accessEnded(for: [app]) }
+        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy. A
+        // `removed` opened with a key a claim of the app made anew since (`PushRegistration.renewKey`)
+        // came before that claim, and ends nothing.
+        if outcome == .removed, app.isShared, target(for: app)?.slot == opened.slot { GuestManager.shared.accessEnded(for: [app]) }
     }
 
     #if DEBUG

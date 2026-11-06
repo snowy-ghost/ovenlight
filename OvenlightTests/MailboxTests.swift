@@ -3,6 +3,8 @@ import GameplayKit
 import Network
 import os
 import StoreKitTest
+import protocol SwiftUI.View
+import struct SwiftUI.ObservedObject
 import class SwiftUI.UIHostingController
 import UserNotifications
 import XCTest
@@ -371,6 +373,56 @@ final class MailboxFetchTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A fetch that set out under an app's old key, before a fresh invite's claim of the app
+    /// already here made its key anew (`AppRegistry.addShared`), answers a `removed` sealed to
+    /// that old key only after the claim landed: it ends nothing, and the app and its new key stay.
+    @MainActor
+    func testARemovedFetchedUnderTheOldKeyAfterAClaimEndsNothing() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let host = "rejoin-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley"))
+        await guests.cancel(invite.invite)
+        XCTAssertFalse(guests.isClaiming(app))
+        let old = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        PushRegistration.shared.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
+        defer { PushRegistration.shared.answered(.registered(notifies: false), for: host, body: Data(), misses: nil) }
+        let path = "/v1/box/m/\(MailboxSeal.slot(for: old.publicKey))"
+        StubProtocol.answers[path] = (200, [:], try sealedRecord("removed", host: host, seq: 7, made: "2026-10-23T18:45:00Z", to: old.publicKey))
+        // The relay holds the ask until the claim has landed.
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        StubProtocol.onRequest = { if $0.url?.path == path { asked.signal(); release.wait() } }
+        defer { StubProtocol.onRequest = nil }
+        let fetching = Task { await MailboxRefresh.fetch(app, mailbox: mailbox) }
+        var waited = 0
+        while asked.wait(timeout: .now()) == .timedOut, waited < 50 {
+            waited += 1
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertLessThan(waited, 50, "the fetch asks the old key's slot")
+
+        // The claim landing, as GuestManager's join ends it: the app already here, with a key made anew, and no claim waiting.
+        XCTAssertEqual(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley")?.id, app.id)
+        let fresh = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: false))
+        XCTAssertNotEqual(fresh.publicKey.rawRepresentation, old.publicKey.rawRepresentation, "the claim made the key anew")
+
+        release.signal()
+        _ = await fetching.value
+        for _ in 0..<10 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "the app just claimed again stays")
+        XCTAssertNil(guests.notice, "and nothing says access ended")
+        XCTAssertEqual(PushKeys.key(for: host, owner: false, create: false)?.publicKey.rawRepresentation, fresh.publicKey.rawRepresentation)
+        guests.notice = nil
+        await NodeManager.shared.removeGuest(membershipID)
+        PushKeys.delete(host: host)
+    }
+
     /// A wake's revocation is taken whatever this iPhone remembers of its computer's Pilot
     /// Light: a guest's iPhone that last registered before the owner bought it, and was
     /// removed since, never registers again to hear otherwise, and would keep the copy.
@@ -437,6 +489,38 @@ final class MailboxFetchTests: XCTestCase {
                                               mailbox: mailbox) { closed.append($0.name); page.close() }
         XCTAssertEqual(off, .off)
         XCTAssertEqual(closed, ["Chores"])
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
+    }
+
+    /// A wake's revocation closes the copy and fetches at once, though a close during an open
+    /// only marks it: the fetch waits for the open to end, and isn't dropped as the copy's.
+    @MainActor
+    func testARevocationWaitsOutAnOpenUnderWay() async throws {
+        let host = "opening-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        app.membershipID = "m1"
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+            CopyStore.shared.remove(app.dataStoreID)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID, fetched: .now, in: .shared)
+        let node = MembershipNode(id: "mailbox-wake-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opening = Task { await page.open(appName: app.name) }
+        await Task.yield()
+        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                              mailbox: mailbox) { _ in page.close() }
+        XCTAssertEqual(off, .off, "the revocation's fetch was dropped as the copy's")
+        let made = await opening.value
+        XCTAssertNil(made, "the open closed meanwhile came to nothing")
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
@@ -1337,6 +1421,37 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: PilotLightStore.askedKey))
     }
 
+    /// A flag carried over while iOS holds no answer (Reset All Settings, or a restore) owes
+    /// both questions again; one under an answer on record stays.
+    @MainActor
+    func testNoAnswerOnRecordOwesTheQuestionsAgain() async {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: PilotLightStore.askedKey)
+        defaults.set(true, forKey: PushRegistration.guestAskedKey)
+        PushRegistration.unanswered(.provisional, defaults: defaults)
+        XCTAssertTrue(defaults.bool(forKey: PilotLightStore.askedKey), "an answer on record keeps it")
+        PushRegistration.unanswered(.notDetermined, defaults: defaults)
+        XCTAssertFalse(defaults.bool(forKey: PushRegistration.guestAskedKey))
+        var asked = 0
+        await PilotLightStore.askOnce(defaults: defaults) { asked += 1 }
+        XCTAssertEqual(asked, 1, "asked again")
+    }
+
+    /// The flag is set once the question has been asked, so one Ovenlight was killed under
+    /// comes again.
+    @MainActor
+    func testTheQuestionIsMarkedAskedOnlyOnceItReturns() async {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var duringAsk: Bool?
+        await PilotLightStore.askOnce(defaults: defaults) { duringAsk = defaults.bool(forKey: PilotLightStore.askedKey) }
+        XCTAssertEqual(duringAsk, false)
+        XCTAssertTrue(defaults.bool(forKey: PilotLightStore.askedKey))
+    }
+
     /// The relay answers 200 whatever the push service said, so the test counts as sent only
     /// when its result is `sent`; until then it stays owed, and goes again at the next refresh.
     func testTheTestIsSentOnlyWhenItReachesThePhone() {
@@ -2162,6 +2277,61 @@ final class PilotLightSleepAlertTests: XCTestCase {
         }
         let found = try XCTUnwrap(button, "no way to turn notifications on")
         XCTAssertFalse(found.accessibilityTraits.contains(.notEnabled), "off while the computer is away")
+    }
+
+    /// The sheet closes as Pilot Light lapses, since its row goes, and stays closed when it
+    /// comes back.
+    @MainActor
+    func testTheSleepAlertSheetClosesAsPilotLightLapses() async throws {
+        final class Cover: ObservableObject { @Published var covered = true }
+        struct Host: View {
+            @ObservedObject var cover: Cover
+            let computers: [String: PilotLightStore.Computer]
+            var body: some View { PilotLightComputers(computers: computers, apps: [], covered: cover.covered) }
+        }
+        let host = "lapse.tailabc123.ts.net", cover = Cover()
+        let computers = [host: PilotLightStore.Computer.status(try status(["active": true, "alerts": true, "alertsDefault": false]))]
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let hosting = UIHostingController(rootView: Host(cover: cover, computers: computers))
+        root.addChild(hosting)
+        hosting.view.frame = root.view.bounds
+        root.view.addSubview(hosting.view)
+        hosting.didMove(toParent: root)
+        func find(_ label: String, in object: NSObject) -> NSObject? {
+            if object.isAccessibilityElement, object.accessibilityLabel?.hasPrefix(label) == true { return object }
+            for element in object.accessibilityElements ?? [] {
+                if let element = element as? NSObject, let found = find(label, in: element) { return found }
+            }
+            return ((object as? UIView)?.subviews ?? []).lazy.compactMap { find(label, in: $0) }.first
+        }
+        var button: NSObject?
+        for _ in 0..<40 where button == nil {
+            button = find(PilotLightCopy.sleepAlert, in: window)
+            if button == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        let row = try XCTUnwrap(button, "no sleep alert row")
+        row.accessibilityActivate()
+        func presented() async throws -> Bool {
+            for _ in 0..<40 where root.presentedViewController == nil && hosting.presentedViewController == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return root.presentedViewController != nil || hosting.presentedViewController != nil
+        }
+        let opened = try await presented()
+        XCTAssertTrue(opened, "the sheet never opened")
+        cover.covered = false
+        for _ in 0..<60 where root.presentedViewController != nil || hosting.presentedViewController != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet stayed open after Pilot Light lapsed")
+        cover.covered = true
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet came back with Pilot Light")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer

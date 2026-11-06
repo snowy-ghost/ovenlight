@@ -1709,7 +1709,8 @@ final class FirstResult<Value: Sendable>: @unchecked Sendable {
     }
 }
 
-/// Sends the Go side's log lines to the unified log.
+/// Sends TailscaleKit's own log lines (its node handle's) to the unified log. With no log file
+/// handle set, the Go side's lines aren't carried.
 private final class GoLogSink: LogSink, @unchecked Sendable {
     let logFileHandle: Int32? = nil
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "tailscale")

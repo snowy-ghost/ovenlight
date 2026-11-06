@@ -360,7 +360,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// One of them was just cancelled, which WebKit reports as a failed load.
     private var cancelledAppDown = false
     /// The page's latest navigation is a link the person tapped or a form they submitted (see
-    /// `isTap` and `isSubmit`), not one the page started itself.
+    /// `isTap`), not one the page started itself.
     private var tapped = false
     /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
     /// private, for tests.
@@ -743,10 +743,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if let pendingShare {
             guard start(.request(pendingShare)) != nil else { return failShare() }
             shareStarted = true
+            sharedAddress = pendingShare.url
             opening = pendingShare.url
             return
         }
         let current = webView.backForwardList.currentItem?.url
+        // The share's page, by its address or the one a redirect left behind.
+        let shared = [current, webView.backForwardList.currentItem?.initialURL].contains { url in
+            url.flatMap { url in sharedAddress.map { Self.sameDocument(url, $0) } } == true
+        }
         if let page = returnTo {
             // A load, never a reload, which would send again whatever the page on screen was
             // asked with. An address with a fragment in the document on screen, the copy's,
@@ -761,10 +766,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         } else if let firstPage {
             // A page a notification asked for since, over the one from before.
             start(.page(firstPage))
-        } else if current != nil {
+        } else if current != nil, !shared {
             start(.again)
         } else {
-            // WebKit ignores a reload before anything has committed.
+            // WebKit ignores a reload before anything has committed, and Reload never sends a
+            // share again.
             start(.page(app.startURL))
         }
     }
@@ -803,6 +809,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// It's on its way, and goes once: a load after this (Reload, Try Again) is the page's own,
     /// since the app may already have the share and a second POST could add it twice.
     private var shareStarted = false
+    /// The address the share went to, which Reload loads the start page over (see `load`).
+    private var sharedAddress: URL?
     /// Its failure's words still owed to a page that wasn't on screen to say them.
     fileprivate(set) var shareFailureOwed: String?
 
@@ -824,6 +832,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // An ended page's process comes back as it shows, and the load then is the share's.
         guard gate == .ready, !endedUnseen else { return }
         guard routeIsCurrent(), nodeMayCarry else { return failShare() }
+        // A wait to try the app again would load the start page over the share.
+        if appDownLoads > 0 { gateTask?.cancel(); appDownLoads = 0 }
         load()
     }
 
@@ -955,6 +965,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // the empty page's place, stays live, and the copy doesn't open this time.
         let current = webView?.backForwardList.currentItem?.url
         crossing = true
+        // A cover answer from before this point is older than the crossing, and can't end it.
+        unloads += 1
         guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped, !rendererEnds.stopped else {
             crossing = false
             keepWarm.close()
@@ -962,7 +974,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         keepWarm.route()
         hasLoadedOnce = false
-        unloads += 1
         noteCrossing()
         webView?.configuration.userContentController.add(rules)
         copyRules = (rules, leaving, dropped)
@@ -1200,6 +1211,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .probe:
                     let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
                     guard !Task.isCancelled, calls.missedSince != nil else { return }
+                    // The owner stopped sharing it: Ovenlight takes the app away, as the load gate does.
+                    if reach == .notInvited { GuestManager.shared.accessEnded(for: [app]) }
                     if reach != .unreachable { return callsReached() }
                     calls.lookMissed(at: .now)
                 case .wait:
@@ -1382,7 +1395,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             return decisionHandler(.cancel)
         }
-        if isMainFrame { tapped = Self.isTap(action) || Self.isSubmit(action) || notified }
+        if isMainFrame { tapped = Self.isTap(action, submit: true) || notified }
         switch decision {
         case .allow where action.shouldPerformDownload:
             // `<a download>`, of the app's own pages or of a blob or data URL. Answered at once:
@@ -1420,19 +1433,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// A link activated in the app's main frame. WebKit has no public "user gesture" flag,
-    /// and a script's `a.click()` counts too, so another app still opens only after
-    /// `openExternally` asks (or iOS does).
-    private static func isTap(_ action: WKNavigationAction) -> Bool {
+    /// A link activated in the app's main frame, or with `submit`, a form submitted there, which
+    /// counts as the person's own as a tap does (a script's `submit()` too; a resubmission is
+    /// never theirs: it's turned into a load of the page, see `decidePolicyFor`). WebKit has no
+    /// public "user gesture" flag, and a script's `a.click()` counts too, so another app still
+    /// opens only after `openExternally` asks (or iOS does).
+    private static func isTap(_ action: WKNavigationAction, submit: Bool = false) -> Bool {
         // sourceFrame is declared nonnull but can be nil for navigations the app started.
-        action.navigationType == .linkActivated && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
-    }
-
-    /// A form submitted in the app's main frame, which counts as the person's own as a tap does
-    /// (a script's `submit()` too). A resubmission is never theirs: it's turned into a load of
-    /// the page (see `decidePolicyFor`).
-    private static func isSubmit(_ action: WKNavigationAction) -> Bool {
-        action.navigationType == .formSubmitted && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
+        (action.navigationType == .linkActivated || submit && action.navigationType == .formSubmitted)
+            && (action.sourceFrame as WKFrameInfo?)?.isMainFrame == true
     }
 
     /// A shared app answering 403 may have been unshared: ask its connector once. An
@@ -1448,12 +1457,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // it's down is no answer, and can come after the app read the share: the share goes no
         // further, and a page already loaded stays. Only a share whose own load started: one
         // still waiting leaves the page's own navigation its answer.
-        let shareFound = down && shareStarted && pendingShare != nil
+        let answersShare = shareStarted && pendingShare != nil
+        let shareFound = down && answersShare
         if down { failShare() } else if shareStarted { pendingShare = nil }
         if down, !hasLoadedOnce || shareFound {
             cancelledAppDown = true
             decisionHandler(.cancel)
             if !hasLoadedOnce { appIsDown() }
+            return
+        }
+        // As the first page, a share answered with no content leaves nothing on screen: the
+        // app has it, and its start page comes instead of WebKit's interrupted load. Only the
+        // share's own answer: a start page answering 204 would load itself again without end.
+        if answersShare, !hasLoadedOnce, let status = http?.statusCode, [204, 205].contains(status) {
+            decisionHandler(.cancel)
+            start(.page(app.startURL))
             return
         }
         if app.isShared, http?.statusCode == 403 {
@@ -1900,14 +1918,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     // MARK: Downloads
 
-    /// Nothing downloads while this page is kept off screen either (a script's `a.click()`
-    /// would start one under another app), or once the person stopped its dialogs. Past
+    /// Nothing downloads while this page is kept off screen or under a sheet or dialog of
+    /// Ovenlight's either, or with Ovenlight away (a script's `a.click()` would start one under
+    /// another app; the page's own download sheet is no cover, for a burst's later files), or once the person stopped its dialogs. Past
     /// `DownloadPolicy.hasRoom` the download is refused here, before WebKit starts it: one
     /// refused later never ends, and each holds a process assertion, so a page downloading
     /// without end got Ovenlight killed. One agreed to counts under way from then on (see
     /// `AgreedDownloads`). One the person started and the policy refused says so.
     private func mayDownload(_ url: URL, from source: URL?, tapped: Bool) -> Bool {
-        guard webView?.window != nil, !dialogs.stopped else { return false }
+        guard isOnScreen, isOnTop || topController is ShareSheet, !dialogs.stopped else { return false }
         let locked = OverlayPresenter.pageWindow == nil
         if DownloadPolicy.hasRoom(underWay: downloads.count + agreed.count, waiting: WebViewPool.shared.waitingDownloads[app.id]?.count ?? 0),
            DownloadPolicy.allows(url: url, from: source, appURL: app.startURL, locked: locked) {

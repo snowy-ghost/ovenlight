@@ -105,6 +105,8 @@ private struct InviteEntryView: View {
                     .font(.callout.monospaced())
                     .submitLabel(.continue)
                     .onSubmit { use(text) }
+                    // The warning is about the text it was shown for.
+                    .onChange(of: text) { error = nil }
                 Button("Continue") { use(text) }
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
