@@ -176,11 +176,7 @@ class AppPage(
             pool.downloading.busy(this, busy)
             if (!busy && rendererGone) pool.replace(this, copyWhenGone)
         },
-        failed = { name ->
-            val app = this.context.applicationContext
-            val text = name?.let { app.getString(R.string.download_failed, it) } ?: app.getString(R.string.download_failed_file)
-            Toast.makeText(app, text, Toast.LENGTH_LONG).show()
-        },
+        failed = DownloadNotice(this.context.applicationContext)::say,
     )
 
     /** Its microphone and camera (PageCapture.kt). */
@@ -1613,5 +1609,20 @@ class PageNavigations(private val clock: TimeSource = TimeSource.Monotonic) {
     companion object {
         const val LIMIT = 200
         val window = 10.seconds
+    }
+}
+
+/**
+ * A page's word that a download failed: the newest failure, one toast at a time, as the iPhone's
+ * notice shows. A page that keeps its downloads full raises no stream of toasts to show on after
+ * the person leaves, and a real failure among its refusals is still told.
+ */
+internal class DownloadNotice(private val context: Context) {
+    private var shown: Toast? = null
+
+    fun say(name: String?) {
+        val text = name?.let { context.getString(R.string.download_failed, it) } ?: context.getString(R.string.download_failed_file)
+        shown?.cancel()
+        shown = Toast.makeText(context, text, Toast.LENGTH_LONG).apply { show() }
     }
 }

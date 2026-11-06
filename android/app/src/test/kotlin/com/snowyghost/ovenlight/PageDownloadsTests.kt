@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
@@ -28,6 +29,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Which blob and data downloads make a file: WebView's start and the page script's report must
@@ -357,20 +359,19 @@ class PageDownloadsTests {
     }
 
     /**
-     * Android only: a page that keeps its downloads full and its clicks coming says so once at
-     * a time, as the iPhone shows one notice at a time, so no stream of toasts queues up to show
-     * on after the person leaves.
+     * Android only: a page's download failures show one toast at a time, the newest, as the
+     * iPhone's notice shows the newest failure. A page that keeps its downloads full leaves no
+     * stream of toasts to show on after the person leaves, and a real failure among its
+     * refusals is still told.
      */
     @Test
-    fun testAPageRefillingItsDownloadsSaysSoOnceAtATime() {
-        held = java.util.concurrent.CountDownLatch(1)
-        repeat(PageDownloads.CONCURRENT) { start("https://$host/export-$it.csv") }
-        repeat(20) { start("https://$host/more-$it.csv") }
-        assertEquals(listOf<String?>("more-0.csv"), failures.toList())
-        clock += PageDownloads.NOTICE_MILLIS
-        start("https://$host/later.csv")
-        assertEquals("and again once that one has gone", listOf<String?>("more-0.csv", "later.csv"), failures.toList())
-        held!!.countDown()
+    fun testDownloadFailuresShowTheNewestOneAtATime() {
+        val notice = DownloadNotice(ApplicationProvider.getApplicationContext())
+        val toasts = (0 until 20).map { "more-$it.csv" }.plus("later.csv").map { notice.say(it); ShadowToast.getLatestToast() }
+        assertEquals(21, ShadowToast.shownToastCount())
+        assertTrue("every toast but the newest is gone", toasts.dropLast(1).all { shadowOf(it).isCancelled })
+        assertFalse(shadowOf(toasts.last()).isCancelled)
+        assertEquals("Couldn’t download later.csv", ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -423,19 +424,16 @@ class PageDownloadsTests {
         assertEquals(listOf("export.csv"), failures)
 
         free = PageDownloads.FREE_SPACE_FLOOR + 4
-        clock += PageDownloads.NOTICE_MILLIS
         downloads.clicked("data:text/plain,hello", "a.txt")
         start("data:text/plain,hello")
         repeat(200) { if (failures.size < 2) Thread.sleep(10) }
         assertEquals(listOf("export.csv", "a.txt"), failures)
-        clock += PageDownloads.NOTICE_MILLIS
         downloads.clicked("data:text/plain,goodbye", "")
         start("data:text/plain,goodbye")
         repeat(200) { if (failures.size < 3) Thread.sleep(10) }
         assertEquals("no real name, so the file", listOf("export.csv", "a.txt", null), failures)
 
         onScreen = false
-        clock += PageDownloads.NOTICE_MILLIS
         start("https://$host/export.csv")
         Thread.sleep(100)
         assertEquals("nobody could have clicked", 3, failures.size)

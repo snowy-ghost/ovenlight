@@ -122,9 +122,6 @@ class PageDownloads(
     /** A blob message is being taken apart; another meanwhile is dropped. */
     private var parsing = false
 
-    /** When a failure last said so (see [fail]). */
-    private var saidAt: Long? = null
-
     /** Whether the page may start a download now; the bridge drops reports otherwise. */
     val accepting: Boolean get() = mayStart()
 
@@ -200,7 +197,7 @@ class PageDownloads(
      * One the person is still waiting on as the page goes says so ([saying]).
      */
     fun cancel(saying: Boolean = false) {
-        if (saying) underWay().forEach { fail(it()) }
+        if (saying) underWay().forEach { failed(it()) }
         jobs.keys.toList().forEach { it.cancel() }
         calls.forEach { it.cancel() }
         started.clear()
@@ -219,7 +216,7 @@ class PageDownloads(
 
     /** The page is on screen again: each download Ovenlight's leaving ended says so. */
     fun returned() {
-        endedAway.forEach(::fail)
+        endedAway.forEach(failed)
         endedAway.clear()
     }
 
@@ -316,7 +313,7 @@ class PageDownloads(
     private fun track(name: () -> String?, first: suspend () -> Boolean = { true }, work: suspend () -> File?) {
         if (jobs.size >= CONCURRENT) {
             log("refused a download: $CONCURRENT already under way")
-            return fail(name())
+            return failed(name())
         }
         val job = scope.launch {
             val self = coroutineContext.job
@@ -338,7 +335,7 @@ class PageDownloads(
                 log("a download failed: ${e.message}")
                 // Not one its page ended as it went (see cancel), whose call fails as it stops, nor
                 // over the lock or another app.
-                if (isActive && mayStart()) fail(name())
+                if (isActive && mayStart()) failed(name())
             }
         }
         jobs[job] = name
@@ -389,18 +386,6 @@ class PageDownloads(
         return file
     }
 
-    /**
-     * Says a download failed, one at a time as the iPhone shows its notice: none for
-     * [NOTICE_MILLIS] after the last. A page that keeps its downloads full, or fails them in a
-     * loop, raises no stream of toasts to show on after the person leaves.
-     */
-    private fun fail(name: String?) {
-        val at = now()
-        if (saidAt?.let { at - it < NOTICE_MILLIS } == true) return
-        saidAt = at
-        failed(name)
-    }
-
     private fun guessedName(type: String): String =
         "Download" + (MimeTypeMap.getSingleton().getExtensionFromMimeType(type.lowercase())?.let { ".$it" } ?: "")
 
@@ -428,9 +413,6 @@ class PageDownloads(
         const val FREE_SPACE_FLOOR = 256L * 1024 * 1024
         const val SPACE_CHECK_BYTES = 1024L * 1024
         const val WAITING_FILES = 10
-
-        /** How long a failure's notice holds off the next one ([fail]): as long as a long toast shows. */
-        const val NOTICE_MILLIS = 3_500L
 
         /**
          * The client a download is fetched again with: through the proxy on the app's route, the
