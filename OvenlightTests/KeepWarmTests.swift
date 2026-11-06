@@ -3348,6 +3348,43 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.backLive, back, "the app taken away was said to be live again")
     }
 
+    /// Until an invite's claim lands, its computer answers that this iPhone isn't invited: a
+    /// live page's look that hears so keeps the app and its Can't reach, rather than counting
+    /// the computer reached.
+    func testALivePagesLookWhileItsInviteIsBeingClaimedKeepsCantReach() async throws {
+        let (app, node, _) = try samsPhone(withCopy: false)
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        let nodes = NodeManager.shared
+        var membership = try XCTUnwrap(nodes.memberships[try XCTUnwrap(app.membershipID)])
+        var claim = PendingClaim(invite: InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-2", owner: "Riley",
+                                                    app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam"),
+                                 accepted: .now)
+        // Its claim, resumed by the look's answer, waits for another name rather than going out.
+        claim.nameTaken = true
+        membership.pendingClaims = [claim]
+        nodes.memberships.upsert(membership)
+        XCTAssertTrue(GuestManager.shared.isClaiming(app))
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        computerAway(node)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing, "the calls weren't failing")
+        let back = coordinator.backLive
+        StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
+        StubProtocol.seen = []
+        node.pretend(readyWith: StubProtocol.session())
+        // Two looks heard, so the first one's answer was taken.
+        func looks() -> Int { StubProtocol.seen.filter { $0.url?.path == "/__ovenlight/whoami" }.count }
+        for _ in 0..<150 where looks() < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertGreaterThanOrEqual(looks(), 2, "the look didn't ask again")
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "the app being claimed was taken away")
+        XCTAssertTrue(coordinator.calls.failing, "the calls were counted reached")
+        XCTAssertEqual(coordinator.backLive, back, "the page was said to be live again")
+    }
+
     /// The app's computer answers, and its app too, through `node`.
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
