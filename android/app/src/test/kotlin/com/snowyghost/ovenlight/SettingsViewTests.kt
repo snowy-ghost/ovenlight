@@ -119,7 +119,10 @@ class SettingsViewTests {
         assertTrue("the field ends at ${field.bottom}, the keyboard starts at ${root.bottom - keyboard.dp}", field.bottom <= root.bottom - keyboard.dp)
     }
 
-    /** Android only: a screen that refreshes with a pull offers Refresh to TalkBack, which can't pull. */
+    /**
+     * Android only: a screen that refreshes with a pull offers Refresh to TalkBack, which can't
+     * pull, on its title, which TalkBack lands on: an action shows only on a node it can focus.
+     */
     @Test
     fun testAPullToRefreshScreenOffersRefreshToTalkBack() {
         var refreshes = 0
@@ -129,7 +132,7 @@ class SettingsViewTests {
             }
         }
         val refresh = SemanticsMatcher("offers Refresh") { node -> node.config.getOrNull(SemanticsActions.CustomActions)?.any { it.label == "Refresh" } == true }
-        val node = composeRule.onNode(refresh).assertExists().fetchSemanticsNode()
+        val node = composeRule.onNode(hasText("Sharing") and refresh).assertExists().fetchSemanticsNode()
         composeRule.runOnIdle { node.config[SemanticsActions.CustomActions].first { it.label == "Refresh" }.action() }
         composeRule.waitForIdle()
         assertEquals(1, refreshes)
