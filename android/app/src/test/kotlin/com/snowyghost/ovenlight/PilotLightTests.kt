@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -63,6 +64,9 @@ internal class FakeBilling(
     var acknowledgeGate: CompletableDeferred<Unit>? = null
     var restores = 0
 
+    /** Holds each answer to the purchases until it completes. */
+    var purchasesGate: CompletableDeferred<Unit>? = null
+
     /** Why Play can't say what this account has, while [owned] gives null. */
     var purchasesProblem = BillingProblem.Offline
 
@@ -70,6 +74,7 @@ internal class FakeBilling(
 
     override suspend fun purchases(): PlayPurchases {
         restores++
+        purchasesGate?.await()
         return owned()?.let(PlayPurchases::Found) ?: PlayPurchases.Failed(purchasesProblem)
     }
 
@@ -751,6 +756,32 @@ class PilotLightTests {
         runCurrent()
         assertEquals(listOf("t1" to true), billing!!.acknowledged)
         assertFalse(store.unsettled)
+    }
+
+    /** Restores that overlap share one answer from Play, so the one empty answer an unacknowledged purchase survives isn't counted twice. */
+    @Test
+    fun testOverlappingRestoresShareOnePlayAnswer() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.acknowledges = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        owned = emptyList()
+        val asked = billing!!.restores
+        val gate = CompletableDeferred<Unit>()
+        billing!!.purchasesGate = gate
+        val restores = List(3) { async { store.restore(asking = false) } }
+        runCurrent()
+        gate.complete(Unit)
+        restores.awaitAll()
+        runCurrent()
+        assertEquals("one answer for the three", asked + 1, billing!!.restores)
+        assertEquals("one empty answer doesn't end it", "play:t1", store.ownProof)
+        assertTrue(store.unsettled)
+        billing!!.purchasesGate = null
+        store.restore(asking = false)
+        assertEquals("the next one is a second empty answer", asked + 2, billing!!.restores)
+        assertNull(store.ownProof)
     }
 
     /**

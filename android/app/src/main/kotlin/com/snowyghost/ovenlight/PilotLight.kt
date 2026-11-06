@@ -641,18 +641,35 @@ class PilotLightStore(
      * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
      * a restore the person started may raise Android's notification question ([asking]): one the
      * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
-     * Why Play couldn't say, or null once it did.
+     * Why Play couldn't say, or null once it did. A restore that arrives while another waits on
+     * Play shares its answer (the screen's and the return to the front overlap), so [take] hears
+     * each answer once.
      */
     suspend fun restore(asking: Boolean): BillingProblem? {
-        lastRestore = now()
-        when (val purchases = billing().purchases()) {
-            is PlayPurchases.Failed -> return purchases.problem
-            is PlayPurchases.Found -> take(purchases.purchases)
+        val answersBefore = restoreAnswers
+        return restoring.withLock {
+            if (restoreAnswers != answersBefore) {
+                if (asking && restoreProblem == null) testPurchase(asking)
+                return@withLock restoreProblem
+            }
+            lastRestore = now()
+            restoreProblem = when (val purchases = billing().purchases()) {
+                is PlayPurchases.Failed -> purchases.problem
+                is PlayPurchases.Found -> {
+                    take(purchases.purchases)
+                    forward()
+                    testPurchase(asking)
+                    null
+                }
+            }
+            restoreAnswers++
+            restoreProblem
         }
-        forward()
-        testPurchase(asking)
-        return null
     }
+
+    private val restoring = Mutex()
+    private var restoreAnswers = 0
+    private var restoreProblem: BillingProblem? = null
 
     /**
      * Restore purchases as the person started it: what Play found when nothing else on the
