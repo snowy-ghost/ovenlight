@@ -7446,6 +7446,54 @@ func TestMailboxBudgetLetsACopyOverdrawItsPace(t *testing.T) {
 	}
 }
 
+// A relay clock that steps back across a pace's start begins neither that pace again nor,
+// once it comes forward, this one: the pace the budget began holds until the relay's clock
+// passes it, so its spent share and floors hold the next copies to the pace after.
+func TestMailboxBudgetKeepsThePaceWhenTheRelaysClockStepsBack(t *testing.T) {
+	s, owner, guests, _ := shortDay(t, 60, "Sam")
+	now := s.clock.now()
+	pace := paceOf(now).Add(2 * mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if !s.current(owner) || !s.current(guests[0]) {
+		t.Fatalf("the pace's first copies: the owner's went %v, Sam's %v", s.current(owner), s.current(guests[0]))
+	}
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-5 * time.Minute) } // back into the pace before
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.live(4 * time.Minute) // past the pace's start again, by the relay's clock
+	if puts := s.manifestPuts(from); len(puts) > 0 {
+		t.Errorf("after the relay's clock stepped back across the pace's start, copies went to %v on the pace's spent share and floors", puts)
+	}
+	s.live(mailboxPace)
+	if !s.current(owner) || !s.current(guests[0]) {
+		t.Errorf("the next pace's copies: the owner's went %v, Sam's %v", s.current(owner), s.current(guests[0]))
+	}
+}
+
+// A copy that needs more than half the writes left, but no more than are left, still goes.
+func TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 5)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	left := func() int {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		return s.relay.writes - s.relay.wrote[day]
+	}
+	before := left()
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Fatalf("the owner's copy, with %d writes left: %q", before, s.start(owner))
+	}
+	if spent := before - left(); 2*spent <= before {
+		t.Errorf("the owner's copy took %d of the %d writes left, want more than half", spent, before)
+	}
+}
+
 // Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
 // one whose last copy is oldest, so a short day goes round the guests.
 func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
