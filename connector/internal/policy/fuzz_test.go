@@ -186,7 +186,7 @@ func commentSpans(b []byte) [][2]int {
 // ovenlightLineAbove reports whether comment c is an "// Ovenlight:" line of its own
 // directly above a removed element.
 func ovenlightLineAbove(b []byte, c [2]int, gone [][2]int) bool {
-	if !bytes.HasPrefix(b[c[0]:], []byte("// Ovenlight:")) || strings.TrimLeft(string(b[bytes.LastIndexByte(b[:c[0]], '\n')+1:c[0]]), " \t") != "" {
+	if !bytes.HasPrefix(b[c[0]:], []byte("// Ovenlight:")) || strings.TrimLeft(string(b[bytes.LastIndexByte(b[:c[0]], '\n')+1:c[0]]), " \t\r") != "" {
 		return false
 	}
 	next := c[1] + len(b[c[1]:]) - len(bytes.TrimLeft(b[c[1]:], " \t\r\n"))
