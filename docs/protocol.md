@@ -87,6 +87,7 @@ text with the header only.
 | `bad_request` | a malformed body, the wrong method, the wrong `Host`, a missing `X-Ovenlight-Request`, a cross-site request, a web page's post to feedback, an upgrade other than WebSocket, a group invite claimed without a name, a refused move, or a refused invite, a failed Tailscale API call included |
 | `rate_limited` | feedback over its rate limit |
 | `too_large` | a feedback note or upload over its size limit |
+| `not_subscribed` | an app asked to notify without the owner's Pilot Light (a 402) |
 | `unavailable` | the app isn't answering on its computer (a 502), or the connector can't serve the request now |
 | `internal` | the connector failed |
 
