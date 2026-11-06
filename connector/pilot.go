@@ -88,9 +88,9 @@ type pilotState struct {
 	// Until is when Proof's purchase stops counting, as the relay last answered: none
 	// before its first answer.
 	Until *time.Time `json:"until,omitempty"`
-	// Pass is the pass the relay last answered a check-in or stop for Proof's purchase,
-	// which each one under it carries, so a flood from the computer's address can't hold
-	// them off at the relay, even right after a restart (see push.Relay.Pass).
+	// Pass is the pass the relay last answered a check-in for Proof's purchase with, which
+	// each check-in and stop under it carries, so a flood from the computer's address
+	// can't hold them off at the relay, even right after a restart (see push.Relay.Pass).
 	Pass string `json:"pass,omitempty"`
 	// Connector is this connector's ID with the relay, made once.
 	Connector string `json:"connector"`
