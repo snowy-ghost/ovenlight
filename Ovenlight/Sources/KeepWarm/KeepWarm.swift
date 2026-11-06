@@ -199,17 +199,27 @@ final class KeepWarmSession {
         // Off the main actor: the count's lock can wait on a delete. A count that falls late
         // only delays a deletion.
         Task.detached { CopyStore.shared.fetching(id, false) }
-        if showing[id] == nil { closed.removeValue(forKey: id)?.forEach { $0.resume() } }
+        if showing[id] == nil { closed.removeValue(forKey: id)?.values.forEach { $0.resume() } }
     }
 
-    /// Those waiting for a store's copy to stop being shown or opened (see `untilClosed`).
-    private static var closed: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+    /// Those waiting for a store's copy to stop being shown or opened (see `untilClosed`),
+    /// each by its own key.
+    private static var closed: [UUID: [UUID: CheckedContinuation<Void, Never>]] = [:]
 
-    /// Returns once no session shows or opens the store's copy. A close during an open only
-    /// marks it, and the open counts until it ends, so a fetch that follows a close waits here.
+    /// Returns once no session shows or opens the store's copy, or once the caller is
+    /// canceled, as a wake is when its time runs out: another open can keep the count up for
+    /// as long as its page shows. A close during an open only marks it, and the open counts
+    /// until it ends, so a fetch that follows a close waits here.
     static func untilClosed(_ id: UUID) async {
         guard showing[id] != nil else { return }
-        await withCheckedContinuation { closed[id, default: []].append($0) }
+        let waiter = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { closed[id, default: [:]][waiter] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor in KeepWarmSession.closed[id]?.removeValue(forKey: waiter)?.resume() }
+        }
     }
 
     /// Whether this iPhone has a copy of the app to show. One Ovenlight hasn't read yet this

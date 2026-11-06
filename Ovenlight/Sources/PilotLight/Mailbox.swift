@@ -627,7 +627,8 @@ enum MailboxRefresh {
                 .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
         if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
             close(app)
-            // A copy still opening counts until its open ends, and the fetch below would find it showing.
+            // A copy still opening counts until its open ends, and the fetch below would find it
+            // showing. The wake's limit ends the wait (`wake`).
             await KeepWarmSession.untilClosed(app.dataStoreID)
         }
         guard let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
@@ -635,19 +636,41 @@ enum MailboxRefresh {
         return outcome
     }
 
-    /// Background refresh and wakes: every app's manifest, mostly 304s. Ended after `limit`,
-    /// or when the caller is canceled, as the refresh task is when its time runs out.
+    /// Background refresh: every app's manifest, mostly 304s. Ended after `limit`, or when
+    /// the caller is canceled, as the refresh task is when its time runs out.
     static func backgroundWork(within limit: Duration = backgroundLimit) async -> [String: Mailbox.Outcome] {
-        let work = Task {
-            await finishStaged()
-            let apps = apps()
-            return await withTaskGroup(of: (String, Mailbox.Outcome?).self) { group in
-                for app in apps { group.addTask { @MainActor in (app.host, await fetch(app)) } }
-                var outcomes: [String: Mailbox.Outcome] = [:]
-                for await (host, outcome) in group { outcomes[host] = outcome }
-                return outcomes
-            }
+        await ending(after: limit, manifests)
+    }
+
+    /// The relay's wake: a revocation's record first, when it carries one (`revoke`), then
+    /// every app's manifest, all of it ended after `limit`, as `backgroundWork` is. The record
+    /// can wait on a copy still opening (`KeepWarmSession.untilClosed`), and iOS wakes an app
+    /// that overruns its 30 seconds less often. Says how it went, as iOS asks.
+    static func wake(_ record: Data?, within limit: Duration = backgroundLimit,
+                     revoke: @escaping @MainActor (Data) async -> Mailbox.Outcome? = { await MailboxRefresh.revoke($0) }) async -> UIBackgroundFetchResult {
+        let (revoked, outcomes) = await ending(after: limit) {
+            let revoked: Mailbox.Outcome? = if let record { await revoke(record) } else { nil }
+            return (revoked, await manifests())
         }
+        if revoked == .removed || revoked == .off
+            || outcomes.values.contains(where: { [.updated, .staged, .removed, .off].contains($0) }) { return .newData }
+        return outcomes.values.contains(.failed) ? .failed : .noData
+    }
+
+    private static func manifests() async -> [String: Mailbox.Outcome] {
+        await finishStaged()
+        let apps = apps()
+        return await withTaskGroup(of: (String, Mailbox.Outcome?).self) { group in
+            for app in apps { group.addTask { @MainActor in (app.host, await fetch(app)) } }
+            var outcomes: [String: Mailbox.Outcome] = [:]
+            for await (host, outcome) in group { outcomes[host] = outcome }
+            return outcomes
+        }
+    }
+
+    /// `body`, canceled after `limit` or when the caller is.
+    private static func ending<T: Sendable>(after limit: Duration, _ body: @escaping @MainActor () async -> T) async -> T {
+        let work = Task { await body() }
         let deadline = Task {
             if (try? await Task.sleep(for: limit)) != nil { work.cancel() }
         }

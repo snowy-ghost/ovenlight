@@ -153,6 +153,7 @@ testOnlyAnAncestorsRecognizersMayPull  # iPhone only: the pull back to the launc
 testGoingBackFadesBeforeIOS26OrWithReduceMotion  # iPhone only, as above
 testTheGateSitsOnTheWindowOnlyWhileTheCoversPullsAreOn  # iPhone only, as above
 testThePageKeepsItsPullsAndTheChromeGoesHome  # iPhone only: the pull back to the launcher, as testOnlyAnAncestorsRecognizersMayPull
+testAWakeEndsInItsLimitThoughAnotherOpenKeepsTheCopyShowing  # iPhone only by mechanism: Android's whole wake runs inside onMessageReceived's withTimeoutOrNull(9.seconds), whose cancellation ends KeepWarmSession.untilClosed (a suspendCancellableCoroutine)
 EOF
 }
 
