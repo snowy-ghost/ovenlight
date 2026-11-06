@@ -1218,7 +1218,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
     fail "the sleep alert isn't a high-priority message holding only s: $send"
   note "the sleep alert reached the fake FCM $((SECONDS - start)) s after the connector went away"
   hand_over --es s "'$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["data"]["s"])' "$send")'"
-  alert_shows() { computers | grep -q '|.* can’t be reached|'; }
+  alert_shows() { computers | grep '|.* can’t be reached|' >/dev/null; }
   until_ok 10 alert_shows || fail "the sleep alert didn't show on the computers channel: $(shade)"
   alert=$(computers)
   [[ $(wc -l <<<"$alert" | tr -d ' ') == 1 ]] || fail "more than the sleep alert on the computers channel: $alert"
@@ -1242,7 +1242,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   note "the all-clear reached the fake FCM $((SECONDS - start)) s after the connector served"
   hand_over --es s "'$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["data"]["s"])' "$send")'"
   back="$tag|$computer is back|Your apps on it are live again.|"
-  back_shows() { computers | grep -qF -- "$back"; }
+  back_shows() { computers | grep -F -- "$back" >/dev/null; }
   until_ok 10 back_shows || fail "the all-clear didn't replace the sleep alert under its tag: $(computers)"
   only_back() { [[ $(computers | wc -l | tr -d ' ') == 1 ]]; }
   until_ok 10 only_back || fail "the sleep alert is still in the shade: $(computers)"
