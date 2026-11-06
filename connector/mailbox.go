@@ -2139,7 +2139,8 @@ func rateLimited(err error) bool {
 // build makes the job's copy, each build within buildWait. A starter is built as the
 // person invited, after the owner's copy it's matched against, which it builds only when
 // the round has none: a second build of the owner's would leave the owner's job naming
-// bodies the store no longer keeps.
+// bodies the store no longer keeps. It's matched against even as a dead end, which no
+// phone is sent: the starter is checked for one itself (see starter).
 func (r *boxRound) build(ctx context.Context, j *job) {
 	n, owner := j.n, j.n.ownerLogin()
 	once := func(userID string) (*copies.Manifest, error) {
@@ -2149,14 +2150,13 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
 		defer cancel()
-		man, err := n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
-		if err == nil && !copies.LandsInCopy(man.Entries, j.host) {
-			return nil, copies.ErrNoCopy // the phone's last copy goes
-		}
-		return man, err
+		return n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
 	}
 	if j.inv == nil {
 		j.man, j.err = once(j.userID)
+		if j.err == nil && !copies.LandsInCopy(j.man.Entries, j.host) {
+			j.man, j.err = nil, copies.ErrNoCopy // the phone's last copy goes
+		}
 		return
 	}
 	if j.owner == nil {

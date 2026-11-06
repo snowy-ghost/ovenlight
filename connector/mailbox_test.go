@@ -6520,6 +6520,37 @@ func TestStarterRelativeRefs(t *testing.T) {
 	}
 }
 
+// An owner whose / redirects to a page no copy keeps, as a signed-in dashboard, gets no
+// copy, but the person invited, whose / is a public page naming /app.js, still gets a
+// starter: the owner's answers are matched against, never sent.
+func TestStarterWhenTheOwnersStartPageIsADeadEnd(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
+	a.mu.Lock()
+	a.private = "Alex"
+	a.mu.Unlock()
+	for _, p := range []string{"/", "/private", "/app.js"} {
+		getAs(n, ownerID, p)
+	}
+	sam := s.invite("coach", "Sam")
+	s.write("coach")
+	s.live(10 * time.Minute)
+	if got := s.manifest(owner).Kind; got != mailbox.KindOff {
+		t.Errorf("the owner's slot with / redirecting to a no-store page: %s", got)
+	}
+	man := s.starterOf(sam)
+	if man == nil {
+		t.Fatal("no starter for Sam, whose / is a page a copy keeps")
+	}
+	if got := entryPaths(*man); !slices.Equal(got, []string{"/", "/app.js"}) {
+		t.Errorf("the starter holds %v, want [/ /app.js]", got)
+	}
+	sam.gone = true
+	s.d.cancelInvite(sam.invite.ID)
+}
+
 // Once an invite's starter landed, its name stays held, with an empty starter, until 30
 // days past the invite's end, whatever closes it: a phone whose claim waits still looks
 // there. The content leaves at once. A move's new person gets their starter after it.
