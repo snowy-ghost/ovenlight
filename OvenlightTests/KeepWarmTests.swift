@@ -2739,6 +2739,27 @@ final class KeepWarmSessionTests: XCTestCase {
         return (coordinator, webView)
     }
 
+    /// The live page's cover answer, held up by a busy page until the copy's crossing has begun,
+    /// is older than the crossing and can't end it: the placeholder stays up over the empty page
+    /// until the copy's own page loads.
+    func testACoverAnswerFromBeforeACrossingCantEndIt() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        let (coordinator, webView, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        // Busy for less than the empty page's wait, behind which the read its finish asks for waits.
+        _ = try await webView.evaluateJavaScript("setTimeout(() => { const end = Date.now() + 1800; while (Date.now() < end) {} }, 0); 1")
+        coordinator.webView(webView, didFinish: nil)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        let watching = coordinator.$hasLoadedOnce.sink { loaded in
+            if loaded, coordinator.crossing, coordinator.copyMade == nil { ended.withLock { $0 = true } }
+        }
+        defer { watching.cancel() }
+        try await showDownAppsCopy(coordinator, in: webView)
+        XCTAssertFalse(ended.withLock { $0 }, "an answer from before the crossing ended it")
+    }
+
     /// Recipe Box's copy, with a second page.
     private let withList = recipeBox + [Answer(path: "/list", headers: ["Content-Type": "text/html"], body: "<h1>List</h1>")]
 
