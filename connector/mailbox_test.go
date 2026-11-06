@@ -482,18 +482,21 @@ func (s *scene) quick() {
 	s.t.Cleanup(func() { planTimeout, buildWait = was, wait })
 }
 
+// keepWarm changes an app's Keep Warm as a config reload does, deleting the copies it
+// keeps no more (sweepCopies).
 func (s *scene) keepWarm(slug, keepWarm string) {
 	n := s.d.node(slug)
 	app := n.App()
 	app.KeepWarm = keepWarm
 	n.setApp(app)
 	s.d.mu.Lock()
-	defer s.d.mu.Unlock()
 	for i := range s.d.cfg.Apps {
 		if s.d.cfg.Apps[i].Slug == slug {
 			s.d.cfg.Apps[i] = app
 		}
 	}
+	s.d.mu.Unlock()
+	s.d.sweepCopies()
 }
 
 // addApp publishes another shareable app, served by a copyApp of its own.
@@ -5398,17 +5401,8 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		a.refuses = name
 		a.mu.Unlock()
 	}
-	// keepWarm changes the setting as a config reload does, which deletes the copies it
-	// keeps no more (sweepCopies).
-	keepWarm := func(w world, setting string) {
-		w.keepWarm("coach", setting)
-		w.d.mu.Lock()
-		w.d.loaded = true
-		w.d.mu.Unlock()
-		w.d.sweepCopies()
-	}
 	ownerOnly := func(w world) {
-		keepWarm(w, keepWarmOwner)
+		w.keepWarm("coach", keepWarmOwner)
 		w.live(10 * time.Minute)
 	}
 	noCopy := func(w world) { // the app refuses Sam's start page
@@ -5501,12 +5495,12 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		// opens it again: a live phone gets off for that too.
 		{"DC-CON3-3: Keep Warm back to everyone as the registration goes", func(w world) {
 			owed(w, ownerOnly)
-			keepWarm(w, keepWarmEveryone)
+			w.keepWarm("coach", keepWarmEveryone)
 			unregister(w)
 		}, mailbox.KindOff},
 		{"Keep Warm back to everyone alone, then Sam opens the app", func(w world) {
 			owed(w, ownerOnly)
-			keepWarm(w, keepWarmEveryone)
+			w.keepWarm("coach", keepWarmEveryone)
 			w.send("coach", w.dev, http.MethodGet, "/", "")
 		}, mailbox.KindCopy},
 		{"the registration goes alone", unregister, unnamed},
@@ -5514,7 +5508,7 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 			unregister(w)
 			w.live(10 * time.Minute)
 			unnamedNow(w)
-			keepWarm(w, keepWarmOwner)
+			w.keepWarm("coach", keepWarmOwner)
 		}, mailbox.KindOff},
 		{"DC-CON4-1: the registration goes, then Sam's phone finds the app refuses Sam", func(w world) {
 			unregister(w)
@@ -5543,7 +5537,7 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		}, mailbox.KindOff},
 		{"DC-CON3-3 across a restart", func(w world) {
 			owed(w, ownerOnly)
-			keepWarm(w, keepWarmEveryone)
+			w.keepWarm("coach", keepWarmEveryone)
 			restart(w)
 			unregister(w)
 		}, mailbox.KindOff},
