@@ -751,6 +751,11 @@ policy backups and the control socket. Only you can read them:
   in an AppContainer. Some coding agents' sandboxes on Windows run commands in an
   AppContainer, so there the agent runs `ovenlight` commands outside its sandbox, with
   your approval, as it does for other commands that reach outside your project.
+  Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
+  as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
+  servers inside it too, so there Ovenlight's tools are refused. Either turn off
+  `chat.agent.sandbox.mcpServers` (which takes every local MCP server out of the sandbox)
+  or run `ovenlight` in your own terminal.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network

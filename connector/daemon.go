@@ -799,8 +799,11 @@ func callDaemon(stateDir, cmd string, timeout time.Duration) (*controlReply, err
 	return callDaemonWith(stateDir, controlRequest{Cmd: cmd}, timeout)
 }
 
+// inSandbox is ownSandbox, which tests replace.
+var inSandbox = ownSandbox
+
 func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) (*controlReply, error) {
-	if which := ownSandbox(); which != "" {
+	if which := inSandbox(); which != "" {
 		return nil, sandboxedError{which}
 	}
 	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)

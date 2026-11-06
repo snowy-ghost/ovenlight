@@ -42,3 +42,8 @@ type sandboxedError struct{ which string }
 func (e sandboxedError) Error() string {
 	return fmt.Sprintf("This command runs in a Windows sandbox (%s), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.", e.which)
 }
+
+// mcp is what the MCP server's tools say instead, since its agent started it sandboxed.
+func (e sandboxedError) mcp() string {
+	return fmt.Sprintf("Ovenlight's MCP server runs in a Windows sandbox (%s), and the connector takes no commands from sandboxed programs, so they can't share your apps. In VS Code, turn off chat.agent.sandbox.mcpServers so it starts outside the sandbox, or run ovenlight in your own terminal.", e.which)
+}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -40,6 +42,31 @@ func TestSandboxedError(t *testing.T) {
 	} {
 		if got := (sandboxedError{which}).Error(); got != want {
 			t.Errorf("%s:\n got %q\nwant %q", which, got, want)
+		}
+	}
+}
+
+// A sandboxed MCP server says why in App Review's MCP words, from each tool that reaches
+// the connector.
+func TestMCPSandboxedError(t *testing.T) {
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	if err := (&Config{}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	defer func(was func() string) { inSandbox = was }(inSandbox)
+	for which, want := range map[string]string{
+		"an AppContainer":        "Ovenlight's MCP server runs in a Windows sandbox (an AppContainer), and the connector takes no commands from sandboxed programs, so they can't share your apps. In VS Code, turn off chat.agent.sandbox.mcpServers so it starts outside the sandbox, or run ovenlight in your own terminal.",
+		"below medium integrity": "Ovenlight's MCP server runs in a Windows sandbox (below medium integrity), and the connector takes no commands from sandboxed programs, so they can't share your apps. In VS Code, turn off chat.agent.sandbox.mcpServers so it starts outside the sandbox, or run ovenlight in your own terminal.",
+	} {
+		inSandbox = func() string { return which }
+		wantJSON, _ := json.Marshal(map[string]any{"content": []map[string]any{{"type": "text", "text": want}}, "isError": true})
+		for _, tool := range []string{"status", "doctor"} {
+			res, rerr := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(`{"name": "` + tool + `"}`)}, p)
+			got, _ := json.Marshal(res)
+			if rerr != nil || string(got) != string(wantJSON) {
+				t.Errorf("%s, %s:\n got %s, %v\nwant %s", which, tool, got, rerr, wantJSON)
+			}
 		}
 	}
 }

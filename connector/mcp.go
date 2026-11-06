@@ -175,7 +175,11 @@ func handleMCP(msg rpcMessage, p *paths) (any, *rpcError) {
 			return nil, &rpcError{-32602, err.Error()}
 		}
 		if err != nil {
-			return map[string]any{"content": []map[string]any{{"type": "text", "text": err.Error()}}, "isError": true}, nil
+			text := err.Error()
+			if sandboxed := (sandboxedError{}); errors.As(err, &sandboxed) {
+				text = sandboxed.mcp()
+			}
+			return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": true}, nil
 		}
 		text, ok := data.(string) // prose, such as the guide, goes as written
 		if !ok {
@@ -592,6 +596,9 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		}
 		return out, nil
 	case "doctor":
+		if which := inSandbox(); which != "" {
+			return nil, sandboxedError{which} // runDoctor would report it as a check
+		}
 		cfg, err := LoadConfig(p.config)
 		if err != nil {
 			return nil, err
