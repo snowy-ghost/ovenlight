@@ -375,7 +375,7 @@ struct SharingPersonView: View {
 
     private var removalTitle: String {
         switch removing {
-        case .app(let app): "Remove \(name) from \(app.name)?"
+        case .app(let app): SharingCopy.remove(name, from: app.name) + "?"
         case .device: "Remove This Device?"
         case .everything, nil: "Remove \(name)?"
         }
@@ -401,7 +401,7 @@ struct SharingPersonView: View {
     private func remove(_ removal: Removal) async {
         guard let machine, let person else { return }
         let reason = switch removal {
-        case .app(let app): "Remove \(person.name) from \(app.name)"
+        case .app(let app): SharingCopy.remove(person.name, from: app.name)
         case .device: "Remove \(person.name)’s device"
         case .everything: "Remove \(person.name)"
         }

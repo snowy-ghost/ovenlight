@@ -158,6 +158,7 @@ testReloadLoadsAgainALaterPageAtTheSharesAddress  # Android twin waits on its ow
 testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls  # Android twin waits on its own fix: MembershipNode.watchOwnerLogin still asks only at the tenth poll
 testAStoppedJoinSaysWhyOnItsLine  # Android twin waits on its own fix: Settings' Shared with You row names only a failed join (SettingsView), not a taken name
 testEachCoverTakesThePageOutOfReach  # Android twin waits on its own fix: AppHostView's covered (!loaded || showing is Cover.Node) sits in the composable with no load-error branch and no test
+testRemovalFromOneAppNamesTheApp  # Android's twin is its own SharingViewTests, which drive the app page's menu, confirmation and screen-lock reason (h2t-android 778c2a9f); the iPhone's alert and menus can't be driven from a unit test, so this pins the words they share
 EOF
 }
 

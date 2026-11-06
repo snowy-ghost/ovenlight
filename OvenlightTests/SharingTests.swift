@@ -2895,6 +2895,14 @@ final class GuestActivityTests: XCTestCase {
                        "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.")
     }
 
+    /// Removing someone from one app names the app, on its page as on theirs: "Remove Sam"
+    /// alone is removal from every app.
+    func testRemovalFromOneAppNamesTheApp() {
+        XCTAssertEqual(SharingCopy.remove("Sam", from: "Book Club"), "Remove Sam from Book Club")
+        XCTAssertEqual(SharingCopy.remove("Sam", from: "Book Club") + "?", "Remove Sam from Book Club?")
+        XCTAssertEqual(SharingCopy.remove("Sam", from: nil) + "?", "Remove Sam from the app?")
+    }
+
     /// The move sheet's footer says what goes with the device: the connector keeps the person
     /// when their only device ever, removed records included, moves to someone new.
     func testTheMoveFooterSaysWhatGoesWithTheDevice() {
