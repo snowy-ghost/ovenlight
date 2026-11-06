@@ -179,7 +179,8 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"the app's own address on another port", redirect(http.StatusFound, "https://127.0.0.1:1/app"), "redirects with a Location that isn't a path on the app"},
 		{"a full URL from the request's Host", fromHost("%s://%s/app"), ""},
 		{"a full URL from the request's Host with a user", fromHost("%s://u@%s/app"), ""},
-		{"a full URL from the request's Host with a double slash", fromHost("%s://%s//app"), ""},
+		{"a full URL from the request's Host with a double slash", fromHost("%s://%s//app"), "redirects with a Location that isn't a path on the app"},
+		{"a dot before a double slash", redirect(http.StatusFound, "/.//app"), "redirects with a Location that isn't a path on the app"},
 		{"a full URL from the request's Host with an empty fragment", fromHost("%s://%s/app#"), "redirects with a fragment"},
 		{"a full URL from the request's Host with a backslash", fromHost(`%s://%s/\app`), "redirects with a Location that isn't a path on the app"},
 		{"https only", forceSSL, ""},
@@ -198,6 +199,7 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 			t.Cleanup(s.Flush)
 			s.Opened(t.Context(), "alex")
 			s.Record(t.Context(), "alex", "/", "text/html")
+			s.Record(t.Context(), "alex", "/app", "text/html") // where the redirects that keep land
 			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, path, accept string) (*http.Response, error) {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
@@ -210,6 +212,8 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 			})
 			if kept := err == nil && slices.ContainsFunc(man.Entries, func(e copies.Entry) bool { return e.Path == "/" }); kept != (tc.why == "") {
 				t.Errorf("the copy kept / %v: %+v, %v", kept, man, err)
+			} else if kept && !copies.LandsInCopy(man.Entries, testHost) {
+				t.Errorf("the copy kept / but lands on no page it holds: %+v", man)
 			}
 		})
 	}

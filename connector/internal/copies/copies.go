@@ -850,10 +850,14 @@ func Unkept(status int, h http.Header, host string, size int) string {
 }
 
 // sameOrigin reports whether a Location stays on https://host: a path, or a full URL
-// with that host. A browser reads a backslash as a slash, so one is never same-origin.
+// with that host, to a path a copy may hold (ownPath, dot segments resolved). A browser
+// reads a backslash as a slash, so one is never same-origin.
 func sameOrigin(loc, host string) bool {
 	u, err := url.Parse(loc)
 	if err != nil || loc == "" || strings.Contains(loc, `\`) {
+		return false
+	}
+	if p := (&url.URL{Path: "/"}).ResolveReference(u).Path; p != "" && !ownPath(p) {
 		return false
 	}
 	if u.Scheme == "" && u.Host == "" {
