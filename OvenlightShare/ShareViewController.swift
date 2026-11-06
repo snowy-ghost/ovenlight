@@ -49,7 +49,7 @@ final class ShareViewController: UIViewController {
               notify: () async -> Void = ShareViewController.notify) async {
         let item = await ShareItem.from(items)
         if !item.hasContent {
-            say("Ovenlight takes links and text, not files.")
+            say(ShareItem.holdsAFile(items) ? "Ovenlight takes links and text, not files." : "Ovenlight found no link or text in this share.")
         } else if (try? handoff.write(item)) != nil {
             // Before Done: once the extension ends, the system can end it before the way back is queued.
             await notify()

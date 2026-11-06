@@ -61,6 +61,17 @@ extension ShareItem {
         return ShareItem(title: title, text: text, url: url)
     }
 
+    /// Whether a share brought a file, which this version doesn't take: one named by its URL, or
+    /// anything that's neither text nor a link.
+    static func holdsAFile(_ inputs: [NSExtensionItem]) -> Bool {
+        inputs.contains { input in
+            (input.attachments ?? []).contains { provider in
+                provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                    || ![UTType.plainText, .url].contains { provider.hasItemConformingToTypeIdentifier($0.identifier) }
+            }
+        }
+    }
+
     /// A text read only so far, so a huge one never loads whole: far past a field, so one cut
     /// here is still too long once its edges are trimmed. One that comes as no file (an app
     /// that hands over a string object) loads whole, and is cut to a field all the same.
