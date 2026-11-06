@@ -653,13 +653,12 @@ class MembershipNode(
     /**
      * tsnet asks for a sign-in page only as the node starts, so an owner node whose key expires
      * while it runs would wait at NeedsLogin with no page. After some polls like that it asks
-     * once, and the page shows up in the status as at first sign-in. It waits longer than a
-     * guest's count, since the first sign-in's own page can take a few seconds.
+     * ([asksForSignInPage]), and the page shows up in the status as at first sign-in.
      */
     private fun watchOwnerLogin(status: TailnetStatus, node: TailnetNode) {
         val noPage = status.backendState == "NeedsLogin" && status.authURL.isEmpty()
         loginLostPolls = if (noPage) loginLostPolls + 1 else 0
-        if (loginLostPolls != 10) return
+        if (!asksForSignInPage(atPoll = loginLostPolls)) return
         log("owner: needs a login and has no sign-in page, asking for one")
         scope.launch(io) { runCatching { node.loginInteractive() } }
     }
@@ -823,6 +822,15 @@ class MembershipNode(
 
     /** A session through the node for Keep Warm's copy downloads (see [TailnetClients.copySession]). */
     fun copySession(): Send? = if (node == null) null else clients.copySession(routeKey)
+
+    companion object {
+        /**
+         * Whether an owner node asks for a sign-in page at poll [atPoll] of a run that found none:
+         * every ten, so an ask that failed, or whose page never came, goes again. Longer
+         * than a guest's count, since the first sign-in's own page can take a few seconds.
+         */
+        fun asksForSignInPage(atPoll: Int): Boolean = atPoll > 0 && atPoll % 10 == 0
+    }
 }
 
 /**
