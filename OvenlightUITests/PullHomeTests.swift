@@ -148,6 +148,7 @@ final class PullHomeTests: XCTestCase {
     /// A page on this Mac's loopback, which debug builds open directly.
     private func serve() async throws -> UInt16 {
         let listener = try NWListener(using: .tcp, on: .any)
+        let answers = self.answers
         let page = Data("""
             HTTP/1.1 200 OK\r
             Content-Type: text/html\r
@@ -157,7 +158,7 @@ final class PullHomeTests: XCTestCase {
             """.utf8)
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [answers] _, _, _, _ in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
                 let holding = answers.withLock { state in
                     if state.holding { state.open.append(connection) }
                     return state.holding
