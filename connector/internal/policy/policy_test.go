@@ -742,6 +742,8 @@ func TestRemovalKeepsACommentBetweenWhatGoes(t *testing.T) {
 }
 `
 	nas := `		{"src": ["autogroup:member"], "dst": ["tag:nas"], "ip": ["tcp:445"]}`
+	ownLast := strings.Replace(coach, "/* end */", "", 1)
+	owner, guest := `{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]}`, `{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]}`
 	kept := `{
 	"tagOwners": {
 		"tag:nas": ["autogroup:admin"]
@@ -749,8 +751,11 @@ func TestRemovalKeepsACommentBetweenWhatGoes(t *testing.T) {
 	"grants": [
 `
 	for name, c := range map[string][2]string{"trailing commas": {in, want}, "no trailing commas": {noTrailing.Replace(in), noTrailing.Replace(want)},
-		"a comment after a rule, a kept rule before": {tagOwners + nas + ",\n" + coach, kept + nas + "\n/* end */\n\t]\n}\n"},
-		"a comment after a rule, the rules alone":    {tagOwners + coach, kept + "/* end */\n\t]\n}\n"}} {
+		"a comment after a rule, a kept rule before":                                {tagOwners + nas + ",\n" + coach, kept + nas + "\n/* end */\n\t]\n}\n"},
+		"a comment after a rule, the rules alone":                                   {tagOwners + coach, kept + "/* end */\n\t]\n}\n"},
+		"a comment after a rule, a kept rule before, the last rule on its own line": {tagOwners + nas + ",\n" + ownLast, kept + nas + "\n\t]\n}\n"},
+		"a comment after a rule, the rules alone, the last rule on its own line":    {tagOwners + ownLast, kept + "\t]\n}\n"},
+		"one line": {`{"grants": [` + nas[2:] + `, ` + owner + `, /*owner*/ ` + guest + `]}`, `{"grants": [` + nas[2:] + ` /*owner*/ ]}`}} {
 		got, _, _, err := Plan([]byte(c[0]), untaggedDevices, caseConfig(nil, oneApp))
 		if err != nil || string(got) != c[1] {
 			t.Errorf("%s: %v\n%s\nwant\n%s", name, err, got, c[1])

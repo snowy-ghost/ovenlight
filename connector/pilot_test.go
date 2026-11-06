@@ -96,8 +96,8 @@ type fakeRelay struct {
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
 	replaced map[string]string
-	// passes is the pass check-ins and stops under each proof answer, as the relay answers
-	// a Play purchase's.
+	// passes is the pass check-ins under each proof answer, as the relay answers a Play
+	// purchase's.
 	passes map[string]string
 	// alertedAt, when set, is the relay's alertedAt on every check-in, empty or not, and
 	// stop it takes, until one echoes it, as the relay answers it. lostAnswers is how many
@@ -342,7 +342,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			if newer := f.replaced[sent.Proof]; newer != "" {
 				reply["proof"] = newer
 			}
-			if pass := f.passes[sent.Proof]; pass != "" && strings.HasPrefix(r.URL.Path, "/v1/heartbeat") {
+			if pass := f.passes[sent.Proof]; pass != "" && r.URL.Path == "/v1/heartbeat" {
 				reply["pass"] = pass
 			}
 			f.mu.Unlock()
