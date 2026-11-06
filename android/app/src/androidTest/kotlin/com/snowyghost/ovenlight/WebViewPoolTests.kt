@@ -35,6 +35,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
+import java.time.Instant
 import java.util.UUID
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -339,6 +340,36 @@ class WebViewPoolTests {
         assertEquals(shareTo(app).url, onMain { page.view.url })
         assertEquals("tried again over the share", 1, downLoads.get())
         assertNull(pool.shareFailure.value)
+    }
+
+    /**
+     * A share during the load a wait for a down app ended in takes the tries left, rather than a
+     * fresh set: the app's error comes after as many tries as without the share. With no copy,
+     * as on iPhone: a copy would stand in for the error, and load its page through the answers.
+     */
+    @Test
+    fun testAShareDuringAnAppDownRetryTakesOnlyTheTriesLeft() {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val starts = AtomicInteger()
+        val shares = AtomicInteger()
+        val page = open(app) { request ->
+            when {
+                request.url.path == "/share" -> appDown().also { shares.incrementAndGet() }
+                request.isForMainFrame -> {
+                    starts.incrementAndGet()
+                    Thread.sleep(1_000)
+                    appDown()
+                }
+                else -> null
+            }
+        }
+        // Inside the load the first wait ended in.
+        waitFor("the app tried again", 30_000) { starts.get() == 2 }
+        Thread.sleep(300)
+        onMain { page.share(shareTo(app)) }
+        waitFor("the app's error", 30_000) { onMain { page.loadError.value != null } }
+        assertEquals("the share started the tries over", AppLoadGate.appDownRetries.size + 2, starts.get() + shares.get())
     }
 
     /** A first load that fails goes on as the app's own start page, with the share gone. */
@@ -1043,14 +1074,17 @@ class WebViewPoolTests {
         )
         onMain { pool.guests = GuestManager(nodes, registry, Router(), scope, SystemClock::uptimeMillis, log = {}) }
         val host = "laptop.tailabc123.ts.net"
-        val shared = AtomicBoolean(true)
+        // 0: shared, 1: the computer doesn't answer, 2: the owner stopped sharing it.
+        val answer = AtomicInteger(0)
         clients.anyStatus = status("Running", peers = """"k1":{"HostName":"laptop","DNSName":"$host.","Online":true,"UserID":1}""")
         clients.respond = { request ->
             when (request.url.encodedPath) {
                 "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Sam"}""".toByteArray())
-                "/__ovenlight/whoami" ->
-                    if (shared.get()) FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
-                    else FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                "/__ovenlight/whoami" -> when (answer.get()) {
+                    0 -> FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
+                    1 -> null
+                    else -> FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                }
                 else -> if (request.method == "HEAD") FetchResponse(200) else null
             }
         }
@@ -1066,14 +1100,96 @@ class WebViewPoolTests {
         val app = onMain { registry.apps.single() }
         val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
         waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
-        // The owner stops sharing it. Only the calls' look: the live check would swap the page for its copy.
-        shared.set(false)
+        // Its calls miss and a look can't reach the computer, so the page is failing. Only the calls' look: the live check would swap the page for its copy.
+        answer.set(1)
         onMain {
             pool.onScreen = app.id
             page.endLiveCheck()
             pool.called(page.routeKey, Discovery.normalizedHost(app.host), reached = false)
         }
-        waitFor("the app goes", 6_000) { onMain { registry.apps.none { it.id == app.id } } }
+        waitFor("the page failing", 15_000) { onMain { page.calls.value.failing } }
+        val live = onMain { page.backLive.value }
+        // The owner stops sharing it: the app goes, and the page isn't called live again as it does.
+        answer.set(2)
+        waitFor("the app goes", 10_000) { onMain { registry.apps.none { it.id == app.id } } }
+        Thread.sleep(500)
+        assertEquals("live again", live, onMain { page.backLive.value })
+    }
+
+    /**
+     * The same look while the app's invite is still being claimed leaves the app and its calls
+     * failing, rather than counting the computer reached: the claim goes on, and "not invited" is
+     * what the computer says until it lands.
+     */
+    @Test
+    fun testALivePagesLookWhileItsInviteIsBeingClaimedKeepsCantReach() {
+        val registry = AppRegistry(
+            File(temp.root, "guest-apps"), session = { null },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) {}
+                override suspend fun delete(store: UUID) {}
+                override suspend fun stores(): List<UUID> = emptyList()
+            },
+            iconPNG = { null }, scope = scope,
+        )
+        onMain { pool.guests = GuestManager(nodes, registry, Router(), scope, SystemClock::uptimeMillis, log = {}) }
+        val host = "laptop.tailabc123.ts.net"
+        // 0: shared, 1: the computer doesn't answer, 2: the owner's computer says not invited.
+        val answer = AtomicInteger(0)
+        val claimed = AtomicBoolean(true)
+        val looks = AtomicInteger(0)
+        clients.anyStatus = status("Running", peers = """"k1":{"HostName":"laptop","DNSName":"$host.","Online":true,"UserID":1}""")
+        clients.respond = { request ->
+            when (request.url.encodedPath) {
+                // Once the invite is waiting again, its claim can't land, so it stays pending.
+                "/__ovenlight/claim" -> if (claimed.get()) FetchResponse(200, """{"name":"Sam"}""".toByteArray()) else FetchResponse(503)
+                "/__ovenlight/whoami" -> when (answer.get()) {
+                    0 -> FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
+                    1 -> null
+                    else -> {
+                        looks.incrementAndGet()
+                        FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                    }
+                }
+                else -> if (request.method == "HEAD") FetchResponse(200) else null
+            }
+        }
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=$host&invite=9d8c7b6a5f" +
+                    "&key=" + "tskey-auth-" + "kGuest1-NotReal" + "&name=Recipe+Box&owner=Riley&to=Sam&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        runBlocking(Dispatchers.Main) { pool.guests.accept(invite) }
+        waitFor("joined") { onMain { pool.guests.phases.value[invite.invite] is JoinPhase.Joined } }
+        val app = onMain { registry.apps.single() }
+        // The app's host has a claim pending, as a starter copy's does.
+        claimed.set(false)
+        onMain { nodes.memberships.update(app.membershipID!!) { it.copy(pendingClaims = listOf(PendingClaim(invite, Instant.now()))) } }
+        assertTrue(onMain { pool.guests.isClaiming(app) })
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        answer.set(1)
+        onMain {
+            pool.onScreen = app.id
+            page.endLiveCheck()
+            pool.called(page.routeKey, Discovery.normalizedHost(app.host), reached = false)
+        }
+        waitFor("the page failing", 15_000) { onMain { page.calls.value.failing } }
+        val live = onMain { page.backLive.value }
+        // The computer says not invited: the look runs, and the app and its failing calls stay.
+        answer.set(2)
+        waitFor("a look", 15_000) { looks.get() >= 1 }
+        // Another look follows, as the page goes on looking while its calls fail.
+        Thread.sleep(AppLoadGate.quietRetryInterval.inWholeMilliseconds + 500)
+        onMain {
+            assertTrue("the app stays", registry.apps.any { it.id == app.id })
+            assertTrue("calls keep failing", page.calls.value.failing)
+            assertEquals("live again", live, page.backLive.value)
+        }
+        assertTrue("it looked again", looks.get() >= 2)
     }
 
     /**

@@ -1225,10 +1225,17 @@ class AppPage(
                     LiveLook.Probe -> {
                         val reach = if (nodeMayCarry) node.canReach(app) else Reach.Unreachable
                         if (mutableCalls.value.missedSince == null) return@launch
-                        // The owner stopped sharing it: Ovenlight takes the app away, as a look at the load does.
-                        if (reach == Reach.NotInvited) pool.guests.accessEnded(listOf(app))
-                        if (reach != Reach.Unreachable) return@launch callsReached()
-                        mutableCalls.value = mutableCalls.value.lookMissed()
+                        when (reach) {
+                            Reach.Reached -> return@launch callsReached()
+                            // The owner stopped sharing it: Ovenlight takes the app away, as a look at the load does.
+                            // One still being claimed stays, and its calls go on failing until the claim.
+                            Reach.NotInvited -> {
+                                pool.guests.accessEnded(listOf(app))
+                                if (!pool.guests.isClaiming(app)) return@launch
+                                mutableCalls.value = mutableCalls.value.lookMissed()
+                            }
+                            Reach.Unreachable -> mutableCalls.value = mutableCalls.value.lookMissed()
+                        }
                     }
                     LiveLook.Wait -> if (start.elapsedNow() >= AppLoadGate.nodeTimeout) mutableCalls.value = mutableCalls.value.lookMissed()
                 }

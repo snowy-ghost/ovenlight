@@ -961,8 +961,8 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         controller,
         header,
         label = copyMade?.takeIf { loaded }?.let { made ->
-            CopyLabel.of(made, app.sharedBy, looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
-        } ?: if (calls.failing) CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online) else null,
+            CopyLabel.of(made, app.sharedBy, looking, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24, online = online)
+        } ?: if (calls.failing) CopyLabel.cantReach(app.sharedBy, looking = calls.looking, online = online) else null,
     )
     val made = copyMade
     if (aboutCopy && made != null) {

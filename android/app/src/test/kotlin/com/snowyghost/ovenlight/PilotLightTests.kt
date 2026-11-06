@@ -1623,6 +1623,20 @@ class PilotLightTests {
         assertEquals("play:t1", relaunched.notificationQuestion.value)
     }
 
+    /** The question counts as asked once it was answered, so one Ovenlight ended under comes again. */
+    @Test
+    fun testTheQuestionIsMarkedAskedOnlyOnceItReturns() = runTest {
+        allowed = false
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", store.notificationQuestion.value)
+        assertNull("asked, not yet marked", preferences.getString(PilotLightStore.ASKED_KEY))
+        store.notificationsAnswered(false)
+        assertEquals("play:t1", preferences.getString(PilotLightStore.ASKED_KEY))
+    }
+
     /** Two things asking for the same owed test at once send it once: the second finds it sent. */
     @Test
     fun testTwoAsksForTheSameTestSendItOnce() = runTest {
