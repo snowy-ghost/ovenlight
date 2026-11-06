@@ -625,13 +625,17 @@ enum MailboxRefresh {
                        close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
                 .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
-        if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
-            close(app)
-            // A copy still opening counts until its open ends, and the fetch below would find it
-            // showing. The wake's limit ends the wait (`wake`).
-            await KeepWarmSession.untilClosed(app.dataStoreID)
+        // No copy opens until the record's fetch ends, which one showing would refuse.
+        let outcome: Mailbox.Outcome? = await KeepWarmSession.revoking(app.dataStoreID) {
+            if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
+                close(app)
+                // A copy still opening counts until its open ends, and the fetch below would find it
+                // showing. The wake's limit ends the wait (`wake`).
+                await KeepWarmSession.untilClosed(app.dataStoreID)
+            }
+            return await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) })
         }
-        guard let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
+        guard let outcome else { return nil }
         handle(outcome, for: app, opened: target)
         return outcome
     }

@@ -119,6 +119,8 @@ final class KeepWarmSession {
     private(set) static var showing: [UUID: Int] = [:]
     /// The stores whose copy `dropCopy` is dropping.
     private static var dropping: Set<UUID> = []
+    /// The stores whose revocation `revoking` applies, whose copy no page opens meanwhile.
+    private static var revocations: Set<UUID> = []
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -135,7 +137,7 @@ final class KeepWarmSession {
     /// runs for each change the copy turns down. Its one caller opens one copy at a time (see
     /// `WebCoordinator.showCopy`).
     func open(appName: String, refused: @escaping @Sendable () -> Void = {}) async -> Date? {
-        guard server == nil else { return nil }
+        guard server == nil, !Self.revocations.contains(app.dataStoreID) else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
         abandoned = false
@@ -332,6 +334,16 @@ final class KeepWarmSession {
             asked[id] = nil
             refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
+    }
+
+    /// Runs `revocation` with no page opening the store's copy meanwhile: an open then comes to
+    /// nothing, so the live app or Can't Reach shows. One begun during a revocation's wait for
+    /// the copy to close would keep it showing, and its fetch from running, until the wake's
+    /// limit ended it, leaving the revoked copy to open again.
+    static func revoking<T>(_ id: UUID, _ revocation: () async -> T) async -> T {
+        let inserted = revocations.insert(id).inserted
+        defer { if inserted { revocations.remove(id) } }
+        return await revocation()
     }
 
     /// Runs another fetch of a store's copy (the mailbox's) as one of these: never while a

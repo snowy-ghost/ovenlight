@@ -524,9 +524,10 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
-    /// A wake ends within its limit though the copy stays showing: a second open, begun while
-    /// the one the revocation closed was still under way, keeps the count up for as long as
-    /// its page shows, and iOS wakes an app that overruns less often.
+    /// A wake ends within its limit, and with the revocation applied: no copy opens while its
+    /// store's revocation is under way, so a second open, begun while the one the revocation
+    /// closed was still under way, can't keep the copy showing past the limit and keep the
+    /// revoked copy for the next open.
     @MainActor
     func testAWakeEndsInItsLimitThoughAnotherOpenKeepsTheCopyShowing() async throws {
         let host = "reopen-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
@@ -560,23 +561,26 @@ final class MailboxFetchTests: XCTestCase {
         let record = try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey)
         let mailbox: Mailbox = self.mailbox, closedFirst = FirstResult<Void>()
         let wake = Task {
-            await MailboxRefresh.wake(record, within: .seconds(1)) {
+            await MailboxRefresh.wake(record, within: .seconds(5)) {
                 await MailboxRefresh.revoke($0, mailbox: mailbox) { _ in first.close(); closedFirst.offer(()) }
             }
         }
         await closedFirst.value
         let reopening = Task { await second.open(appName: app.name) }
-        while KeepWarmSession.showing[id] != 2 { await Task.yield() }
+        // An open let through would wait at the fetch count with the first.
+        let refused = await FirstResult<Bool>.ended(Task { _ = await reopening.value }) { try? await Task.sleep(for: .seconds(2)) }
         release.signal()
+        XCTAssertTrue(refused, "a copy opened while its revocation was under way")
         let ended = await FirstResult<Bool>.ended(Task { _ = await wake.value }) { try? await Task.sleep(for: .seconds(10)) }
         XCTAssertTrue(ended, "the wake waited on the copy past its limit")
-        let made = await opening.value
+        let woke = await wake.value
+        XCTAssertEqual(woke, .newData, "the revocation was applied")
+        let made = await opening.value, shown = await reopening.value
         XCTAssertNil(made, "the open the revocation closed came to nothing")
-        let shown = await reopening.value
-        XCTAssertNotNil(shown)
-        XCTAssertEqual(KeepWarmSession.showing[id], 1, "the second open shows the copy")
+        XCTAssertNil(shown, "the open begun during the revocation came to nothing")
         second.close()
-        _ = await wake.value
+        XCTAssertNil(KeepWarmSession.showing[id])
+        XCTAssertNil(store.copy(for: id, now: now), "the revoked copy is still there to open")
     }
 
     /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
