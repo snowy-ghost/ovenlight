@@ -860,9 +860,9 @@ class PushRegistration(
      * Whether a removal's answer is the last: any but the connector's own failure (5xx) or its
      * not knowing this phone's node yet (`unknown_caller`), each worth another try. Through
      * the owner's node an answer without Pilot Light from a computer that took this phone's
-     * registration isn't either: it may have been rolled back to 1.1.3, which its next update
-     * brings back with the registration. A guest's node, which stays while one is owed, isn't
-     * kept for that.
+     * registration isn't either: it may have been rolled back to a connector without Pilot Light,
+     * which its next update brings back with the registration. A guest's node, which stays while
+     * one is owed, isn't kept for that.
      */
     private fun removalAnswered(outcome: Outcome?, owed: Pending): Boolean = when (outcome) {
         null -> false
