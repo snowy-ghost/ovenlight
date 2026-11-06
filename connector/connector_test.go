@@ -974,6 +974,12 @@ func TestKeepWarmSettingStaysWithItsApp(t *testing.T) {
 	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != "" || !strings.Contains(logs.String(), "ignoring the Keep Warm setting") {
 		t.Errorf("the old shape: %+v, %v, %q", cfg, err, logs.String())
 	}
+	// A hand-edited value that isn't a setting is ignored too, rather than stopping every app.
+	logs.Reset()
+	os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"keepWarm": "Owner", "name": "Coach", "port": 4317}}`), 0o600)
+	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != "" || !strings.Contains(logs.String(), `ignoring the Keep Warm setting "Owner"`) {
+		t.Errorf("an unknown value: %+v, %v, %q", cfg, err, logs.String())
+	}
 }
 
 func TestSlugAndValidation(t *testing.T) {
