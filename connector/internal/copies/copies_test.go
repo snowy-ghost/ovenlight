@@ -1263,3 +1263,53 @@ func TestRedirectResolvesAgainstThePageThatAnswered(t *testing.T) {
 		t.Errorf("man = %+v, err = %v", man, err)
 	}
 }
+
+// Keeps is what the member's next Build finds with the app unchanged, from the member's
+// file as well as from memory.
+func TestKeepsIsWhatTheNextBuildFinds(t *testing.T) {
+	var mode atomic.Value // how the app answers /: "", "refuse" or "dead end"
+	mode.Store("")
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch m := mode.Load().(string); {
+		case r.URL.Path == "/" && m == "refuse":
+			w.WriteHeader(http.StatusForbidden)
+		case r.URL.Path == "/" && m == "dead end":
+			http.Redirect(w, r, "/home", http.StatusFound) // to a path the copy doesn't hold
+		default:
+			w.Write([]byte("page"))
+		}
+	})
+	s, c := storeIn(t)
+	build := func(m string) {
+		mode.Store(m)
+		c.add(Fresh + time.Minute)
+		s.Build(t.Context(), "sam", host, nil, a.fetchAs("sam"))
+	}
+	check := func(step string, want bool) {
+		t.Helper()
+		s.Flush()
+		again := newStore(s.dir)
+		again.Now = c.Now
+		if got, reopened := s.Keeps("sam", host), again.Keeps("sam", host); got != want || reopened != want {
+			t.Errorf("%s: %v, reopened %v, want %v", step, got, reopened, want)
+		}
+	}
+	check("never opened", false)
+	opens(t, s, "sam", "/", "text/html")
+	check("opened, never built", false)
+	build("")
+	check("built", true)
+	build("refuse")
+	check("refused for a moment", true)
+	c.add(refusalGrace)
+	build("refuse")
+	check("refused 10 minutes apart", false)
+	build("")
+	check("answered again", true)
+	build("dead end")
+	check("a start page leading to a page the copy doesn't hold", false)
+	build("")
+	check("answered again after the dead end", true)
+	c.add(requestTTL + time.Hour)
+	check("not opened for 30 days", false)
+}

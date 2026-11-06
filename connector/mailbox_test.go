@@ -5525,6 +5525,24 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 				w.t.Fatalf("Sam's copy with the start page refused: %d", code)
 			}
 		}, mailbox.KindOff},
+		{"the registration goes, then 30 days without Sam opening the app", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			st, id := w.d.node("coach").copies, Guest{Person: w.sam}.UserID()
+			rs, _ := st.Requests(id)
+			st.SetRequests(id, rs, w.clock.now().Add(-31*24*time.Hour))
+		}, mailbox.KindOff},
+		{"the registration goes, then Sam's start page leads to a page the copy doesn't hold", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			w.apps["coach"].rootMoved.Store(true)
+			w.write("coach")
+			if code := w.send("coach", w.dev, http.MethodGet, copyPath, "").Code; code != http.StatusNotFound {
+				w.t.Fatalf("Sam's copy with / leading to a page it doesn't hold: %d", code)
+			}
+		}, mailbox.KindOff},
 		{"DC-CON4-2: an off owed for a build that found no copy, a restart, then the registration goes", func(w world) {
 			owed(w, noCopy)
 			restart(w)
