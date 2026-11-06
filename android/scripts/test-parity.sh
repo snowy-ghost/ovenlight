@@ -138,8 +138,7 @@ testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's 
 testTheExtensionsDoneWaitsForTheOutcome  # iPhone only: the share extension's Done waits for its NSItemProvider loads. Android's ShareActivity reads its Intent at once and has no button
 testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 testTheExtensionsDoneWaitsForTheWayBack  # iPhone only, as testTheExtensionsDoneWaitsForTheOutcome: Android's ShareActivity opens Ovenlight itself, with no notification to queue
-testNoAnswerOnRecordOwesTheQuestionsAgain       # iPhone only: a restore from a backup brings back no answer on record. Android's allowBackup is false, so none returns to ask again
-testTheQuestionIsMarkedAskedOnlyOnceItReturns   # iPhone only, as above: Android has no provisional state, and NOTIFICATIONS_OFF is shown live
+testNoAnswerOnRecordOwesTheQuestionsAgain       # iPhone only: a flag carried over a restore or Reset All Settings, while iOS holds no authorization, owes the questions again. Android's per-app Notifications switch and live NOTIFICATIONS_OFF line ask Android or open Settings whatever its flags say
 testAStopDuringAStartLeavesTheFrontProxyStopped  # iPhone only: no front proxy. Android's one proxy routes each view by its key to its node (AppPage, Core.setRoute)
 testALogoutKeepsTheFrontProxyStopped  # iPhone only, as above. Android's logout drops its views at the start and again at the end (testLoggingOutDropsTheViewsMadeMeanwhile), and a view made between the two may load through the node on its way out on purpose, since its membership is still live
 testALogoutBetweenTheCheckAndTheStartKeepsTheFrontProxyStopped  # iPhone only, as above
