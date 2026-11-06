@@ -747,7 +747,10 @@ policy backups and the control socket. Only you can read them:
   Windows included, and only you can use it. On macOS and Linux its mode is 600. Windows
   can't be relied on to check a socket file's access list when a client connects (in
   testing it didn't), so there the connector asks Windows which process is calling, and
-  refuses any that doesn't run as you.
+  refuses any that doesn't run as you, or that runs sandboxed: below medium integrity, or
+  in an AppContainer. Some coding agents' sandboxes on Windows run commands in an
+  AppContainer, so there the agent runs `ovenlight` commands outside its sandbox, with
+  your approval, as it does for other commands that reach outside your project.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network

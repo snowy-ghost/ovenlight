@@ -1,0 +1,40 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+// securityMandatoryMediumRID is SECURITY_MANDATORY_MEDIUM_RID, the integrity level of a
+// normal Windows process.
+const securityMandatoryMediumRID = 0x2000
+
+// sandboxKind names the Windows sandbox a process runs in, from its token's AppContainer
+// flag and integrity level, or returns "" for none. The connector takes no commands from a
+// sandboxed process, or the process would escape its sandbox by minting invites and driving
+// the owner's apps: checkPeer refuses one, and the CLI says why before dialing.
+func sandboxKind(appContainer bool, integrity uint32) string {
+	switch {
+	case appContainer:
+		return "an AppContainer"
+	case integrity < securityMandatoryMediumRID:
+		return "below medium integrity"
+	}
+	return ""
+}
+
+// peerRefusal is checkPeer's decision on Windows, given what the client's token says.
+func peerRefusal(sameUser, appContainer bool, integrity uint32) error {
+	if !sameUser {
+		return errors.New("the client runs as another user")
+	}
+	if which := sandboxKind(appContainer, integrity); which != "" {
+		return fmt.Errorf("the client is sandboxed: %s (integrity 0x%x)", which, integrity)
+	}
+	return nil
+}
+
+// sandboxedError is what the CLI says instead of dialing from inside a sandbox.
+func sandboxedError(which string) error {
+	return fmt.Errorf("This command runs in a Windows sandbox (%s), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.", which)
+}
