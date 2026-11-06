@@ -226,9 +226,7 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == siteManifestPath {
-		rec.Header().Set("Content-Type", "application/json")
-		rec.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(rec).Encode(n.siteManifest())
+		writeJSON(rec, http.StatusOK, n.siteManifest())
 		return
 	}
 	if c.Role == RoleGuest && n.host != nil && fromAppPage(r) {
