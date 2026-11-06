@@ -657,7 +657,7 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 		}
 		judge := func(size int) {
 			if unkept == "" {
-				if unkept = copies.Unkept(resp.StatusCode, resp.Header, home.Host, size); unkept != "" {
+				if unkept = copies.Unkept(page.RequestURI(), resp.StatusCode, resp.Header, home.Host, size); unkept != "" {
 					unkeptAt = page.RequestURI()
 				}
 			}

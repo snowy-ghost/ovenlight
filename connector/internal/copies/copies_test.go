@@ -1019,7 +1019,7 @@ func TestSameOrigin(t *testing.T) {
 		"https://coach.tail1.ts.net:8443/x": false, "": false, "javascript:alert(1)": false,
 		`/\evil.example.com/`: false, `\\evil.example.com/`: false, `\/evil.example.com/`: false,
 	} {
-		if got := sameOrigin(loc, host); got != want {
+		if got := sameOrigin("/", loc, host); got != want {
 			t.Errorf("%q: %v, want %v", loc, got, want)
 		}
 	}
@@ -1238,5 +1238,28 @@ func TestLandsInCopy(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("%s: still following", name)
 		}
+	}
+}
+
+// A relative Location resolves against the page that answered, as a browser resolves it:
+// /docs/ redirecting to .//intro leads to /docs//intro, a path a copy holds.
+func TestRedirectResolvesAgainstThePageThatAnswered(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.Redirect(w, r, "/docs/", http.StatusFound)
+		case "/docs/":
+			w.Header().Set("Location", ".//intro")
+			w.WriteHeader(http.StatusFound)
+		default:
+			w.Write([]byte("intro"))
+		}
+	})
+	opens(t, s, "sam", "/docs/", "text/html")
+	s.Record(t.Context(), "sam", "/docs//intro", "text/html")
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || !LandsInCopy(man.Entries, host) {
+		t.Errorf("man = %+v, err = %v", man, err)
 	}
 }

@@ -367,7 +367,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	status := quote(clip(resp.Status, 80)) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
-		if c.unkept = copies.Unkept(resp.StatusCode, resp.Header, homeURL(app.Port, host).Host, len(body)); c.unkept != "" {
+		if c.unkept = copies.Unkept("/", resp.StatusCode, resp.Header, homeURL(app.Port, host).Host, len(body)); c.unkept != "" {
 			c.unkeptAt = "/"
 		} else if resp.StatusCode >= 300 {
 			_, _, c.unkeptAt, c.unkept, _ = fetchHome(app, host, quote) // a copy holds the page / leads to
