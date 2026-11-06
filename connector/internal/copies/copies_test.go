@@ -997,7 +997,7 @@ func TestOldPathsAreNotAskedAgain(t *testing.T) {
 
 func TestOversizedBodiesAreLeftOut(t *testing.T) {
 	s, _ := storeIn(t)
-	big := bytes.Repeat([]byte("x"), maxBody+1)
+	big := bytes.Repeat([]byte("x"), MaxBody+1)
 	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/big" {
 			w.Write(big)
@@ -1113,7 +1113,7 @@ func TestTheStartPageComesFirst(t *testing.T) {
 	var broken atomic.Bool
 	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
-			w.Write(bytes.Repeat([]byte("p"), maxBody)) // four of these fill the copy
+			w.Write(bytes.Repeat([]byte("p"), MaxBody)) // four of these fill the copy
 			return
 		}
 		time.Sleep(200 * time.Millisecond)

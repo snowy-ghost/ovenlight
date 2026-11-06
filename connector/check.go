@@ -142,7 +142,7 @@ func checkApp(app App, host string, quote func(string) string) []Check {
 	// A wide bind leaves the pages as they are, so their findings come with it.
 	if !slices.ContainsFunc(checks, func(c Check) bool { return c.Status == statusFail && c.ID != "bind-address" }) {
 		var found []Check
-		page, body, _, found = fetchHome(app, host, quote)
+		page, body, _, _, found = fetchHome(app, host, quote)
 		checks = append(checks, found...)
 		if page != nil {
 			viewport, hrefs := parseLayout(body)
@@ -638,42 +638,45 @@ func isLocalHost(host string) bool {
 
 // fetchHome reads the home page as the phone does: GET / with the tailnet Host,
 // following redirects that stay on the app. It returns the page's URL and body, nil
-// when there is no page to read, the first path on the way that answered no-store, and
-// checks on how it got there.
-func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ []byte, noStore string, _ []Check) {
+// when there is no page to read, the first path on the way whose answer no copy keeps
+// and why (copies.Unkept), and checks on how it got there.
+func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ []byte, unkeptAt, unkept string, _ []Check) {
 	home := homeURL(app.Port, host)
 	page := home
 	for hops := 0; ; hops++ {
 		req, err := appRequest(app, host, page.RequestURI())
 		if err != nil {
-			return nil, nil, noStore, []Check{{ID: "home-page", Status: statusFail, Message: err.Error()}}
+			return nil, nil, unkeptAt, unkept, []Check{{ID: "home-page", Status: statusFail, Message: err.Error()}}
 		}
 		resp, err := appClient.Do(req)
 		if err != nil {
-			return nil, nil, noStore, []Check{{ID: "home-page", Status: statusFail, Message: "GET " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
+			return nil, nil, unkeptAt, unkept, []Check{{ID: "home-page", Status: statusFail, Message: "GET " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, copies.MaxBody+1)) // all a copy keeps, to tell one too long
 		resp.Body.Close()
 		if err != nil {
-			return nil, nil, noStore, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
+			return nil, nil, unkeptAt, unkept, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
-		if noStore == "" && copies.NoStore(resp.Header) {
-			noStore = page.RequestURI()
+		if unkept == "" {
+			if unkept = copies.Unkept(resp.StatusCode, resp.Header, host, len(body)); unkept != "" {
+				unkeptAt = page.RequestURI()
+			}
 		}
+		body = body[:min(len(body), maxMetaBody)]
 		location := resp.Header.Get("Location")
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 && location != "" {
 			next, err := page.Parse(location)
 			if err != nil {
-				return nil, nil, noStore, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %s, which isn't a URL", quote(clip(page.RequestURI(), 80)), quote(clip(location, 80))),
+				return nil, nil, unkeptAt, unkept, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %s, which isn't a URL", quote(clip(page.RequestURI(), 80)), quote(clip(location, 80))),
 					Fix: "Redirect to a relative path, such as /app.", Actor: actorAgent}}
 			}
 			if c := redirectCheck(page, next, home, quote); c != nil {
-				return nil, nil, noStore, []Check{*c}
+				return nil, nil, unkeptAt, unkept, []Check{*c}
 			}
 			if hops == maxRedirects {
-				return nil, nil, noStore, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET / redirects more than %d times", maxRedirects),
+				return nil, nil, unkeptAt, unkept, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET / redirects more than %d times", maxRedirects),
 					Fix: "Make / lead to a page in a redirect or two.", Actor: actorAgent}}
 			}
 			page = next
@@ -684,7 +687,7 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 			checks = append(checks, Check{ID: "redirect", Status: statusOK, Message: "GET / redirects to " + quote(clip(page.RequestURI(), 80)) + ", on the app's own host"})
 		}
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return nil, nil, noStore, append(checks, Check{ID: "home-page", Status: statusFail, Message: "the home page, " + quote(clip(page.RequestURI(), 80)) + ", returned " + quote(clip(resp.Status, 80)) + withoutOwner(app, host),
+			return nil, nil, unkeptAt, unkept, append(checks, Check{ID: "home-page", Status: statusFail, Message: "the home page, " + quote(clip(page.RequestURI(), 80)) + ", returned " + quote(clip(resp.Status, 80)) + withoutOwner(app, host),
 				Fix: "Ovenlight opens the app at /, so / must lead to a page.", Actor: actorAgent})
 		}
 		contentType := resp.Header.Get("Content-Type")
@@ -692,11 +695,11 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 			contentType = http.DetectContentType(body)
 		}
 		if mediaType, _, _ := mime.ParseMediaType(contentType); mediaType != "text/html" && mediaType != "application/xhtml+xml" {
-			return nil, nil, noStore, append(checks, Check{ID: "home-page", Status: statusWarn,
+			return nil, nil, unkeptAt, unkept, append(checks, Check{ID: "home-page", Status: statusWarn,
 				Message: fmt.Sprintf("the home page, %s, is %s, not HTML, so its layout wasn't checked", quote(clip(page.RequestURI(), 80)), orDash(quote(clip(mediaType, 80)))),
 				Fix:     "Ovenlight opens the app at /, so / should lead to a web page.", Actor: actorAgent})
 		}
-		return page, body, noStore, checks
+		return page, body, unkeptAt, unkept, checks
 	}
 }
 

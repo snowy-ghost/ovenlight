@@ -34,8 +34,8 @@ type Check struct {
 	Actor   string `json:"actor,omitempty"`
 	URL     string `json:"url,omitempty"`
 
-	unanswered   string // the request the app didn't answer, for checkApp
-	startNoStore string // the first page from / to the start page that answered no-store, for appChecks
+	unanswered       string // the request the app didn't answer, for checkApp
+	unkeptAt, unkept string // the first page from / to the start page that no copy keeps, and why (copies.Unkept), for appChecks
 }
 
 const (
@@ -218,19 +218,26 @@ func appChecks(app App, host string, quote func(string) string) []Check {
 	checks = append(checks, Check{ID: "port-listening", App: app.Slug, Status: statusOK, Message: addr + " accepts connections"})
 	up := upstreamCheck(app, host, quote)
 	checks = append(checks, bindCheck(app), up)
-	if up.startNoStore != "" && app.KeepWarm != keepWarmOff {
-		msg := fmt.Sprintf("%s's start page answers with Cache-Control: no-store, so no phone keeps a copy of it for when this computer can't be reached", app.Name)
-		if up.startNoStore != "/" {
-			msg = fmt.Sprintf("%s's / redirects to %s, which answers with Cache-Control: no-store, so no phone keeps a copy of its start page for when this computer can't be reached",
-				app.Name, quote(clip(up.startNoStore, 80)))
+	if up.unkept != "" && app.KeepWarm != keepWarmOff {
+		msg := fmt.Sprintf("%s's start page %s, so no phone keeps a copy of it for when this computer can't be reached", app.Name, up.unkept)
+		if up.unkeptAt != "/" {
+			msg = fmt.Sprintf("%s's / redirects to %s, which %s, so no phone keeps a copy of its start page for when this computer can't be reached",
+				app.Name, quote(clip(up.unkeptAt, 80)), up.unkept)
 		}
-		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent, Message: msg, Fix: noCacheFix})
+		fix := keepableFix
+		if up.unkept == copies.WhyNoStore {
+			fix = noCacheFix
+		}
+		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent, Message: msg, Fix: fix})
 	}
 	return checks
 }
 
 // noCacheFix is what to send instead of no-store, so Keep Warm can keep an answer.
 const noCacheFix = "Send Cache-Control: no-cache instead of no-store for pages and data that hold no secret: they stay as fresh, and each phone's copy keeps them."
+
+// keepableFix is what makes a start page one a copy keeps, for the rest of what copies.Unkept says.
+const keepableFix = "Have / lead to a page a copy can keep: a 200 under 8 MB that isn't a stream. Redirect on the way only with 301, 302, 303, 307 or 308, to a path on the app such as /app, with no # and no query that may hold a secret."
 
 // accepts reports whether something accepts a connection on the port at host.
 func accepts(host string, port int) bool {
@@ -346,7 +353,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 			return nil, "", err
 		}
 		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, copies.MaxBody+1)) // all a copy keeps, to tell one too long
 		return resp, string(body), nil
 	}
 	resp, body, err := answer(host)
@@ -359,10 +366,10 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	status := quote(clip(resp.Status, 80)) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
-		if copies.NoStore(resp.Header) {
-			c.startNoStore = "/"
+		if c.unkept = copies.Unkept(resp.StatusCode, resp.Header, host, len(body)); c.unkept != "" {
+			c.unkeptAt = "/"
 		} else if resp.StatusCode >= 300 {
-			_, _, c.startNoStore, _ = fetchHome(app, host, quote) // a copy holds the page / leads to
+			_, _, c.unkeptAt, c.unkept, _ = fetchHome(app, host, quote) // a copy holds the page / leads to
 		}
 		return c
 	}
