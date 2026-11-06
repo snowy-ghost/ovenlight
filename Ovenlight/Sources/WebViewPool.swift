@@ -1465,6 +1465,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if !hasLoadedOnce { appIsDown() }
             return
         }
+        // As the first page, a share answered with no content leaves nothing on screen: the
+        // app has it, and its start page comes instead of WebKit's interrupted load.
+        if shareStarted, !hasLoadedOnce, let status = http?.statusCode, [204, 205].contains(status) {
+            decisionHandler(.cancel)
+            start(.page(app.startURL))
+            return
+        }
         if app.isShared, http?.statusCode == 403 {
             let app = app
             Task { await GuestManager.shared.verifyAccess(to: app) }

@@ -2277,6 +2277,22 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(webView.url?.path, "/share")
     }
 
+    /// As the first page, a 204 leaves nothing on screen, so the app's start page comes.
+    func testAShareTheAppAnswersWithNoContentAsTheFirstPageLeavesTheAppsStart() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "", noContent: true)])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let started = await within { server.requests(to: "/") == 1 && coordinator.hasLoadedOnce }
+        XCTAssertTrue(started, "the app's start page never came")
+        XCTAssertNil(coordinator.loadError)
+        XCTAssertNil(coordinator.pendingShare)
+        XCTAssertEqual(webView.url?.path, "/")
+        XCTAssertFalse(webView.canGoBack, "Back goes to the share")
+        XCTAssertEqual(server.requests(to: "/share"), 1)
+    }
+
     /// The app answering a share with 204 has the words and shows nothing: the share is done, the
     /// page stays, and neither a failure after it nor a share after it is told as nothing sent.
     func testAShareTheAppAnswersWithNoContentIsntCalledFailed() async throws {
