@@ -170,12 +170,23 @@ func handleMCP(msg rpcMessage, p *paths) (any, *rpcError) {
 		if err := json.Unmarshal(msg.Params, &params); err != nil {
 			return nil, &rpcError{-32602, "invalid params"}
 		}
-		data, err := callTool(params.Name, params.Arguments, p)
+		var data any
+		var err error
+		if params.Name != "guide" {
+			err = refuseSandboxed() // before the tool reads the connector's files
+		}
+		if err == nil {
+			data, err = callTool(params.Name, params.Arguments, p)
+		}
 		if errors.Is(err, errUnknownTool) {
 			return nil, &rpcError{-32602, err.Error()}
 		}
 		if err != nil {
-			return map[string]any{"content": []map[string]any{{"type": "text", "text": err.Error()}}, "isError": true}, nil
+			text := err.Error()
+			if sandboxed := (sandboxedError{}); errors.As(err, &sandboxed) {
+				text = sandboxed.mcp()
+			}
+			return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": true}, nil
 		}
 		text, ok := data.(string) // prose, such as the guide, goes as written
 		if !ok {

@@ -11,6 +11,9 @@ import (
 // MkdirPrivate makes dir and any missing parents, enterable only by the owner.
 func MkdirPrivate(dir string) error { return os.MkdirAll(dir, 0o700) }
 
+// LabelPrivate is for Windows, whose sandboxed programs can otherwise read the owner's files.
+func LabelPrivate(string) error { return nil }
+
 // CheckPrivate refuses a file other users can read.
 func CheckPrivate(path string) error {
 	info, err := os.Stat(path)

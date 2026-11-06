@@ -199,6 +199,9 @@ func keptStatus(status int) bool {
 
 func isRedirect(status int) bool { return status >= 300 && status < 400 }
 
+// Followed reports whether a browser follows a redirect with this status.
+func Followed(status int) bool { return isRedirect(status) && keptStatus(status) }
+
 // NoStore reports whether an answer says it must never be stored, which keeps it out of
 // every copy.
 func NoStore(h http.Header) bool {

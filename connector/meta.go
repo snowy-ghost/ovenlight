@@ -192,11 +192,13 @@ func largestSize(sizes string) int {
 }
 
 // sameOriginPath resolves ref against base and returns its path and query, but only
-// when it stays on base's origin: Ovenlight fetches the icon from the app's tailnet host,
-// so an icon hosted elsewhere can't be proxied.
+// when it stays on base's host, whatever its scheme, since only the path and query are
+// used: a URL the app builds from a request with X-Forwarded-Proto: https says https.
+// Ovenlight fetches the icon from the app's tailnet host, so an icon hosted elsewhere
+// can't be proxied.
 func sameOriginPath(base *url.URL, ref string) (string, bool) {
 	u, err := base.Parse(ref)
-	if err != nil || u.Scheme != base.Scheme || u.Host != base.Host {
+	if err != nil || u.Host != base.Host {
 		return "", false
 	}
 	p := u.EscapedPath()
@@ -427,12 +429,17 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 	return d, nil
 }
 
-// fetch returns u's body and the URL its redirects ended at.
+// fetch returns u's body and the URL its redirects ended at. It asks as the proxy does,
+// with X-Forwarded-Proto: https, over the plain http the app answers on 127.0.0.1, and the
+// URL it returns is https, so links the app builds from that scheme stay on the app.
 func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, *url.URL, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	dial := *u
+	dial.Scheme = "http"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dial.String(), nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	req.Header.Set("X-Forwarded-Proto", "https")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -442,7 +449,9 @@ func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, *url.U
 		return nil, nil, statusError{resp.Request.URL.Path, resp.Status, resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
-	return body, resp.Request.URL, err
+	final := *resp.Request.URL
+	final.Scheme = "https"
+	return body, &final, err
 }
 
 // statusError is an answer outside 2xx.

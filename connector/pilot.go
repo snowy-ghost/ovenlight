@@ -646,8 +646,9 @@ func (p *pilot) standing() (active, refused bool) {
 const askRenewalEvery = time.Hour
 
 // recheckEvery is how often askRenewal asks about a purchase the relay hears nothing else
-// about, whatever its until: the relay asks the store weekly too, so a refund or a revoked
-// purchase is heard of.
+// about, whatever its until, so a refund or a revoked purchase is heard of. The relay asks
+// the store about a purchase that counts daily, on any request, so this bounds only a
+// computer that sends the relay nothing else, whose active stays true until then.
 const recheckEvery = 7 * 24 * time.Hour
 
 // askRenewal asks the relay about the stored purchase once the until it last answered has

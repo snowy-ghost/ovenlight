@@ -176,10 +176,21 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
 	}
-	if err := run(args); err != nil {
+	if err := runCommand(cmd, run, args); err != nil {
 		fmt.Fprintln(os.Stderr, "ovenlight:", err)
 		os.Exit(1)
 	}
+}
+
+// runCommand runs a command, refusing a sandboxed caller before any but mcp (whose tools
+// each say why), guide and version, so it says why before reading the connector's files.
+func runCommand(cmd string, run func([]string) error, args []string) error {
+	if cmd != "mcp" && cmd != "guide" && cmd != "version" {
+		if err := refuseSandboxed(); err != nil {
+			return err
+		}
+	}
+	return run(args)
 }
 
 // versionHeader carries version() on the admin API's answers and whoami.

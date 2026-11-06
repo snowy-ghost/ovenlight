@@ -456,6 +456,26 @@ func TestCheckAppRedirects(t *testing.T) {
 	if c := findCheck(t, checkApp(missing, testHost, plain), "home-page"); c.Status != statusFail || !strings.Contains(c.Message, "/login, returned 404") {
 		t.Errorf("redirect to a missing page: %+v", c)
 	}
+	// A browser follows only 301, 302, 303, 307 and 308, and shows any other 3xx itself.
+	for _, status := range []int{300, 304, 305, 306} {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				w.Header().Set("Location", "/app")
+				w.WriteHeader(status)
+				return
+			}
+			w.Write([]byte(`<meta name="viewport" content="width=device-width, viewport-fit=cover">`))
+		})
+		checks := checkApp(app, testHost, plain)
+		if c := findCheck(t, checks, "home-page"); c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("returned %d", status)) {
+			t.Errorf("%d: %+v", status, c)
+		}
+		for _, c := range checks {
+			if c.ID == "redirect" {
+				t.Errorf("%d: followed: %+v", status, c)
+			}
+		}
+	}
 }
 
 func TestCheckAppLayout(t *testing.T) {

@@ -31,6 +31,9 @@ import (
 //go:embed all:starter
 var starterFiles embed.FS
 
+// starterTree is what writeStarter writes: starterFiles, but a test's own tree too.
+var starterTree fs.FS = starterFiles
+
 // starterApp is what a new starter app is made from.
 type starterApp struct {
 	Name string
@@ -239,8 +242,9 @@ func portFree(port int) bool {
 	return false
 }
 
-// writeStarter writes the starter app into dir, which must be missing or empty.
-func writeStarter(dir string, app starterApp) error {
+// writeStarter writes the starter app into dir, which must be missing or empty. When it
+// fails, it removes what it wrote, so the same command can run again.
+func writeStarter(dir string, app starterApp) (err error) {
 	entries, err := os.ReadDir(dir)
 	switch {
 	case err == nil && len(entries) > 0:
@@ -248,6 +252,20 @@ func writeStarter(dir string, app starterApp) error {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
+	made := err != nil
+	defer func() {
+		if err == nil {
+			return
+		}
+		if made {
+			os.RemoveAll(dir)
+			return
+		}
+		written, _ := os.ReadDir(dir)
+		for _, e := range written {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}()
 	h := fnv.New32a()
 	h.Write([]byte(app.Slug))
 	accent := starterAccents[h.Sum32()%uint32(len(starterAccents))]
@@ -258,7 +276,7 @@ func writeStarter(dir string, app starterApp) error {
 	names := map[string]string{".html": html.EscapeString(app.Name), ".md": app.Name,
 		".json": string(jsonName[1 : len(jsonName)-1]), ".webmanifest": string(jsonName[1 : len(jsonName)-1])}
 
-	err = fs.WalkDir(starterFiles, "starter", func(name string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(starterTree, "starter", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -266,7 +284,7 @@ func writeStarter(dir string, app starterApp) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		data, err := starterFiles.ReadFile(name)
+		data, err := fs.ReadFile(starterTree, name)
 		if err != nil {
 			return err
 		}

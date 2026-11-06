@@ -344,7 +344,7 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 
 func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
-	answer := func(host string) (*http.Response, string, error) {
+	answer := func(host string, limit int64) (*http.Response, string, error) {
 		req, err := appRequest(app, host, "/")
 		if err != nil {
 			return nil, "", err
@@ -354,10 +354,10 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 			return nil, "", err
 		}
 		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, copies.MaxBody+1)) // all a copy keeps, to tell one too long
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 		return resp, string(body), nil
 	}
-	resp, body, err := answer(host)
+	resp, body, err := answer(host, copies.MaxBody+1) // all a copy keeps, to tell one too long
 	if err != nil {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
@@ -382,7 +382,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	if server, fix := hostRejection(resp.StatusCode, body); fix != "" {
 		c.Message = fmt.Sprintf("%s refuses the app's tailnet name, %s, with %s, so Ovenlight shows that error", server, host, status)
 		c.Fix = fix
-	} else if local, _, err := answer(""); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
+	} else if local, _, err := answer("", 0); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
 		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, quote(clip(local.Status, 80)))
 		c.Fix = `Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS = [".ts.net", "127.0.0.1"] in Django or config.hosts in Rails, then restart it.`
 		if app.owner == "" {
