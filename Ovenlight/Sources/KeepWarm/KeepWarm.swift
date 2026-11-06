@@ -193,6 +193,17 @@ final class KeepWarmSession {
     private static func stopShowing(_ id: UUID) {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
         CopyStore.shared.fetching(id, false)
+        if showing[id] == nil { closed.removeValue(forKey: id)?.forEach { $0.resume() } }
+    }
+
+    /// Those waiting for a store's copy to stop being shown or opened (see `untilClosed`).
+    private static var closed: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+
+    /// Returns once no session shows or opens the store's copy. A close during an open only
+    /// marks it, and the open counts until it ends, so a fetch that follows a close waits here.
+    static func untilClosed(_ id: UUID) async {
+        guard showing[id] != nil else { return }
+        await withCheckedContinuation { closed[id, default: []].append($0) }
     }
 
     /// Whether this iPhone has a copy of the app to show. One Ovenlight hasn't read yet this

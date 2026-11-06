@@ -625,7 +625,11 @@ enum MailboxRefresh {
                        close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
                 .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
-        if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) { close(app) }
+        if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
+            close(app)
+            // A copy still opening counts until its open ends, and the fetch below would find it showing.
+            await KeepWarmSession.untilClosed(app.dataStoreID)
+        }
         guard let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
         handle(outcome, for: app)
         return outcome
