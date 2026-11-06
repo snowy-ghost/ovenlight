@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/cryptotest"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
@@ -39,6 +40,9 @@ func TestMailboxSimulator(t *testing.T) {
 	}
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			// The seed replays the run: the phones' keys, and so their slots' names and order,
+			// come from it too.
+			cryptotest.SetGlobalRandom(t, uint64(seed))
 			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
@@ -886,11 +890,12 @@ func (m *sim) put(name, proof string, object []byte) {
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
-		// The probe's own copy may finish past a 0 its answer read, and so may the first copy
-		// after a restart whose ledger missed writes the relay counted: a crash before the
-		// settle saves leaves the word high, one manifest lands on the kept room, and the
-		// next answer corrects it (the redesign doc's residual beside security-2's).
-		case read && m.reading.left == 0 && !m.probeCopy && !m.overstated:
+		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
+		// resend after a stale refusal too, and so may the first copy after a restart whose
+		// ledger missed writes the relay counted: a crash before the settle saves leaves the
+		// word high, one manifest lands on the kept room, and the next answer corrects it
+		// (the redesign doc's residual beside security-2's).
+		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && !m.overstated:
 			m.fail("pace %s, slot %s: a copy's write went after the relay's day read 0 writes left (invariant 5)", paceName(at), w.who)
 		case over && !read && m.probed[day]:
 			m.fail("pace %s, slot %s: a copy's write went past the day's cap (429 %v, kept room %v) after a probe already had (invariant 4)", paceName(at), w.who, w.refused, w.kept)
