@@ -81,7 +81,18 @@ func MkdirPrivate(dir string) error {
 // LabelPrivate gives dir the noReadUp label, which Windows passes on to everything dir
 // holds already. It takes write-owner access, which the owner has, and no administrator.
 func LabelPrivate(dir string) error {
-	sd, err := windows.SecurityDescriptorFromString(noReadUp)
+	return label(dir, noReadUp, windows.LABEL_SECURITY_INFORMATION)
+}
+
+// LabelReadable gives dir, inside a private one, back Windows' default: written but not
+// read only from medium integrity up. The label is protected, so the private parent's,
+// set again, doesn't pass over it, and what dir holds takes it.
+func LabelReadable(dir string) error {
+	return label(dir, "S:(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION|windows.PROTECTED_SACL_SECURITY_INFORMATION)
+}
+
+func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return err
 	}
@@ -89,7 +100,7 @@ func LabelPrivate(dir string) error {
 	if err != nil {
 		return err
 	}
-	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION, nil, nil, nil, sacl)
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
 }
 
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
