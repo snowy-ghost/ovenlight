@@ -3988,27 +3988,6 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(pool.hasOpened(id), "the copy")
     }
 
-    /// A wake's revocation closes the copy and fetches at once, though a close during an open
-    /// only marks it: the fetch waits for the open to end, and isn't dropped as the copy's.
-    func testARevocationWaitsOutAnOpenUnderWay() async throws {
-        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
-        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
-        defer { CopyStore.shared.remove(app.dataStoreID) }
-        let node = MembershipNode(id: "keep-warm-session-test") { nil }
-        let started = await node.front.ensureRunning()
-        XCTAssertTrue(started)
-        defer { node.front.stop() }
-        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let opening = Task { await session.open(appName: app.name) }
-        await Task.yield()
-        session.close()
-        await KeepWarmSession.untilClosed(app.dataStoreID)
-        let fetched = await KeepWarmSession.fetch(for: app.dataStoreID) { true }
-        XCTAssertEqual(fetched, true, "the revocation's fetch was dropped as the copy's")
-        let made = await opening.value
-        XCTAssertNil(made, "the open closed meanwhile came to nothing")
-    }
-
     /// A view the pool drops while its copy opens, and the one that replaces it: the first
     /// open comes to nothing, and the copy the second shows keeps its address and its guard.
     func testAnOpenClosedMidwayLeavesTheNextCopyAlone() async throws {

@@ -492,6 +492,38 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
+    /// A wake's revocation closes the copy and fetches at once, though a close during an open
+    /// only marks it: the fetch waits for the open to end, and isn't dropped as the copy's.
+    @MainActor
+    func testARevocationWaitsOutAnOpenUnderWay() async throws {
+        let host = "opening-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        app.membershipID = "m1"
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+            CopyStore.shared.remove(app.dataStoreID)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID, fetched: .now, in: .shared)
+        let node = MembershipNode(id: "mailbox-wake-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opening = Task { await page.open(appName: app.name) }
+        await Task.yield()
+        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                              mailbox: mailbox) { _ in page.close() }
+        XCTAssertEqual(off, .off, "the revocation's fetch was dropped as the copy's")
+        let made = await opening.value
+        XCTAssertNil(made, "the open closed meanwhile came to nothing")
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
+    }
+
     /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
     /// a direct fetch: it would take the bodies brought so far, or the copy just committed.
     func testAnExpiryWaitsForTheMailboxsFetch() async throws {
