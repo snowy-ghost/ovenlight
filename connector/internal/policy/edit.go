@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"slices"
 	"sort"
 	"strconv"
@@ -230,21 +231,28 @@ func skipExtra(b []byte, i int) int {
 		switch {
 		case isSpace(b[i]):
 			i++
-		case i+1 < len(b) && b[i] == '/' && b[i+1] == '/':
-			for i < len(b) && b[i] != '\n' {
-				i++
-			}
-		case i+1 < len(b) && b[i] == '/' && b[i+1] == '*':
-			end := strings.Index(string(b[i+2:]), "*/")
-			if end < 0 {
-				return len(b)
-			}
-			i += 2 + end + 2
+		case i+1 < len(b) && b[i] == '/' && (b[i+1] == '/' || b[i+1] == '*'):
+			i = commentEnd(b, i)
 		default:
 			return i
 		}
 	}
 	return i
+}
+
+// commentEnd returns the end of the comment at i: before the line break that ends a line
+// comment, after the "*/" that ends a block comment, or the end of b.
+func commentEnd(b []byte, i int) int {
+	if b[i+1] == '/' {
+		if j := bytes.IndexByte(b[i:], '\n'); j >= 0 {
+			return i + j
+		}
+		return len(b)
+	}
+	if j := bytes.Index(b[i+2:], []byte("*/")); j >= 0 {
+		return i + 2 + j + 2
+	}
+	return len(b)
 }
 
 // afterTrailingComment returns the end of the line starting at i when the rest of the
@@ -300,92 +308,164 @@ func lineLeadingBlanks(b []byte, offset int) string {
 	return string(b[start:end])
 }
 
-// deleteElements removes the array elements or object members at the given indexes,
-// with their commas, and each one's "// Ovenlight:" comment line. An element on its own
-// line takes its whole line with it. A run of them goes as one, but for an owner's
-// comment between two, which stays.
+// deleteElements removes the array elements or object members at the given indexes, each
+// with one comma and the "// Ovenlight:" line of its own directly above it, and keeps every
+// other byte but the blanks that belonged to what went.
+//
+// A removed element takes the comma after it. A last element without one takes the comma
+// after the last element kept, so the list keeps its trailing comma or its lack of one.
+//
+// Between two kept neighbours, the blanks that belonged to them stay. On one line that is
+// the run touching a kept comment or the closing bracket, or else the run after the left
+// neighbour. Across lines it is the left line's end and line break, one blank line unless
+// a bracket is beside it, and the right line's indentation: a line left with nothing kept
+// goes whole. A bracket whose own line held only what went meets the next kept content on
+// that line instead.
 func (l layout) deleteElements(v *hujson.Value, del map[int]bool) []edit {
 	src := l.src
-	type span struct{ start, end int }
-	var sp []span
+	toks := []listTok{{start: v.StartOffset, end: v.StartOffset + 1, kind: '['}}
+	var elems []int              // the index in toks of each element
+	scan := func(from, to int) { // the commas and comments between elements
+		for i := from; i < to; {
+			switch {
+			case isSpace(src[i]):
+				i++
+			case src[i] == ',':
+				toks = append(toks, listTok{start: i, end: i + 1, kind: ','})
+				i++
+			default:
+				j, kind := commentEnd(src, i), byte('*')
+				if src[i+1] == '/' {
+					kind = '/'
+				}
+				toks = append(toks, listTok{start: i, end: j, kind: kind})
+				i = j
+			}
+		}
+	}
+	at := v.StartOffset + 1
+	add := func(i, start, end int) {
+		scan(at, start)
+		elems = append(elems, len(toks))
+		toks = append(toks, listTok{start: start, end: end, kind: 'e', gone: del[i]})
+		at = end
+	}
 	switch c := v.Value.(type) {
 	case *hujson.Array:
-		for i := range c.Elements {
-			sp = append(sp, span{c.Elements[i].StartOffset, c.Elements[i].EndOffset})
+		for i, e := range c.Elements {
+			add(i, e.StartOffset, e.EndOffset)
 		}
 	case *hujson.Object:
-		for i := range c.Members {
-			sp = append(sp, span{c.Members[i].Name.StartOffset, c.Members[i].Value.EndOffset})
+		for i, m := range c.Members {
+			add(i, m.Name.StartOffset, m.Value.EndOffset)
 		}
 	}
-	var edits []edit
-	done := 0 // where the last run's edits end: a line break they took isn't the next one's
-	// lastLines spans the last elements' own lines and the line break before them, or the
-	// one after them when the run before took that line break.
-	lastLines := func(a, b int) (from, to int) {
-		if from = l.commentLineStart(sp[a].start) - 1; from >= done {
-			return from, sp[b].end
+	scan(at, v.EndOffset-1)
+	toks = append(toks, listTok{start: v.EndOffset - 1, end: v.EndOffset, kind: ']'})
+
+	commaAfter := func(i int) int {
+		for t := elems[i] + 1; toks[t].kind != 'e' && toks[t].kind != ']'; t++ {
+			if toks[t].kind == ',' {
+				return t
+			}
 		}
-		return done, restOfLine(src, sp[b].end)
+		return -1
 	}
-	for i := 0; i < len(sp); {
+	lastKept := -1
+	for i := range elems {
 		if !del[i] {
-			i++
+			lastKept = i
+		}
+	}
+	for i := range elems {
+		if !del[i] {
 			continue
 		}
-		a := i
-		for i < len(sp) && del[i] && (i == a || ovenlightLinesOnly(string(src[sp[i-1].end:sp[i].start]))) {
-			i++
+		c := commaAfter(i)
+		if c < 0 && lastKept >= 0 {
+			c = commaAfter(lastKept)
 		}
-		b := i - 1
-		p := a - 1 // the last element kept before them
-		for p >= 0 && del[p] {
-			p--
+		if c >= 0 {
+			toks[c].gone = true
 		}
-		_, ownLine := lineIndent(src, sp[a].start)
-		ownLine = ownLine && l.multiline
-		j := skipExtra(src, sp[b].end)
-		switch {
-		case j < len(src) && src[j] == ',':
-			from, to := sp[a].start, j+1
-			if ownLine {
-				from, to = l.commentLineStart(sp[a].start), restOfLine(src, to)
-				// Right after the opening bracket, a blank line that followed goes too.
-				if k := from - 1; k >= 0 && strings.TrimRight(string(src[:k]), " \t\r\n") != "" {
-					before := strings.TrimRight(string(src[:from]), " \t\r\n")
-					if strings.HasSuffix(before, "{") || strings.HasSuffix(before, "[") {
-						if next := restOfLine(src, to); next > to && strings.TrimSpace(string(src[to:next])) == "" {
-							to = next
-						}
+	}
+	for t, k := range toks {
+		if k.kind == '/' && strings.HasPrefix(string(src[k.start:k.end]), "// Ovenlight:") && toks[t+1].gone && toks[t+1].kind == 'e' &&
+			strings.Count(string(src[k.end:toks[t+1].start]), "\n") == 1 && strings.Contains(string(src[toks[t-1].end:k.start]), "\n") {
+			toks[t].gone = true
+		}
+	}
+
+	var edits []edit
+	for a, b := 0, 1; b < len(toks); b++ {
+		if toks[b].gone {
+			continue
+		}
+		if b > a+1 {
+			edits = append(edits, closeGap(src, toks[a:b+1])...)
+		}
+		a = b
+	}
+	return edits
+}
+
+// listTok is a bracket ('[' or ']', for an object's braces too), an element ('e'), a comma
+// (','), or a line ('/') or block ('*') comment of a list.
+type listTok struct {
+	start, end int
+	kind       byte
+	gone       bool
+}
+
+// closeGap deletes the removed tokens between two kept ones, g[0] and g[len(g)-1], with
+// the blanks that belonged to them.
+func closeGap(src []byte, g []listTok) []edit {
+	n := len(g) - 1 // run i is the blanks between g[i] and g[i+1]
+	run := func(i int) []byte { return src[g[i].end:g[i+1].start] }
+	first, last := -1, -1 // the runs that hold the first and the last line break
+	for i := range n {
+		if bytes.IndexByte(run(i), '\n') >= 0 {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	left, right := g[0], g[n]
+	var keep [][2]int
+	if first < 0 || left.kind != '/' && (left.kind == '[' && first > 0 || right.kind == ']' && last < n-1) {
+		i := 0
+		if left.kind != '/' && left.kind != '*' && (right.kind == '/' || right.kind == '*' || right.kind == ']') {
+			i = n - 1
+		}
+		keep = append(keep, [2]int{g[i].end, g[i+1].start})
+	} else {
+		f := g[first].end + bytes.IndexByte(run(first), '\n')
+		lst := g[last].end + bytes.LastIndexByte(run(last), '\n')
+		keep = append(keep, [2]int{g[first].end, f + 1}) // the left line's end and its line break
+		if left.kind != '[' && right.kind != ']' {
+			for i := first; i <= last; i++ { // the first blank line
+				r := run(i)
+				if j := bytes.IndexByte(r, '\n'); j >= 0 {
+					if k := bytes.IndexByte(r[j+1:], '\n'); k >= 0 {
+						keep = append(keep, [2]int{g[i].end + j + 1, g[i].end + j + k + 2})
+						break
 					}
 				}
-			} else {
-				for to < len(src) && (src[to] == ' ' || src[to] == '\t') {
-					to++
-				}
 			}
-			edits = append(edits, edit{pos: from, del: to - from})
-		case p >= 0:
-			// The last elements go: the comma before them goes too, but for a comment after it.
-			k := skipExtra(src, sp[p].end)
-			if !ownLine && p < a-1 {
-				edits = append(edits, edit{pos: k, del: 1}, edit{pos: sp[a].start, del: sp[b].end - sp[a].start})
-				break
-			}
-			if !ownLine {
-				edits = append(edits, edit{pos: k, del: sp[b].end - k})
-				break
-			}
-			from, to := lastLines(a, b)
-			edits = append(edits, edit{pos: k, del: 1}, edit{pos: from, del: to - from})
-		default:
-			from, to := sp[a].start, sp[b].end
-			if ownLine {
-				from, to = lastLines(a, b)
-			}
-			edits = append(edits, edit{pos: from, del: to - from})
 		}
-		done = edits[len(edits)-1].pos + edits[len(edits)-1].del
+		keep = append(keep, [2]int{lst + 1, g[last+1].start}) // the right line's indentation
+	}
+	var edits []edit
+	at := left.end
+	for _, k := range keep {
+		if k[0] > at {
+			edits = append(edits, edit{pos: at, del: k[0] - at})
+		}
+		at = max(at, k[1])
+	}
+	if right.start > at {
+		edits = append(edits, edit{pos: at, del: right.start - at})
 	}
 	return edits
 }
@@ -429,42 +509,4 @@ func ovenlightLinesOnly(text string) bool {
 		}
 	}
 	return true
-}
-
-// commentLineStart is the start of the line holding offset, or of the line before it
-// when that line is a comment Ovenlight wrote.
-func (l layout) commentLineStart(offset int) int {
-	start := offset
-	for start > 0 && l.src[start-1] != '\n' {
-		start--
-	}
-	if start == 0 {
-		return start
-	}
-	prev := start - 1
-	for prev > 0 && l.src[prev-1] != '\n' {
-		prev--
-	}
-	if strings.HasPrefix(strings.TrimSpace(string(l.src[prev:start])), "// Ovenlight:") {
-		return prev
-	}
-	return start
-}
-
-// restOfLine returns the offset after the line break that ends i's line when only
-// blanks or a comment follow i; otherwise i.
-func restOfLine(b []byte, i int) int {
-	j := i
-	for j < len(b) && (b[j] == ' ' || b[j] == '\t' || b[j] == '\r') {
-		j++
-	}
-	if j+1 < len(b) && b[j] == '/' && b[j+1] == '/' {
-		for j < len(b) && b[j] != '\n' {
-			j++
-		}
-	}
-	if j < len(b) && b[j] == '\n' {
-		return j + 1
-	}
-	return i
 }
