@@ -2899,8 +2899,9 @@ final class GuestActivityTests: XCTestCase {
     /// alone is removal from every app.
     func testRemovalFromOneAppNamesTheApp() {
         XCTAssertEqual(SharingCopy.remove("Sam", from: "Book Club"), "Remove Sam from Book Club")
-        XCTAssertEqual(SharingCopy.remove("Sam", from: "Book Club") + "?", "Remove Sam from Book Club?")
-        XCTAssertEqual(SharingCopy.remove("Sam", from: nil) + "?", "Remove Sam from the app?")
+        XCTAssertEqual(SharingCopy.removeTitle("Sam", from: "Book Club"), "Remove Sam from Book Club?")
+        XCTAssertEqual(SharingCopy.removeTitle("Sam", from: nil), "Remove Sam from the App?", "a title, in title case")
+        XCTAssertEqual(SharingCopy.remove("Sam", from: nil), "Remove Sam from the app")
     }
 
     /// The move sheet's footer says what goes with the device: the connector keeps the person

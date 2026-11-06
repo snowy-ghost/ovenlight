@@ -108,8 +108,11 @@ enum SharingCopy {
     }
 
     /// The menu item and screen lock's words for removing someone from one app, on its page as
-    /// on theirs: "Remove Sam" alone is removal from every app. The confirmation asks it.
+    /// on theirs: "Remove Sam" alone is removal from every app.
     static func remove(_ who: String, from app: String?) -> String { "Remove \(who) from \(app ?? "the app")" }
+
+    /// The confirmation's title for `remove`, in title case as alert titles are.
+    static func removeTitle(_ who: String, from app: String?) -> String { "Remove \(who) from \(app ?? "the App")?" }
 
     /// Removing someone from every app.
     static func removal(_ who: String, copies: Bool) -> String {
@@ -355,7 +358,7 @@ struct SharingAppView: View {
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
 
-    private var removalTitle: String { removing.map { SharingCopy.remove($0.name, from: app?.name) + "?" } ?? "" }
+    private var removalTitle: String { removing.map { SharingCopy.removeTitle($0.name, from: app?.name) } ?? "" }
 
     private func removalMessage(_ person: GuestPerson) -> String {
         SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
