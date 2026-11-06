@@ -156,6 +156,7 @@ testThePageKeepsItsPullsAndTheChromeGoesHome  # iPhone only: the pull back to th
 testAWakeEndsInItsLimitThoughAnotherOpenKeepsTheCopyShowing  # iPhone only by mechanism: Android's whole wake runs inside onMessageReceived's withTimeoutOrNull(9.seconds), whose cancellation ends KeepWarmSession.untilClosed (a suspendCancellableCoroutine)
 testReloadLoadsAgainALaterPageAtTheSharesAddress  # Android twin waits on its own fix: AppPage still matches the share by its address (sharedAddress), so Reload loads the start page over a later page there
 testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls  # Android twin waits on its own fix: MembershipNode.watchOwnerLogin still asks only at the tenth poll
+testAStoppedJoinSaysWhyOnItsLine  # Android twin waits on its own fix: Settings' Shared with You row names only a failed join (SettingsView), not a taken name
 EOF
 }
 

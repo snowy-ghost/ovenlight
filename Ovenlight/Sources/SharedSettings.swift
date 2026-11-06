@@ -59,10 +59,7 @@ struct SharedSettingsSections: View {
     private func joinDetail(_ membership: Membership) -> String {
         guard !membership.pendingClaims.isEmpty else { return "Joining…" }
         return membership.pendingClaims.map(\.invite).map { invite in
-            if case .failed(let error) = guests.phases[invite.invite] {
-                return "\(invite.name) · \(error.title(owner: membership.ownerName, app: invite.name))"
-            }
-            return "\(invite.name) · Joining…"
+            "\(invite.name) · \(guests.phases[invite.invite]?.stopReason(owner: membership.ownerName, app: invite.name) ?? "Joining…")"
         }.joined(separator: "\n")
     }
 }
