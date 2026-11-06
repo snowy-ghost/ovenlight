@@ -3548,6 +3548,43 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(gone, "the copy outlived its age once the page left it")
     }
 
+    /// A delete elsewhere can hold the lock the store counts its fetches under: opening and
+    /// closing a copy wait for it off the main actor, which stays free meanwhile.
+    func testOpeningAndClosingACopyLeaveTheMainActorFreeWhileTheStoreIsLocked() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        /// How long the main actor is held up by `work`, with the lock held for two seconds.
+        func held(_ work: () async -> Void) async -> Duration {
+            let holding = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 2) }
+            }
+            holding.wait()
+            let start = ContinuousClock.now
+            await work()
+            let stalled = ContinuousClock.now - start
+            release.signal()
+            return stalled
+        }
+        var opening: Task<Date?, Never>?
+        let openStalled = await held {
+            opening = Task { await session.open(appName: app.name) }
+            // The open's first part on the main actor is over once the copy counts as showing.
+            while KeepWarmSession.showing[app.dataStoreID] == nil { await Task.yield() }
+        }
+        XCTAssertLessThan(openStalled, .seconds(1), "opening a copy held up the main actor")
+        let opened = await opening?.value
+        XCTAssertNotNil(opened)
+        let closeStalled = await held { session.close() }
+        XCTAssertLessThan(closeStalled, .seconds(1), "closing a copy held up the main actor")
+    }
+
     /// As a look finds the computers, at launch or back in front, each app's copy waits for
     /// the page on screen to settle. The app on screen or opening gets no session for it (see
     /// `NodeManager.refreshCopies`), which doesn't count as a try: its page brings its own as
