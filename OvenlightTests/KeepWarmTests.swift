@@ -1646,6 +1646,22 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// Puts `webView` in a window of its own, as an app's page is.
+    /// The page as Ovenlight's own window shows it, the screen's top, where a download may start.
+    private func inFront(_ webView: WKWebView) async throws {
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController {
+            await withCheckedContinuation { done in presented.dismiss(animated: false) { done.resume() } }
+            top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        }
+        webView.removeFromSuperview()
+        webView.frame = top.view.bounds
+        top.view.addSubview(webView)
+        addTeardownBlock { @MainActor in
+            webView.removeFromSuperview()
+            top.presentedViewController?.dismiss(animated: false)
+        }
+    }
+
     private func inWindow(_ webView: WKWebView) {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
@@ -2069,7 +2085,7 @@ final class CoordinatorLoadTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in pool.discard(app.id) }
         let (webView, coordinator) = pool.webView(for: app)
-        inWindow(webView)
+        try await inFront(webView)
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
@@ -2089,6 +2105,35 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(coordinator.isDownloading, "the download ended")
         let again = await loaded(coordinator)
         XCTAssertTrue(again, "back in its window, the page didn't load")
+    }
+
+    /// No download starts under a sheet of Ovenlight's: a script's navigation to a file spends
+    /// data and holds a process assertion for a page the person isn't looking at.
+    func testNoDownloadStartsUnderASheetOfOvenlights() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        let cover = UIViewController()
+        await withCheckedContinuation { done in top.present(cover, animated: false) { done.resume() } }
+        XCTAssertFalse(coordinator.isOnTop)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(coordinator.isDownloading, "a download started under a sheet")
+        await withCheckedContinuation { done in cover.dismiss(animated: false) { done.resume() } }
+        XCTAssertTrue(coordinator.isOnTop)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "the download didn't start with the page on top")
     }
 
     /// A share to a page whose process ended out of its window would go with the view that
@@ -2126,7 +2171,7 @@ final class CoordinatorLoadTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in pool.discard(app.id) }
         let (webView, coordinator) = pool.webView(for: app)
-        inWindow(webView)
+        try await inFront(webView)
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
@@ -2157,7 +2202,7 @@ final class CoordinatorLoadTests: XCTestCase {
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in pool.discard(app.id) }
         let (webView, coordinator) = pool.webView(for: app)
-        inWindow(webView)
+        try await inFront(webView)
         let first = await loaded(coordinator)
         XCTAssertTrue(first)
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")

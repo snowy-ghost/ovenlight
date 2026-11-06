@@ -1916,14 +1916,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     // MARK: Downloads
 
-    /// Nothing downloads while this page is kept off screen either (a script's `a.click()`
-    /// would start one under another app), or once the person stopped its dialogs. Past
+    /// Nothing downloads while this page is kept off screen or under a sheet or dialog of
+    /// Ovenlight's either, or with Ovenlight away (a script's `a.click()` would start one under
+    /// another app; the page's own download sheet is no cover, for a burst's later files), or once the person stopped its dialogs. Past
     /// `DownloadPolicy.hasRoom` the download is refused here, before WebKit starts it: one
     /// refused later never ends, and each holds a process assertion, so a page downloading
     /// without end got Ovenlight killed. One agreed to counts under way from then on (see
     /// `AgreedDownloads`). One the person started and the policy refused says so.
     private func mayDownload(_ url: URL, from source: URL?, tapped: Bool) -> Bool {
-        guard webView?.window != nil, !dialogs.stopped else { return false }
+        guard isOnTop || topController is ShareSheet, !dialogs.stopped else { return false }
         let locked = OverlayPresenter.pageWindow == nil
         if DownloadPolicy.hasRoom(underWay: downloads.count + agreed.count, waiting: WebViewPool.shared.waitingDownloads[app.id]?.count ?? 0),
            DownloadPolicy.allows(url: url, from: source, appURL: app.startURL, locked: locked) {
