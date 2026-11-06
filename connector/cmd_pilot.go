@@ -253,12 +253,7 @@ func savedWatch(stateDir string) (proofs []string, connector string, relay *push
 	if u := st.Unanswered; u != nil && u.Proof != st.Watched {
 		proofs = append(proofs, u.Proof)
 	}
-	relay.Pass = func(proof string) string {
-		if proof != st.Proof {
-			return ""
-		}
-		return st.Pass
-	}
+	relay.Pass = st.passFor
 	return proofs, st.Connector, relay, nil
 }
 

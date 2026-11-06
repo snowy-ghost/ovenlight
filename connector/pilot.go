@@ -743,15 +743,20 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	p.st = st
 }
 
-// pass is the pass a check-in or stop under proof carries: the stored purchase's, and
-// none under another.
+// pass is passFor, taking p.mu.
 func (p *pilot) pass(proof string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if proof != p.st.Proof {
+	return p.st.passFor(proof)
+}
+
+// passFor is the pass a check-in or stop under proof carries: the stored purchase's, and
+// none under another.
+func (st *pilotState) passFor(proof string) string {
+	if proof != st.Proof {
 		return ""
 	}
-	return p.st.Pass
+	return st.Pass
 }
 
 func (p *pilot) forgetProof() error {
