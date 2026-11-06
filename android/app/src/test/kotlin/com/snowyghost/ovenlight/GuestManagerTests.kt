@@ -761,7 +761,8 @@ class GuestManagerTests {
     /**
      * A mailbox fetch that set out under an app's old key, before a claim of the app already
      * here made its key anew, answers a `removed` sealed to that old key only after the claim
-     * landed: it ends nothing, and the app, its copy and its new key stay.
+     * landed: it ends nothing, and the app and its new key stay. (The `removed` still wipes the
+     * app's copy, as the iPhone's does: the slot is checked only before access ends.)
      */
     @Test
     fun testARemovedFetchedUnderTheOldKeyAfterAClaimEndsNothing() = runTest {
