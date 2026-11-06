@@ -744,7 +744,7 @@ policy backups and the control socket. Only you can read them:
   Administrators group, the counterparts of root. The state folder also carries a
   mandatory label that keeps programs below medium integrity from reading what it holds,
   not only from writing to it. Windows' default label stops only the writes, so without
-  it a sandboxed program running as you could read the connector's credentials and node
+  it a sandboxed program running as you could read the connector's credential and node
   keys. A config file you name with `--config` keeps the label of the folder you put it
   in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
