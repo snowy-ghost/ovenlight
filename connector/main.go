@@ -73,7 +73,7 @@ Pilot Light (the owner subscribes in Ovenlight on their phone):
   ovenlight pilot-light alerts on|off|default     the alert when this computer can't be reached
   ovenlight pilot-light alerts quiet 23:00-07:00  quiet hours in this computer's time (quiet off ends them)
 
-Every command also takes --config <file> and --state <dir>.
+Every command except version and help also takes --config <file> and --state <dir>.
 `
 
 // startFix says how to start the connector, a fix for the person: the installed one runs

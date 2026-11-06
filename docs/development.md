@@ -43,7 +43,8 @@ in `connector/go.mod`.
   while another process has the file open), `peer_*.go` (on Windows, refuses control
   connections from another user) and `supervise_*.go` (the process groups of the apps
   the connector runs).
-- **Global flags.** Commands take `--config <file>` and `--state <dir>`.
+- **Global flags.** Every command except `version` and `help` takes `--config <file>` and
+  `--state <dir>`.
 - **The service.** The launchd agent, systemd unit and scheduled task start
   `ovenlight run --service`, the only connector that updates itself, and only in a
   release build (`selfUpdating` in `connector/updater.go`,
