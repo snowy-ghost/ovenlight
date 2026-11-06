@@ -43,9 +43,9 @@ func TestMailboxSimulator(t *testing.T) {
 			// The seed replays the run: the phones' keys, and so their slots' names and order,
 			// come from it too.
 			cryptotest.SetGlobalRandom(t, uint64(seed))
-			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
+			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
+				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
 			// 40 minutes either way. The day's writes run short enough that pacing decides.
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -72,6 +72,8 @@ type sim struct {
 	failing map[string][]byte  // state files that can't be saved, each with what it held as last saved
 	denied  map[string]*device // the slots of phones whose registration was answered with an error
 	mode    string             // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
+	keep    string             // the app's Keep Warm
+	refused string             // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
 	lost    map[string]bool    // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
@@ -108,10 +110,15 @@ type sim struct {
 	wiped    map[time.Time]int  // the restarts each relay day without the ledger
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
+	guessed  map[time.Time]int  // the probes each relay day that went on the computer's day, before any answer since a start
+	started  int                // the relay requests before the connector last started
+	rounds   int                // the minutes in which a round reached the relay
 	proof    string             // the proof the last PUT carried
 	renewals int                // the proofs the relay handed on
 	// unanswered counts the probes each relay day whose answer the connector never had.
 	unanswered map[time.Time]int
+	// newProof marks the copies that went as a new proof's probe on a day the connector had word of.
+	newProof   map[int]bool
 	probing    bool                 // whether the round now running sent a probe
 	probeCopy  bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
 	overstated bool                 // whether a restart's ledger missed writes the relay counted, until the next copy
@@ -181,7 +188,7 @@ type simPhone struct {
 }
 
 func (m *sim) step() {
-	switch k := m.rng.IntN(29); {
+	switch k := m.rng.IntN(32); {
 	case k < 4:
 		m.guest()
 	case k == 4:
@@ -258,10 +265,72 @@ func (m *sim) step() {
 		m.invite()
 	case k == 24:
 		m.cancel()
+	case k == 25:
+		m.setKeepWarm([]string{keepWarmEveryone, keepWarmOwner, keepWarmOff}[m.rng.IntN(3)])
+	case k == 26:
+		m.refuse()
+	case k == 27:
+		m.losePush()
 	default:
 		m.live(time.Duration(1+m.rng.IntN(20)) * time.Minute)
 	}
 	m.scan()
+}
+
+// setKeepWarm sets the app's Keep Warm, as the config's reload does: the copies it no
+// longer allows go, and the mailbox is poked.
+func (m *sim) setKeepWarm(keepWarm string) {
+	m.note("Keep Warm %s", keepWarm)
+	m.keep = keepWarm
+	m.keepWarm("coach", keepWarm)
+	m.d.sweepCopies()
+	m.d.pilot.pokeMailbox()
+	m.live(time.Minute)
+}
+
+// refuse has the app refuse a person's start page, or redirect it to a no-store page, or,
+// while it does, answer them again.
+func (m *sim) refuse() {
+	how, name, was := "answers", "", m.refused
+	if p := m.pick(m.rng.IntN(3) > 0); m.refused == "" && p != nil {
+		how, name, was = []string{"refuses", "answers no-store to"}[m.rng.IntN(2)], p.name, p.name
+	}
+	if was == "" {
+		return
+	}
+	m.note("the app %s %s's start page", how, was)
+	m.refused = name
+	a := m.apps["coach"]
+	a.mu.Lock()
+	a.refuses, a.private = "", ""
+	if how == "refuses" {
+		a.refuses = name
+	} else {
+		a.private = name
+	}
+	a.mu.Unlock()
+}
+
+// keepsNone is whether the app keeps p's person no copy now: Keep Warm leaves them out, or
+// the connector's last build as them found none, as for a refused or no-store start page.
+func (m *sim) keepsNone(p *simPhone) bool {
+	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" || m.foundNone(m.personOf(p))
+}
+
+// foundNone is whether the connector's last build as person found no copy, which waits for
+// the app to change.
+func (m *sim) foundNone(person string) bool {
+	box := m.d.pilot.box
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	return box.waits["coach "+person].off
+}
+
+// holdsOff is whether p's slot holds off, or removed for an owner's phone whose
+// registration is gone, which wipes its copy too.
+func (m *sim) holdsOff(p *simPhone) (string, bool) {
+	man, ok := m.open(p)
+	return man.Kind, ok && (man.Kind == mailbox.KindOff || man.Kind == mailbox.KindRemoved && p.person == "")
 }
 
 // invite opens an invite no one claims, whose starter the mailbox keeps.
@@ -302,7 +371,7 @@ func (m *sim) fail(format string, args ...any) {
 	m.t.Helper()
 	msg := fmt.Sprintf(format, args...)
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -401,10 +470,14 @@ func (m *sim) burst() {
 
 // deploy has the app's start page name k new scripts, up to 3 times the pace's share, and
 // every phone that reaches it open it, which the copies then carry once a write through
-// the app says it changed.
+// the app says it changed. A copy takes at most half the relay's day, since a real one of
+// copies.maxRequests paths takes about 5% of a purchase's 5,000 writes. A larger copy that
+// still fits the writes left goes too (see send), which
+// TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft covers.
 func (m *sim) deploy() {
 	now := m.relayNow()
 	k := 1 + m.rng.IntN(max(3*share(now, m.left(now)), 1))
+	k = max(min(k, m.relay.writes/2-4-int(m.apps["coach"].scripts.Load())), 0) // "/", app.js, data.json and the manifest
 	m.note("deploy %d scripts", k)
 	to := m.apps["coach"].scripts.Add(int64(k))
 	for _, p := range m.phones {
@@ -531,7 +604,9 @@ func (m *sim) remove() {
 	m.live(time.Minute)
 	rec := m.d.pilot.box.ledger.Read()
 	for _, q := range m.phones {
-		if q.person != p.person || !q.had {
+		// A slot whose last PUT failed, as an off whose answer was lost, waits out its retry,
+		// and its removal with it (see revoke).
+		if q.person != p.person || !q.had || m.d.pilot.box.waiting(slotOf(m.t, q.device), "coach", m.clock.now()) {
 			continue
 		}
 		if man, ok := m.open(q); !ok || man.Kind != mailbox.KindRemoved {
@@ -595,7 +670,8 @@ func (m *sim) proofNow() string {
 // lose has the guest sync find an owner's phone deleted from the tailnet.
 func (m *sim) lose() {
 	p := m.pick(false)
-	if p == nil {
+	// The sync finds only registered phones: one push.json lost has its removed record already.
+	if p == nil || !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == p.key }) {
 		return
 	}
 	m.note("lose %s", p.dev.DeviceID)
@@ -711,6 +787,9 @@ func (m *sim) restart(lost bool) {
 	m.t.Cleanup(p.counts.flush)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
+	m.relay.mu.Lock()
+	m.started = len(m.relay.requests)
+	m.relay.mu.Unlock()
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
@@ -722,6 +801,15 @@ func (m *sim) restart(lost bool) {
 	p.box.mu.Unlock()
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
+}
+
+// losePush is the connector starting again with push.json lost: the phones keep the app
+// and their access, and register again at their next start (see settle).
+func (m *sim) losePush() {
+	m.note("push.json is lost")
+	delete(m.failing, "push.json")
+	os.RemoveAll(filepath.Join(m.d.stateDir, "push.json"))
+	m.restart(false)
 }
 
 // loseSeqs notes the seqs the relay holds that a ledger lost its word of: every one, or
@@ -763,6 +851,9 @@ func (m *sim) live(d time.Duration) {
 		poked, indexes := len(m.d.pilot.box.poke) > 0, m.indexes()
 		m.tick(time.Minute)
 		ran := m.indexes() > indexes
+		if ran {
+			m.rounds++
+		}
 		if m.clock.now().Minute()%3 == 0 {
 			m.sync()
 		}
@@ -887,9 +978,18 @@ func (m *sim) put(name, proof string, object []byte) {
 	if w.kind == "body" && w.refused {
 		w.cost, m.bodies, m.copyID = m.bodies, 0, m.copyID+1 // a copy the cap cut short spent the bodies it sent
 	}
+	// Before any answer since it started, the connector reads the day by its own clock
+	// (relayNowLocked), and a copy on a day it has no word of goes alone: on a computer
+	// clock a day off the relay's, that one may go past the relay's 0 (the redesign doc's
+	// residual for a restart's first copy while the ledger rebuilds).
+	m.relay.mu.Lock()
+	ownDay := m.clock.now().UTC().Truncate(24 * time.Hour)
+	guessed := len(m.relay.requests) == m.started && !ownDay.Equal(day)
+	m.relay.mu.Unlock()
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
+		case guessed: // the first copy since a start, on the computer's day (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
 		// resend after a stale refusal too, and so may the first copy after a restart whose
 		// ledger missed writes the relay counted: a crash before the settle saves leaves the
@@ -912,14 +1012,22 @@ func (m *sim) put(name, proof string, object []byte) {
 	// the ledger, each probe whose answer never came and each new proof.
 	box := m.d.pilot.box
 	box.mu.Lock()
-	knows := box.writes.Day == day.Unix()/86_400 && box.writes.For == proofSum(proof)
+	connDay := day
+	if guessed {
+		connDay = ownDay
+	}
+	sameDay := box.writes.Day == connDay.Unix()/86_400
+	knows := sameDay && box.writes.For == proofSum(proof)
 	box.mu.Unlock()
 	if !revoking(w.kind) && !knows && !m.probing {
 		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy] = true, true, false, day, true
-		m.probes[day]++
-		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day] {
-			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered and %d new proofs (probe invariant)",
-				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day])
+		m.newProof[w.copy] = m.newProof[w.copy] || sameDay
+		if m.probes[day]++; guessed {
+			m.guessed[day]++
+		}
+		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day]+m.guessed[day] {
+			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs and %d on the computer's day (probe invariant)",
+				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.guessed[day])
 		}
 		if _, failing := m.failing["mailbox.json"]; !failing && (m.seed+int64(len(m.puts)))%3 == 0 {
 			m.crash = 1
@@ -1027,6 +1135,10 @@ func (m *sim) answered() {
 			m.fail("after a round the relay answered, %s lost the app but its slot holds %q", p.dev.DeviceID, man.Kind)
 		case p.gone < 0 && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
+		case p.gone < 0 && p.had && m.keepsNone(p):
+			if kind, off := m.holdsOff(p); !off {
+				m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
+			}
 		}
 	}
 }
@@ -1040,6 +1152,23 @@ func (m *sim) settle() {
 		m.disk(name)
 	}
 	m.setRelay("")
+	// Before any phone registers again, each that had a copy and whose person the app keeps
+	// none holds off within the hour.
+	m.live(time.Hour)
+	for _, p := range m.phones {
+		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && m.keepsNone(p) && !off {
+			m.fail("an hour after failures stopped, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
+		}
+	}
+	// Then the app keeps everyone a copy again. A build that found none waits for the app
+	// to change, so it is written once the phones open it.
+	changed := m.refused != "" || m.keep != keepWarmEveryone || slices.ContainsFunc(m.phones, func(p *simPhone) bool { return m.foundNone(m.personOf(p)) })
+	if m.refused != "" {
+		m.refuse()
+	}
+	if m.keep != keepWarmEveryone {
+		m.setKeepWarm(keepWarmEveryone)
+	}
 	live := 0
 	for _, p := range m.phones {
 		if p.gone < 0 {
@@ -1057,6 +1186,9 @@ func (m *sim) settle() {
 			}
 		}
 	}
+	if changed {
+		m.write("coach")
+	}
 	// The day's writes may not cover every phone's copy: they start over at the relay's
 	// 00:00, a sleep away. Then every guest takes a pace, and the owner and the paces in
 	// hand two more. A day too short for them all takes another.
@@ -1072,10 +1204,11 @@ func (m *sim) settle() {
 			break
 		}
 	}
-	indexes := m.indexes()
+	// A round's index refused stale goes again at once a day ahead, so rounds count by the
+	// minute, not by index.
+	rounds := m.rounds
 	m.live(time.Hour)
-	rounds := m.indexes() - indexes
-	if rounds > 4 {
+	if rounds = m.rounds - rounds; rounds > 4 {
 		m.fail("%d rounds in the hour after it converged", rounds)
 	}
 	for _, p := range m.phones {
@@ -1095,7 +1228,8 @@ func (m *sim) settle() {
 	}
 }
 
-// indexes is how many indexes the relay was sent: one a round that reached it.
+// indexes is how many indexes the relay was sent: one a round that reached it, and its
+// at-once resend after a stale refusal.
 func (m *sim) indexes() int { return len(m.relay.calls("/v1/box/index")) }
 
 func (m *sim) open(p *simPhone) (mailbox.Manifest, bool) {
@@ -1259,7 +1393,7 @@ func (m *sim) watch() {
 			m.slots[key] = s
 		}
 		s.who, s.guest = p.dev.DeviceID, p.person != ""
-		free := clean && p.gone < 0 && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
+		free := clean && p.gone < 0 && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, "coach", wall)
 		}
@@ -1342,7 +1476,10 @@ func (m *sim) current(p *simPhone) bool {
 // its share and two single copies, the largest in it and the largest guest's, where the connector heard every
 // answer and kept its ledger. A copy in flight across a pace's end is charged, in each
 // pace, the writes of it that land there. A new proof's probe goes alone, as the day's
-// first copy does, so each probe copy in a pace after its first is charged none.
+// first copy does, so each probe copy in a pace after its first is charged none, and so is
+// a new proof's on a day the connector had word of: it may follow a copy that went on a
+// reading another computer already spent, the one overdraw the largest copy allows (the
+// redesign doc's pace rules).
 func (m *sim) paced() {
 	type stat struct {
 		left, writes, most, guest int
@@ -1368,6 +1505,9 @@ func (m *sim) paced() {
 		}
 		s.skip = s.skip || w.mode == "lose" || w.mode == "full"
 		if !w.counts || revoking(w.kind) {
+			continue
+		}
+		if m.newProof[w.copy] {
 			continue
 		}
 		if m.probeIDs[w.copy] {

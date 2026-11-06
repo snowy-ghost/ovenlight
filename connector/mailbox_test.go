@@ -7474,6 +7474,26 @@ func TestMailboxBudgetKeepsThePaceWhenTheRelaysClockStepsBack(t *testing.T) {
 	}
 }
 
+// A copy that needs more than half the writes left, but no more than are left, still goes.
+func TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 5)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	left := func() int {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		return s.relay.writes - s.relay.wrote[day]
+	}
+	before := left()
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Fatalf("the owner's copy, with %d writes left: %q", before, s.start(owner))
+	}
+	if spent := before - left(); 2*spent <= before {
+		t.Errorf("the owner's copy took %d of the %d writes left, want more than half", spent, before)
+	}
+}
+
 // Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
 // one whose last copy is oldest, so a short day goes round the guests.
 func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
