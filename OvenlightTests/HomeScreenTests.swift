@@ -326,6 +326,12 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(cancel.height, 44)
     }
 
+    /// The failed pill's Try Again takes a tap 44 points tall, though the pill draws smaller.
+    func testTheFailedPillsTryAgainTakesAWholeTap() throws {
+        let retry = try frame(of: "Can’t connect. Try Again", in: TailnetStatusPill(state: .failed("Can’t connect."), retry: {}))
+        XCTAssertGreaterThanOrEqual(retry.height, 44)
+    }
+
     /// Why a typed name waits is said to VoiceOver as it shows, as the errors beside it are.
     func testANameProblemIsSaidAsItShows() throws {
         var said: [String] = []

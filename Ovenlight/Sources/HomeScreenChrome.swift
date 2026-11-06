@@ -158,6 +158,8 @@ struct TailnetStatusPill: View {
                 .padding(.vertical, 6)
                 .frame(minHeight: 34)
                 .ovenlightGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), interactive: true)
+                // The pill draws 34 points tall, and 44 take the tap.
+                .minimumHitArea()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(message) Try Again")
