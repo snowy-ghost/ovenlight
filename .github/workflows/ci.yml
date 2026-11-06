@@ -43,14 +43,20 @@ jobs:
       - name: go vet (darwin/arm64, cgo off)
         if: runner.os == 'Linux'
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
-      # Compiles the connector with the release build's tags, read from the script that builds it.
+      # The release build's tags, read once from the script that builds it. A Windows checkout
+      # can end the line in CR, and go vet takes any tag string, so a misread must fail here.
+      - name: release tags
+        run: |
+          tags="$(sed -n 's/^BUILD_TAGS=//p' ../scripts/release-connector.sh | tr -d '\r')"
+          [[ $tags =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] || { echo "error: BUILD_TAGS not read from release-connector.sh" >&2; exit 1; }
+          echo "RELEASE_TAGS=$tags" >> "$GITHUB_ENV"
       - name: go vet (release tags)
-        run: go vet -tags "$(sed -n 's/^BUILD_TAGS=//p' ../scripts/release-connector.sh)" ./...
+        run: go vet -tags "$RELEASE_TAGS" ./...
       # Guards against licenses below a module's root, like xxhash's in klauspost/compress,
-      # going missing from the notices. Same tags as scripts/release-connector.sh.
+      # going missing from the notices.
       - name: third-party notices
         if: runner.os == 'Linux'
-        run: ../scripts/third-party-notices.sh . -tags ts_omit_webclient,ts_omit_cachenetmap | grep -F 'Copyright (c) 2016 Caleb Spare'
+        run: ../scripts/third-party-notices.sh . -tags "$RELEASE_TAGS" | grep -F 'Copyright (c) 2016 Caleb Spare'
       - name: go test -race
         if: runner.os == 'Linux'
         run: go test -race -count=1 ./...

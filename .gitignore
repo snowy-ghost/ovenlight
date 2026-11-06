@@ -34,7 +34,7 @@ keystore.properties
 
 # Secrets and signing material
 .env*
-.dev.vars
+.dev.vars*
 *.p8
 *.p12
 *.mobileprovision
