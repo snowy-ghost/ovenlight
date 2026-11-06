@@ -1064,6 +1064,9 @@ class KeepWarmTests {
         assertEquals(ConnectionCopy.copyFrom(now, now, hours24 = false), copy.text)
         assertTrue(copy.tag.startsWith("Copy "))
         assertEquals("Looking for Riley’s computer…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now, hours24 = false).text)
+        // Offline, Try again looks at nothing: the copy's own label stays, and a failing page's says it can't reach the computer.
+        assertEquals(copy.text, CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now, hours24 = false, online = false).text)
+        assertEquals(CopyLabel.cantReach("Riley", looking = false).text, CopyLabel.cantReach("Riley", looking = true, online = false).text)
         assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(now, null, looking = false, notSaved = true, now = now, hours24 = false).tag)
         val lastYear = now.minusSeconds(400L * 86_400)
         assertFalse("the handle gives an older copy's day without its year", ConnectionCopy.copyTag(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))

@@ -48,16 +48,22 @@ import kotlinx.coroutines.delay
  */
 data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String = ConnectionCopy.aboutCopy) {
     companion object {
-        /** [downApp] names the app when the computer answers and the app on it is what doesn't. */
-        fun of(made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(), hours24: Boolean) = when {
-            looking -> CopyLabel(downApp?.let(ConnectionCopy::tryingAgain) ?: ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag)
+        /**
+         * [downApp] names the app when the computer answers and the app on it is what doesn't. An
+         * offline phone [looking] is looking at nothing: the label stays as it was.
+         */
+        fun of(
+            made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(),
+            hours24: Boolean, online: Boolean = true,
+        ) = when {
+            looking && online -> CopyLabel(downApp?.let(ConnectionCopy::tryingAgain) ?: ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag)
             notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
             else -> CopyLabel(ConnectionCopy.copyFrom(made, now, hours24), ConnectionCopy.copyTag(made, now, hours24))
         }
 
-        /** A live page's calls that can't reach its computer, or Try again looking for it. */
-        fun cantReach(owner: String?, looking: Boolean) =
-            if (looking) CopyLabel(ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
+        /** A live page's calls that can't reach its computer, or Try again looking for it (offline, it looks at nothing). */
+        fun cantReach(owner: String?, looking: Boolean, online: Boolean = true) =
+            if (looking && online) CopyLabel(ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
             else CopyLabel(ConnectionCopy.cantReachComputer(owner), ConnectionCopy.cantReachTag, R.drawable.ic_computer, ConnectionCopy.aboutCantReach)
 
         /** Material Symbols' `history`, iPhone's `clock.arrow.circlepath`. */
