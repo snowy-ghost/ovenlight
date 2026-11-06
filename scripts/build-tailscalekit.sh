@@ -12,7 +12,7 @@ LIBTAILSCALE_COMMIT=d1dc45d039edb7759ecbee6ba2aea0c4bca884b8
 GO_FLAGS=-trimpath
 # Modules raised past what TAILSCALE_VERSION requires, for security fixes (govulncheck). Drop
 # an entry once it requires that version: go get would otherwise move it back down.
-GO_UPGRADES=""
+GO_UPGRADES="github.com/klauspost/compress@v1.20.2"
 # ts_omit_debug drops the node's debug LocalAPI, pprof and debug HTTP handlers, which
 # Ovenlight never calls. ts_omit_peerapiserver drops the server other nodes reach the phone
 # through: nothing uses it, and its DNS endpoint answers any untagged node of the same user,
