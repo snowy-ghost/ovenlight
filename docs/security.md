@@ -741,7 +741,12 @@ policy backups and the control socket. Only you can read them:
   atomically (the app list, the credential, the guest records) gets its own. Windows
   ignores Unix modes, so the check before using the credential reads its access list
   instead, and refuses one that grants reading to anyone but you, SYSTEM or the
-  Administrators group, the counterparts of root.
+  Administrators group, the counterparts of root. The state folder also carries a
+  mandatory label that keeps programs below medium integrity from reading what it holds,
+  not only from writing to it. Windows' default label stops only the writes, so without
+  it a sandboxed program running as you could read the connector's credentials and node
+  keys. A config file you name with `--config` keeps the label of the folder you put it
+  in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system,
   Windows included, and only you can use it. On macOS and Linux its mode is 600. Windows
