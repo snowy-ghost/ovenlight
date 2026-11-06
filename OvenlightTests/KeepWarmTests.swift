@@ -2827,15 +2827,22 @@ final class KeepWarmSessionTests: XCTestCase {
         let (coordinator, webView, _) = page(of: app, through: node)
         addTeardownBlock { @MainActor in coordinator.stop() }
         try await simulateLive("/home", "<p>Home</p>", in: webView)
-        // Busy for less than the empty page's wait, behind which the read its finish asks for waits.
-        _ = try await webView.evaluateJavaScript("setTimeout(() => { const end = Date.now() + 1800; while (Date.now() < end) {} }, 0); 1")
-        coordinator.webView(webView, didFinish: nil)
         let ended = OSAllocatedUnfairLock(initialState: false)
         let watching = coordinator.$hasLoadedOnce.sink { loaded in
             if loaded, coordinator.crossing, coordinator.copyMade == nil { ended.withLock { $0 = true } }
         }
         defer { watching.cancel() }
+        var crossed = false, crossedFirst: Bool?
+        let crossing = coordinator.$crossing.sink { if $0 { crossed = true } }
+        defer { crossing.cancel() }
+        // Busy for less than the empty page's wait: the read the finish asks for waits behind it,
+        // and a second read, sent after, is answered after it.
+        webView.evaluateJavaScript("(() => { const end = Date.now() + 1800; while (Date.now() < end) {} })(); 1", completionHandler: nil)
+        coordinator.webView(webView, didFinish: nil)
+        WebCoordinator.readCover(of: webView) { _ in crossedFirst = crossed }
         try await showDownAppsCopy(coordinator, in: webView)
+        for _ in 0..<50 where crossedFirst == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(crossedFirst, true, "the crossing began after the answer")
         XCTAssertFalse(ended.withLock { $0 }, "an answer from before the crossing ended it")
     }
 
