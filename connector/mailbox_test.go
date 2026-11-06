@@ -6490,6 +6490,9 @@ func TestStarterRelativeRefs(t *testing.T) {
 		{`<img srcset="small.png 1x, img/logo@2x.png 2x">`, []string{"/", "/img/logo@2x.png"}, []string{"/", "/img/logo@2x.png"}},
 		// A script's relative fetch resolves against the page, where a browser resolves it.
 		{"/js/app.js", []string{"/", "/js/app.js", "/data.json"}, []string{"/", "/data.json", "/js/app.js"}},
+		// ... whatever JavaScript MIME type labels the script.
+		{"/js/ecma.js", []string{"/", "/js/ecma.js", "/data.json"}, []string{"/", "/data.json", "/js/ecma.js"}},
+		{"/js/text-ecma.js", []string{"/", "/js/text-ecma.js", "/data.json"}, []string{"/", "/data.json", "/js/text-ecma.js"}},
 		// A web app manifest's icons resolve against the manifest alone.
 		{"/static/app.webmanifest", []string{"/", "/static/app.webmanifest", "/static/icons/192.png", "/icons/192.png"}, []string{"/", "/static/app.webmanifest", "/static/icons/192.png"}},
 	} {

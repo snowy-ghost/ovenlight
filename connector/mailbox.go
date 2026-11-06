@@ -2378,7 +2378,7 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 		if file, ok := j.n.copies.Body(j.userID, e.Body); ok {
 			if body, err := os.ReadFile(file); err == nil {
 				bases := []string{e.Path}
-				if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); t != "application/manifest+json" && (strings.HasSuffix(t, "javascript") || strings.HasSuffix(t, "json")) {
+				if t, _, _ := mime.ParseMediaType(e.Headers["Content-Type"]); slices.Contains(jsTypes, t) || t != "application/manifest+json" && strings.HasSuffix(t, "json") {
 					bases = append(bases, page)
 				}
 				bodies = append(bodies, kept{string(body), bases})
@@ -2483,6 +2483,10 @@ func namesPath(body, path string) bool {
 		i = at + 1
 	}
 }
+
+// jsTypes are the JavaScript MIME type essences a browser runs a script as (WHATWG MIME
+// Sniffing).
+var jsTypes = []string{"application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript"}
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.
 func isPage(e copies.Entry) bool {

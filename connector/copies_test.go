@@ -135,8 +135,8 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/app.js", "/app(1).js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte(`fetch("/data.json").then(start)`))
-	case "/js/app.js":
-		w.Header().Set("Content-Type", "text/javascript")
+	case "/js/app.js", "/js/ecma.js", "/js/text-ecma.js":
+		w.Header().Set("Content-Type", map[string]string{"/js/app.js": "text/javascript", "/js/ecma.js": "application/ecmascript", "/js/text-ecma.js": "text/ecmascript"}[r.URL.Path])
 		w.Write([]byte(`fetch("data.json").then(start)`))
 	case "/static/app.webmanifest":
 		w.Header().Set("Content-Type", "application/manifest+json")
