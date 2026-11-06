@@ -724,8 +724,8 @@ func TestRemovalKeepsACommentBetweenWhatGoes(t *testing.T) {
 	noTrailing := strings.NewReplacer(`["autogroup:admin"],`+"\n\t},", `["autogroup:admin"]`+"\n\t},", `["tcp:443"]},`+"\n\t],", `["tcp:443"]}`+"\n\t],",
 		`["tcp:445"]},`+"\n\t\t// keep the coach rules together\n\t],", `["tcp:445"]}`+"\n\t\t// keep the coach rules together\n\t],",
 		`["autogroup:admin"],`+"\n\t\t// the NAS's tag goes above this line\n\t},", `["autogroup:admin"]`+"\n\t\t// the NAS's tag goes above this line\n\t},")
-	// A comment after a rule that goes, on its line, goes with it, and the last rule's edit
-	// starts where that line ended: a comment glued to the last rule stays.
+	// A comment after a rule that goes, on its line, stays on a line of its own, and so
+	// does a comment glued to the last rule.
 	tagOwners := `{
 	"tagOwners": {
 		"tag:nas": ["autogroup:admin"],
@@ -751,14 +751,25 @@ func TestRemovalKeepsACommentBetweenWhatGoes(t *testing.T) {
 	"grants": [
 `
 	for name, c := range map[string][2]string{"trailing commas": {in, want}, "no trailing commas": {noTrailing.Replace(in), noTrailing.Replace(want)},
-		"a comment after a rule, a kept rule before":                                {tagOwners + nas + ",\n" + coach, kept + nas + "\n/* end */\n\t]\n}\n"},
-		"a comment after a rule, the rules alone":                                   {tagOwners + coach, kept + "/* end */\n\t]\n}\n"},
-		"a comment after a rule, a kept rule before, the last rule on its own line": {tagOwners + nas + ",\n" + ownLast, kept + nas + "\n\t]\n}\n"},
-		"a comment after a rule, the rules alone, the last rule on its own line":    {tagOwners + ownLast, kept + "\t]\n}\n"},
+		"a comment after a rule, a kept rule before":                                {tagOwners + nas + ",\n" + coach, kept + nas + "\n\t\t// owner note\n\t\t/* end */\n\t]\n}\n"},
+		"a comment after a rule, the rules alone":                                   {tagOwners + coach, kept + "\t\t// owner note\n\t\t/* end */\n\t]\n}\n"},
+		"a comment after a rule, a kept rule before, the last rule on its own line": {tagOwners + nas + ",\n" + ownLast, kept + nas + "\n\t\t// owner note\n\t]\n}\n"},
+		"a comment after a rule, the rules alone, the last rule on its own line":    {tagOwners + ownLast, kept + "\t\t// owner note\n\t]\n}\n"},
 		"one line": {`{"grants": [` + nas[2:] + `, ` + owner + `, /*owner*/ ` + guest + `]}`, `{"grants": [` + nas[2:] + ` /*owner*/ ]}`}} {
 		got, _, _, err := Plan([]byte(c[0]), untaggedDevices, caseConfig(nil, oneApp))
 		if err != nil || string(got) != c[1] {
 			t.Errorf("%s: %v\n%s\nwant\n%s", name, err, got, c[1])
 		}
+	}
+}
+
+// Stopping sharing an app whose rule ends a policy written on one line keeps the owner's
+// comment right before that rule.
+func TestRemoveKeepsInlineCommentBeforeLastRule(t *testing.T) {
+	in := `{"grants": [{"src": ["autogroup:member"], "dst": ["tag:nas"], "ip": ["tcp:445"]}, /* coach for the kids */ {"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]}]}`
+	want := `{"grants": [{"src": ["autogroup:member"], "dst": ["tag:nas"], "ip": ["tcp:445"]} /* coach for the kids */ ]}`
+	got, _, _, err := Plan([]byte(in), untaggedDevices, caseConfig(nil, oneApp))
+	if err != nil || string(got) != want {
+		t.Errorf("%v\n%s\nwant\n%s", err, got, want)
 	}
 }
