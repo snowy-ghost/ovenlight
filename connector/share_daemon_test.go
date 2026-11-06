@@ -3612,7 +3612,7 @@ func TestValidGuestName(t *testing.T) {
 		"\u200b":            "no visible characters",
 		"\u2060\u2060":      "no visible characters",
 		"Bob\x1b[2K":        "control characters",
-		"-Review":           "can't start with -",
+		"-Review":           `can't start with "-"`,
 	} {
 		if _, err := validGuestName(name); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", name, err, want)

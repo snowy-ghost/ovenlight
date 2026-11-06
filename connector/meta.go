@@ -192,9 +192,10 @@ func largestSize(sizes string) int {
 }
 
 // sameOriginPath resolves ref against base and returns its path and query, but only
-// when it stays on base's host, in either scheme, as a URL the app builds from a request
-// with X-Forwarded-Proto: https does: Ovenlight fetches the icon from the app's tailnet
-// host, so an icon hosted elsewhere can't be proxied.
+// when it stays on base's host, whatever its scheme, since only the path and query are
+// used: a URL the app builds from a request with X-Forwarded-Proto: https says https.
+// Ovenlight fetches the icon from the app's tailnet host, so an icon hosted elsewhere
+// can't be proxied.
 func sameOriginPath(base *url.URL, ref string) (string, bool) {
 	u, err := base.Parse(ref)
 	if err != nil || u.Host != base.Host {

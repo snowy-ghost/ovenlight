@@ -237,7 +237,7 @@ func validGuestName(name string) (string, error) {
 		return "", errors.New("the name is longer than 64 characters")
 	}
 	if strings.HasPrefix(name, "-") {
-		return "", errors.New("the name can't start with -, which commands would read as a flag")
+		return "", errors.New(`the name can't start with "-", which commands would read as an option`)
 	}
 	// Apps decode RFC 2047 encoded words in names, so one typed as a name could reach them
 	// as any other name, or as characters refused here.
