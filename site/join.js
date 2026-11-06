@@ -96,7 +96,7 @@
     invitee.hidden = !guest;
     document.getElementById("once").textContent = isInvite && isGroup
       ? "This group link works for up to 10 phones for 3 days, each person typing their own name, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere."
-      : "The invite works once, on one phone, and expires, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere.";
+      : "The invite expires, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere.";
   }
   render();
   window.addEventListener("hashchange", render);
