@@ -77,7 +77,8 @@ OVENLIGHT_E2E_HEADSCALE="$(go env GOPATH)/bin/headscale" go -C connector test -t
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request, and weekly, on Linux
-and Windows: `go vet` (with and without the `e2e` tag), the tests (with `-race` on Linux)
+and Windows: `go vet` (with and without the `e2e` tag, and with the release build's tags
+from `scripts/release-connector.sh`), the tests (with `-race` on Linux)
 and `govulncheck`, then the install scripts as a user runs them: install, a killed
 connector restarting, reinstall and `uninstall --purge`. The install jobs then run the
 updater end to end, on macOS too, where the job also dry-runs the release scripts with
@@ -816,8 +817,8 @@ node.
 From the repository's root:
 
 ```sh
-android/gradlew -p android :app:lintDebug :app:testDebugUnitTest
-go -C android/core test ./...
+android/gradlew -p android :app:lintDebug :app:lintRelease :app:testDebugUnitTest
+android/scripts/check-core.sh
 android/scripts/test-parity.sh
 ```
 
@@ -826,9 +827,10 @@ The JVM tests run the screens under Robolectric, and
 `connector/testdata/wire/`: a new file fails it until it has a case there.
 `test-parity.sh` fails when an iPhone test has no Android twin of the same name, outside
 a short list of exclusions, each with its reason. It reads the iPhone tests from
-this tree's HEAD, or the ref that `OVENLIGHT_SWIFT_SPEC` names. CI runs all three, with
-`go vet` and `govulncheck` for the core, a release bundle and `verify-bundle.sh` (see
-[Shipping on Google Play](#shipping-on-google-play)).
+this tree's HEAD, or the ref that `OVENLIGHT_SWIFT_SPEC` names. `check-core.sh` runs the
+core's Go checks as CI does: `gofmt`, the tests with `-race`, and `go vet` and
+`govulncheck` on the host and for android/arm64. CI runs all three, then a release bundle
+and `verify-bundle.sh` (see [Shipping on Google Play](#shipping-on-google-play)).
 
 The device tests need an emulator or phone with WebView 144 or later:
 `android/gradlew -p android :app:connectedDebugAndroidTest`. `android/e2e/e2e.sh` runs
