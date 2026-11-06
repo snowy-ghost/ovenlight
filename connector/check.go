@@ -719,12 +719,12 @@ func redirectCheck(page, next, home *url.URL, quote func(string) string) *Check 
 	target := quote(clip(next.Scheme+"://"+next.Host+next.Path, 80)) // without the query, which may carry a sign-in request
 	from := quote(clip(page.RequestURI(), 80))
 	switch {
+	case strings.EqualFold(next.Host, home.Host), strings.EqualFold(next.Hostname(), home.Hostname()) && !isLocalHost(next.Hostname()):
+		c.Message = fmt.Sprintf("GET %s redirects to %s, but the app's node serves only https://%s/", from, target, home.Host)
+		c.Fix = "Redirect to a relative path, such as /app, or trust X-Forwarded-Proto from 127.0.0.1 (in Express, app.set('trust proxy', 'loopback'))."
 	case isLocalHost(next.Hostname()):
 		c.Message = fmt.Sprintf("GET %s redirects to %s, which on the phone is the phone itself", from, target)
 		c.Fix = "Redirect to a relative path, such as /app, or build the URL from the request's Host."
-	case strings.EqualFold(next.Hostname(), home.Hostname()):
-		c.Message = fmt.Sprintf("GET %s redirects to %s, but the app's node serves only https://%s/", from, target, home.Host)
-		c.Fix = "Redirect to a relative path, such as /app, or trust X-Forwarded-Proto from 127.0.0.1 (in Express, app.set('trust proxy', 'loopback'))."
 	default:
 		c.Message = fmt.Sprintf("GET %s redirects to %s, another website, which Ovenlight opens in a browser that doesn't come back to the app", from, target)
 		c.Fix = "Keep / on the app. If this is a sign-in, drop it: the connector already says who is calling in the Ovenlight-User-Id header."

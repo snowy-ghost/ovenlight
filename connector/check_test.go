@@ -408,6 +408,18 @@ func TestCheckAppRedirects(t *testing.T) {
 		}
 	}
 
+	// Asked without the node's name, an app that ignores X-Forwarded-Proto redirects to http
+	// on the Host it was asked with: the app's own host, not the phone's.
+	plainHTTP := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "http://"+r.Host+"/app", http.StatusFound)
+			return
+		}
+		w.Write([]byte(`<meta name="viewport" content="width=device-width, viewport-fit=cover">`))
+	})
+	if c := findCheck(t, checkApp(plainHTTP, "", plain), "redirect"); c.Status != statusFail || !strings.Contains(c.Message, "serves only https://") {
+		t.Errorf("an http redirect asked without the name: %+v", c)
+	}
 	loop := appServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusFound) })
 	if c := findCheck(t, checkApp(loop, testHost, plain), "redirect"); c.Status != statusFail {
 		t.Errorf("redirect loop: %+v", c)
