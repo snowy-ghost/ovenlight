@@ -108,12 +108,15 @@ elif $unsigned; then
 fi
 if $indexed; then
   if [ -z "$reinstall" ]; then
-    # from is the first release with that reinstallBelow, whose install files it was set for.
+    # from is the highest release below this one, whose reinstallBelow was named (or
+    # checked) for its own install files, so this one's are compared with those.
+    from=''
     for f in "$records"/*/canary.json; do
       v="$(basename "$(dirname "$f")")"
       below "$v" "$version" || continue
       r="$(field reinstallBelow "$f")"
-      if [ -z "$reinstall" ] || below "$reinstall" "$r" || { [ "$r" = "$reinstall" ] && below "$v" "$from"; }; then reinstall="$r" from="$v"; fi
+      if [ -z "$reinstall" ] || below "$reinstall" "$r"; then reinstall="$r"; fi
+      if [ -z "$from" ] || below "$from" "$v"; then from="$v"; fi
     done
     [ -n "$reinstall" ] || refuse "$records has no release below $version, so name its reinstallBelow. If the mini lost its records, scripts/sign-connector.sh --check on the Air sends them back"
     echo "reinstallBelow $reinstall, the highest of the releases below $version in $records"
