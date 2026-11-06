@@ -155,6 +155,7 @@ testTheGateSitsOnTheWindowOnlyWhileTheCoversPullsAreOn  # iPhone only, as above
 testThePageKeepsItsPullsAndTheChromeGoesHome  # iPhone only: the pull back to the launcher, as testOnlyAnAncestorsRecognizersMayPull
 testAWakeEndsInItsLimitThoughAnotherOpenKeepsTheCopyShowing  # iPhone only by mechanism: Android's whole wake runs inside onMessageReceived's withTimeoutOrNull(9.seconds), whose cancellation ends KeepWarmSession.untilClosed (a suspendCancellableCoroutine)
 testReloadLoadsAgainALaterPageAtTheSharesAddress  # Android twin waits on its own fix: AppPage still matches the share by its address (sharedAddress), so Reload loads the start page over a later page there
+testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls  # Android twin waits on its own fix: MembershipNode.watchOwnerLogin still asks only at the tenth poll
 EOF
 }
 

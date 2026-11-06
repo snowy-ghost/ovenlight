@@ -3463,6 +3463,13 @@ final class NodeManagerTests: XCTestCase {
         XCTAssertNil(answer, "the node is gone")
     }
 
+    /// An owner node at NeedsLogin with no sign-in page asks for one every ten polls, not only
+    /// at the tenth: one ask that fails would otherwise leave it with no page until a restart.
+    func testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls() {
+        let asks = (0...30).filter(MembershipNode.asksForSignInPage(atPoll:))
+        XCTAssertEqual(asks, [10, 20, 30])
+    }
+
     /// The work ending first wins and cancels the wait, and a wait that ends first loses.
     func testFirstResultEndsAtTheWorkAndCancelsTheWait() async {
         let waited = FirstResult<Bool>()

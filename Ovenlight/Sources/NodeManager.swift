@@ -732,16 +732,21 @@ final class MembershipNode: ObservableObject {
 
     /// tsnet asks for a sign-in page only as the node starts, so an owner node whose key
     /// expires while it runs would wait at NeedsLogin with no page. After some polls like
-    /// that it asks once, and the page shows up in the status as at first sign-in. It
-    /// waits longer than a guest's count, since the first sign-in's own page can take a
-    /// few seconds.
+    /// that it asks (`asksForSignInPage`), and the page shows up in the status as at first
+    /// sign-in.
     private func watchOwnerLogin(_ status: TailnetStatus) {
         let noPage = status.backendState == "NeedsLogin" && status.authURL.isEmpty
         loginLostPolls = noPage ? loginLostPolls + 1 : 0
-        guard loginLostPolls == 10, let request = localAPIRequest("login-interactive", method: "POST", timeout: 5) else { return }
+        guard Self.asksForSignInPage(atPoll: loginLostPolls),
+              let request = localAPIRequest("login-interactive", method: "POST", timeout: 5) else { return }
         log.notice("owner: needs a login and has no sign-in page, asking for one")
         Task { _ = try? await URLSession.shared.data(for: request) }
     }
+
+    /// Whether an owner node asks for a sign-in page at the `count`th poll in a row that found
+    /// none: every ten, so an ask that failed, or whose page never came, goes again. Longer
+    /// than a guest's count, since the first sign-in's own page can take a few seconds.
+    static func asksForSignInPage(atPoll count: Int) -> Bool { count > 0 && count.isMultiple(of: 10) }
 
     /// Counts polls that found an app host missing from the peers of a connected node; any
     /// poll that can't tell starts the count over.
