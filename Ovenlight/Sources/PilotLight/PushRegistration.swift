@@ -623,9 +623,17 @@ final class PushRegistration: NSObject, ObservableObject {
                 }
             }
             guard PushKeys.setBinding(data) else { return }
+            #if DEBUG
+            if Self.endsAfterKeychainWrite { return }
+            #endif
             if data == nil { defaults.set(false, forKey: Self.bindingKey) }
         }
     }
+
+    #if DEBUG
+    /// Tests: the process ends as the Keychain takes the binding.
+    nonisolated(unsafe) static var endsAfterKeychainWrite = false
+    #endif
 
     /// The Keychain can't read the binding now, or this install's binding is in it while
     /// defaults read without its mark: they can't be read yet, and with them the hosts the

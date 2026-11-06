@@ -1994,6 +1994,17 @@ final class PushGrantTests: XCTestCase {
         XCTAssertFalse(relay.requests.dropFirst(before).contains { $0.method == "DELETE" }, "deleted again")
     }
 
+    /// Ovenlight ending as the Keychain takes a new binding leaves it this install's: its mark is
+    /// already in the folder, so the next read keeps it rather than claim afresh, which would
+    /// leave the claim's relay row behind.
+    func testABindingKeptAsOvenlightEndsAfterItsKeychainWrite() throws {
+        let registration = try registration()
+        PushRegistration.endsAfterKeychainWrite = true
+        registration.binding = PushRegistration.Binding(token: "ab12")
+        PushRegistration.endsAfterKeychainWrite = false
+        XCTAssertEqual(registration.binding, PushRegistration.Binding(token: "ab12"), "taken for an earlier install's")
+    }
+
     /// The Keychain keeps the binding past a deletion of Ovenlight: a new install, whose
     /// folder is new, starts without it, and claims afresh.
     func testABindingLeftFromAnEarlierInstallGoes() async throws {
