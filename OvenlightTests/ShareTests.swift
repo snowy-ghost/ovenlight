@@ -173,7 +173,8 @@ final class ShareTests: XCTestCase {
     }
 
     /// A share with no link or text in it isn't told it's a file: only a file is. One whose text
-    /// didn't load is told Ovenlight couldn't take it, as a failed hand-off is.
+    /// didn't load is told Ovenlight couldn't take it, as a failed hand-off is, and keeps nothing,
+    /// not even its caption.
     func testAnEmptyTextShareIsNotCalledAFile() async throws {
         let empty = NSExtensionItem()
         empty.attributedTitle = NSAttributedString(string: "Empty note")
