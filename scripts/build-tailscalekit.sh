@@ -102,11 +102,11 @@ linked() {
   (cd "$src" && GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -deps -tags "$BUILD_TAGS" \
     -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' . | LC_ALL=C sort -u)
 }
-core_modules="$(cd "$root/android/core" && go list -m -f '{{.Path}}@{{.Version}}' all)"
+core_modules="$(cd "$root/android/core" && go list -m -f '{{.Path}}@{{with .Replace}}{{.Version}}{{else}}{{.Version}}{{end}}' all)"
 at_core() { awk -F@ 'NR == FNR { v[$1] = $2; next } { print $1 "@" ($1 in v ? v[$1] : "none") }' <(echo "$core_modules") -; }
 want_modules="$(linked | at_core)"
 missing="$(sed -n 's/@none$//p' <<<"$want_modules")"
-[ -z "$missing" ] || { printf 'the iPhone links modules android/core does not require; require them in android/core/go.mod:\n%s\n' "$missing" >&2; exit 1; }
+[ -z "$missing" ] || { printf 'the iPhone links modules outside the module graph of android/core, which no scan of android/core covers; make android/core import them (a require alone goes at the next go mod tidy):\n%s\n' "$missing" >&2; exit 1; }
 # shellcheck disable=SC2086
 got="$(cd "$src" && go get $want_modules 2>&1)" || { echo "$got" >&2; exit 1; }
 [ -z "$got" ] || echo "$got" >&2
