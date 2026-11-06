@@ -72,7 +72,10 @@ func checkPublished(p *paths, slug string, quote func(string) string) ([]Check, 
 	if err != nil {
 		return nil, err
 	}
-	host, status, problem := tailnetHost(p, app)
+	host, status, problem, err := tailnetHost(p, app)
+	if err != nil {
+		return nil, err
+	}
 	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host, quote), app)
 	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon", p.state); c != nil {
 		checks = append([]Check{*c}, checks...)
@@ -108,26 +111,30 @@ func reached(checks []Check) bool {
 // tailnetHost asks the running connector for the app node's tailnet name, and returns
 // its status reply too, nil when it isn't running. Without a name, a finding says why,
 // and the name is a placeholder, <slug>.example.ts.net, which a dev server refuses as it
-// would the real one. Without a connector, nothing is served, and the finding fails.
-func tailnetHost(p *paths, app App) (string, *controlReply, *Check) {
+// would the real one. Without a connector, nothing is served, and the finding fails. From
+// inside a sandbox, it returns callDaemon's error instead.
+func tailnetHost(p *paths, app App) (string, *controlReply, *Check, error) {
 	placeholder := app.Slug + ".example.ts.net"
 	reply, err := callDaemon(p.state, "status", 10*time.Second)
+	if errors.As(err, new(sandboxedError)) {
+		return "", nil, nil, err
+	}
 	if errors.Is(err, errDaemonDown) {
 		return placeholder, nil, &Check{ID: "daemon", App: app.Slug, Status: statusFail,
 			Message: err.Error() + ", so the phone can't open the app",
-			Fix:     startFix(p), Actor: actorPerson}
+			Fix:     startFix(p), Actor: actorPerson}, nil
 	}
 	if err != nil {
 		return placeholder, nil, &Check{ID: "tailnet-name", App: app.Slug, Status: statusWarn,
 			Message: err.Error() + ", so this checked the app with a placeholder for its tailnet name, " + placeholder + ", which a dev server that refuses other host names refuses too",
-			Fix:     restartFix(p), Actor: actorPerson}
+			Fix:     restartFix(p), Actor: actorPerson}, nil
 	}
 	if host := nodeHost(app, reply); host != "" {
-		return host, reply, nil
+		return host, reply, nil, nil
 	}
 	return placeholder, reply, &Check{ID: "tailnet-name", App: app.Slug, Status: statusWarn,
 		Message: "the app's node has no tailnet name yet, so this checked the app with a placeholder for it, " + placeholder + ", which a dev server that refuses other host names refuses too",
-		Fix:     "Run ovenlight doctor, which says what the node needs, then check again.", Actor: actorAgent}
+		Fix:     "Run ovenlight doctor, which says what the node needs, then check again.", Actor: actorAgent}, nil
 }
 
 // checkApp inspects how app will look and work in Ovenlight. host is the app node's

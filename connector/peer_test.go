@@ -38,7 +38,7 @@ func TestSandboxedError(t *testing.T) {
 		"an AppContainer":        "This command runs in a Windows sandbox (an AppContainer), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.",
 		"below medium integrity": "This command runs in a Windows sandbox (below medium integrity), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.",
 	} {
-		if got := sandboxedError(which).Error(); got != want {
+		if got := (sandboxedError{which}).Error(); got != want {
 			t.Errorf("%s:\n got %q\nwant %q", which, got, want)
 		}
 	}

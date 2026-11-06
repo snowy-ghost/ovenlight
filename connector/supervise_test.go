@@ -1667,7 +1667,7 @@ func TestDaemonFixes(t *testing.T) {
 	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "daemon"); c.Status != statusFail || c.Fix != restartFix(p) {
 		t.Errorf("doctor, no answer: %+v", c)
 	}
-	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
+	if _, _, c, _ := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
 		t.Errorf("check, no answer: %+v", c)
 	}
 }

@@ -29,12 +29,16 @@ func peerRefusal(sameUser, appContainer bool, integrity uint32) error {
 		return errors.New("the client runs as another user")
 	}
 	if which := sandboxKind(appContainer, integrity); which != "" {
-		return fmt.Errorf("the client is sandboxed: %s (integrity 0x%x)", which, integrity)
+		return fmt.Errorf("the client is sandboxed: %s (0x%x)", which, integrity)
 	}
 	return nil
 }
 
-// sandboxedError is what the CLI says instead of dialing from inside a sandbox.
-func sandboxedError(which string) error {
-	return fmt.Errorf("This command runs in a Windows sandbox (%s), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.", which)
+// sandboxedError is what the CLI says instead of dialing from inside a sandbox
+// (callDaemonWith). The connector isn't at fault, so callers pass it on as it is, with no
+// advice to restart it.
+type sandboxedError struct{ which string }
+
+func (e sandboxedError) Error() string {
+	return fmt.Sprintf("This command runs in a Windows sandbox (%s), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.", e.which)
 }

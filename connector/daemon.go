@@ -801,7 +801,7 @@ func callDaemon(stateDir, cmd string, timeout time.Duration) (*controlReply, err
 
 func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) (*controlReply, error) {
 	if which := ownSandbox(); which != "" {
-		return nil, sandboxedError(which)
+		return nil, sandboxedError{which}
 	}
 	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)
 	if err != nil {
