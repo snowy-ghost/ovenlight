@@ -2208,7 +2208,7 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// Past a few sheets in a row, an ask offers the files waiting: one the page starts while
-    /// it's up still starts, and waits with them.
+    /// it's up still starts, and waits with them, after an alert of the page's fell back too.
     func testADownloadStartsUnderTheAskForMoreFiles() async throws {
         let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
                                            "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
@@ -2234,6 +2234,8 @@ final class CoordinatorLoadTests: XCTestCase {
         _ = await within { (top.presentedViewController as? UIAlertController)?.isBeingPresented == false }
         let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask")
         XCTAssertEqual(ask.title, "Download More Files?")
+        _ = try await webView.evaluateJavaScript("alert('x'); 1")
+        XCTAssertTrue(top.presentedViewController === ask, "the page's alert came up over the ask")
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
         let downloading = await within { coordinator.isDownloading }
         XCTAssertTrue(downloading, "no download under the ask for more files")

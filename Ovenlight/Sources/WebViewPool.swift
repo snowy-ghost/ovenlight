@@ -1911,8 +1911,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 answer.fallBack()
             })
         }
-        pageDialog = alert
-        present(alert) { answer.fallBack() }
+        present(alert, pageDialog: true) { answer.fallBack() }
     }
 
     /// Ovenlight's own sheet for something the page did, which it can do without a tap,
@@ -2088,8 +2087,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The ask, camera alert or Safari view this page raised, on screen or waiting for its turn.
     /// One at a time: a page's script can raise them without end.
     private weak var raised: UIViewController?
-    /// The page's dialog up or on its way (`presentPageDialog`): its alert, confirm or prompt,
-    /// or an ask of Ovenlight's for something it did. Only ever over the page itself.
+    /// The page's dialog last put up (`presentPageDialog`): its alert, confirm or prompt, or an
+    /// ask of Ovenlight's for something it did. Only ever over the page itself.
     private weak var pageDialog: UIAlertController?
 
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
@@ -2168,20 +2167,23 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// (`fallback`), as if dismissed. One UIKit refuses is answered when it's let go. While
     /// a share sheet is up, anything else waits for it to close, and anything waits for a
     /// presentation under way to finish; a page that goes meanwhile lets it go.
-    private func present(_ controller: UIViewController, orElse fallback: @escaping () -> Void) {
+    /// `pageDialog`: `controller` is the page's dialog, recorded as it goes up (a dialog that
+    /// falls back never does).
+    private func present(_ controller: UIViewController, pageDialog dialog: Bool = false, orElse fallback: @escaping () -> Void) {
         guard let top = topController, isOnScreen else { return fallback() }
         if let sheet = Self.openSheet(), controller !== sheet {
-            return sheet.waiting.append { [weak self] in self?.present(controller, orElse: fallback) }
+            return sheet.waiting.append { [weak self] in self?.present(controller, pageDialog: dialog, orElse: fallback) }
         }
         if let transition = top.transitionCoordinator,
            transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
-               DispatchQueue.main.async { self?.present(controller, orElse: fallback) }
+               DispatchQueue.main.async { self?.present(controller, pageDialog: dialog, orElse: fallback) }
            }) { return }
         // Never over a sheet of Ovenlight's own, such as Tailscale's sign-in, which the page
         // sits under: a Safari view there could be taken for the sign-in's.
         guard controller is ShareSheet || isOnTop else { return fallback() }
         // A page's Safari view, on data still clean since `SafariData` let it through.
         if controller is SafariController, !SafariData.isClean || TailscaleSheet.shown > 0 { return fallback() }
+        if dialog { pageDialog = controller as? UIAlertController }
         top.present(controller, animated: true)
         (controller as? ShareSheet)?.wasPresented()
     }
