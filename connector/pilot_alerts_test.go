@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1520,5 +1521,31 @@ func TestAllClearKeepsAnUnreachableSiblingOwed(t *testing.T) {
 	sends := relay.calls("/v1/send")
 	if msgs := sends[len(sends)-1].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != a.token || grantOf(msgs[0]) != again.grant || d.pilot.st.AllClear != nil {
 		t.Errorf("the last all-clear went to %v, still owed %+v", msgs, d.pilot.st.AllClear)
+	}
+}
+
+// An all-clear owed to every owner phone, as when no alert's phones were recorded, stays
+// owed to one it couldn't seal for once the others have it: it goes when that phone can
+// take it, within its day.
+func TestAllClearToEveryPhoneKeepsOneNotSealedForOwed(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	a, b := newDevice(t, "a1"), newDevice(t, "b2")
+	register(d.nodes["coach"], ownerID, a.body(true))
+	d.pilot.reg.Set(push.Registration{App: "coach", Device: "nOld", UserID: ownerID.Login, Owner: true, Sleep: true,
+		To: b.address(), Grant: b.grant, Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Updated: wireT0})
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.pilot.mu.Lock()
+	d.pilot.st.AllClear = &owedAllClear{ID: push.NewID(), At: wireT0.Unix(), Until: clock.now().Add(allClearFor)}
+	d.pilot.mu.Unlock()
+	d.allClear(t.Context())
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 {
+		t.Fatalf("%d all-clears, not 1", len(sends))
+	}
+	if msgs := sends[0].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != a.token {
+		t.Fatalf("the all-clear went to %v", msgs)
+	}
+	if owed := d.pilot.st.AllClear; owed == nil || !slices.Equal(owed.To, []string{b.address().ID()}) {
+		t.Errorf("still owed %+v, want the phone not sealed for", owed)
 	}
 }
