@@ -7300,6 +7300,32 @@ func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
 	}
 }
 
+// A guest's first copy goes before another guest's copy goes again. Kim's slot is written
+// ahead in the round Sam's copy lands in, so both carry that round as their last, and the
+// floor sends one guest's copy a pace.
+func TestMailboxBudgetSendsAGuestsFirstCopyBeforeAnotherAgain(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam")
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG1", DeviceName: "guest-1-iphone"}
+	s.guest("coach", "Kim", dev)
+	kim := s.phone("coach", dev, "Kim", "c001", true)
+	sam, slot := guests[0], slotOf(t, kim.device)
+	var went []string
+	for range 2 {
+		s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+		from := s.requests()
+		s.write("coach")
+		s.round(mailboxAfterWrite)
+		puts := s.manifestPuts(from)
+		if slices.Contains(puts, slot) {
+			return
+		}
+		if slices.Contains(puts, slotOf(t, sam.device)) {
+			went = append(went, sam.name)
+		}
+	}
+	t.Errorf("two paces since Kim's phone registered: %v's copies went, Kim's none", went)
+}
+
 // A guest's copy that doesn't go, its person removed while its bodies upload, leaves the
 // pace's guest floor to the next guest's.
 func TestMailboxBudgetFloorGoesToTheNextGuestPastARemoval(t *testing.T) {
