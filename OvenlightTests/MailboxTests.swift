@@ -529,7 +529,7 @@ final class MailboxFetchTests: XCTestCase {
     /// closed was still under way, can't keep the copy showing past the limit and keep the
     /// revoked copy for the next open.
     @MainActor
-    func testAWakeEndsInItsLimitThoughAnotherOpenKeepsTheCopyShowing() async throws {
+    func testAWakeEndsInItsLimitWithItsRevocationApplied() async throws {
         let host = "reopen-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
         var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
         app.membershipID = "m1"
