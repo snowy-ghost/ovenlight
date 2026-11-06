@@ -2364,7 +2364,7 @@ func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
 		if err != nil || u.Path == "" {
 			break
 		}
-		at = at.ResolveReference(u) // keptHeaders kept only one on j.host
+		at = at.ResolveReference(u) // copies.Unkept lets only one on j.host into a copy
 		page = at.EscapedPath()
 		keep[at.RequestURI()] = true // as copies records a path, query included
 	}
