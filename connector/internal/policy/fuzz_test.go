@@ -43,7 +43,9 @@ func FuzzPlan(f *testing.F) {
 
 // Removing any set of a list's elements leaves a list that parses to the original minus
 // exactly those elements, and keeps every comment but those inside the removed elements
-// and the "// Ovenlight:" line directly above one, in order.
+// and the "// Ovenlight:" line directly above one, in order. The edits only delete: those
+// elements and lines, blanks, and one of the list's commas for each element, or one fewer
+// when the list is emptied and had no trailing comma, which it keeps or goes on lacking.
 func FuzzDeleteElements(f *testing.F) {
 	// Each list in the golden inputs, with its first, last, every other or every element going.
 	seeds, _ := filepath.Glob("testdata/*.hujson")
@@ -70,6 +72,7 @@ func FuzzDeleteElements(f *testing.F) {
 	f.Add([]byte("[\n\t\t{\"a\": 1},\n\t\t// Ovenlight: b\n\t\t{\"b\": 2}, // owner note\n\t\t// Ovenlight: c\n\t\t{\"c\": 3}/* end */\n\t]"), uint64(0b110))
 	f.Add([]byte("[\n\t\t// Ovenlight: b\n\t\t{\"b\": 2}, // owner note\n\t\t// Ovenlight: c\n\t\t{\"c\": 3}\n\t]"), uint64(0b11))
 	f.Add([]byte("[\n\t\t{\"a\": 1},\n\t\t// Ovenlight: b\n\t\t{\"b\": 2},\n\t\t// keep these together\n\t\t// Ovenlight: c\n\t\t{\"c\": 3},\n\t]"), uint64(0b110))
+	f.Add([]byte("[\n\t1,\n\t2,\n]"), uint64(0b10))
 	f.Add([]byte("{\n\t\t\"a\": 1,\n\t\t\"b\": 2,\n\t\t// the a goes above this line\n\t\t\"c\": 3\n\t}"), uint64(0b110))
 	f.Fuzz(func(t *testing.T, src []byte, mask uint64) {
 		v, err := hujson.Parse(src)
@@ -78,16 +81,51 @@ func FuzzDeleteElements(f *testing.F) {
 		}
 		del := map[int]bool{}
 		var gone [][2]int // the removed elements' spans
-		for i, s := range listSpans(&v) {
+		spans := listSpans(&v)
+		for i, s := range spans {
 			if mask>>(i%64)&1 == 1 {
 				del[i] = true
 				gone = append(gone, s)
 			}
 		}
-		got := applyEdits(src, newLayout(src, &v).deleteElements(&v, del))
+		edits := newLayout(src, &v).deleteElements(&v, del)
+		in := make([]byte, len(src)) // 'g' in what goes, 'k' in a kept element
+		for i, s := range spans {
+			for j := s[0]; j < s[1]; j++ {
+				in[j] = "kg"[mask>>(i%64)&1]
+			}
+		}
+		for _, c := range commentSpans(src) {
+			for i := c[0]; i < c[1] && ovenlightLineAbove(src, c, gone); i++ {
+				in[i] = 'g'
+			}
+		}
+		commas := 0
+		for _, e := range edits {
+			for i := e.pos; i < e.pos+e.del; i++ {
+				switch {
+				case in[i] == 'g' || in[i] == 0 && isSpace(src[i]):
+				case in[i] == 0 && src[i] == ',':
+					commas++
+				default:
+					t.Fatalf("an edit deletes %q at %d of\n%s", src[i], i, src)
+				}
+			}
+			if e.text != "" {
+				t.Fatalf("an edit inserts %q into\n%s", e.text, src)
+			}
+		}
+		trailing := len(spans) > 0 && src[skipExtra(src, spans[len(spans)-1][1])] == ','
+		if want := len(del); commas != want && (want != len(spans) || trailing || commas != want-1) {
+			t.Fatalf("the edits delete %d of the list's commas for %d elements of\n%s", commas, want, src)
+		}
+		got := applyEdits(src, edits)
 		gv, err := hujson.Parse(got)
 		if err != nil {
 			t.Fatalf("the result doesn't parse: %v\n%s", err, got)
+		}
+		if left := listSpans(&gv); len(left) > 0 && (got[skipExtra(got, left[len(left)-1][1])] == ',') != trailing {
+			t.Fatalf("the trailing comma changed from\n%s\nto\n%s", src, got)
 		}
 
 		want := v.Clone()
