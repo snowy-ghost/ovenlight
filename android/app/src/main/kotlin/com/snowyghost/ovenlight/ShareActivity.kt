@@ -17,29 +17,37 @@ class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A sender's extras that don't unparcel are as good as none.
-        val item = runCatching { intake(intent) }.getOrNull()
-        val written = item != null && runCatching { ShareHandoff(applicationContext).write(item) }.isSuccess
+        val intake = runCatching { intake(intent) }.getOrDefault(Intake.Nothing)
+        val written = intake is Intake.Text && runCatching { ShareHandoff(applicationContext).write(intake.item) }.isSuccess
         if (written) {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
-            Toast.makeText(applicationContext, if (item == null) ShareCopy.notFiles else ShareCopy.cantTake, Toast.LENGTH_LONG).show()
+            // Every tap on Ovenlight's row gets an answer, as the share sheet gives no other.
+            Toast.makeText(applicationContext, if (intake == Intake.File) ShareCopy.notFiles else ShareCopy.cantTake, Toast.LENGTH_LONG).show()
         }
         finish()
     }
 
+    /** What a share brought: text Ovenlight takes, a file, or nothing it takes. */
+    internal sealed interface Intake {
+        data class Text(val item: ShareItem) : Intake
+        data object File : Intake
+        data object Nothing : Intake
+    }
+
     companion object {
         /**
-         * The item in a share of text, or null for anything else: another action or type, nothing
-         * in it, or a file, whoever's it is. A file's caption is no share of the file, so none is
+         * The item in a share of text; a file, whoever's it is; or nothing, for another action or
+         * type or a share with nothing in it. A file's caption is no share of the file, so none is
          * taken. The clip goes unread: a text share's preview image is there.
          */
-        internal fun intake(intent: Intent): ShareItem? {
+        internal fun intake(intent: Intent): Intake {
             val type = intent.type?.substringBefore(';')?.trim()
-            if (intent.action != Intent.ACTION_SEND || !type.equals("text/plain", ignoreCase = true)) return null
-            if (intent.data != null || intent.hasExtra(Intent.EXTRA_STREAM)) return null
+            if (intent.action != Intent.ACTION_SEND || !type.equals("text/plain", ignoreCase = true)) return Intake.Nothing
+            if (intent.data != null || intent.hasExtra(Intent.EXTRA_STREAM)) return Intake.File
             val title = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT) ?: intent.getCharSequenceExtra(Intent.EXTRA_TITLE)
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
-            return ShareItem(title?.toString().orEmpty(), text?.toString().orEmpty()).takeIf { it.hasContent }
+            return ShareItem(title?.toString().orEmpty(), text?.toString().orEmpty()).takeIf { it.hasContent }?.let(Intake::Text) ?: Intake.Nothing
         }
     }
 }
