@@ -1911,6 +1911,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 answer.fallBack()
             })
         }
+        pageDialog = alert
         present(alert) { answer.fallBack() }
     }
 
@@ -1932,22 +1933,23 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     // MARK: Downloads
 
-    /// Nothing downloads while this page is kept off screen or under a sheet or dialog of
-    /// Ovenlight's either, or with Ovenlight away (a script's `a.click()` would start one under
-    /// another app; the page's own download sheet is no cover, for a burst's later files), or once the person stopped its dialogs. Past
+    /// Nothing downloads while this page is kept off screen or under a sheet of Ovenlight's
+    /// either, or with Ovenlight away or locked (a script's `a.click()` would start one under
+    /// another app), or once the person stopped its dialogs. The page's own share sheet and
+    /// dialogs are no cover: a burst's later files come, as on Android. Past
     /// `DownloadPolicy.hasRoom` the download is refused here, before WebKit starts it: one
     /// refused later never ends, and each holds a process assertion, so a page downloading
     /// without end got Ovenlight killed. One agreed to counts under way from then on (see
     /// `AgreedDownloads`). One the person started and the policy refused says so.
     private func mayDownload(_ url: URL, from source: URL?, tapped: Bool) -> Bool {
-        guard isOnScreen, isOnTop || topController is ShareSheet, !dialogs.stopped else { return false }
-        let locked = OverlayPresenter.pageWindow == nil
+        guard isOnScreen, let top = topController, isOnTop || top is ShareSheet || top === pageDialog,
+              !dialogs.stopped else { return false }
         if DownloadPolicy.hasRoom(underWay: downloads.count + agreed.count, waiting: WebViewPool.shared.waitingDownloads[app.id]?.count ?? 0),
-           DownloadPolicy.allows(url: url, from: source, appURL: app.startURL, locked: locked) {
+           DownloadPolicy.allows(url: url, from: source, appURL: app.startURL) {
             agreed.agree()
             return true
         }
-        if tapped, !locked { downloadFailed(DownloadPolicy.name(in: url)) }
+        if tapped { downloadFailed(DownloadPolicy.name(in: url)) }
         return false
     }
 
@@ -2086,6 +2088,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The ask, camera alert or Safari view this page raised, on screen or waiting for its turn.
     /// One at a time: a page's script can raise them without end.
     private weak var raised: UIViewController?
+    /// The page's dialog up or on its way (`presentPageDialog`): its alert, confirm or prompt,
+    /// or an ask of Ovenlight's for something it did. Only ever over the page itself.
+    private weak var pageDialog: UIAlertController?
 
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
     /// kept off screen: a page's script can fake a link tap, and Safari would open over
@@ -2477,8 +2482,8 @@ enum MediaCapturePolicy {
 }
 
 /// Which downloads go ahead: only the app's own files (its origin, or a blob or data URL its
-/// pages made), never started by a frame of another site, and none while Ovenlight is
-/// locked. A download leaves Ovenlight only through the share sheet.
+/// pages made), never started by a frame of another site. A download leaves Ovenlight only
+/// through the share sheet.
 enum DownloadPolicy {
     static let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Downloads", isDirectory: true)
 
@@ -2493,8 +2498,7 @@ enum DownloadPolicy {
 
     /// `source`: the origin of the frame that started it, when WebKit says (a navigation
     /// response doesn't).
-    static func allows(url: URL, from source: URL?, appURL: URL, locked: Bool) -> Bool {
-        if locked { return false }
+    static func allows(url: URL, from source: URL?, appURL: URL) -> Bool {
         if let source, !NavigationPolicy.isAppOrigin(source, appURL) { return false }
         switch url.scheme?.lowercased() {
         case "http", "https", "blob":

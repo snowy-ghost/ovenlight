@@ -2163,6 +2163,83 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
     }
 
+    /// A download starts under the page's own dialog, as under its share sheet: Ovenlight's ask
+    /// for a link to another app (a page's alert blocks its script, but this one doesn't).
+    /// Under a sheet of Ovenlight's over that dialog, or the lock screen, none does.
+    func testADownloadStartsUnderThePagesOwnDialog() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        addTeardownBlock { @MainActor in
+            overlay.update(isLocked: false, isActive: true)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        overlay.update(isLocked: true, isActive: true)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let askedLocked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(askedLocked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(coordinator.isDownloading, "a download started under the lock screen")
+        overlay.update(isLocked: false, isActive: true)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        coordinator.openExternally(URL(string: "shortcuts://run-shortcut")!)
+        _ = await within { (top.presentedViewController as? UIAlertController)?.isBeingPresented == false }
+        let dialog = try XCTUnwrap(top.presentedViewController as? UIAlertController, "the page's ask didn't come up")
+        XCTAssertEqual(dialog.title, "Open in Another App?")
+        let cover = UIViewController()
+        await withCheckedContinuation { done in dialog.present(cover, animated: false) { done.resume() } }
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 2 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(coordinator.isDownloading, "a download started under a sheet of Ovenlight's")
+        await withCheckedContinuation { done in cover.dismiss(animated: false) { done.resume() } }
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "no download under the page's own dialog")
+        await withCheckedContinuation { done in dialog.dismiss(animated: false) { done.resume() } }
+    }
+
+    /// Past a few sheets in a row, an ask offers the files waiting: one the page starts while
+    /// it's up still starts, and waits with them.
+    func testADownloadStartsUnderTheAskForMoreFiles() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.dropWaitingDownloads(of: app.id); pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        let file = DownloadPolicy.directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("first.csv")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("a,b".utf8).write(to: file)
+        for _ in 0..<PageDialogs.loopCount {
+            _ = coordinator.dialogs.next()
+            coordinator.dialogs.closed()
+        }
+        pool.waitingDownloads[app.id] = [file]
+        coordinator.presentWaitingDownloads()
+        _ = await within { (top.presentedViewController as? UIAlertController)?.isBeingPresented == false }
+        let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask")
+        XCTAssertEqual(ask.title, "Download More Files?")
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "no download under the ask for more files")
+        await withCheckedContinuation { done in ask.dismiss(animated: false) { done.resume() } }
+    }
+
     /// A share to a page whose process ended out of its window would go with the view that
     /// `appeared` replaces, so it starts in the new one, and reaches the app.
     func testAShareReachesAPageWhoseProcessEndedWhileAway() async throws {
