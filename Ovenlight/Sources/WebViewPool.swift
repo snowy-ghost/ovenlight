@@ -1457,7 +1457,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // it's down is no answer, and can come after the app read the share: the share goes no
         // further, and a page already loaded stays. Only a share whose own load started: one
         // still waiting leaves the page's own navigation its answer.
-        let shareFound = down && shareStarted && pendingShare != nil
+        let answersShare = shareStarted && pendingShare != nil
+        let shareFound = down && answersShare
         if down { failShare() } else if shareStarted { pendingShare = nil }
         if down, !hasLoadedOnce || shareFound {
             cancelledAppDown = true
@@ -1466,8 +1467,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return
         }
         // As the first page, a share answered with no content leaves nothing on screen: the
-        // app has it, and its start page comes instead of WebKit's interrupted load.
-        if shareStarted, !hasLoadedOnce, let status = http?.statusCode, [204, 205].contains(status) {
+        // app has it, and its start page comes instead of WebKit's interrupted load. Only the
+        // share's own answer: a start page answering 204 would load itself again without end.
+        if answersShare, !hasLoadedOnce, let status = http?.statusCode, [204, 205].contains(status) {
             decisionHandler(.cancel)
             start(.page(app.startURL))
             return
