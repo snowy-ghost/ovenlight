@@ -1405,6 +1405,8 @@ fi
 
 if [[ $SCENARIO == chrome ]]; then
   say "chrome: the owner signs in, opens Recipes, and sends feedback from the app menu"
+  # An owner's computer records its owner, whose feedback alone reaches agents unfenced.
+  set_owner $D/config.json "$(status_json | owner_of recipes)" Owen
   owner_launcher
   tap_text Recipes
   # Until its tip is closed, the pill shows with it, even before the page loads.
