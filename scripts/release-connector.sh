@@ -119,7 +119,7 @@ if $indexed; then
     echo "reinstallBelow $reinstall, the highest of the releases below $version in $records"
     read -r c _ < "$records/$from/commit"
     changed="$(git -C "$root" diff --name-only "$c" HEAD -- connector/install.sh connector/install.ps1 connector/launchd connector/systemd | paste -sd ' ' -)"
-    [ -z "$changed" ] || refuse "$changed changed since $from, whose reinstallBelow $reinstall this would carry forward: name $version's reinstallBelow, $version itself if installed computers must run the install script again"
+    [ -z "$changed" ] || refuse "$changed changed since $from, whose reinstallBelow $reinstall this would carry forward. Name $version's reinstallBelow: $version if installed computers must run the install script again, or $reinstall if they needn't"
   fi
   # The index's own checks, before minutes of building.
   index "$version" "$secure" "$reinstall" 0 /dev/null > /dev/null

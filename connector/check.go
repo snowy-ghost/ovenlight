@@ -938,7 +938,7 @@ func discoveryChecks(app App, host string, quote func(string) string) []Check {
 	if err != nil {
 		return []Check{{ID: "discovery", Status: statusWarn,
 			Message: "the connector can't read the home page to find the app's icon and color (" + quote(clip(err.Error(), 200)) + "), so Ovenlight lists the app by name only",
-			Fix:     "The connector reads / from 127.0.0.1 as https (X-Forwarded-Proto: https) but without identity headers, and follows redirects only while they stay on 127.0.0.1: answer that request with the page.", Actor: actorAgent}}
+			Fix:     "The connector reads / from 127.0.0.1 with X-Forwarded-Proto: https and no identity headers, and follows redirects only while they stay on 127.0.0.1: answer that request with the page.", Actor: actorAgent}}
 	}
 	site := buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest)
 
