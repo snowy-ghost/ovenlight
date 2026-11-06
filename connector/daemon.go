@@ -123,6 +123,13 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
+	// A state folder made before the label, or by install.ps1, gets it here, and so does all
+	// it holds, the default config and credential included. A config folder elsewhere is
+	// labeled only when the connector makes it, as with its access list, so a folder of the
+	// owner's own never is.
+	if err := jsonfile.LabelPrivate(stateDir); err != nil {
+		log.Printf("labeling %s so sandboxed programs can't read it: %v", stateDir, err)
+	}
 	lock, err := lockStateDir(stateDir)
 	if err != nil {
 		return err
