@@ -359,6 +359,26 @@ class ShareTests {
         assertEquals(context.noBackupFilesDir, ShareHandoff(context).directory.parentFile)
     }
 
+    /** A write a kill cut short leaves its temporary file, which closing the picker and the sweep take with the item. */
+    @Test
+    fun testALeftoverTemporaryFileGoesWithTheShare() {
+        val handoff = handoff()
+        handoff.write(ShareItem(text = "Soup"))
+        val leftover = File(handoff.directory, ".item.json.tmp").apply { writeText("{\"text\":\"Bread\"}") }
+        handoff.delete()
+        assertFalse(leftover.exists())
+        assertEquals(emptyList<String>(), handoff.directory.list()?.toList())
+
+        handoff.write(ShareItem(text = "Soup"))
+        leftover.writeText("{}")
+        val written = handoff.file.lastModified()
+        leftover.setLastModified(written)
+        handoff.sweep(written + 24 * 60 * 60 * 1000 - 1)
+        assertTrue("not yet", leftover.exists())
+        handoff.sweep(written + 24 * 60 * 60 * 1000)
+        assertEquals(emptyList<String>(), handoff.directory.list()?.toList())
+    }
+
     @Test
     fun testAShareGoesAfter24Hours() {
         val handoff = handoff()

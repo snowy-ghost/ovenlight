@@ -726,6 +726,31 @@ class OpenPageTests {
         }
     }
 
+    /** Any app can send a share, so while its picker shows, the activity's window drops a tap through another app's overlay, and it stops once the picker closes. */
+    @Test
+    @SdkSuppress(minSdkVersion = 31)
+    fun testTheSharePickerGuardsItsWindowFromOverlays() {
+        var window: View? = null
+        scenario.onActivity { window = it.window.decorView }
+        val guarded = { onMain { window!!.filterTouchesWhenObscured } }
+        try {
+            assertFalse("no guard before the picker", guarded())
+            onMain {
+                model.shareHandoff.write(ShareItem(text = "Soup"))
+                model.shareMayShow()
+            }
+            waitFor("the picker") { onMain { model.router.sheet.value == RootSheet.Share } }
+            waitFor("the picker's window guarded") { guarded() }
+            onMain { model.router.sheet.value = null }
+            waitFor("the guard gone with the picker") { !guarded() }
+        } finally {
+            onMain {
+                model.router.sheet.value = null
+                model.shareHandoff.delete()
+            }
+        }
+    }
+
     /** A share past its time goes as Ovenlight comes back, with the lock on and before any unlock. */
     @Test
     fun testADayOldShareGoesAsOvenlightComesBack() {

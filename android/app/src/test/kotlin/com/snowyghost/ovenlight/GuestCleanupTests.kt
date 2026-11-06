@@ -382,4 +382,21 @@ class GuestCleanupTests {
         assertEquals(Cover.Error("x"), cover(login, error = "x"))
         assertEquals(Cover.Node(NodeActionOverlay.Action.Failed("x")), cover(NodeState.Failed("x"), loaded = false))
     }
+
+    /** Back goes back in the page only while nothing covers it: under the node's screen, Can't reach or a load error, it closes the app, as the cover's Back to Apps does, and leaves the page as the cover keeps it. */
+    @Test
+    fun testBackUnderACoverLeavesTheApp() {
+        val own = app("coach.tailabc123.ts.net", null)
+        val login = NodeState.NeedsLogin(URI("https://login.example/a"))
+        fun inPage(state: NodeState, error: String? = null, loaded: Boolean = true, copyShown: Boolean = false, gate: AppLoadGate = AppLoadGate.Ready) =
+            Cover.of(error, loaded, copyShown, gate, state, own, ownerEnabled = true) { "" }.backInPage { true }
+        assertFalse("sign-in over a loaded page", inPage(login))
+        assertFalse("approval over a loaded page", inPage(NodeState.AwaitingApproval))
+        assertFalse("a stuck node over a loaded page", inPage(NodeState.Failed(ConnectionCopy.stuck)))
+        assertFalse("sign-in over a copy", inPage(login, loaded = false, copyShown = true))
+        assertFalse("Can't reach after a lost load", inPage(NodeState.Ready, loaded = false, gate = AppLoadGate.Unreachable))
+        assertFalse("a load error", inPage(NodeState.Ready, error = "x"))
+        assertTrue("the page, with somewhere to go back to", inPage(NodeState.Ready))
+        assertFalse("the page, with nowhere to go back to", Cover.None.backInPage { false })
+    }
 }

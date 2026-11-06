@@ -75,8 +75,22 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.COPY_LINE)
         composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
         composeRule.onNodeWithContentDescription("Copy a line for your agent about book-club").assertExists()
+        // Held, so Copied is seen before the clock takes it back.
+        composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
+        composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithText(PilotLightCopy.COPIED).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        // Held for the two seconds, then back.
+        composeRule.mainClock.advanceTimeBy(1_900)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText(PilotLightCopy.COPIED).assertExists()
+        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.mainClock.advanceTimeByFrame()
+        assertShows(PilotLightCopy.COPY_LINE)
+        assertLacks(PilotLightCopy.COPIED)
+        // Going back is silent.
+        composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule.mainClock.autoAdvance = true
         active = true
         assertLacks(PilotLightCopy.COPY_LINE)
     }
@@ -215,6 +229,10 @@ class PilotLightScreenTests {
         state.value = state.value.copy(plansProblem = (PilotLightPlans.answer(emptyList()) as PlayPlans.Failed).problem)
         assertShows(PilotLightCopy.NOT_SOLD)
         assertLacks(PilotLightCopy.UNAVAILABLE, BillingProblem.Offline.message, "Try again")
+        // Any other failure of Play's says so, and still offers Try again, but doesn't blame the connection.
+        state.value = state.value.copy(plansProblem = BillingProblem.Failed)
+        assertShows("Google Play couldn’t load the plans. Try again in a moment.", "Try again")
+        assertLacks(BillingProblem.Offline.message, PilotLightCopy.NOT_SOLD)
     }
 
     /** Android only: back from fixing Google Play, plans it couldn't give are asked for again, and plans it gave aren't. */
@@ -609,6 +627,7 @@ class PilotLightScreenTests {
         )
         openSheet()
         inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer), PilotLightCopy.alertSwitch(computer), "11 PM") }
+        composeRule.onNodeWithText(PilotLightCopy.changeWhileOnline(computer)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         for (control in listOf(PilotLightCopy.alertSwitch(computer), PilotLightCopy.QUIET_HOURS, PilotLightCopy.FROM)) {
             composeRule.onNodeWithText(control).performScrollTo().assertIsNotEnabled().performClick()
         }

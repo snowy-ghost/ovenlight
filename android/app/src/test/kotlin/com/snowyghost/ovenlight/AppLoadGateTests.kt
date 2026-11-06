@@ -64,6 +64,13 @@ class AppLoadGateTests {
         CopyRules.assertNeutral(ConnectionCopy.notResponding("Coach", owner = null))
     }
 
+    /** Whose computer isn't answering keeps the owner's name as they gave it, as every other line does. */
+    @Test
+    fun testTheCallsDialogKeepsTheOwnersNameAsGiven() {
+        assertTrue(ConnectionCopy.callsDetail("Notes", "riley", offline = false).startsWith("riley’s computer isn’t answering"))
+        assertTrue(ConnectionCopy.callsDetail("Notes", null, offline = false).startsWith("Your computer isn’t answering"))
+    }
+
     @Test
     fun testAComputerListedOfflineOpensTheAppWhenItAnswers() {
         val gaveUp = run(listOf(Event.NodeReady, Event.GaveUp))

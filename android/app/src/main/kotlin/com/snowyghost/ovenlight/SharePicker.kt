@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,6 +45,9 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
     var last by remember { mutableStateOf(current) }
     current?.let { last = it }
     val item = last ?: return
+    // Any app can send a share, so while the picker shows, an overlay can't tap a row: Android 12 and up hide overlays, and below that a row drops a tap through one.
+    GuardedFromOverlays()
+    val guard = rememberOverlayGuard()
     val apps by model.registry.appsFlow.collectAsState()
     val iconRevisions by model.registry.iconRevisions.collectAsState()
     val scope = rememberCoroutineScope()
@@ -97,7 +101,9 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
             for (row in rows) {
                 row(row.app.id) { shape ->
                     val icon = rememberIcon(row.app, iconRevisions[row.app.id] ?: 0) { IconDecoder.load(model.registry.iconFile(it)) }
-                    ShareAppRow(shape, row, icon, isSending = sending == row.app.id, onClick = if (row.isUnreachable || sending != null) null else ({ tapped(row.app) }))
+                    Box(guard.modifier) {
+                        ShareAppRow(shape, row, icon, isSending = sending == row.app.id, onClick = if (row.isUnreachable || sending != null) null else guard.tap { tapped(row.app) })
+                    }
                 }
             }
         }

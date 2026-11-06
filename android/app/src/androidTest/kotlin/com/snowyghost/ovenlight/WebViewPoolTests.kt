@@ -14,6 +14,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -2056,6 +2058,48 @@ class WebViewPoolTests {
         }
         composeRule.waitForIdle()
         assertTrue("the page under the node's screen takes keys", onMain { !page.view.isFocusable && !page.view.hasFocus() })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * Back under the node's screen over a page that loaded leaves the app, as the screen's own
+     * Back to Apps does, and goes nowhere in the page the screen keeps.
+     */
+    @Test
+    fun testBackUnderTheNodesScreenLeavesTheApp() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://back.tail0000.ts.net/")) }
+        var closed = false
+        lateinit var back: OnBackPressedDispatcher
+        composeRule.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            OvenlightTheme { AppHostView(model, listed, onClose = { closed = true }) }
+        }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        waitFor("the page's view in the window") { onMain { page.view.isAttachedToWindow } }
+        // Two of the app's own pages, loaded as OpenPageTests loads its page, so there's one to go back to.
+        for (name in listOf("first", "second")) {
+            val address = listed.startURL.resolve(name).toString()
+            onMain { page.view.loadDataWithBaseURL(address, "<!doctype html><title>$name</title><p>The $name page</p>", "text/html", "utf-8", address) }
+            waitFor("the $name page") { evaluate(page.view, "document.title") == name && onMain { page.hasLoadedOnce.value } }
+        }
+        assertTrue("somewhere to go back to in the page", onMain { page.view.canGoBack() })
+        // With owner mode off the node is idle, or with it on and no login it asks for one: either way, its sign-in.
+        waitFor("the node's sign-in over the page", 30_000) {
+            onMain { NodeActionOverlay.action(model.nodes.owner.state.value, listed, model.nodes.ownerEnabled.value, overPage = true) } == NodeActionOverlay.Action.SignIn
+        }
+        composeRule.waitForIdle()
+        assertTrue("the node's screen covers the page", onMain { page.hasLoadedOnce.value && !page.view.isFocusable })
+        val before = onMain { page.view.url }
+        composeRule.runOnUiThread { back.onBackPressed() }
+        composeRule.waitForIdle()
+        assertTrue("Back left the app", closed)
+        // As long as a step back in the page takes to land.
+        Thread.sleep(1_000)
+        assertEquals("the page under the node's screen is where it was", before, onMain { page.view.url })
+        assertEquals("second", evaluate(page.view, "document.title"))
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }
