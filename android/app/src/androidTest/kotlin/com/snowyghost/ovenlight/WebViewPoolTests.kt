@@ -23,6 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -2262,6 +2264,17 @@ class WebViewPoolTests {
         composeRule.runOnIdle { appOpen = true }
         composeRule.waitForIdle()
         assertFalse("a reopen from the launcher lifts it", onMain { replacement.edges.quiet })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /** Android only: an app opening is a pane, named for the app, so TalkBack says it as the launcher gives way. */
+    @Test
+    fun testAnOpenAppIsAPaneNamedForIt() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://pane.tail0000.ts.net/")) }
+        composeRule.setContent { OvenlightTheme { AppHostView(model, listed, onClose = {}) } }
+        composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, listed.name), useUnmergedTree = true).assertExists()
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }

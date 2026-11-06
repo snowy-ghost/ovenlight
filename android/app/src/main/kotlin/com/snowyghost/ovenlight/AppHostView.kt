@@ -184,7 +184,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
     val covered = showing.covers
     SystemBarIcons(band, behindButtons)
-    Box(Modifier.backShrink(back, origin).fillMaxSize().background(color(look.background) ?: plain)) {
+    Box(Modifier.backShrink(back, origin).fillMaxSize().background(color(look.background) ?: plain).semantics { paneTitle = app.name }) {
         // No page runs under the status bar or the handle, which lives in this band.
         Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(ChromeHandleHeight))
         Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = ChromeHandleHeight)) {
