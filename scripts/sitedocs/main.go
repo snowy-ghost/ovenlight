@@ -325,8 +325,15 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 	}
 	if u.Scheme != "" || u.Host != "" {
 		// A docs page's full address, as the building guide writes it for agents reading it
-		// off the site, is checked like a link to its file.
+		// off the site, is checked like a link to its file: the page, its Markdown copy, or
+		// the .html or trailing-slash form the site redirects to the page.
 		if name, ok := strings.CutPrefix(u.Path, "/docs/"); ok && u.Host == "ovenlight.app" {
+			for _, suffix := range []string{".md", ".html", "/"} {
+				if n, ok := strings.CutSuffix(name, suffix); ok {
+					name = n
+					break
+				}
+			}
 			if byName[name] == nil {
 				return "", errors.New("no such page")
 			}
