@@ -45,7 +45,7 @@ created by tailscale.com/tsnet.(*Server).start in goroutine 6
 	t.Error("this test's own frame isn't in the real stacks")
 }
 
-// A close writes the stacks out as it starts and past its time while it waits, and a stuck log holds it up not at all.
+// A close past its time writes the stacks from as it started and from as it waits, and a stuck log holds it up not at all.
 func TestAHungCloseLogsItsStacks(t *testing.T) {
 	limit, sink := closeWatchAfter, closeSink
 	defer func() { closeWatchAfter, closeSink = limit, sink }()
@@ -67,9 +67,8 @@ func TestAHungCloseLogsItsStacks(t *testing.T) {
 	}
 
 	done := watchClose("hung", false)
-	seen := map[string]bool{}
-	for !seen["hung: close is starting"] || !seen["hung: close is still waiting"] {
-		seen[next()] = true
+	if line := next(); line != "hung: close is starting" {
+		t.Fatalf("a hung close first logged %q", line)
 	}
 	returned := make(chan struct{})
 	go func() {
@@ -82,35 +81,57 @@ func TestAHungCloseLogsItsStacks(t *testing.T) {
 		t.Fatal("the log held the close up")
 	}
 	close(release)
-	for !strings.HasPrefix(next(), "hung: close returned after ") {
+	var waiting, after bool
+	for !waiting || !after {
+		line := next()
+		waiting = waiting || line == "hung: close is still waiting"
+		after = after || strings.HasPrefix(line, "hung: close returned after ")
 	}
 }
 
-// Ovenlight closes nodes together and again, so only a node's first close writes its stacks
-// as it starts, under the node's ID.
-func TestOnlyANodesFirstCloseLogsItsStartingStacks(t *testing.T) {
+// A close that returns in its time writes nothing: the stacks reach the phone's log only
+// for one that hangs.
+func TestACloseInItsTimeLogsNothing(t *testing.T) {
 	sink := closeSink
 	defer func() { closeSink = sink }()
-	starting := make(chan struct{}, 10)
-	closeSink = func(line string) {
-		if line == "twice: close is starting" {
-			starting <- struct{}{}
-		}
-	}
-	n, err := NewNode("twice", filepath.Join(t.TempDir(), "twice"), "test", "", "")
+	logged := make(chan string, 1000)
+	closeSink = func(line string) { logged <- line }
+	n, err := NewNode("quick", filepath.Join(t.TempDir(), "quick"), "test", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	n.Close()
-	n.Close()
 	select {
-	case <-starting:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the first close logged nothing under the node's ID")
-	}
-	select {
-	case <-starting:
-		t.Error("the close of a closed node logged its starting stacks")
+	case line := <-logged:
+		t.Errorf("a close in its time logged %q", line)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// Ovenlight closes nodes together and again, so only a node's first close writes the stacks
+// from as it started, under the node's ID.
+func TestOnlyANodesFirstCloseLogsItsStartingStacks(t *testing.T) {
+	limit, sink := closeWatchAfter, closeSink
+	defer func() { closeWatchAfter, closeSink = limit, sink }()
+	closeWatchAfter = time.Millisecond
+	logged := make(chan string, 1000)
+	closeSink = func(line string) { logged <- line }
+	first, again := watchClose("first", false), watchClose("again", true)
+	defer first()
+	defer again()
+	seen := map[string]bool{}
+	for !seen["first: close is still waiting"] || !seen["again: close is still waiting"] {
+		select {
+		case line := <-logged:
+			seen[line] = true
+		case <-time.After(10 * time.Second):
+			t.Fatal("a hung close logged nothing under its node's ID")
+		}
+	}
+	if !seen["first: close is starting"] {
+		t.Error("the first close didn't log its starting stacks")
+	}
+	if seen["again: close is starting"] {
+		t.Error("the close of a closed node logged its starting stacks")
 	}
 }
