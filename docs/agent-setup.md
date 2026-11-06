@@ -98,5 +98,6 @@ ones that come later, such as sharing.
 
 Tell the person that Family List opens in Ovenlight on their phone, that the computer must
 stay on and awake for it to open
-([what the computer needs](connector.md#what-the-computer-needs)), and that they can ask you to build and publish their own apps the same way.
+([what the computer needs](connector.md#what-the-computer-needs)), and that they can ask
+you to build and publish their own apps the same way.
 [Uninstall](connector.md#uninstall) has how to remove the connector.
