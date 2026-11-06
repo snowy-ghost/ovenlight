@@ -185,8 +185,9 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 - `off`: none.
 
 `status` shows any app that isn't on the default, and `share` says with each invite whose
-phones keep a copy. `check` warns when the app's start page is marked
-`Cache-Control: no-store`, which keeps every phone from keeping a copy. The connector
+phones keep a copy. `check` warns, and says why, when no phone can keep a copy of the
+app's start page ([app-contract.md](app-contract.md#keep-warm-copies) lists what a copy
+never keeps). The connector
 keeps each person's copy, and the paths they used, in the `copies` folder of its state
 directory. It deletes both when the person is removed, when the setting no longer covers
 them, when you unpublish the app, or when you uninstall the connector (see
