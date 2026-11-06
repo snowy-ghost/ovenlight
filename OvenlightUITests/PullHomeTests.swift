@@ -125,10 +125,14 @@ final class PullHomeTests: XCTestCase {
         app.launch()
         let locked = app.otherElements["Ovenlight is locked"]
         let icon = self.icon
-        // The lock comes up as the launch settles: until then, neither it nor the launcher shows.
-        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in locked.exists || icon.isHittable }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [opened], timeout: 10), .completed, "Ovenlight didn't open")
         let asks = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
+        // The lock comes up as the launch settles: until then, neither it nor the launcher shows.
+        // A new install's ask to send notifications can come first, and covers both.
+        let opened = waitUntil(10) {
+            if asks.firstMatch.exists { asks.firstMatch.buttons["Allow"].tap() }
+            return locked.exists || icon.isHittable
+        }
+        XCTAssertTrue(opened, "Ovenlight didn't open")
         for _ in 0..<10 where locked.exists {
             notify_post("com.apple.BiometricKit_Sim.pearl.match")
             if locked.waitForNonExistence(timeout: 2) { break }
