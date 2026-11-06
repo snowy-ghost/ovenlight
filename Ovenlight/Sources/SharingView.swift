@@ -449,7 +449,7 @@ struct SharingAppView: View {
                             }
                             .contextMenu {
                                 Button("Add a Device for \(person.name)", systemImage: "plus.rectangle.on.rectangle") { compose(.person(person)) }
-                                Button(SharingCopy.remove(person.name, from: app?.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
+                                Button(SharingCopy.remove(person.name, from: app.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
                             }
                         }
                     } header: {
