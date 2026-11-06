@@ -259,7 +259,9 @@ private struct AppPage: View {
         } action: { safeArea = $0 }
         .statusBarHidden(false)
         .background(StatusBarTone(over: band))
-        .announcing(coverStatus)
+        // One already up as the page opens too, unless the reopen's own try takes it down
+        // (`retriesOnReopen`): VoiceOver's first focus is the way home.
+        .announcing(coverStatus, initially: !coordinator.retriesOnReopen)
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .login(let url): TailscaleSheet(signIn: url, sheet: $sheet, over: app)
