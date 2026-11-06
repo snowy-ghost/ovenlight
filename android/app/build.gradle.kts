@@ -306,7 +306,7 @@ android {
     }
 
     bundle {
-        // The app has no language resource folders, so a split holds nothing, and englishQuantity sets a locale at runtime.
+        // englishQuantity reads Locale.US at runtime; the base keeps every library translation, so no split is ever missing.
         language { enableSplit = false }
     }
 }
