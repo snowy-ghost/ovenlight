@@ -2163,6 +2163,85 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
     }
 
+    /// A download starts under the page's own dialog, as under its share sheet: Ovenlight's ask
+    /// for a link to another app (a page's alert blocks its script, but this one doesn't).
+    /// Under a sheet of Ovenlight's over that dialog, or the lock screen, none does.
+    func testADownloadStartsUnderThePagesOwnDialog() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        addTeardownBlock { @MainActor in
+            overlay.update(isLocked: false, isActive: true)
+            pool.discard(app.id)
+        }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        overlay.update(isLocked: true, isActive: true)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let askedLocked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(askedLocked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(coordinator.isDownloading, "a download started under the lock screen")
+        overlay.update(isLocked: false, isActive: true)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        coordinator.openExternally(URL(string: "shortcuts://run-shortcut")!)
+        _ = await within { (top.presentedViewController as? UIAlertController)?.isBeingPresented == false }
+        let dialog = try XCTUnwrap(top.presentedViewController as? UIAlertController, "the page's ask didn't come up")
+        XCTAssertEqual(dialog.title, "Open in Another App?")
+        let cover = UIViewController()
+        await withCheckedContinuation { done in dialog.present(cover, animated: false) { done.resume() } }
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 2 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(coordinator.isDownloading, "a download started under a sheet of Ovenlight's")
+        await withCheckedContinuation { done in cover.dismiss(animated: false) { done.resume() } }
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "no download under the page's own dialog")
+        await withCheckedContinuation { done in dialog.dismiss(animated: false) { done.resume() } }
+    }
+
+    /// Past a few sheets in a row, an ask offers the files waiting: one the page starts while
+    /// it's up still starts, and waits with them, after an alert of the page's fell back too.
+    func testADownloadStartsUnderTheAskForMoreFiles() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.dropWaitingDownloads(of: app.id); pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        let file = DownloadPolicy.directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("first.csv")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("a,b".utf8).write(to: file)
+        for _ in 0..<PageDialogs.loopCount {
+            _ = coordinator.dialogs.next()
+            coordinator.dialogs.closed()
+        }
+        pool.waitingDownloads[app.id] = [file]
+        coordinator.presentWaitingDownloads()
+        _ = await within { (top.presentedViewController as? UIAlertController)?.isBeingPresented == false }
+        let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask")
+        XCTAssertEqual(ask.title, "Download More Files?")
+        _ = try await webView.evaluateJavaScript("alert('x'); 1")
+        XCTAssertTrue(top.presentedViewController === ask, "the page's alert came up over the ask")
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "no download under the ask for more files")
+        await withCheckedContinuation { done in ask.dismiss(animated: false) { done.resume() } }
+    }
+
     /// A share to a page whose process ended out of its window would go with the view that
     /// `appeared` replaces, so it starts in the new one, and reaches the app.
     func testAShareReachesAPageWhoseProcessEndedWhileAway() async throws {
@@ -2347,6 +2426,23 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(server.requests(to: "/"), 1, "the wait loaded the start page again")
         XCTAssertEqual(server.requests(to: "/share"), 1, "the wait sent the share again")
         XCTAssertEqual(webView.url?.path, "/share")
+    }
+
+    /// A share during the load a wait for a down app ended in takes the tries left, rather than
+    /// a fresh set: the app's error comes after as many tries as without the share.
+    func testAShareDuringAnAppDownRetryTakesOnlyTheTriesLeft() async throws {
+        let server = try await PageServer(["/": .init(delay: 1, body: "", appDown: true), "/share": .init(body: "", appDown: true)])
+        defer { server.stop() }
+        let (coordinator, _) = open(server)
+        defer { coordinator.stop() }
+        let trying = await within { server.requests(to: "/") == 2 }
+        XCTAssertTrue(trying, "the app wasn't tried again")
+        try await Task.sleep(for: .milliseconds(300))
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let failed = await within(30) { coordinator.loadError != nil }
+        XCTAssertTrue(failed, "the app's error never came")
+        XCTAssertEqual(server.requests(to: "/") + server.requests(to: "/share"), AppLoadGate.appDownRetries.count + 2,
+                       "the share started the tries over")
     }
 
     /// As the first page, a 204 leaves nothing on screen, so the app's start page comes.
@@ -2720,6 +2816,34 @@ final class KeepWarmSessionTests: XCTestCase {
         try await simulateLive("/home", "<p>Home</p>", in: webView)
         try await simulateLive("/notes", "<p>Notes</p>", in: webView)
         return (coordinator, webView)
+    }
+
+    /// The live page's cover answer, held up by a busy page until the copy's crossing has begun,
+    /// is older than the crossing and can't end it: the placeholder stays up over the empty page
+    /// until the copy's own page loads.
+    func testACoverAnswerFromBeforeACrossingCantEndIt() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        let (coordinator, webView, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        let watching = coordinator.$hasLoadedOnce.sink { loaded in
+            if loaded, coordinator.crossing, coordinator.copyMade == nil { ended.withLock { $0 = true } }
+        }
+        defer { watching.cancel() }
+        var crossed = false, crossedFirst: Bool?
+        let crossing = coordinator.$crossing.sink { if $0 { crossed = true } }
+        defer { crossing.cancel() }
+        // Busy for less than the empty page's wait: the read the finish asks for waits behind it,
+        // and a second read, sent after, is answered after it.
+        webView.evaluateJavaScript("(() => { const end = Date.now() + 1800; while (Date.now() < end) {} })(); 1", completionHandler: nil)
+        coordinator.webView(webView, didFinish: nil)
+        WebCoordinator.readCover(of: webView) { _ in crossedFirst = crossed }
+        try await showDownAppsCopy(coordinator, in: webView)
+        for _ in 0..<50 where crossedFirst == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(crossedFirst, true, "the crossing began after the answer")
+        XCTAssertFalse(ended.withLock { $0 }, "an answer from before the crossing ended it")
     }
 
     /// Recipe Box's copy, with a second page.
@@ -3210,7 +3334,8 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A live page's calls that miss because the owner stopped sharing the app, which its
     /// computer answers as "not invited", take the app away as the load gate does, rather
-    /// than counting the computer reached and leaving a page whose calls all fail.
+    /// than counting the computer reached and leaving a page whose calls all fail. Calls that
+    /// were failing aren't said to be live again as it goes.
     func testALivePagesLookThatFindsTheShareEndedTakesTheAppAway() async throws {
         let (app, node, _) = try samsPhone(withCopy: false)
         let registry = try XCTUnwrap(GuestManager.shared.registry)
@@ -3218,11 +3343,53 @@ final class KeepWarmSessionTests: XCTestCase {
         defer { coordinator.stop() }
         coordinator.pretend(gate: .ready)
         coordinator.hasLoadedOnce = true
+        computerAway(node)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing, "the calls weren't failing")
+        let back = coordinator.backLive
         StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
         node.pretend(readyWith: StubProtocol.session())
-        coordinator.called(reached: false)
-        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<100 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "the look counted an unshared app's computer as reached")
+        XCTAssertEqual(coordinator.backLive, back, "the app taken away was said to be live again")
+    }
+
+    /// Until an invite's claim lands, its computer answers that this iPhone isn't invited: a
+    /// live page's look that hears so keeps the app and its Can't reach, rather than counting
+    /// the computer reached.
+    func testALivePagesLookWhileItsInviteIsBeingClaimedKeepsCantReach() async throws {
+        let (app, node, _) = try samsPhone(withCopy: false)
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        let nodes = NodeManager.shared
+        var membership = try XCTUnwrap(nodes.memberships[try XCTUnwrap(app.membershipID)])
+        var claim = PendingClaim(invite: InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-2", owner: "Riley",
+                                                    app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam"),
+                                 accepted: .now)
+        // Its claim, resumed by the look's answer, waits for another name rather than going out.
+        claim.nameTaken = true
+        membership.pendingClaims = [claim]
+        nodes.memberships.upsert(membership)
+        XCTAssertTrue(GuestManager.shared.isClaiming(app))
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        computerAway(node)
+        coordinator.called(reached: false)
+        for _ in 0..<60 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.calls.failing, "the calls weren't failing")
+        let back = coordinator.backLive
+        StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
+        StubProtocol.seen = []
+        node.pretend(readyWith: StubProtocol.session())
+        // Two looks heard, so the first one's answer was taken.
+        func looks() -> Int { StubProtocol.seen.filter { $0.url?.path == "/__ovenlight/whoami" }.count }
+        for _ in 0..<150 where looks() < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertGreaterThanOrEqual(looks(), 2, "the look didn't ask again")
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "the app being claimed was taken away")
+        XCTAssertTrue(coordinator.calls.failing, "the calls were counted reached")
+        XCTAssertEqual(coordinator.backLive, back, "the page was said to be live again")
     }
 
     /// The app's computer answers, and its app too, through `node`.
@@ -3502,6 +3669,43 @@ final class KeepWarmSessionTests: XCTestCase {
             if !gone { try await Task.sleep(for: .milliseconds(100)) }
         }
         XCTAssertTrue(gone, "the copy outlived its age once the page left it")
+    }
+
+    /// A delete elsewhere can hold the lock the store counts its fetches under: opening and
+    /// closing a copy wait for it off the main actor, which stays free meanwhile.
+    func testOpeningAndClosingACopyLeaveTheMainActorFreeWhileTheStoreIsLocked() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        /// How long the main actor is held up by `work`, with the lock held for two seconds.
+        func held(_ work: () async -> Void) async -> Duration {
+            let holding = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 2) }
+            }
+            holding.wait()
+            let start = ContinuousClock.now
+            await work()
+            let stalled = ContinuousClock.now - start
+            release.signal()
+            return stalled
+        }
+        var opening: Task<Date?, Never>?
+        let openStalled = await held {
+            opening = Task { await session.open(appName: app.name) }
+            // The open's first part on the main actor is over once the copy counts as showing.
+            while KeepWarmSession.showing[app.dataStoreID] == nil { await Task.yield() }
+        }
+        XCTAssertLessThan(openStalled, .seconds(1), "opening a copy held up the main actor")
+        let opened = await opening?.value
+        XCTAssertNotNil(opened)
+        let closeStalled = await held { session.close() }
+        XCTAssertLessThan(closeStalled, .seconds(1), "closing a copy held up the main actor")
     }
 
     /// As a look finds the computers, at launch or back in front, each app's copy waits for

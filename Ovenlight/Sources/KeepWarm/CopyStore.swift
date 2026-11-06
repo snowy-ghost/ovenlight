@@ -262,6 +262,11 @@ struct CopyStore: Sendable {
         fetches.withLock { $0[storeID] = underWay ? ($0[storeID] ?? 0) + 1 : $0[storeID].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
+    #if DEBUG
+    /// Tests: runs `body` holding the lock the fetches are counted under, as a delete does.
+    func holdingFetchCount(_ body: () -> Void) { fetches.withLock { _ in body() } }
+    #endif
+
     /// The store's stamp as its copy file says, or nil while the file can't be read yet.
     private func read(_ storeID: UUID, now: Date) -> Known? {
         guard FileManager.default.fileExists(atPath: copyFile(storeID).path) else { return Known.none }

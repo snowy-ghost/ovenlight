@@ -1282,8 +1282,8 @@ final class MediaCapturePolicyTests: XCTestCase {
 final class DownloadPolicyTests: XCTestCase {
     private let host = "coach.tailabc123.ts.net"
 
-    private func allows(_ text: String, from source: String? = "https://Coach.tailabc123.ts.net", locked: Bool = false) -> Bool {
-        DownloadPolicy.allows(url: URL(string: text)!, from: source.flatMap(URL.init(string:)), appURL: URL(string: "https://\(host)/")!, locked: locked)
+    private func allows(_ text: String, from source: String? = "https://Coach.tailabc123.ts.net") -> Bool {
+        DownloadPolicy.allows(url: URL(string: text)!, from: source.flatMap(URL.init(string:)), appURL: URL(string: "https://\(host)/")!)
     }
 
     func testOnlyTheAppsOwnFilesDownload() {
@@ -1296,7 +1296,6 @@ final class DownloadPolicyTests: XCTestCase {
         XCTAssertFalse(allows("blob:https://widget.example.com/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"))
         XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", from: "https://widget.example.com"),
                        "a frame of another site starts nothing")
-        XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", locked: true), "nothing under the lock screen")
         XCTAssertFalse(allows("javascript:void(0)"))
     }
 

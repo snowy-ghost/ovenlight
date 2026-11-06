@@ -70,7 +70,7 @@ final class PullHomeTests: XCTestCase {
     /// A page that has committed but not finished loading sits under the opaque placeholder:
     /// VoiceOver, which reads the accessibility tree whatever covers it, must not reach it.
     @MainActor
-    func testVoiceOverCannotReachAPageUnderThePlaceholder() throws {
+    func testACoveredPageIsHiddenFromAccessibility() throws {
         answers.withLock { $0.holding = true }
         unlock()
         icon.tap()
@@ -88,7 +88,7 @@ final class PullHomeTests: XCTestCase {
     /// The warning under the invite field is about the text it was shown for: it goes as the
     /// text changes, not when Continue succeeds.
     @MainActor
-    func testTheInviteWarningGoesWhenTheLinkChanges() throws {
+    func testTheWarningGoesWhenTheLinkChanges() throws {
         unlock()
         app.buttons["More"].tap()
         app.buttons["Join with Invite"].tap()

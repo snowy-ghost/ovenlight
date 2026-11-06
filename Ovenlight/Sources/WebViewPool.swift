@@ -357,6 +357,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var endedUnseen = false
     /// First pages the connector answered for because the app itself was down.
     private var appDownLoads = 0
+    /// A wait to try the app again is pending, until the load it ends in starts.
+    private var appDownWaiting = false
     /// One of them was just cancelled, which WebKit reports as a failed load.
     private var cancelledAppDown = false
     /// The page's latest navigation is a link the person tapped or a form they submitted (see
@@ -738,6 +740,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     private func load() {
+        appDownWaiting = false
         guard routeIsCurrent(), nodeMayCarry, let webView else { return }
         if shareStarted { pendingShare = nil }
         if let pendingShare {
@@ -832,8 +835,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // An ended page's process comes back as it shows, and the load then is the share's.
         guard gate == .ready, !endedUnseen else { return }
         guard routeIsCurrent(), nodeMayCarry else { return failShare() }
-        // A wait to try the app again would load the start page over the share.
-        if appDownLoads > 0 { gateTask?.cancel(); appDownLoads = 0 }
+        // A wait to try the app again would load the start page over the share. The try's own
+        // load under way counts, and the share's answer takes the tries left.
+        if appDownWaiting { gateTask?.cancel(); appDownLoads = 0 }
         load()
     }
 
@@ -1211,10 +1215,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .probe:
                     let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
                     guard !Task.isCancelled, calls.missedSince != nil else { return }
-                    // The owner stopped sharing it: Ovenlight takes the app away, as the load gate does.
-                    if reach == .notInvited { GuestManager.shared.accessEnded(for: [app]) }
-                    if reach != .unreachable { return callsReached() }
-                    calls.lookMissed(at: .now)
+                    switch reach {
+                    case .reached:
+                        return callsReached()
+                    case .notInvited:
+                        // The owner stopped sharing it: Ovenlight takes the app away, as the load
+                        // gate does. One still being claimed stays, its calls failing until the
+                        // claim lands.
+                        GuestManager.shared.accessEnded(for: [app])
+                        guard GuestManager.shared.isClaiming(app) else { return }
+                        calls.lookMissed(at: .now)
+                    case .unreachable:
+                        calls.lookMissed(at: .now)
+                    }
                 case .wait:
                     if Date.now.timeIntervalSince(start) >= AppLoadGate.nodeTimeout { calls.lookMissed(at: .now) }
                 }
@@ -1507,6 +1520,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         appDownLoads += 1
         Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): the app is down, trying again in \(delay) s")
         gateTask?.cancel()
+        appDownWaiting = true
         gateTask = Task { [weak self] in
             // Where the load was going: the page a copy gave way to keeps its place.
             guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self else { return }
@@ -1897,7 +1911,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 answer.fallBack()
             })
         }
-        present(alert) { answer.fallBack() }
+        present(alert, pageDialog: true) { answer.fallBack() }
     }
 
     /// Ovenlight's own sheet for something the page did, which it can do without a tap,
@@ -1918,22 +1932,23 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     // MARK: Downloads
 
-    /// Nothing downloads while this page is kept off screen or under a sheet or dialog of
-    /// Ovenlight's either, or with Ovenlight away (a script's `a.click()` would start one under
-    /// another app; the page's own download sheet is no cover, for a burst's later files), or once the person stopped its dialogs. Past
+    /// Nothing downloads while this page is kept off screen or under a sheet of Ovenlight's
+    /// either, or with Ovenlight away or locked (a script's `a.click()` would start one under
+    /// another app), or once the person stopped its dialogs. The page's own share sheet and
+    /// dialogs are no cover: a burst's later files come, as on Android. Past
     /// `DownloadPolicy.hasRoom` the download is refused here, before WebKit starts it: one
     /// refused later never ends, and each holds a process assertion, so a page downloading
     /// without end got Ovenlight killed. One agreed to counts under way from then on (see
     /// `AgreedDownloads`). One the person started and the policy refused says so.
     private func mayDownload(_ url: URL, from source: URL?, tapped: Bool) -> Bool {
-        guard isOnScreen, isOnTop || topController is ShareSheet, !dialogs.stopped else { return false }
-        let locked = OverlayPresenter.pageWindow == nil
+        guard isOnScreen, let top = topController, isOnTop || top is ShareSheet || top === pageDialog,
+              !dialogs.stopped else { return false }
         if DownloadPolicy.hasRoom(underWay: downloads.count + agreed.count, waiting: WebViewPool.shared.waitingDownloads[app.id]?.count ?? 0),
-           DownloadPolicy.allows(url: url, from: source, appURL: app.startURL, locked: locked) {
+           DownloadPolicy.allows(url: url, from: source, appURL: app.startURL) {
             agreed.agree()
             return true
         }
-        if tapped, !locked { downloadFailed(DownloadPolicy.name(in: url)) }
+        if tapped { downloadFailed(DownloadPolicy.name(in: url)) }
         return false
     }
 
@@ -2072,6 +2087,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The ask, camera alert or Safari view this page raised, on screen or waiting for its turn.
     /// One at a time: a page's script can raise them without end.
     private weak var raised: UIViewController?
+    /// The page's dialog last put up (`presentPageDialog`): its alert, confirm or prompt, or an
+    /// ask of Ovenlight's for something it did. Only ever over the page itself.
+    private weak var pageDialog: UIAlertController?
 
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
     /// kept off screen: a page's script can fake a link tap, and Safari would open over
@@ -2149,20 +2167,23 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// (`fallback`), as if dismissed. One UIKit refuses is answered when it's let go. While
     /// a share sheet is up, anything else waits for it to close, and anything waits for a
     /// presentation under way to finish; a page that goes meanwhile lets it go.
-    private func present(_ controller: UIViewController, orElse fallback: @escaping () -> Void) {
+    /// `pageDialog`: `controller` is the page's dialog, recorded as it goes up (a dialog that
+    /// falls back never does).
+    private func present(_ controller: UIViewController, pageDialog dialog: Bool = false, orElse fallback: @escaping () -> Void) {
         guard let top = topController, isOnScreen else { return fallback() }
         if let sheet = Self.openSheet(), controller !== sheet {
-            return sheet.waiting.append { [weak self] in self?.present(controller, orElse: fallback) }
+            return sheet.waiting.append { [weak self] in self?.present(controller, pageDialog: dialog, orElse: fallback) }
         }
         if let transition = top.transitionCoordinator,
            transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
-               DispatchQueue.main.async { self?.present(controller, orElse: fallback) }
+               DispatchQueue.main.async { self?.present(controller, pageDialog: dialog, orElse: fallback) }
            }) { return }
         // Never over a sheet of Ovenlight's own, such as Tailscale's sign-in, which the page
         // sits under: a Safari view there could be taken for the sign-in's.
         guard controller is ShareSheet || isOnTop else { return fallback() }
         // A page's Safari view, on data still clean since `SafariData` let it through.
         if controller is SafariController, !SafariData.isClean || TailscaleSheet.shown > 0 { return fallback() }
+        if dialog { pageDialog = controller as? UIAlertController }
         top.present(controller, animated: true)
         (controller as? ShareSheet)?.wasPresented()
     }
@@ -2463,8 +2484,8 @@ enum MediaCapturePolicy {
 }
 
 /// Which downloads go ahead: only the app's own files (its origin, or a blob or data URL its
-/// pages made), never started by a frame of another site, and none while Ovenlight is
-/// locked. A download leaves Ovenlight only through the share sheet.
+/// pages made), never started by a frame of another site. A download leaves Ovenlight only
+/// through the share sheet.
 enum DownloadPolicy {
     static let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Downloads", isDirectory: true)
 
@@ -2479,8 +2500,7 @@ enum DownloadPolicy {
 
     /// `source`: the origin of the frame that started it, when WebKit says (a navigation
     /// response doesn't).
-    static func allows(url: URL, from source: URL?, appURL: URL, locked: Bool) -> Bool {
-        if locked { return false }
+    static func allows(url: URL, from source: URL?, appURL: URL) -> Bool {
         if let source, !NavigationPolicy.isAppOrigin(source, appURL) { return false }
         switch url.scheme?.lowercased() {
         case "http", "https", "blob":
