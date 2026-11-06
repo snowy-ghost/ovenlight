@@ -250,7 +250,7 @@ enum ConnectionCopy {
         return typed.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") ? nameStartsWithDash : nameRefused
     }
     static let nameRefused = "Try a shorter name, or one without hidden characters or “=?”."
-    static let nameStartsWithDash = "Try a name that doesn’t start with “-”, which commands would read as a flag."
+    static let nameStartsWithDash = "Try a name that doesn’t start with “-”."
     static let nameTakenTitle = "Choose Another Name"
     static func nameTaken(_ name: String) -> String {
         "Someone already joined as \(name). Try another name, like adding a last initial."
