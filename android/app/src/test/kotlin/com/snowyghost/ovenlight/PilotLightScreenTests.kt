@@ -621,6 +621,7 @@ class PilotLightScreenTests {
         )
         openSheet()
         inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer), PilotLightCopy.alertSwitch(computer), "11 PM") }
+        composeRule.onNodeWithText(PilotLightCopy.changeWhileOnline(computer)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         for (control in listOf(PilotLightCopy.alertSwitch(computer), PilotLightCopy.QUIET_HOURS, PilotLightCopy.FROM)) {
             composeRule.onNodeWithText(control).performScrollTo().assertIsNotEnabled().performClick()
         }

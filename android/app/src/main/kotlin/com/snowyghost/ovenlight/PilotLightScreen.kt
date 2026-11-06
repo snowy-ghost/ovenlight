@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.text.format.DateFormat
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -409,7 +410,10 @@ private fun SleepAlertSheet(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(PilotLightCopy.SLEEP_ALERT, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
-            if (away && problem != AlertProblem.Unanswered) Footer(PilotLightCopy.changeWhileOnline(computer))
+            if (away && problem != AlertProblem.Unanswered) {
+                // Announced as it appears: TalkBack's focus is on the switch.
+                Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) { Footer(PilotLightCopy.changeWhileOnline(computer)) }
+            }
         }
         blocked()
         when (problem) {
