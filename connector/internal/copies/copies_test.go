@@ -1214,3 +1214,29 @@ func TestOneStorePerFolder(t *testing.T) {
 		t.Error("a deleted store was handed out again")
 	}
 }
+
+// A start page's redirects land in the copy only on a page it holds, and redirects that
+// loop land nowhere, however long they're followed.
+func TestLandsInCopy(t *testing.T) {
+	redirect := func(from, to string) Entry {
+		return Entry{Path: from, Status: http.StatusFound, Headers: map[string]string{"Location": to}}
+	}
+	for name, c := range map[string]struct {
+		entries []Entry
+		want    bool
+	}{
+		"to a page held": {[]Entry{redirect("/", "/a"), {Path: "/a", Status: http.StatusOK}}, true},
+		"in a loop":      {[]Entry{redirect("/", "/a"), redirect("/a", "/")}, false},
+	} {
+		done := make(chan bool, 1)
+		go func() { done <- LandsInCopy(c.entries, host) }()
+		select {
+		case got := <-done:
+			if got != c.want {
+				t.Errorf("%s: %v, want %v", name, got, c.want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: still following", name)
+		}
+	}
+}
