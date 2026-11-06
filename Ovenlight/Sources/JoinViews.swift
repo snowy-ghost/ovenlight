@@ -333,7 +333,7 @@ private struct JoinInviteView: View {
                 .padding(.vertical, 12)
                 .background(Color.groupedRow, in: Capsule())
             // Why Join waits.
-            if let problem = ConnectionCopy.nameProblem(name) { ProblemLabel(problem).font(.footnote) }
+            NameProblemLabel(name: name).font(.footnote)
         }
         .padding(.top, 10)
     }

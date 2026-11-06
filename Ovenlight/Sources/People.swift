@@ -513,14 +513,14 @@ struct MoveDeviceSheet: View {
                     FormHeader { Text(SharingCopy.someoneNew) }
                 } footer: {
                     FormFooter {
-                        if let error = error ?? ConnectionCopy.nameProblem(name) {
-                            ProblemLabel(error)
-                        } else if let namesakeWarning {
-                            Label(namesakeWarning, systemImage: "person.2.fill")
-                                .labelStyle(.warning)
-                        } else {
-                            Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
-                                                        to: chosen, in: machine.guests))
+                        NameProblemLabel(name: name, error: error) {
+                            if let namesakeWarning {
+                                Label(namesakeWarning, systemImage: "person.2.fill")
+                                    .labelStyle(.warning)
+                            } else {
+                                Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
+                                                            to: chosen, in: machine.guests))
+                            }
                         }
                     }
                 }

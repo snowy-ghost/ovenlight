@@ -276,3 +276,58 @@ final class FooterContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try contrast(of: row, style: .light, scanning: 1), 4.5)
     }
 }
+
+/// What VoiceOver and a finger find on a screen, from its accessibility elements as laid out
+/// in a window.
+@MainActor
+final class TapAndVoiceOverTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() async throws {
+        await MainActor.run {
+            windows.forEach { $0.isHidden = true }
+            windows = []
+        }
+    }
+
+    private func show<Root: View>(_ root: Root) throws -> UIHostingController<Root> {
+        let host = UIHostingController(rootView: root)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        windows.append(window)
+        host.view.layoutIfNeeded()
+        settle()
+        return host
+    }
+
+    private func settle() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5)) }
+
+    /// The frame of the element VoiceOver reads as `label`.
+    private func frame<Root: View>(of label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
+        func find(_ element: NSObject) -> CGRect? {
+            if element.isAccessibilityElement, element.accessibilityLabel == label { return element.accessibilityFrame }
+            let count = element.accessibilityElementCount()
+            let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
+                : (0..<count).compactMap { element.accessibilityElement(at: $0) }
+            for case let child as NSObject in children { if let found = find(child) { return found } }
+            for child in (element as? UIView)?.subviews ?? [] { if let found = find(child) { return found } }
+            return nil
+        }
+        return try XCTUnwrap(find(try show(root).view), "no \(label)", file: file, line: line)
+    }
+
+    /// Why a typed name waits is said to VoiceOver as it shows, as the errors beside it are.
+    func testANameProblemIsSaidAsItShows() throws {
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        let host = try show(NameProblemLabel(name: "Sam"))
+        host.rootView = NameProblemLabel(name: " -Sam")
+        settle()
+        XCTAssertEqual(said, [ConnectionCopy.nameStartsWithDash])
+    }
+}

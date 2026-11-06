@@ -67,6 +67,30 @@ struct ProblemLabel: View {
     }
 }
 
+/// Why a typed name waits, said to VoiceOver as it shows, as the errors beside it are. An
+/// `error`, which its screen says itself, shows first, and `otherwise` while the name is fine.
+struct NameProblemLabel<Otherwise: View>: View {
+    let name: String
+    var error: String?
+    @ViewBuilder var otherwise: Otherwise
+
+    var body: some View {
+        if let error {
+            ProblemLabel(error)
+        } else if let problem = ConnectionCopy.nameProblem(name) {
+            ProblemLabel(problem)
+                .onAppear { Announcer.post(AttributedString(problem)) }
+                .announcing(problem)
+        } else {
+            otherwise
+        }
+    }
+}
+
+extension NameProblemLabel where Otherwise == EmptyView {
+    init(name: String) { self.init(name: name) { EmptyView() } }
+}
+
 /// The words for group invites and moving a device, on the owner's sharing screens.
 enum SharingCopy {
     static let inviteGroup = "Invite a Group"
@@ -737,11 +761,7 @@ struct InviteComposer: View {
 
     /// The error, or why Create waits for another name.
     @ViewBuilder private func footer(_ text: String, group: Bool = false) -> some View {
-        if let error = error(group: group) ?? ConnectionCopy.nameProblem(group ? groupName : name) {
-            ProblemLabel(error)
-        } else {
-            Text(text)
-        }
+        NameProblemLabel(name: group ? groupName : name, error: error(group: group)) { Text(text) }
     }
 
     /// Invites someone new by name, or, given a person, someone already shared with, or a
