@@ -791,6 +791,38 @@ class WebViewPoolTests {
     }
 
     /**
+     * Reload loads the start page over the history entry a share landed on, and loads again a
+     * page the person went to since, though it has the address a share went to.
+     */
+    @Test
+    fun testReloadLoadsAgainALaterPageAtTheSharesAddress() {
+        val app = recipes()
+        val loads = ConcurrentHashMap<String, Int>()
+        val page = open(app) { request ->
+            if (request.isForMainFrame) loads.merge(request.url.path.orEmpty(), 1, Int::plus)
+            if (request.url.path == "/share") thanks() else live()
+        }
+        fun loaded(path: String) = loads[path] ?: 0
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.share(shareTo(app)) }
+        waitFor("the share's page") { evaluate(page.view, "document.title") == "Thanks" && onMain { page.pendingShare } == null }
+        onMain { page.reload() }
+        waitFor("the start page") { onMain { page.view.url } == app.startURL.toString() && loaded("/") == 2 }
+        assertEquals("the share went twice", 1, loaded("/share"))
+
+        onMain { page.share(shareTo(app)) }
+        waitFor("the second share's page") { loaded("/share") == 2 && evaluate(page.view, "document.title") == "Thanks" && onMain { page.pendingShare } == null }
+        evaluate(page.view, "location.href = '/thanks'; 1")
+        waitFor("a page after it") { loaded("/thanks") == 1 && onMain { page.view.url }?.endsWith("/thanks") == true }
+        evaluate(page.view, "location.href = '/share?text=Soup'; 1")
+        waitFor("a later page at the share's address") { loaded("/share") == 3 && evaluate(page.view, "document.title") == "Thanks" }
+        onMain { page.reload() }
+        waitFor("that page again") { loaded("/share") == 4 }
+        assertEquals("Reload loaded the start page", 2, loaded("/"))
+        assertEquals("${app.startURL}share?text=Soup", onMain { page.view.url })
+    }
+
+    /**
      * WebView carries the mark of a GET share across a redirect, so the connector leaves the
      * page it lands on out of a copy too. postUrl takes no headers: a POST's mark never goes,
      * and the page its redirect lands on is an ordinary GET. A test server, since a page's

@@ -456,6 +456,17 @@ class AppPage(
     /** The address the share went to, which a reload must not send again. */
     private var sharedAddress: String? = null
 
+    /**
+     * Where in history the share's page, a redirect's included, landed (see [loadStart]): a later
+     * page at its address is an entry of its own, which Reload loads again. WebView's entries
+     * have no identity, so one that took its place after Back, at its address, counts as the
+     * share's: Reload loads the start page there, and never sends the share again.
+     */
+    private var sharedIndex: Int? = null
+
+    /** The share's page has started, and [sharedIndex] waits for it to finish. */
+    private var shareLanding = false
+
     /** A page has started since the share's load did, so what finishes now is no page it replaced. */
     private var shareCommitted = false
 
@@ -709,6 +720,7 @@ class AppPage(
         pendingShare?.let { request ->
             shareStarted = true
             sharedAddress = withoutFragment(request.url)
+            sharedIndex = null
             shareCommitted = false
             lostLoads = 0
             cameBack = null
@@ -716,14 +728,18 @@ class AppPage(
             return
         }
         val current = view.url?.takeIf { it != "about:blank" }
-        // The share's by the address it was asked at, which a redirect leaves behind.
-        val asked = view.copyBackForwardList().currentItem?.originalUrl?.let(::withoutFragment)
+        val history = view.copyBackForwardList()
+        // The share's by its address, or the one it was asked at, which a redirect leaves behind,
+        // and once it landed, by its place in history.
+        val asked = history.currentItem?.originalUrl?.let(::withoutFragment)
+        val onShare = sharedAddress != null && (current?.let(::withoutFragment) == sharedAddress || asked == sharedAddress) &&
+            sharedIndex.let { it == null || it == history.currentIndex }
         val page = returnTo
         when {
             page != null -> scope.launch { loadAnew(page) }
             // Never the share again: the start page instead. A page to open comes first, since
             // the page on screen can be a failed load's (see [failed]).
-            reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress && asked != sharedAddress -> view.reload()
+            reload && firstPage == null && current != null && !onShare -> view.reload()
             else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
     }
@@ -1335,6 +1351,7 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            if (shareStarted && !shareCommitted) shareLanding = true
             shareCommitted = shareStarted
             val empty = url?.let(::withoutFragment) == clearingPage
             if (empty && (clearing != null || clearingLate)) {
@@ -1383,6 +1400,10 @@ class AppPage(
                 // The app-down page, or a lost load's error page, never counts, and Back never returns to it.
                 clearHistoryOnLoad = false
                 view.clearHistory()
+            }
+            if (shareLanding) {
+                shareLanding = false
+                sharedIndex = view.copyBackForwardList().currentIndex
             }
             val unloads = unloads
             // The history item's own, unless a next page has already taken its place.
