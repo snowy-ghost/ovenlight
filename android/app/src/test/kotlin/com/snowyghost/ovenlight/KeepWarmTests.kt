@@ -1920,6 +1920,32 @@ class KeepWarmTests {
     }
 
     /**
+     * Android only: every cover over the page ends its typing, not only the node's screen, as
+     * TalkBack and touches already stop at each one. Once the cover goes, the page has its focus back.
+     */
+    @Test
+    fun testEveryCoverEndsThePagesTyping() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        // A field stands in for the page: Robolectric's WebView never takes focus.
+        val page = EditText(activity).also(activity::setContentView)
+        shadowOf(Looper.getMainLooper()).idle()
+        val keyboard = activity.getSystemService(InputMethodManager::class.java)
+        val covers = listOf(
+            Cover.Placeholder, Cover.CantReach("x"), Cover.Offline, Cover.Error("x"), Cover.Node(NodeActionOverlay.Action.SignIn),
+        )
+        for (cover in covers) {
+            assertTrue("the page didn't take focus before $cover", page.requestFocus())
+            keyboard.showSoftInput(page, 0)
+            page.coveredBy(cover)
+            assertFalse("the page under $cover kept its focus", page.hasFocus())
+            assertFalse("its keyboard stayed up under $cover", shadowOf(keyboard).isSoftInputVisible)
+            assertFalse("keys could reach it under $cover", page.requestFocus())
+            page.coveredBy(Cover.None)
+            assertTrue("the page didn't have its focus back once $cover went", page.hasFocus())
+        }
+    }
+
+    /**
      * A copy fetched, or a try asked, while the phone's clock ran ahead, and the clock set right
      * since: a new copy is due, as a time ahead of now counts as long ago, rather than waiting for
      * the clock to catch up. A try that got no session asked nothing, so it doesn't count. The
