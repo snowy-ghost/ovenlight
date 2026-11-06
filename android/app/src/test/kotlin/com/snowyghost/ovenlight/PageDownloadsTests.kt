@@ -356,6 +356,23 @@ class PageDownloadsTests {
         assertEquals(PageDownloads.CONCURRENT, shelf(PageDownloads.CONCURRENT + 1).size)
     }
 
+    /**
+     * Android only: a page that keeps its downloads full and its clicks coming says so once at
+     * a time, as the iPhone shows one notice at a time, so no stream of toasts queues up to show
+     * on after the person leaves.
+     */
+    @Test
+    fun testAPageRefillingItsDownloadsSaysSoOnceAtATime() {
+        held = java.util.concurrent.CountDownLatch(1)
+        repeat(PageDownloads.CONCURRENT) { start("https://$host/export-$it.csv") }
+        repeat(20) { start("https://$host/more-$it.csv") }
+        assertEquals(listOf<String?>("more-0.csv"), failures.toList())
+        clock += PageDownloads.NOTICE_MILLIS
+        start("https://$host/later.csv")
+        assertEquals("and again once that one has gone", listOf<String?>("more-0.csv", "later.csv"), failures.toList())
+        held!!.countDown()
+    }
+
     @Test
     fun testWhatWaitsToBePairedStaysSmall() {
         onScreen = false
@@ -406,16 +423,19 @@ class PageDownloadsTests {
         assertEquals(listOf("export.csv"), failures)
 
         free = PageDownloads.FREE_SPACE_FLOOR + 4
+        clock += PageDownloads.NOTICE_MILLIS
         downloads.clicked("data:text/plain,hello", "a.txt")
         start("data:text/plain,hello")
         repeat(200) { if (failures.size < 2) Thread.sleep(10) }
         assertEquals(listOf("export.csv", "a.txt"), failures)
+        clock += PageDownloads.NOTICE_MILLIS
         downloads.clicked("data:text/plain,goodbye", "")
         start("data:text/plain,goodbye")
         repeat(200) { if (failures.size < 3) Thread.sleep(10) }
         assertEquals("no real name, so the file", listOf("export.csv", "a.txt", null), failures)
 
         onScreen = false
+        clock += PageDownloads.NOTICE_MILLIS
         start("https://$host/export.csv")
         Thread.sleep(100)
         assertEquals("nobody could have clicked", 3, failures.size)
