@@ -2063,7 +2063,8 @@ func TestMailboxScenarios(t *testing.T) {
 		}},
 		{"14 an off with no answer, then copies again", func(t *testing.T, s *scene) {
 			// Keep Warm goes to the owner only and back. The off to Sam's phone lands with no
-			// answer, so the ledger no longer counts his copy as on the relay, and it goes again.
+			// answer, so the ledger no longer counts his copy as on the relay, and it goes again
+			// once Sam opens the app (owner only deleted Sam's copies).
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			s.guest("coach", "Sam", samDev)
@@ -2081,6 +2082,7 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatalf("Sam's slot after the off: %s", man.Kind)
 			}
 			s.keepWarm("coach", keepWarmEveryone)
+			s.send("coach", samDev, http.MethodGet, "/", "")
 			s.live(time.Hour)
 			if got := s.start(sam); got != s.greeting("coach", "Sam") {
 				t.Errorf("an hour after Keep Warm came back, Sam's phone holds %q", got)
