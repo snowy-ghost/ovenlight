@@ -154,13 +154,23 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"a fragment", redirect(http.StatusFound, "/app#x"), "redirects with a fragment"},
 		{"a query that may hold a secret", redirect(http.StatusFound, "/app?session=abc"), "redirects with a query that may hold a secret"},
 		{"a port", redirect(http.StatusFound, "https://"+testHost+":443/app"), "redirects with a Location that isn't a path on the app"},
+		{"another website", redirect(http.StatusFound, "https://example.com/app"), "redirects with a Location that isn't a path on the app"},
+		{"a full URL from the request's Host", func(w http.ResponseWriter, r *http.Request) {
+			proto := "http"
+			if r.Header.Get("X-Forwarded-Proto") == "https" {
+				proto = "https"
+			}
+			redirect(http.StatusFound, proto+"://"+r.Host+"/app")(w, r)
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := appServer(t, tc.h)
-			checks := appChecks(app, testHost, plain)
-			if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "keep-warm" }); tc.why == "" && i >= 0 ||
-				tc.why != "" && (i < 0 || checks[i].Status != statusWarn || !strings.Contains(checks[i].Message, "start page "+tc.why)) {
-				t.Errorf("checks = %+v", checks)
+			for _, host := range []string{testHost, ""} { // "" as publish, restart and doctor without the node ask
+				checks := appChecks(app, host, plain)
+				if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "keep-warm" }); tc.why == "" && i >= 0 ||
+					tc.why != "" && (i < 0 || checks[i].Status != statusWarn || !strings.Contains(checks[i].Message, "start page "+tc.why)) {
+					t.Errorf("host %q: checks = %+v", host, checks)
+				}
 			}
 			s := copies.Open(t.TempDir())
 			t.Cleanup(s.Flush)
@@ -172,12 +182,33 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				if err != nil {
 					return nil, err
 				}
+				req.Host = testHost // as the node's replayAs asks
+				req.Header.Set("X-Forwarded-Proto", "https")
 				return client.Do(req)
 			})
 			if kept := err == nil && slices.ContainsFunc(man.Entries, func(e copies.Entry) bool { return e.Path == "/" }); kept != (tc.why == "") {
 				t.Errorf("the copy kept / %v: %+v, %v", kept, man, err)
 			}
 		})
+	}
+}
+
+// Check warns of a stream that / redirects to, as a copy's build refuses it on its
+// headers, though its body never ends.
+func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
+	defer func(c *http.Client) { appClient = c }(appClient)
+	appClient = &http.Client{Timeout: 300 * time.Millisecond, CheckRedirect: appClient.CheckRedirect}
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/live", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	if c := findCheck(t, appChecks(app, "", plain), "keep-warm"); !strings.Contains(c.Message, "redirects to /live, which answers with a stream") {
+		t.Errorf("check = %+v", c)
 	}
 }
 

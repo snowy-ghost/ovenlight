@@ -636,6 +636,20 @@ func isLocalHost(host string) bool {
 	return slices.Contains([]string{"localhost", "127.0.0.1", "0.0.0.0", "::1"}, strings.ToLower(host))
 }
 
+// unkeptAnswer is copies.Unkept of the app's answer to check's GET of page. Asked without
+// the app's name (host ""), an app that spells a redirect in full from the request's Host
+// names page's own origin where a copy's request names the app, so that Location is judged
+// by the path it leads to.
+func unkeptAnswer(page *url.URL, resp *http.Response, host string, size int) string {
+	h := resp.Header
+	if loc, err := url.Parse(h.Get("Location")); err == nil && host == "" && loc.IsAbs() && origin(loc) == origin(page) {
+		loc.Scheme, loc.Host = "", ""
+		h = h.Clone()
+		h.Set("Location", loc.String())
+	}
+	return copies.Unkept(resp.StatusCode, h, host, size)
+}
+
 // fetchHome reads the home page as the phone does: GET / with the tailnet Host,
 // following redirects that stay on the app. It returns the page's URL and body, nil
 // when there is no page to read, the first path on the way whose answer no copy keeps
@@ -653,17 +667,22 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 			return nil, nil, unkeptAt, unkept, []Check{{ID: "home-page", Status: statusFail, Message: "GET " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
+		judge := func(size int) {
+			if unkept == "" {
+				if unkept = unkeptAnswer(page, resp, host, size); unkept != "" {
+					unkeptAt = page.RequestURI()
+				}
+			}
+		}
+		judge(0) // the headers first, since a stream's body never ends
+
 		body, err := io.ReadAll(io.LimitReader(resp.Body, copies.MaxBody+1)) // all a copy keeps, to tell one too long
 		resp.Body.Close()
 		if err != nil {
 			return nil, nil, unkeptAt, unkept, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
-		if unkept == "" {
-			if unkept = copies.Unkept(resp.StatusCode, resp.Header, host, len(body)); unkept != "" {
-				unkeptAt = page.RequestURI()
-			}
-		}
+		judge(len(body))
 		body = body[:min(len(body), maxMetaBody)]
 		location := resp.Header.Get("Location")
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 && location != "" {
