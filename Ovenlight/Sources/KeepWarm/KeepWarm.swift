@@ -140,7 +140,6 @@ final class KeepWarmSession {
         // under way ends first.
         abandoned = false
         Self.showing[app.dataStoreID, default: 0] += 1
-        CopyStore.shared.fetching(app.dataStoreID, true)
         let task = Task { await start(appName: appName, refused: refused) }
         opening = task
         defer { opening = nil }
@@ -150,8 +149,13 @@ final class KeepWarmSession {
     private func start(appName: String, refused: @escaping @Sendable () -> Void) async -> Date? {
         let id = app.dataStoreID
         await Self.stopFetching(id)
-        // Read off the main thread: a manifest can run to megabytes.
-        guard node.front.isRunning, let copy = await Task.detached(operation: { CopyStore.shared.copy(for: id) }).value,
+        // Read off the main thread: a manifest can run to megabytes. The store's lock, which a
+        // delete elsewhere can hold, is taken here for the fetch count, and in `stopShowing`.
+        let read = await Task.detached { () -> CopyStore.Copy? in
+            CopyStore.shared.fetching(id, true)
+            return CopyStore.shared.copy(for: id)
+        }.value
+        guard node.front.isRunning, let copy = read,
               copy.manifest.entry(for: app.copyStartTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: appName, start: app.copyStartTarget, copy: copy,
                                                        refused: refused) else {
@@ -192,7 +196,9 @@ final class KeepWarmSession {
 
     private static func stopShowing(_ id: UUID) {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
-        CopyStore.shared.fetching(id, false)
+        // Off the main actor: the count's lock can wait on a delete. A count that falls late
+        // only delays a deletion.
+        Task.detached { CopyStore.shared.fetching(id, false) }
         if showing[id] == nil { closed.removeValue(forKey: id)?.forEach { $0.resume() } }
     }
 
