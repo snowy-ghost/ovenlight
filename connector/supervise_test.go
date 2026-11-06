@@ -1201,13 +1201,14 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		}
 	}()
 	for _, tc := range []struct {
-		port                  int
-		run, id, status, want string
+		port                       int
+		run, id, status, want, fix string
 	}{
 		// Compound, so publish doesn't read the login environment, which takes a -race test binary a second to start.
-		{held, "true; exec sleep 30", "port-in-use", statusFail, "can't start while it does"},
-		{port, "exec sleep 30", "port-listening", statusWarn, "still starting"},
-		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)"},
+		{held, "true; exec sleep 30", "port-in-use", statusFail, "can't start while it does", ""},
+		{port, "exec sleep 30", "port-listening", statusWarn, "still starting", ""},
+		{port, "sleep 0.05; exit 127", "port-listening", statusFail, "its command ended (exit status 127)", "didn't find the command's program"},
+		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)", "a port hard-coded"},
 	} {
 		began := time.Now()
 		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false, plain)
@@ -1217,7 +1218,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		if took := time.Since(began); tc.status == statusFail && took > startWait-500*time.Millisecond {
 			t.Errorf("publish %q waited %v for a copy that ended", tc.run, took)
 		}
-		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) ||
+		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) || !strings.Contains(c.Fix, tc.fix) ||
 			(c.Status == statusWarn && !strings.Contains(c.Fix, "ovenlight check coach")) {
 			t.Errorf("publish %q: %+v", tc.run, c)
 		}
@@ -1543,8 +1544,8 @@ func TestCommandWord(t *testing.T) {
 		!strings.Contains(c.Fix, "uv run uvicorn-not-here") {
 		t.Errorf("missing: %+v", c)
 	}
-	// Node and Python themselves are no project's tools.
-	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c != nil && strings.Contains(c.Fix, "uv run") {
+	// Node and Python themselves are no project's tools, and a computer may have no Node at all.
+	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c != nil && (strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed: install Node 22.13 or later")) {
 		t.Errorf("npm: %+v", c)
 	}
 	if c := commandFoundCheck(App{Slug: "coach", Run: "true && uvicorn-not-here app:app", Dir: dir}); c != nil {

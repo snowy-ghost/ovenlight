@@ -211,6 +211,11 @@ func commandFoundCheck(app App) *Check {
 		where, leftOut = "set only in "+rc, " (not what "+rc+" sets up)"
 	}
 	fix := fmt.Sprintf("If a terminal finds %s through PATH %s (nvm, pyenv), put its directory first on PATH in the command: --run 'PATH=<dir>:$PATH <command>', with <dir> from command -v %s. ", word, where, word)
+	if slices.Contains([]string{"node", "npm", "npx"}, word) {
+		// On a new Mac, and with some Linux images, there's no Node at all, and the PATH advice
+		// alone sends the reader looking for a setting.
+		fix = fmt.Sprintf("If a terminal doesn't find %s either, Node isn't installed: install Node 22.13 or later (https://nodejs.org, or a package manager's, which may be older), with its bin folder on the login shell's PATH. ", word) + fix
+	}
 	if !slices.Contains([]string{"node", "npm", "npx", "python", "python3"}, word) {
 		fix += fmt.Sprintf("If it is a project's own tool, run it as .venv/bin/%s or uv run %s (Python), or through npx or an npm script (Node). ", word, word)
 	}
@@ -414,6 +419,9 @@ func stillStarting(checks []Check, app App, status *controlReply, began time.Tim
 		switch {
 		case pr.LastExit != "" && pr.LastExitAt.After(began):
 			checks[i].Message = fmt.Sprintf("%s: its command ended (%s), and the connector starts it again after a wait that grows each time", c.Message, pr.LastExit)
+			if pr.LastExit == "exit status 127" { // the shell's "command not found", not the app's own failure
+				checks[i].Fix = fmt.Sprintf("The login shell didn't find the command's program, which `ovenlight logs %s` names: install it, or put its folder on the login shell's PATH, then run `ovenlight restart %s`.", app.Slug, app.Slug)
+			}
 		case pr.Running && pr.Restarts == 0 && !pr.StartedAt.Before(began):
 			checks[i].Status = statusWarn
 			checks[i].Message = fmt.Sprintf("%s is still starting (pid %d): %s", app.Name, pr.PID, c.Message)
