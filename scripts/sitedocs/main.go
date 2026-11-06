@@ -324,6 +324,16 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 		return "", err
 	}
 	if u.Scheme != "" || u.Host != "" {
+		// A docs page's full address, as the building guide writes it for agents reading it
+		// off the site, is checked like a link to its file.
+		if name, ok := strings.CutPrefix(u.Path, "/docs/"); ok && u.Host == "ovenlight.app" {
+			if byName[name] == nil {
+				return "", errors.New("no such page")
+			}
+			if u.Fragment != "" && !byName[name].ids[u.Fragment] {
+				return "", errors.New("no such heading")
+			}
+		}
 		return dest, nil
 	}
 	if u.Path == "" {
