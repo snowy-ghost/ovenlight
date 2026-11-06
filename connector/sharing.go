@@ -1084,7 +1084,7 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 		}
 		if left := inv.places() - len(st.claimants(inv.ID)); strays > left+waiting {
 			inv.State = inviteCanceled
-			inv.CanceledWhy = fmt.Sprintf("%d guest devices for %s joined your tailnet after the link was made and never claimed it, more than the %d places it had left: the link may have reached people outside the group", strays, inv.App, left)
+			inv.CanceledWhy = fmt.Sprintf("%s for %s joined your tailnet after the link was made and never claimed it, more than the %s left on it and on the app's open invites that aren't group links, so the link may have reached people outside the group", plural(strays, "guest device"), inv.App, plural(left+waiting, "place"))
 			r.Leaked = append(r.Leaked, fmt.Sprintf("%s for %s (%s): %s", inv.ID, inv.To, inv.App, inv.CanceledWhy))
 		}
 	}

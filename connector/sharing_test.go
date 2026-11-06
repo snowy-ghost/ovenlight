@@ -1124,6 +1124,22 @@ func TestReconcileLeavesTheAppsOpenInvitesPlaces(t *testing.T) {
 	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute+strayAfter)); len(r.Leaked) != 1 || st.Groups[0].State != inviteCanceled {
 		t.Fatalf("one past them all: %+v %+v", r, st.Groups[0])
 	}
+	why := "%s for coach joined your tailnet after the link was made and never claimed it, more than the %s left on it and on the app's open invites that aren't group links, so the link may have reached people outside the group"
+	if want := fmt.Sprintf(why, fmt.Sprint(groupInviteDevices+1, " guest devices"), fmt.Sprint(groupInviteDevices, " places")); st.Groups[0].CanceledWhy != want {
+		t.Errorf("CanceledWhy = %q, want %q", st.Groups[0].CanceledWhy, want)
+	}
+	// With one place left, two strays cancel the link, and the reason says "1 place".
+	one := sharingState{Groups: []Invite{groupInvite()}}
+	devices = []tsapi.Device{{NodeID: "ncoach", Tags: []string{appTag}}, stray(0), stray(1)}
+	for i := range groupInviteDevices - 1 {
+		one.Guests = append(one.Guests, Guest{DeviceID: fmt.Sprint("nGuest", i), Person: fmt.Sprint("p-", i), Name: fmt.Sprint("Guest ", i), App: "coach", InviteID: "g1"})
+		devices = append(devices, tsapi.Device{NodeID: fmt.Sprint("nGuest", i), Tags: []string{guestTag}, Created: t0.Format(time.RFC3339)})
+	}
+	one.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute))
+	one.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute+strayAfter))
+	if want := fmt.Sprintf(why, "2 guest devices", "1 place"); one.Groups[0].CanceledWhy != want {
+		t.Errorf("one place left: CanceledWhy = %q, want %q", one.Groups[0].CanceledWhy, want)
+	}
 }
 
 // A phone already in the tailnet, holding notes, claims a group invite to coach through
