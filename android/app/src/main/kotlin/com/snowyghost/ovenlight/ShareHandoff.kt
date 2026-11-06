@@ -75,17 +75,17 @@ class ShareHandoff(val directory: File) {
         ShareItem(json.string("title") ?: "", json.string("text") ?: "", json.string("url") ?: "")
     }.getOrNull()
 
+    /** The item and anything a write cut short left beside it. */
     fun delete() {
-        file.delete()
+        directory.listFiles()?.forEach { it.delete() }
     }
 
     /**
      * Nothing on the phone can run on time, so a share goes the first time Ovenlight runs past
-     * [maxAge], by the file's date.
+     * [maxAge], by each file's date.
      */
     fun sweep(now: Long = System.currentTimeMillis()) {
-        val written = file.lastModified()
-        if (written != 0L && now - written >= maxAge) delete()
+        directory.listFiles()?.forEach { if (now - it.lastModified() >= maxAge && it.lastModified() != 0L) it.delete() }
     }
 
     companion object {
