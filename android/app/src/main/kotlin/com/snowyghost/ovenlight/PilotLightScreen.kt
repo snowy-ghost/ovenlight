@@ -222,7 +222,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
                 state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
                 state.plansProblem != null -> Column {
-                    Footer(BillingProblem.Offline.message)
+                    Footer(if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED)
                     TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
                 }
                 state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))

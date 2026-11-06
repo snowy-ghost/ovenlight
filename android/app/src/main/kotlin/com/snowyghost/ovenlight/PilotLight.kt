@@ -677,7 +677,13 @@ class PilotLightStore(
      */
     suspend fun restoreStarted(): String? {
         // A connection won't help where Play itself can't take payments, as the screen's own line says.
-        restore(asking = true)?.let { return if (it == BillingProblem.Unavailable) PilotLightCopy.RESTORE_UNAVAILABLE else BillingProblem.Offline.message }
+        restore(asking = true)?.let {
+            return when (it) {
+                BillingProblem.Unavailable -> PilotLightCopy.RESTORE_UNAVAILABLE
+                BillingProblem.Offline -> BillingProblem.Offline.message
+                else -> PilotLightCopy.RESTORE_FAILED
+            }
+        }
         return PilotLightCopy.RESTORE_NONE.takeIf { mutablePurchase.value == null && !mutablePending.value && !mutableOnHold.value }
     }
 
@@ -1283,6 +1289,10 @@ object PilotLightCopy {
     const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
     /** Restore purchases where Google Play can't take payments ([BillingProblem.Unavailable]). */
     const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored."
+    /** Restore purchases where Google Play failed for another reason ([BillingProblem.Failed]). */
+    const val RESTORE_FAILED = "Google Play couldn’t check your purchases. Try again in a moment."
+    /** The plans footer where Google Play failed for another reason ([BillingProblem.Failed]); Try again sits under it. */
+    const val PLANS_FAILED = "Google Play couldn’t load the plans. Try again in a moment."
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."

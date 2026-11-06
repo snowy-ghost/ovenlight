@@ -215,6 +215,10 @@ class PilotLightScreenTests {
         state.value = state.value.copy(plansProblem = (PilotLightPlans.answer(emptyList()) as PlayPlans.Failed).problem)
         assertShows(PilotLightCopy.NOT_SOLD)
         assertLacks(PilotLightCopy.UNAVAILABLE, BillingProblem.Offline.message, "Try again")
+        // Any other failure of Play's says so, and still offers Try again, but doesn't blame the connection.
+        state.value = state.value.copy(plansProblem = BillingProblem.Failed)
+        assertShows("Google Play couldn’t load the plans. Try again in a moment.", "Try again")
+        assertLacks(BillingProblem.Offline.message, PilotLightCopy.NOT_SOLD)
     }
 
     /** Android only: back from fixing Google Play, plans it couldn't give are asked for again, and plans it gave aren't. */

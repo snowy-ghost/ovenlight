@@ -1447,6 +1447,11 @@ class PilotLightTests {
         // A connection won't help where Play can't take payments.
         billing!!.purchasesProblem = BillingProblem.Unavailable
         assertEquals(PilotLightCopy.RESTORE_UNAVAILABLE, store.restoreStarted())
+        // Any other failure says so, and doesn't blame the connection.
+        billing!!.purchasesProblem = BillingProblem.Failed
+        assertEquals("Google Play couldn’t check your purchases. Try again in a moment.", store.restoreStarted())
+        billing!!.purchasesProblem = BillingProblem.Offline
+        assertEquals("Couldn’t reach Google Play. Check your connection and try again.", store.restoreStarted())
         owned = emptyList()
         assertEquals(PilotLightCopy.RESTORE_NONE, store.restoreStarted())
         owned = listOf(purchase("t1"))
