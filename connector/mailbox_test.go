@@ -5370,6 +5370,42 @@ func TestMailboxSendsNoDeadEndCopy(t *testing.T) {
 	}
 }
 
+// An off owed while the relay paces it stays owed when the phone's registration goes
+// before it lands, the guest still reaching the app: the relay still holds the copy.
+func TestMailboxOffOwedStaysWhenTheRegistrationGoes(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	if got := s.manifest(sam).Kind; got != mailbox.KindCopy {
+		t.Fatalf("Sam's slot with Keep Warm for everyone: %s", got)
+	}
+	slot := slotOf(t, sam.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.keepWarm("coach", keepWarmOwner)
+	s.live(10 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Revoked || got.Owed.IsZero() {
+		t.Fatalf("Sam's slot under the refusal: %s revoked %v owed %v", got.Kind, got.Revoked, got.Owed)
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.refusePut(nil)
+	s.live(time.Hour)
+	if s.relay.object(slot) == nil {
+		t.Fatal("Sam's slot was dropped, with no off")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot: %s", got)
+	}
+}
+
 // An off that landed stays for its month when a copy written ahead over it never lands and
 // the phone's registration is lost, also after rounds that owed nothing while Sam's build
 // failed: the relay still holds the off, not a copy.

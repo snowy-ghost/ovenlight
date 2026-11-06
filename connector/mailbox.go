@@ -653,7 +653,9 @@ func (r *boxRound) plan() {
 			// A removal it reaches the app past (invited again) turns off: the phone may hold
 			// anyone's copy, and keeps its access.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked):
+		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked || !slot.Owed.IsZero()):
+			// Revoked for an off that landed under a copy written ahead, Owed for one owed and
+			// not landed yet.
 			r.revoke(key, slot, mailbox.KindOff)
 		case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 			r.drop[key] = true
