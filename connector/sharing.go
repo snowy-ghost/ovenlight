@@ -1062,7 +1062,8 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 	// A group link more devices joined with than can claim it has reached people beyond
 	// the group, or will turn some of them away: it is canceled, so no more join. Which key
 	// a device joined with isn't known, so this counts the app's guest devices that joined
-	// after the link was made and stayed unclaimed for strayAfter.
+	// after the link was made and stayed unclaimed for strayAfter, past the places left on
+	// the link and on the app's open invites, whose invitees may not have claimed yet.
 	for i := range st.Groups {
 		inv := &st.Groups[i]
 		if !inv.open() || !slices.Contains(apps, inv.App) {
@@ -1075,7 +1076,13 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 				strays++
 			}
 		}
-		if left := inv.places() - len(st.claimants(inv.ID)); strays > left {
+		waiting := 0
+		for _, other := range st.Invites {
+			if other.open() && other.App == inv.App {
+				waiting += other.places() - len(st.claimants(other.ID))
+			}
+		}
+		if left := inv.places() - len(st.claimants(inv.ID)); strays > left+waiting {
 			inv.State = inviteCanceled
 			inv.CanceledWhy = fmt.Sprintf("%d guest devices for %s joined your tailnet after the link was made and never claimed it, more than the %d places it had left: the link may have reached people outside the group", strays, inv.App, left)
 			r.Leaked = append(r.Leaked, fmt.Sprintf("%s for %s (%s): %s", inv.ID, inv.To, inv.App, inv.CanceledWhy))
