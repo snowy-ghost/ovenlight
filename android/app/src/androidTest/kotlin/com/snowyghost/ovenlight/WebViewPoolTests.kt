@@ -1043,14 +1043,17 @@ class WebViewPoolTests {
         )
         onMain { pool.guests = GuestManager(nodes, registry, Router(), scope, SystemClock::uptimeMillis, log = {}) }
         val host = "laptop.tailabc123.ts.net"
-        val shared = AtomicBoolean(true)
+        // 0: shared, 1: the computer doesn't answer, 2: the owner stopped sharing it.
+        val answer = AtomicInteger(0)
         clients.anyStatus = status("Running", peers = """"k1":{"HostName":"laptop","DNSName":"$host.","Online":true,"UserID":1}""")
         clients.respond = { request ->
             when (request.url.encodedPath) {
                 "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Sam"}""".toByteArray())
-                "/__ovenlight/whoami" ->
-                    if (shared.get()) FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
-                    else FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                "/__ovenlight/whoami" -> when (answer.get()) {
+                    0 -> FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
+                    1 -> null
+                    else -> FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                }
                 else -> if (request.method == "HEAD") FetchResponse(200) else null
             }
         }
@@ -1066,14 +1069,20 @@ class WebViewPoolTests {
         val app = onMain { registry.apps.single() }
         val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
         waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
-        // The owner stops sharing it. Only the calls' look: the live check would swap the page for its copy.
-        shared.set(false)
+        // Its calls miss and a look can't reach the computer, so the page is failing. Only the calls' look: the live check would swap the page for its copy.
+        answer.set(1)
         onMain {
             pool.onScreen = app.id
             page.endLiveCheck()
             pool.called(page.routeKey, Discovery.normalizedHost(app.host), reached = false)
         }
-        waitFor("the app goes", 6_000) { onMain { registry.apps.none { it.id == app.id } } }
+        waitFor("the page failing", 15_000) { onMain { page.calls.value.failing } }
+        val live = onMain { page.backLive.value }
+        // The owner stops sharing it: the app goes, and the page isn't called live again as it does.
+        answer.set(2)
+        waitFor("the app goes", 10_000) { onMain { registry.apps.none { it.id == app.id } } }
+        Thread.sleep(500)
+        assertEquals("live again", live, onMain { page.backLive.value })
     }
 
     /**
