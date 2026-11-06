@@ -653,8 +653,7 @@ func (r *boxRound) plan() {
 			// A removal it reaches the app past (invited again) turns off: the phone may hold
 			// anyone's copy, and keeps its access.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && (slot.Kind == mailbox.KindOff || !slot.Owed.IsZero()):
-			// Owed, the relay may still hold a revocation under a copy written ahead.
+		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked):
 			r.revoke(key, slot, mailbox.KindOff)
 		case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 			r.drop[key] = true
@@ -1645,7 +1644,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	t.landed = true
-	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Hold: t.expires}
+	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed, Revoked: t.revocation(), Hold: t.expires}
 	if t.revocation() {
 		now.Owed = r.now // its month starts again, whatever it owed before
 	}
@@ -1960,8 +1959,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 			}
 		}
 		for key, slot := range f.Slots {
-			// A revocation stays owed until a copy lands over it, not once one is written ahead.
-			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() && (owes || slot.Sum != "" && slot.Kind == mailbox.KindCopy) {
+			if owes := r.owing[key] != ""; owes == slot.Owed.IsZero() {
 				slot.Owed = time.Time{}
 				if owes {
 					slot.Owed = r.now

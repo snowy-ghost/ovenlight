@@ -5421,6 +5421,77 @@ func TestMailboxKeepsAnOffUnderACopyThatNeverLanded(t *testing.T) {
 	}
 }
 
+// A revocation the slot comes to owe gets its own month, however long ago the slot's last
+// off landed: a removal, or a move to another person, after an off that landed a month
+// ago with no copy landed over it since still goes.
+func TestMailboxRevocationAfterAMonthOldOffGoes(t *testing.T) {
+	for _, move := range []bool{false, true} {
+		t.Run(fmt.Sprintf("move %v", move), func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			sam := s.guest("coach", "Sam", samDev)
+			phone := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(time.Hour)
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.refuses = "Sam"
+			a.mu.Unlock()
+			for range 2 {
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+			if got := s.manifest(phone).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot once the app refused Sam: %s", got)
+			}
+			for range 62 {
+				s.round(mailboxRefresh)
+			}
+			if got := s.manifest(phone).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot a month on: %s", got)
+			}
+			// The app has Sam's copy again and Sam opens it, but the relay doesn't take the copy
+			// yet: it's written ahead over the off.
+			slot := slotOf(t, phone.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+				}
+				return nil
+			})
+			a.mu.Lock()
+			a.refuses = ""
+			a.mu.Unlock()
+			s.send("coach", samDev, http.MethodGet, "/", "")
+			s.live(mailboxPace)
+			if got := s.manifest(phone).Kind; got != mailbox.KindOff {
+				t.Fatalf("Sam's slot on the relay under the refusal: %s", got)
+			}
+			if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Sum != "" {
+				t.Fatalf("Sam's copy wasn't written ahead: %s %q", got.Kind, got.Sum)
+			}
+			s.refusePut(nil)
+			want := mailbox.KindRemoved
+			if move {
+				want = mailbox.KindOff
+				if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s.remove(sam)
+			}
+			s.tick(0)
+			if s.relay.object(slot) == nil {
+				t.Fatalf("Sam's slot was dropped, with no %s", want)
+			}
+			if got := s.manifest(phone).Kind; got != want {
+				t.Errorf("Sam's slot: %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // An off that lands during a lost ledger's rebuild stays named by the index that ends it,
 // though a copy written ahead over it hasn't landed: the relay holds the record there, not
 // a copy from before.
