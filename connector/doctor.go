@@ -321,10 +321,11 @@ func withOwner(app App, cfg *Config, reply *controlReply) App {
 	return app
 }
 
-// appRequest is a GET for path on the app at 127.0.0.1. With host, the app node's
-// tailnet name, it carries the Host and forwarding headers the connector's proxy sends,
-// as the phone's requests reach the app, and the owner's identity headers when the owner
-// is known (see withOwner). A made-up owner would be no one the app knows.
+// appRequest is a GET for path on the app at 127.0.0.1, with X-Forwarded-Proto: https,
+// as the connector's proxy sends every request. With host, the app node's tailnet name,
+// it carries that Host and X-Forwarded-Host too, as the phone's requests reach the app,
+// and the owner's identity headers when the owner is known (see withOwner). A made-up
+// owner would be no one the app knows.
 func appRequest(app App, host, path string) (*http.Request, error) {
 	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
 	if err != nil {
@@ -336,8 +337,8 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 		}
 		req.Host = host
 		req.Header.Set("X-Forwarded-Host", host)
-		req.Header.Set("X-Forwarded-Proto", "https")
 	}
+	req.Header.Set("X-Forwarded-Proto", "https")
 	return req, nil
 }
 
@@ -366,7 +367,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	status := quote(clip(resp.Status, 80)) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
-		if c.unkept = unkeptAnswer(homeURL(app.Port, host), resp, host, len(body)); c.unkept != "" {
+		if c.unkept = copies.Unkept(resp.StatusCode, resp.Header, homeURL(app.Port, host).Host, len(body)); c.unkept != "" {
 			c.unkeptAt = "/"
 		} else if resp.StatusCode >= 300 {
 			_, _, c.unkeptAt, c.unkept, _ = fetchHome(app, host, quote) // a copy holds the page / leads to

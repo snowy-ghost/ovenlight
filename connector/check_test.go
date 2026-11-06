@@ -132,14 +132,26 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 			w.WriteHeader(status)
 		}
 	}
-	fromHost := func(path string) http.HandlerFunc { // as Next.js middleware and Rails spell a redirect
+	// fromHost spells a redirect from the request's scheme and Host, as Next.js middleware
+	// and Rails do: format takes the scheme, then the Host.
+	fromHost := func(format string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			proto := "http"
 			if r.Header.Get("X-Forwarded-Proto") == "https" {
 				proto = "https"
 			}
-			redirect(http.StatusFound, proto+"://"+r.Host+path)(w, r)
+			redirect(http.StatusFound, fmt.Sprintf(format, proto, r.Host))(w, r)
 		}
+	}
+	forceSSL := func(w http.ResponseWriter, r *http.Request) { // as Rails force_ssl and Django SECURE_SSL_REDIRECT behind a proxy
+		if r.Header.Get("X-Forwarded-Proto") != "https" {
+			redirect(http.StatusMovedPermanently, "https://"+r.Host+r.URL.RequestURI())(w, r)
+			return
+		}
+		page(w, r)
+	}
+	plainHTTP := func(w http.ResponseWriter, r *http.Request) { // an app that ignores X-Forwarded-Proto
+		redirect(http.StatusFound, "http://"+r.Host+"/app")(w, r)
 	}
 	for _, tc := range []struct {
 		name string
@@ -164,9 +176,14 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"a query that may hold a secret", redirect(http.StatusFound, "/app?session=abc"), "redirects with a query that may hold a secret"},
 		{"a port", redirect(http.StatusFound, "https://"+testHost+":443/app"), "redirects with a Location that isn't a path on the app"},
 		{"another website", redirect(http.StatusFound, "https://example.com/app"), "redirects with a Location that isn't a path on the app"},
-		{"a full URL from the request's Host", fromHost("/app"), ""},
-		{"a full URL from the request's Host with an empty fragment", fromHost("/app#"), "redirects with a fragment"},
-		{"a full URL from the request's Host with a backslash", fromHost(`/\app`), "redirects with a Location that isn't a path on the app"},
+		{"the app's own address on another port", redirect(http.StatusFound, "https://127.0.0.1:1/app"), "redirects with a Location that isn't a path on the app"},
+		{"a full URL from the request's Host", fromHost("%s://%s/app"), ""},
+		{"a full URL from the request's Host with a user", fromHost("%s://u@%s/app"), ""},
+		{"a full URL from the request's Host with a double slash", fromHost("%s://%s//app"), ""},
+		{"a full URL from the request's Host with an empty fragment", fromHost("%s://%s/app#"), "redirects with a fragment"},
+		{"a full URL from the request's Host with a backslash", fromHost(`%s://%s/\app`), "redirects with a Location that isn't a path on the app"},
+		{"https only", forceSSL, ""},
+		{"a full http URL", plainHTTP, "redirects with a Location that isn't a path on the app"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := appServer(t, tc.h)
@@ -198,22 +215,6 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 	}
 }
 
-// Asked without the app's name, a redirect to the app's own full URL is judged by what
-// follows its origin, as the copy's request spells it after https://<node>.
-func TestUnkeptAnswerJudgesAFullURLByWhatFollowsItsOrigin(t *testing.T) {
-	page := homeURL(3000, "")
-	for loc, want := range map[string]string{
-		"http://127.0.0.1:3000":     "",
-		"http://u@127.0.0.1:3000/x": "",
-		"http://127.0.0.1:3001/app": "redirects with a Location that isn't a path on the app",
-	} {
-		resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {loc}}}
-		if got := unkeptAnswer(page, resp, "", 0); got != want {
-			t.Errorf("Location %q: %q, want %q", loc, got, want)
-		}
-	}
-}
-
 // Check warns of a stream that / redirects to, as a copy's build refuses it on its
 // headers, though its body never ends.
 func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
@@ -234,7 +235,8 @@ func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
 }
 
 // The upstream check asks the app as the phone's requests reach it: with the node's
-// tailnet Host and the proxy's forwarding headers.
+// tailnet Host and the proxy's forwarding headers, and without the name, with 127.0.0.1
+// but still X-Forwarded-Proto: https.
 func TestUpstreamCheckSendsTailnetHost(t *testing.T) {
 	var got *http.Request
 	app := appServer(t, func(w http.ResponseWriter, r *http.Request) { got = r.Clone(r.Context()) })
@@ -245,7 +247,7 @@ func TestUpstreamCheckSendsTailnetHost(t *testing.T) {
 		t.Errorf("Host = %q, headers = %v", got.Host, got.Header)
 	}
 	upstreamCheck(app, "", plain)
-	if want := fmt.Sprintf("127.0.0.1:%d", app.Port); got.Host != want || got.Header.Get("X-Forwarded-Proto") != "" {
+	if want := fmt.Sprintf("127.0.0.1:%d", app.Port); got.Host != want || got.Header.Get("X-Forwarded-Host") != "" || got.Header.Get("X-Forwarded-Proto") != "https" {
 		t.Errorf("without a tailnet name: Host = %q, headers = %v", got.Host, got.Header)
 	}
 }

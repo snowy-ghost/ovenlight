@@ -599,10 +599,12 @@ func corsCheck(app App, quote func(string) string) Check {
 		Fix: "Send no CORS headers: the app's pages come from its own host and need none. In Vite, set server: { cors: false } (and preview: { cors: false }); in Express, remove the cors() middleware."}
 }
 
-// homeURL is the app's home page as the phone opens it, or on 127.0.0.1 without host.
+// homeURL is the app's home page as the phone opens it, or on 127.0.0.1 without host:
+// appRequest sends the app its Host and X-Forwarded-Proto: https, so a URL of its own
+// that the app builds from the request names this origin.
 func homeURL(port int, host string) *url.URL {
 	if host == "" {
-		return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Path: "/"}
+		host = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	}
 	return &url.URL{Scheme: "https", Host: host, Path: "/"}
 }
@@ -636,26 +638,6 @@ func isLocalHost(host string) bool {
 	return slices.Contains([]string{"localhost", "127.0.0.1", "0.0.0.0", "::1"}, strings.ToLower(host))
 }
 
-// unkeptAnswer is copies.Unkept of the app's answer to check's GET of page. Asked without
-// the app's name (host ""), an app that spells a redirect in full from the request's Host
-// names page's own origin where a copy's request names the app, so that Location is judged
-// by what follows its origin, spelled as the app sent it.
-func unkeptAnswer(page *url.URL, resp *http.Response, host string, size int) string {
-	h := resp.Header
-	raw := h.Get("Location")
-	if loc, err := url.Parse(raw); err == nil && host == "" && loc.IsAbs() && origin(loc) == origin(page) {
-		_, rest, _ := strings.Cut(raw, "//")
-		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-			rest = rest[i:]
-		} else {
-			rest = "/"
-		}
-		h = h.Clone()
-		h.Set("Location", rest)
-	}
-	return copies.Unkept(resp.StatusCode, h, host, size)
-}
-
 // fetchHome reads the home page as the phone does: GET / with the tailnet Host,
 // following redirects that stay on the app. It returns the page's URL and body, nil
 // when there is no page to read, the first path on the way whose answer no copy keeps
@@ -675,7 +657,7 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 		}
 		judge := func(size int) {
 			if unkept == "" {
-				if unkept = unkeptAnswer(page, resp, host, size); unkept != "" {
+				if unkept = copies.Unkept(resp.StatusCode, resp.Header, home.Host, size); unkept != "" {
 					unkeptAt = page.RequestURI()
 				}
 			}
