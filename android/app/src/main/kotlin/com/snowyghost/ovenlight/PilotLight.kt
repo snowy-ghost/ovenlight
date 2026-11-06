@@ -620,12 +620,14 @@ class PilotLightStore(
 
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
+        // A restore that finishes while the plans are out is this opening's answer.
+        val since = restoreAnswers
         openedAt = now()
         lookingChanged()
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
-        restore(asking = false)
+        restore(asking = false, since = since)
         look(apps)
     }
 
@@ -643,12 +645,11 @@ class PilotLightStore(
      * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
      * Why Play couldn't say, or null once it did. A restore that arrives while another waits on
      * Play shares its answer (the screen's and the return to the front overlap), so [take] hears
-     * each answer once.
+     * each answer once; [since] is how many it had heard when the caller began.
      */
-    suspend fun restore(asking: Boolean): BillingProblem? {
-        val answersBefore = restoreAnswers
+    suspend fun restore(asking: Boolean, since: Int = restoreAnswers): BillingProblem? {
         return restoring.withLock {
-            if (restoreAnswers != answersBefore) {
+            if (restoreAnswers != since) {
                 if (asking && restoreProblem == null) testPurchase(asking)
                 return@withLock restoreProblem
             }

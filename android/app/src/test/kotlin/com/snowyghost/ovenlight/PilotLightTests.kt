@@ -64,13 +64,19 @@ internal class FakeBilling(
     var acknowledgeGate: CompletableDeferred<Unit>? = null
     var restores = 0
 
+    /** Holds each answer to the plans until it completes. */
+    var plansGate: CompletableDeferred<Unit>? = null
+
     /** Holds each answer to the purchases until it completes. */
     var purchasesGate: CompletableDeferred<Unit>? = null
 
     /** Why Play can't say what this account has, while [owned] gives null. */
     var purchasesProblem = BillingProblem.Offline
 
-    override suspend fun plans() = plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
+    override suspend fun plans(): PlayPlans {
+        plansGate?.await()
+        return plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
+    }
 
     override suspend fun purchases(): PlayPurchases {
         restores++
@@ -782,6 +788,28 @@ class PilotLightTests {
         store.restore(asking = false)
         assertEquals("the next one is a second empty answer", asked + 2, billing!!.restores)
         assertNull(store.ownProof)
+    }
+
+    /** A restore that finished while the screen was still asking for its plans is the answer it opens with, not one more. */
+    @Test
+    fun testOpeningTheScreenSharesTheRestoreThatFinishedMeanwhile() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.acknowledges = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        owned = emptyList()
+        val asked = billing!!.restores
+        val gate = CompletableDeferred<Unit>()
+        billing!!.plansGate = gate
+        val opening = async { store.opened(emptyList()) }
+        runCurrent()
+        store.restore(asking = false)
+        gate.complete(Unit)
+        opening.await()
+        runCurrent()
+        assertEquals("one answer for both", asked + 1, billing!!.restores)
+        assertEquals("one empty answer doesn't end it", "play:t1", store.ownProof)
     }
 
     /**
