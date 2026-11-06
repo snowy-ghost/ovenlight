@@ -102,9 +102,8 @@ private struct AppPage: View {
                     // And the keys of a hardware keyboard, which scroll it, without a tap first.
                     // The page stays visible under the opaque placeholder, which fades out over
                     // it, and takes no touches until it has loaded.
-                    // A page under the node's screen, the placeholder or a load error is out of
-                    // reach, for VoiceOver too.
-                    WebViewContainer(webView: webView, covered: nodeAction != nil || !coordinator.pageShows || coordinator.loadError != nil, onWindow: {
+                    WebViewContainer(webView: webView, covered: NodeActionOverlay.covers(nodeAction: nodeAction?.action, pageShows: coordinator.pageShows,
+                                                                                          loadError: coordinator.loadError), onWindow: {
                         coordinator.appeared()
                         if nodeAction == nil { webView.becomeFirstResponder() }
                     })
@@ -463,6 +462,12 @@ struct NodeActionOverlay: View {
     /// approval and a stuck node, which no looking for the computer gets past.
     static func cover(for state: NodeState, app: WebApp, ownerEnabled: Bool, loaded: Bool, loadError: String?) -> Action? {
         loadError == nil ? action(for: state, app: app, ownerEnabled: ownerEnabled, overPage: loaded) : nil
+    }
+
+    /// Whether the page is out of reach, for VoiceOver too: under the node's screen (`cover`),
+    /// the placeholder or Can't Reach before it shows, or a load error.
+    static func covers(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
+        nodeAction != nil || !pageShows || loadError != nil
     }
 
     /// Over a page, only sign-in, owner approval and a stuck node, which no Try Again restarts:

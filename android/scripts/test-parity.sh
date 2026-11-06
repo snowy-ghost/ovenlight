@@ -157,6 +157,7 @@ testAWakeEndsInItsLimitThoughAnotherOpenKeepsTheCopyShowing  # iPhone only by me
 testReloadLoadsAgainALaterPageAtTheSharesAddress  # Android twin waits on its own fix: AppPage still matches the share by its address (sharedAddress), so Reload loads the start page over a later page there
 testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls  # Android twin waits on its own fix: MembershipNode.watchOwnerLogin still asks only at the tenth poll
 testAStoppedJoinSaysWhyOnItsLine  # Android twin waits on its own fix: Settings' Shared with You row names only a failed join (SettingsView), not a taken name
+testEachCoverTakesThePageOutOfReach  # Android twin waits on its own fix: AppHostView's covered (!loaded || showing is Cover.Node) sits in the composable with no load-error branch and no test
 EOF
 }
 
