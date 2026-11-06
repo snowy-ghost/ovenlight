@@ -550,7 +550,7 @@ func (st *sharingState) personRemovedFrom(person, app string) bool {
 			if g.Active() {
 				return false
 			}
-			removed = true
+			removed = removed || g.takenOff()
 		}
 	}
 	return removed
@@ -564,11 +564,16 @@ func (st *sharingState) removedFrom(deviceID, app string) bool {
 			if g.Active() {
 				return false
 			}
-			removed = true
+			removed = removed || g.takenOff()
 		}
 	}
 	return removed
 }
+
+// takenOff reports whether the guest was removed from the app by more than its unpublish:
+// by the owner, or with their device deleted from the tailnet, which only an admin does.
+// An unpublish ends sharing for everyone alike, so a later app under the slug starts anew.
+func (g Guest) takenOff() bool { return !g.Active() && g.RemovedWhy != removedUnpublished }
 
 // personOfDevice is the person an active guest device belongs to, or "".
 func (st *sharingState) personOfDevice(deviceID string) string {
@@ -919,8 +924,13 @@ func (st *sharingState) removeGuests(idx []int, why string, now time.Time) {
 	}
 }
 
-// removedByOwner is why a guest the owner removed is gone.
-const removedByOwner = "removed by the owner"
+// Why a guest is gone: the owner removed them, the app was unpublished, or their device
+// was deleted from the tailnet.
+const (
+	removedByOwner       = "removed by the owner"
+	removedUnpublished   = "the app was unpublished"
+	removedDeviceDeleted = "device deleted from the tailnet"
+)
 
 // closeRejoinable cancels each open group link that someone the owner removed joined
 // with: from a reset phone or another, they would join with it again as someone new, and
@@ -958,7 +968,7 @@ func (st *sharingState) retireUnpublished(apps []string, now time.Time) (cancele
 			idx = append(idx, i)
 		}
 	}
-	st.removeGuests(idx, "the app was unpublished", now)
+	st.removeGuests(idx, removedUnpublished, now)
 	for _, i := range idx {
 		removed = append(removed, st.Guests[i])
 	}
@@ -1020,7 +1030,7 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 			missed[g.DeviceID] = cmp.Or(first, now)
 		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App):
 			at := now
-			g.RemovedAt, g.RemovedWhy, g.DeviceGone = &at, "device deleted from the tailnet", true
+			g.RemovedAt, g.RemovedWhy, g.DeviceGone = &at, removedDeviceDeleted, true
 			r.Removed = append(r.Removed, fmt.Sprintf("%s (%s, %s)", g.Name, g.App, g.DeviceName))
 		case !g.Active() && !inTailnet:
 			g.DeviceGone = true
