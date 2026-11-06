@@ -7336,6 +7336,38 @@ func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
 	}
 }
 
+// A round with no word of the relay's day still sends guests' copies by their last copy,
+// the longest waiting first: the day's first copy, which goes alone, changes no order.
+func TestMailboxBudgetKeepsTheGuestsOrderWithNoWordOfTheDay(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim", "Lee")
+	for range 3 { // one guest's copy a pace, so each guest's last copy is of another pace
+		s.write("coach")
+		s.live(mailboxPace)
+	}
+	rec := s.d.pilot.box.ledger.Read()
+	sent := func(g *phone) time.Time { return rec.Slots[slotOf(t, g.device)].Sent }
+	order := slices.SortedFunc(slices.Values(guests), func(x, y *phone) int { return sent(x).Compare(sent(y)) })
+	if !sent(order[0]).Before(sent(order[1])) {
+		t.Fatalf("the guests' last copies: %v, %v and %v, want the oldest alone", sent(guests[0]), sent(guests[1]), sent(guests[2]))
+	}
+	// Just past the relay's midnight, no PUT has told this day's writes yet.
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Second).Sub(s.clock.now()))
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	var went []string
+	for _, name := range s.manifestPuts(from) {
+		for _, g := range guests {
+			if name == slotOf(t, g.device) {
+				went = append(went, g.name)
+			}
+		}
+	}
+	if len(went) == 0 || went[0] != order[0].name {
+		t.Errorf("the guests' copies in the day's first round: %v, want %s's first, whose last copy is oldest", went, order[0].name)
+	}
+}
+
 // A guest's first copy goes before another guest's copy goes again. Kim's slot is written
 // ahead in the round Sam's copy lands in, so both carry that round as their last, and the
 // floor sends one guest's copy a pace.
