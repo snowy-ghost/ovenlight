@@ -197,7 +197,8 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 			set.KeepWarm = kw.KeepWarm
 			switch {
 			case set.Validate() != nil:
-				log.Printf("%s: %s: ignoring the Keep Warm setting %q, which isn't %s, %s or %s", keepWarmPath(path), app.Slug, kw.KeepWarm, keepWarmOwner, keepWarmEveryone, keepWarmOff)
+				app.KeepWarm = keepWarmOff
+				log.Printf("%s: %s: ignoring the Keep Warm setting %q, which isn't %s, %s or %s, so Keep Warm is off for %s until publish --keep-warm sets it", keepWarmPath(path), app.Slug, kw.KeepWarm, keepWarmOwner, keepWarmEveryone, keepWarmOff, app.Slug)
 			case kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff:
 				app = set
 			default:
