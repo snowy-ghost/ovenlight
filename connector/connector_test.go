@@ -524,14 +524,7 @@ func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
 				http.Redirect(w, r, to, http.StatusFound)
 				return
 			}
-			switch r.URL.Path {
-			case "/app/":
-				w.Write([]byte(`<link rel="manifest" href="m.json">`))
-			case "/app/m.json":
-				w.Write([]byte(`{"theme_color":"#123456","icons":[{"src":"i.png","sizes":"180x180"}]}`))
-			default:
-				http.NotFound(w, r)
-			}
+			appPages(w, r)
 		}))
 		up, _ := url.Parse(srv.URL)
 		got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"})
@@ -539,6 +532,27 @@ func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
 			t.Errorf("%d redirects: %+v, %v", hops, got, err)
 		}
 		srv.Close()
+	}
+	// A redirect off the app, even to another port on its address, keeps nothing.
+	other := httptest.NewServer(http.HandlerFunc(appPages))
+	defer other.Close()
+	srv := httptest.NewServer(http.RedirectHandler(other.URL+"/app/", http.StatusFound))
+	defer srv.Close()
+	up, _ := url.Parse(srv.URL)
+	if got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"}); !errors.Is(err, errLeavesApp) || got.Icon != nil {
+		t.Errorf("to another port: %+v, %v", got, err)
+	}
+}
+
+// appPages is an app whose page at /app/ links a web manifest with an icon.
+func appPages(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/app/":
+		w.Write([]byte(`<link rel="manifest" href="m.json">`))
+	case "/app/m.json":
+		w.Write([]byte(`{"theme_color":"#123456","icons":[{"src":"i.png","sizes":"180x180"}]}`))
+	default:
+		http.NotFound(w, r)
 	}
 }
 
