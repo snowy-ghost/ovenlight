@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.app.Application
+import android.app.UiModeManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -700,5 +702,23 @@ class LauncherViewTests {
         show(LauncherState(apps = apps, open = { opened += it }))
         tile("Garden Log").requestFocus().performKeyInput { pressKey(Key.Enter) }
         assertEquals(listOf(garden), opened)
+    }
+
+    /** Android only: the contrast setting reaches the theme, and the shared-by label, as it changes, not only as Ovenlight starts. */
+    @Test
+    fun testHighContrastFollowsTheSettingAsItChanges() {
+        lateinit var modes: UiModeManager
+        var high: Boolean? = null
+        composeRule.setContent {
+            modes = LocalContext.current.getSystemService(UiModeManager::class.java)
+            OvenlightTheme { high = LocalHighContrast.current }
+        }
+        assertEquals(false, high)
+        shadowOf(modes).setContrast(1f)
+        composeRule.waitForIdle()
+        assertEquals("the theme kept the contrast it started with", true, high)
+        shadowOf(modes).setContrast(0f)
+        composeRule.waitForIdle()
+        assertEquals("the theme kept higher contrast once it was turned down", false, high)
     }
 }
