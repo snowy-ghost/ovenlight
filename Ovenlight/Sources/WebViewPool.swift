@@ -1926,7 +1926,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// without end got Ovenlight killed. One agreed to counts under way from then on (see
     /// `AgreedDownloads`). One the person started and the policy refused says so.
     private func mayDownload(_ url: URL, from source: URL?, tapped: Bool) -> Bool {
-        guard isOnTop || topController is ShareSheet, !dialogs.stopped else { return false }
+        guard isOnScreen, isOnTop || topController is ShareSheet, !dialogs.stopped else { return false }
         let locked = OverlayPresenter.pageWindow == nil
         if DownloadPolicy.hasRoom(underWay: downloads.count + agreed.count, waiting: WebViewPool.shared.waitingDownloads[app.id]?.count ?? 0),
            DownloadPolicy.allows(url: url, from: source, appURL: app.startURL, locked: locked) {

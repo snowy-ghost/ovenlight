@@ -1645,7 +1645,6 @@ final class CoordinatorLoadTests: XCTestCase {
         return (coordinator, webView)
     }
 
-    /// Puts `webView` in a window of its own, as an app's page is.
     /// The page as Ovenlight's own window shows it, the screen's top, where a download may start.
     private func inFront(_ webView: WKWebView) async throws {
         var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
@@ -1662,6 +1661,7 @@ final class CoordinatorLoadTests: XCTestCase {
         }
     }
 
+    /// Puts `webView` in a window of its own, as an app's page is.
     private func inWindow(_ webView: WKWebView) {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
@@ -2134,6 +2134,33 @@ final class CoordinatorLoadTests: XCTestCase {
         _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
         let downloading = await within { coordinator.isDownloading }
         XCTAssertTrue(downloading, "the download didn't start with the page on top")
+    }
+
+    /// A page's own share sheet lets its burst's later files through, but no other page's: one
+    /// the pool keeps off screen starts no download under it.
+    func testNoDownloadStartsOffScreenUnderAnotherPagesShareSheet() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let front = WebApp(name: "Front", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let away = WebApp(name: "Away", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(front.id); pool.discard(away.id) }
+        let (frontView, frontCoordinator) = pool.webView(for: front)
+        try await inFront(frontView)
+        let (awayView, awayCoordinator) = pool.webView(for: away)
+        let first = await loaded(frontCoordinator)
+        let second = await loaded(awayCoordinator)
+        XCTAssertTrue(first && second)
+        XCTAssertNil(awayView.window)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        let sheet = ShareSheet(activityItems: [], applicationActivities: nil)
+        await withCheckedContinuation { done in top.present(sheet, animated: false) { done.resume() } }
+        _ = try await awayView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let asked = await within { server.requests(to: "/export.csv") == 1 }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
     }
 
     /// A share to a page whose process ended out of its window would go with the view that
