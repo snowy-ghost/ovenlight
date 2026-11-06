@@ -439,13 +439,16 @@ struct InviteScannerView: View {
                 ScannerRepresentable(found: found) { refused = true }
                     .ignoresSafeArea()
             }
+            // Each word keeps its inset from the capsule's curve as it grows, and Cancel takes
+            // a tap at least 44 points tall.
             HStack {
                 if !refused {
                     Text("Point at the invite code")
                         .font(.subheadline.weight(.semibold))
+                        .padding(.vertical, 12)
                 }
                 Spacer()
-                Button(action: cancel) { Text("Cancel").minimumHitArea() }
+                Button(action: cancel) { Text("Cancel").padding(.vertical, 12).minimumHitArea() }
                     .font(.subheadline.weight(.semibold))
             }
             .padding(.horizontal, 18)
