@@ -544,6 +544,37 @@ func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
 	}
 }
 
+// Discovery asks as the proxy does, with X-Forwarded-Proto: https, so an app that sends
+// plain http to https answers it, and a link the app builds from that scheme stays on it.
+func TestDiscoverAppThatRedirectsToHTTPS(t *testing.T) {
+	for _, absolute := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Forwarded-Proto") != "https" {
+				http.Redirect(w, r, "https://"+r.Host+r.URL.Path, http.StatusMovedPermanently)
+				return
+			}
+			icon := "i.png"
+			if absolute {
+				icon = "https://" + r.Host + "/i.png"
+			}
+			switch r.URL.Path {
+			case "/":
+				w.Write([]byte(`<link rel="manifest" href="/m.json">`))
+			case "/m.json":
+				fmt.Fprintf(w, `{"theme_color":"#123456","icons":[{"src":%q,"sizes":"512x512","type":"image/png"}]}`, icon)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		up, _ := url.Parse(srv.URL)
+		got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"})
+		if err != nil || got.Icon == nil || *got.Icon != "/i.png" {
+			t.Errorf("absolute %v: %+v, %v", absolute, got, err)
+		}
+		srv.Close()
+	}
+}
+
 // appPages is an app whose page at /app/ links a web manifest with an icon.
 func appPages(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
