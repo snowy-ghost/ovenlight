@@ -23,9 +23,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -115,6 +117,22 @@ class SettingsViewTests {
         val field = composeRule.onNodeWithTag("field").performScrollTo().getUnclippedBoundsInRoot()
         val root = composeRule.onRoot().getUnclippedBoundsInRoot()
         assertTrue("the field ends at ${field.bottom}, the keyboard starts at ${root.bottom - keyboard.dp}", field.bottom <= root.bottom - keyboard.dp)
+    }
+
+    /** Android only: a screen that refreshes with a pull offers Refresh to TalkBack, which can't pull. */
+    @Test
+    fun testAPullToRefreshScreenOffersRefreshToTalkBack() {
+        var refreshes = 0
+        composeRule.setContent {
+            Looked(Look.Light) {
+                GroupedScreen("Sharing", onBack = {}, scroll = rememberScrollState(), refresh = { refreshes++ }) { Text("Ann") }
+            }
+        }
+        val refresh = SemanticsMatcher("offers Refresh") { node -> node.config.getOrNull(SemanticsActions.CustomActions)?.any { it.label == "Refresh" } == true }
+        val node = composeRule.onNode(refresh).assertExists().fetchSemanticsNode()
+        composeRule.runOnIdle { node.config[SemanticsActions.CustomActions].first { it.label == "Refresh" }.action() }
+        composeRule.waitForIdle()
+        assertEquals(1, refreshes)
     }
 
     @Test

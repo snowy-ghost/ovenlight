@@ -78,6 +78,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -537,25 +539,28 @@ internal fun GroupedScreen(
     }
 }
 
-/** Pull to refresh over [content], which scrolls. */
+/** Pull to refresh over [content], which scrolls, and Refresh for TalkBack, which can't pull. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Refreshable(refresh: suspend () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    val onRefresh = {
+        scope.launch {
+            refreshing = true
+            try {
+                refresh()
+            } finally {
+                refreshing = false
+            }
+        }
+        Unit
+    }
+    val label = stringResource(R.string.refresh)
     PullToRefreshBox(
         isRefreshing = refreshing,
-        onRefresh = {
-            scope.launch {
-                refreshing = true
-                try {
-                    refresh()
-                } finally {
-                    refreshing = false
-                }
-            }
-        },
-        modifier = modifier,
+        onRefresh = onRefresh,
+        modifier = modifier.semantics { customActions = listOf(CustomAccessibilityAction(label) { onRefresh(); true }) },
         contentAlignment = Alignment.TopCenter,
     ) { content() }
 }
