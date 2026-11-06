@@ -357,6 +357,12 @@ struct SharingAppView: View {
 
     private var removalTitle: String { removing.map { SharingCopy.remove($0.name, from: app?.name) + "?" } ?? "" }
 
+    private func removalMessage(_ person: GuestPerson) -> String {
+        SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
+            + SharingCopy.groupLinksCanceled(openGroups(person).count)
+            + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug, appName: app?.name ?? "the app")
+    }
+
     /// The group links still open that `person` joined this app through.
     private func openGroups(_ person: GuestPerson) -> [AdminInvite] {
         machine?.guests.openGroups(of: person.guests.filter { $0.app == slug }) ?? []
@@ -505,9 +511,7 @@ struct SharingAppView: View {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await remove(person) } }
         } message: { person in
-            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true)
-                 + SharingCopy.groupLinksCanceled(openGroups(person).count)
-                 + SharingCopy.invitesCanceled(machine?.guests, person: person.id, app: slug, appName: app?.name ?? "the app"))
+            Text(removalMessage(person))
         }
         .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil }, set: { if !$0 { cancelingReview = nil } }),
                presenting: cancelingReview) { invite in
