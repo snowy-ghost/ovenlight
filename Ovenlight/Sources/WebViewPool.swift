@@ -743,10 +743,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if let pendingShare {
             guard start(.request(pendingShare)) != nil else { return failShare() }
             shareStarted = true
+            sharedAddress = pendingShare.url
             opening = pendingShare.url
             return
         }
         let current = webView.backForwardList.currentItem?.url
+        // The share's page, by its address or the one a redirect left behind.
+        let shared = [current, webView.backForwardList.currentItem?.initialURL].contains { url in
+            url.flatMap { url in sharedAddress.map { Self.sameDocument(url, $0) } } == true
+        }
         if let page = returnTo {
             // A load, never a reload, which would send again whatever the page on screen was
             // asked with. An address with a fragment in the document on screen, the copy's,
@@ -761,10 +766,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         } else if let firstPage {
             // A page a notification asked for since, over the one from before.
             start(.page(firstPage))
-        } else if current != nil {
+        } else if current != nil, !shared {
             start(.again)
         } else {
-            // WebKit ignores a reload before anything has committed.
+            // WebKit ignores a reload before anything has committed, and Reload never sends a
+            // share again.
             start(.page(app.startURL))
         }
     }
@@ -803,6 +809,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// It's on its way, and goes once: a load after this (Reload, Try Again) is the page's own,
     /// since the app may already have the share and a second POST could add it twice.
     private var shareStarted = false
+    /// The address the share went to, which Reload loads the start page over (see `load`).
+    private var sharedAddress: URL?
     /// Its failure's words still owed to a page that wasn't on screen to say them.
     fileprivate(set) var shareFailureOwed: String?
 

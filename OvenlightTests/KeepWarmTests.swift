@@ -2339,6 +2339,24 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertNil(coordinator.pendingShare)
     }
 
+    /// Reload over the page a share landed on loads the start page, not the share again, as on
+    /// Android: the app may add it twice.
+    func testAReloadOfAShareLoadsTheStartPage() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"), "/share": .init(body: "<h1>Thanks</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.share(URLRequest(url: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/share?text=Soup"))))
+        let landed = await within { coordinator.pendingShare == nil && webView.url?.path == "/share" && !webView.isLoading }
+        XCTAssertTrue(landed)
+        coordinator.reload()
+        let home = await within { webView.url?.path == "/" && server.requests(to: "/") == 2 && !webView.isLoading }
+        XCTAssertTrue(home, "Reload didn't load the start page")
+        XCTAssertEqual(server.requests(to: "/share"), 1, "the share went twice")
+    }
+
     /// A page whose process ends under the privacy cover or the lock screen loads nothing
     /// there, and loads again once the page shows: the pool tells its pages as the cover lifts
     /// and at the unlock (see `OverlayPresenter.update`).
