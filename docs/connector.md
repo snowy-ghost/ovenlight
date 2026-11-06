@@ -740,9 +740,9 @@ For apps on your own server, [Your own server](always-on.md#troubleshooting) has
 
 `ovenlight help` lists these. To see a command's flags, add `-h` after it, as in
 `ovenlight share -h`. For `auth` and `update`, add it after both words:
-`ovenlight auth set -h`. Every command also takes `--config <file>` and `--state <dir>`,
-to use an app list and state directory other than the installed connector's
-([What it installs](#what-it-installs)).
+`ovenlight auth set -h`. Every command except `version` and `help` also takes
+`--config <file>` and `--state <dir>`, to use an app list and state directory other than
+the installed connector's ([What it installs](#what-it-installs)).
 
 ### Apps
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,12 @@ func TestGuideMatchesDocs(t *testing.T) {
 	}
 	if buildingGuide != string(want) {
 		t.Fatal("connector/building-apps.md differs from docs/building-apps.md: run `go generate` in connector/")
+	}
+	// `ovenlight guide` and the MCP guide print it with no page to resolve a relative link
+	// against, so a link to another page is its full address.
+	for _, m := range regexp.MustCompile(`\]\(([^)]*)\)`).FindAllStringSubmatch(buildingGuide, -1) {
+		if !strings.HasPrefix(m[1], "#") && !strings.HasPrefix(m[1], "https://") {
+			t.Errorf("the guide links to %s: write the page's https://ovenlight.app/docs/ address", m[1])
+		}
 	}
 }
