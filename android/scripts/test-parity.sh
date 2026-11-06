@@ -96,6 +96,7 @@ testTryAgainsLookGoesOnPastAnUnseenEnd         # iPhone only: on Android a page 
 testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp  # iPhone only: Ovenlight can't clear a browser's data on Android, so a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testPushKeysAreStoredUnderAHashOfTheHost       # iPhone only: the Keychain outlives Ovenlight; Android's push keys are a file in noBackupFilesDir, deleted with the app
 testAWaitingQuietWindowWithAProblemStaysOnScreen  # iPhone only: Android's picker keeps OK off while a window has a problem, so none leaves it (testTheSheetSaysWhyAQuietWindowWontSave)
+testADownloadStartsUnderTheAskForMoreFiles     # iPhone only: its ask past a few sheets in a row, which lists the files waiting. Android has no such ask: its way out sits on the page's own dialogs in the run, and none is a cover (testADownloadStartsUnderThePagesOwnDialog)
 testAPageUnderThePrivacyCoverIsNotOnTop        # iPhone only: on Android an inactive Ovenlight is a paused activity, where a page can't act (testNothingOpensWhileOvenlightIsAway)
 testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload of a form's result never resends it, since WebViewClient.onFormResubmission, which Ovenlight leaves alone, answers dontResend
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver

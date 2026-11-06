@@ -681,6 +681,20 @@ class PageLoopTests {
     private fun emptyShelf() = DownloadShelf.waiting.value[app.id].orEmpty().forEach { DownloadShelf.remove(app.id, it) }
 
     /**
+     * A download may start under the page's own dialog, as under its download sheet: neither is
+     * Ovenlight's own. Under Ovenlight's own menu, none does.
+     */
+    @Test
+    fun testADownloadStartsUnderThePagesOwnDialog() {
+        composeRule.setContent { Cover() }
+        alert("Your export is on its way")
+        assertTrue("the page's dialog is up", edges.dialog.value is PageEdges.Dialog.FromPage)
+        assertTrue("under the page's own dialog", edges.mayDownload)
+        cover(true)
+        assertFalse("under Ovenlight's own menu", edges.mayDownload)
+    }
+
+    /**
      * Downloads keep coming while the first one's sheet shows, since that sheet answers the
      * page and isn't Ovenlight's own.
      */
