@@ -217,6 +217,38 @@ class NodeManagerTests {
         assertFalse(state.exists())
     }
 
+    /**
+     * As on the iPhone: a logout's wait for it to be stuck runs on its step's own clock, which
+     * starts once the step ahead of it ends. One that ends within its limit, though past it from
+     * the call, isn't stuck.
+     */
+    @Test
+    fun testALogoutBehindASlowStepIsStuckOnlyByItsOwnClock() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+
+        // A start that takes 15 of its 20 seconds, and a logout behind it that takes 35 of its 45.
+        io.holding = true
+        backgroundScope.launch { nodes.owner.start() }
+        runCurrent()
+        backgroundScope.launch {
+            delay(15_000)
+            clients.onLogout = { io.holding = true }
+            io.release()
+            delay(35_000)
+            io.release()
+        }
+        val ended = backgroundScope.async { nodes.owner.logOutAndForget(untilStuck = true) }
+        advanceTimeBy(46_000)
+        assertFalse("stuck by a clock that began before its step", ended.isCompleted)
+        assertFalse(nodes.owner.state.value.isStuck)
+        advanceTimeBy(5_000)
+        assertTrue("the logout said it was stuck", ended.isCompleted && ended.await())
+        assertFalse(nodes.owner.state.value.isStuck)
+    }
+
     /** Closing a node ends the wait for it, in whatever words, which isn't the invite's failure: a join goes on to the next node. */
     @Test
     fun testAStopEndsAWaitForUpAsCanceled() = runTest {
