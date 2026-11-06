@@ -372,12 +372,12 @@ A guest who leaves in Ovenlight stays in your guest list until you remove them
 tailnet, holding no apps, data or keys, until your connector takes the phone's word that it
 left, 30 days at most.
 
-Connector 1.1.4 and earlier start an app's node on the network map it saved last when your
-tailnet policy grants the `cache-network-maps` node attribute, which Tailscale does only on
-request. Until Tailscale's servers answer (moments, or as long as they can't be reached),
-such a node still lets in a guest whose device you deleted, or whose tag or access you took
-away, in the admin console while the computer was asleep or off. Removing a guest in
-Ovenlight isn't affected. 1.2.0 never starts on a saved map.
+Connector 1.1.4 and earlier start an app's node on its last saved network map when your
+tailnet policy grants the `cache-network-maps` node attribute, which Tailscale enables only
+on request. Until Tailscale's servers answer (in moments, or for as long as they can't be
+reached), such a node still lets in a guest whose device you deleted in the admin console,
+or whose tag or access you took away there, while the computer was asleep or off. Removing
+a guest in Ovenlight isn't affected. Connector 1.2.0 never starts on a saved map.
 
 ## The proxy
 
