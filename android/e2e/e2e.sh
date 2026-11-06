@@ -33,8 +33,8 @@
 # canceling either picker answers the page, so the next tap opens one again.
 # return checks that a page keeps running through a Custom Tab it opened: the same page, its
 # first WebSocket still open and answering, and its timers never held up for more than
-# Chromium's once a second out of sight. Then a POST to Pantry, which the connector refuses
-# from another site, goes back and opens Pantry outside.
+# Chromium's once a second out of sight. Then a form's POST to another site, which skips the
+# navigation policy, is stopped, goes back and opens that site outside.
 # guests has the connector's owner, Owen, share Recipes with a phone that has no account. It
 # joins twice, each through the claim: by an App Link and by a link pasted under Join with
 # invite, and the invite scanner opens with the camera. An invite arriving from the join
@@ -1771,7 +1771,7 @@ EOF
 fi
 
 if [[ $SCENARIO == return ]]; then
-  say "return: a page on screen keeps running through a Custom Tab it opened, and a POST to Pantry opens outside"
+  say "return: a page on screen keeps running through a Custom Tab it opened, and a POST to another site opens outside"
   cat > $D/recipes/index.html <<'EOF'
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Return</title>
@@ -1780,7 +1780,7 @@ if [[ $SCENARIO == return ]]; then
 <p id="load"></p><p id="ws">socket connecting</p><p id="echo">no echo</p><p id="gap">longest pause 0</p>
 <a href="https://example.com/">Outside link</a>
 <button onclick="ping()">Ping</button><button onclick="longest = 0; show()">Reset pause</button>
-<form method="post" action="https://pantry.e2e.ts.net/"><input type="hidden" name="a" value="1"><button>Post to Pantry</button></form>
+<form method="post" action="https://example.org/"><input type="hidden" name="a" value="1"><button>Post elsewhere</button></form>
 <script>
 const text = (id, value) => document.getElementById(id).textContent = value;
 text("load", "load " + String(Math.random()).slice(2, 8));
@@ -1824,12 +1824,13 @@ EOF
   back_to "Recipe Box return" "the page's Custom Tab"
   same_page "after the page's Custom Tab"
 
-  # The connector refuses another site's POST (fromThisSite in connector/proxy.go); the page
-  # it answers with commits, and Ovenlight opens it outside and goes back. Last, as going
-  # back may load the page again.
-  tap_text "Post to Pantry"
-  await_outside 20 "https://pantry.e2e.ts.net/" || { shot return-post; fail "the POST to Pantry didn't open outside: $(front)"; }
-  note "the POST to Pantry opened Pantry outside: $(front | sed 's/^ *//')"
+  # A form's POST skips shouldOverrideUrlLoading; once it starts, Ovenlight stops it, goes
+  # back and opens the site outside. Not under ts.net, whose names a page's link never opens,
+  # and not the link's own site, whose tab may linger. Last, as going back may load the page
+  # again.
+  tap_text "Post elsewhere"
+  await_outside 20 "https://example.org/" || { shot return-post; fail "the POST elsewhere didn't open outside: $(front)"; }
+  note "the POST elsewhere opened outside: $(front | sed 's/^ *//')"
   back_to "Recipe Box return" "the POST"
   note "and Recipes is back on its own page"
   say "PASSED"
