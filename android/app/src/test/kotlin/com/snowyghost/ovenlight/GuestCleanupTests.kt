@@ -397,6 +397,23 @@ class GuestCleanupTests {
         assertEquals(Cover.Node(NodeActionOverlay.Action.Failed("x")), cover(NodeState.Failed("x"), loaded = false))
     }
 
+    /**
+     * The page is out of reach, for TalkBack too, under each cover: the node's screen over a page
+     * that loaded, a load error over one, and the placeholder before one loads. Only a page that
+     * loaded with neither is in reach.
+     */
+    @Test
+    fun testEachCoverTakesThePageOutOfReach() {
+        val own = app("coach.tailabc123.ts.net", null)
+        val login = NodeState.NeedsLogin(URI("https://login.example/a"))
+        fun covers(state: NodeState, error: String? = null, loaded: Boolean = true) =
+            Cover.of(error, loaded, copyShown = false, AppLoadGate.Ready, state, own, ownerEnabled = true) { "" }.covers
+        assertTrue("the node's screen", covers(login))
+        assertTrue("a load error", covers(NodeState.Ready, error = "x"))
+        assertTrue("the placeholder", covers(NodeState.Ready, loaded = false))
+        assertFalse(covers(NodeState.Ready))
+    }
+
     /** Back goes back in the page only while nothing covers it: under the node's screen, Can't reach or a load error, it closes the app, as the cover's Back to Apps does, and leaves the page as the cover keeps it. */
     @Test
     fun testBackUnderACoverLeavesTheApp() {
