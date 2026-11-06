@@ -42,9 +42,6 @@
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="sms" />
         </intent>
-        <intent>
-            <action android:name="android.media.action.IMAGE_CAPTURE" />
-        </intent>
         <!-- Open, for a finished download. -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
