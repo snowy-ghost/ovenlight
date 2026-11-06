@@ -42,6 +42,13 @@ Ovenlight on their phone.
   on a Mac or Linux, or the full path above on Windows. To install by hand, or check a download's
   signature first, follow https://ovenlight.app/docs/connector.md#install-by-hand.
 
+## Setting it up for the person
+
+When the person asks you to set up Ovenlight, follow
+https://ovenlight.app/docs/agent-setup.md: install the connector, install Node if the
+starter app needs it, connect the MCP server and publish the starter app, asking the person
+only for the steps it says are theirs.
+
 Some steps are only the person's: opening a login link, storing a Tailscale API token (in
 their own terminal, never pasted to you), connecting the phone and sharing an app. Ask for
 each in plain words rather than working around it.
