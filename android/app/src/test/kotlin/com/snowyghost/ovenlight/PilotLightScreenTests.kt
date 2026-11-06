@@ -80,7 +80,11 @@ class PilotLightScreenTests {
         composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithText(PilotLightCopy.COPIED).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule.mainClock.advanceTimeBy(2_000)
+        // Held for the two seconds, then back.
+        composeRule.mainClock.advanceTimeBy(1_900)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText(PilotLightCopy.COPIED).assertExists()
+        composeRule.mainClock.advanceTimeBy(100)
         composeRule.mainClock.advanceTimeByFrame()
         assertShows(PilotLightCopy.COPY_LINE)
         assertLacks(PilotLightCopy.COPIED)
