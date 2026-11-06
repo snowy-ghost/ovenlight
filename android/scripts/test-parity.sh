@@ -149,13 +149,13 @@ testOvenlightAsksForNoBadge  # iPhone only: APNs's badge, which iOS shows only w
 testOnlyAnAncestorsRecognizersMayPull  # iPhone only: the pull back to the launcher, which holds off the cover's UIKit recognizers. Android's open app has no pull back, only the pill's way home
 testGoingBackFadesBeforeIOS26OrWithReduceMotion  # iPhone only, as above
 testTheGateSitsOnTheWindowOnlyWhileTheCoversPullsAreOn  # iPhone only, as above
+testThePageKeepsItsPullsAndTheChromeGoesHome  # iPhone only: the pull back to the launcher, as testOnlyAnAncestorsRecognizersMayPull
 EOF
 }
 
 # Swift test files with no Kotlin twins, each with its reason: every test in them is excluded.
 excluded_files() {
   sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
-OvenlightUITests/PullHomeTests.swift  # iPhone only: the pull back to the launcher, as testOnlyAnAncestorsRecognizersMayPull
 EOF
 }
 
