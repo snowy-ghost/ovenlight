@@ -601,8 +601,10 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 // than whose content the relay may hold there holds off, and takes a copy only the round
 // after that lands: a copy is only ever written over its own person's content or
 // nobody's. One with a live registration takes its person's copy, or off where the app
-// keeps it none. A guest's slot with no registration keeps a revocation, and holds no
-// copy. One whose phone registered a new key for the app goes. An owner's slot takes a
+// keeps it none. A guest's slot with no registration keeps a revocation, takes off over a
+// copy the app keeps its person no more, and else holds no copy. Each is decided from what
+// holds now, never from what the slot owed before. One whose phone registered a new key
+// for the app goes. An owner's slot takes a
 // copy only as the computer's one owner's (see oneOwnerLocked): with two people's nodes it
 // turns off, its phone still reaching the app.
 func (r *boxRound) plan() {
@@ -653,9 +655,12 @@ func (r *boxRound) plan() {
 			// A removal it reaches the app past (invited again) turns off: the phone may hold
 			// anyone's copy, and keeps its access.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked || !slot.Owed.IsZero()):
-			// Revoked for an off that landed under a copy written ahead, Owed for one owed and
-			// not landed yet.
+		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked):
+			// It holds an off, or may under a copy written ahead: the off stays for its month.
+			r.revoke(key, slot, mailbox.KindOff)
+		case !isLive && slot.Kind == mailbox.KindCopy && (!app.keepsCopiesFor(RoleGuest) || r.d.pilot.box.waits[slot.App+" "+person].off):
+			// A guest's phone with no registration whose copy the app keeps no more, by Keep
+			// Warm or a build that found none for its person, still gets the off.
 			r.revoke(key, slot, mailbox.KindOff)
 		case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 			r.drop[key] = true

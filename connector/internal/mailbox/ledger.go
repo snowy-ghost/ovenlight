@@ -101,10 +101,11 @@ type Slot struct {
 	// again while the relay paces it or fails for a moment.
 	Wake *push.Device `json:"wake,omitempty"`
 	// Owed is when the slot came to owe its phone the revocation it owes, or when that one
-	// landed, zero while it owes none.
+	// landed, zero while it owes none. It only ages the revocation: whether one is owed is
+	// worked out each round from what holds then.
 	Owed time.Time `json:"owed,omitzero"`
 	// Revoked is whether a revocation landed there with no copy landed since: the relay may
-	// still hold it under a copy written ahead.
+	// still hold it under a copy written ahead, which took Kind and As.
 	Revoked bool `json:"revoked,omitempty"`
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
 	// there: the relay's expiry for it.
