@@ -108,13 +108,18 @@ elif $unsigned; then
 fi
 if $indexed; then
   if [ -z "$reinstall" ]; then
+    # from is the first release with that reinstallBelow, whose install files it was set for.
     for f in "$records"/*/canary.json; do
-      below "$(basename "$(dirname "$f")")" "$version" || continue
+      v="$(basename "$(dirname "$f")")"
+      below "$v" "$version" || continue
       r="$(field reinstallBelow "$f")"
-      if [ -z "$reinstall" ] || below "$reinstall" "$r"; then reinstall="$r"; fi
+      if [ -z "$reinstall" ] || below "$reinstall" "$r" || { [ "$r" = "$reinstall" ] && below "$v" "$from"; }; then reinstall="$r" from="$v"; fi
     done
     [ -n "$reinstall" ] || refuse "$records has no release below $version, so name its reinstallBelow. If the mini lost its records, scripts/sign-connector.sh --check on the Air sends them back"
     echo "reinstallBelow $reinstall, the highest of the releases below $version in $records"
+    read -r c _ < "$records/$from/commit"
+    changed="$(git -C "$root" diff --name-only "$c" HEAD -- connector/install.sh connector/install.ps1 connector/launchd connector/systemd | paste -sd ' ' -)"
+    [ -z "$changed" ] || refuse "$changed changed since $from, whose reinstallBelow $reinstall this would carry forward: name $version's reinstallBelow, $version itself if installed computers must run the install script again"
   fi
   # The index's own checks, before minutes of building.
   index "$version" "$secure" "$reinstall" 0 /dev/null > /dev/null
