@@ -26,7 +26,7 @@ On Windows, the install needs an administrator PowerShell, which you can't open.
 person [the Windows install](connector.md#install) to run, signed in as the account that
 will own the apps. Once they have, run the connector in place of `ovenlight` below as
 `& "$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in PowerShell, or
-`"$LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in Git Bash.
+`"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"` in Git Bash.
 
 ## 2. Node, for the starter app
 
@@ -45,9 +45,9 @@ On Windows, ask the person to install Node's LTS from https://nodejs.org.
 
 ## 3. Connect the MCP server
 
-If Ovenlight's Claude Code plugin is installed (`claude plugin list` shows it), it already
-has the server: ask the person to reconnect `ovenlight` in `/mcp`, and skip the rest of
-this step.
+If Ovenlight's Claude Code plugin is installed (`claude plugin list` shows it enabled),
+it already has the server: ask the person to reconnect `ovenlight` in `/mcp`, and skip
+the rest of this step.
 
 Otherwise, add the server with the binary's full path, written as here (with `$HOME`,
 never `~`):
@@ -55,13 +55,12 @@ never `~`):
 - Mac: `"$HOME/Library/Application Support/ovenlight/bin/ovenlight"`
 - Linux: `"${XDG_STATE_HOME:-$HOME/.local/state}/ovenlight/bin/ovenlight"`
 - Windows: `"$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in PowerShell, or
-  `"$LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in Git Bash
+  `"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"` in Git Bash
 
 In Claude Code, run `claude mcp add --scope user ovenlight -- <path> mcp`. In Codex, run
 `codex mcp add ovenlight -- <path> mcp`.
 
-The tools appear in a new session, or once `ovenlight` is reconnected in `/mcp`. Until
-then, use the `ovenlight` command.
+The tools appear in a new session. Until then, use the `ovenlight` command.
 
 ## 4. The starter app
 
@@ -88,8 +87,7 @@ work around them.
    (https://ovenlight.app shows both), chooses Use My Own Computers, taps Connect and
    signs in with the same Tailscale account. If their tailnet has device approval on,
    they approve the phone and the app (listed as `family-list`) in the admin console
-   (Machines). Family List then
-   appears.
+   (Machines). Family List then appears.
 
 [Steps only the person can do](building-apps.md#steps-only-the-person-can-do) has the
 ones that come later, such as sharing.
