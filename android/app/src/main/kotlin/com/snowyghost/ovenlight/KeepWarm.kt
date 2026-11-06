@@ -145,14 +145,14 @@ class KeepWarmSession(
      * Opens the copy at the app's address, and returns when the copy was made, or null when
      * there's none to show: no copy, one without the app's start page, one built for someone
      * other than the person the app's computer takes this phone for, as after a move the copy's
-     * drop hasn't caught up with (CopyStore.copy), or one the page on screen didn't make way
-     * for. The copy's own words name the app [appName], as it's named now. [clear] makes way
+     * drop hasn't caught up with (CopyStore.copy), one the page on screen didn't make way
+     * for, or one whose revocation is under way ([revoking]). The copy's own words name the app [appName], as it's named now. [clear] makes way
      * (AppPage.clearPage), with the copy read and not yet answering.
      * [refused] runs for each change the copy turns down, off the main thread. One open at a
      * time: the page's own open runs once for every call meanwhile (AppPage.showCopy).
      */
     suspend fun open(appName: String, refused: () -> Unit = {}, clear: suspend (CopyServer) -> Boolean = { true }): Instant? {
-        if (server != null) return null
+        if (server != null || revoking.containsKey(app.dataStoreID)) return null
         // From here no new copy may replace the copy's files under the page, and a fetch under
         // way ends first.
         abandoned = false
@@ -429,6 +429,22 @@ class KeepWarmSession(
                 remove()
             } finally {
                 going.computeIfPresent(storeID) { _, n -> (n - 1).takeIf { it > 0 } }
+            }
+        }
+
+        /** Stores whose revocation is under way, with how many each: no copy opens for them (see [revoking]). */
+        private val revoking = ConcurrentHashMap<UUID, Int>()
+
+        /**
+         * Runs [revoke], which closes a store's copy and takes it away, with no open of the copy
+         * starting meanwhile: one would keep it showing, and the revocation's fetch from starting.
+         */
+        suspend fun <T> revoking(storeID: UUID, revoke: suspend () -> T): T {
+            revoking.merge(storeID, 1, Int::plus)
+            try {
+                return revoke()
+            } finally {
+                revoking.computeIfPresent(storeID) { _, n -> (n - 1).takeIf { it > 0 } }
             }
         }
 
