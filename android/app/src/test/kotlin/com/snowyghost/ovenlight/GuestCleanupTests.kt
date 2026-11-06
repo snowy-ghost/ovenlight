@@ -35,6 +35,20 @@ class GuestCleanupTests {
         )
     }
 
+    /**
+     * A join waiting on a new name, or one that failed, says why on its line in Settings' Shared
+     * with You and the launcher's banner, as the join screen's title does, rather than that it's
+     * still joining.
+     */
+    @Test
+    fun testAStoppedJoinSaysWhyOnItsLine() {
+        assertEquals("Choose another name", JoinPhase.NameTaken("Annie").stopReason("Riley", "Chores"))
+        assertEquals("Can’t reach Riley’s Chores", JoinPhase.Failed(JoinError.Network).stopReason("Riley", "Chores"))
+        for (phase in listOf(JoinPhase.Joining, JoinPhase.Claiming, JoinPhase.Joined(java.util.UUID.randomUUID()))) {
+            assertNull(phase.toString(), phase.stopReason("Riley", "Chores"))
+        }
+    }
+
     private fun app(host: String, membershipID: String?) = WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID)
 
     @Test
@@ -381,6 +395,23 @@ class GuestCleanupTests {
         assertEquals(Cover.None, cover(NodeState.Ready))
         assertEquals(Cover.Error("x"), cover(login, error = "x"))
         assertEquals(Cover.Node(NodeActionOverlay.Action.Failed("x")), cover(NodeState.Failed("x"), loaded = false))
+    }
+
+    /**
+     * The page is out of reach, for TalkBack too, under each cover: the node's screen over a page
+     * that loaded, a load error over one, and the placeholder before one loads. Only a page that
+     * loaded with neither is in reach.
+     */
+    @Test
+    fun testEachCoverTakesThePageOutOfReach() {
+        val own = app("coach.tailabc123.ts.net", null)
+        val login = NodeState.NeedsLogin(URI("https://login.example/a"))
+        fun covers(state: NodeState, error: String? = null, loaded: Boolean = true) =
+            Cover.of(error, loaded, copyShown = false, AppLoadGate.Ready, state, own, ownerEnabled = true) { "" }.covers
+        assertTrue("the node's screen", covers(login))
+        assertTrue("a load error", covers(NodeState.Ready, error = "x"))
+        assertTrue("the placeholder", covers(NodeState.Ready, loaded = false))
+        assertFalse(covers(NodeState.Ready))
     }
 
     /** Back goes back in the page only while nothing covers it: under the node's screen, Can't reach or a load error, it closes the app, as the cover's Back to Apps does, and leaves the page as the cover keeps it. */

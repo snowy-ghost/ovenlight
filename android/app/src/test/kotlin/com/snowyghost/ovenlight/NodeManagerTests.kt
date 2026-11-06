@@ -66,6 +66,15 @@ class NodeManagerTests {
         backgroundScope, io, { testScheduler.currentTime }, {},
     )
 
+    /**
+     * An owner node at NeedsLogin with no sign-in page asks for one every ten polls, not only at
+     * the tenth: one ask that fails would otherwise leave it with no page until a restart.
+     */
+    @Test
+    fun testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls() {
+        assertEquals(listOf(10, 20, 30), (0..30).filter { MembershipNode.asksForSignInPage(atPoll = it) })
+    }
+
     /** A close that never returns holds up no caller and says so. No second node opens; the start asked meanwhile runs if the close ever ends. */
     @Test
     fun testAWedgedCloseBlocksNoCallerAndOpensNoSecondNode() = runTest {
@@ -863,19 +872,22 @@ class NodeManagerTests {
         assertEquals("a stop that was asked for still closes, and the next start makes a node", 2, clients.nodes.size)
     }
 
+    /** Android only: the polls themselves, which [testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls] counts. */
     @Test
-    fun testAnOwnerWithNoPageAsksForOneOnce() = runTest {
+    fun testAnOwnerWithNoPageAsksForOneEveryTenPolls() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         clients.status[Membership.ownerID] = status("NeedsLogin")
         nodes.enableOwner()
-        // Polls come every second, from the first at 0: the tenth is at 9 s.
+        // Polls come every second, from the first at 0: the tenth is at 9 s, the twentieth at 19 s.
         advanceTimeBy(8_500)
         assertEquals(0, clients.loginRequests)
         advanceTimeBy(1_000)
         assertEquals(1, clients.loginRequests)
-        advanceTimeBy(30_000)
-        assertEquals("only once", 1, clients.loginRequests)
+        advanceTimeBy(9_000)
+        assertEquals("not before the next ten", 1, clients.loginRequests)
+        advanceTimeBy(1_000)
+        assertEquals("and again at them", 2, clients.loginRequests)
     }
 
     /** A page never opens any network's control server this phone registers with, nor Tailscale's pages. */

@@ -561,14 +561,15 @@ class MailboxRefresh(
         val (app, target) = withContext(Dispatchers.IO) {
             apps.firstNotNullOfOrNull { app -> target(app)?.takeIf { runCatching { sealing.openManifest(it.key, record) }.isSuccess }?.let { app to it } }
         } ?: return null
-        if (KeepWarmSession.isShowing(app.dataStoreID) && withContext(Dispatchers.IO) { mailbox.ends(record, target) }) {
-            closePages(app)
-            // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
-            KeepWarmSession.untilClosed(app.dataStoreID)
+        // No copy opens meanwhile: a second open would keep the copy showing, and the fetch from starting.
+        return KeepWarmSession.revoking(app.dataStoreID) {
+            if (KeepWarmSession.isShowing(app.dataStoreID) && withContext(Dispatchers.IO) { mailbox.ends(record, target) }) {
+                closePages(app)
+                // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
+                KeepWarmSession.untilClosed(app.dataStoreID)
+            }
+            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) }?.also { handle(it, app, target) }
         }
-        val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) } ?: return null
-        handle(outcome, app, target)
-        return outcome
     }
 
     /**

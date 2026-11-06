@@ -312,13 +312,14 @@ class SharingViewTests {
         text("Review invite, expires ${machine.guests.invites[1].expiresIn()}").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Sam options").performClick()
         composeRule.onNodeWithText("Add a device for Sam").assertIsDisplayed()
-        composeRule.onNodeWithText("Remove Sam").performClick()
-        inDialog("Remove Sam?").assertIsDisplayed()
+        // As Sam's own page words it: "Remove Sam" is removal from every app.
+        composeRule.onNodeWithText("Remove Sam from Book Club").performClick()
+        inDialog("Remove Sam from Book Club?").assertIsDisplayed()
         inDialog("Sam can’t open Book Club anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.")
             .assertIsDisplayed()
         inDialog("Remove").performClick()
         composeRule.waitForIdle()
-        assertEquals("the screen lock first, for this", listOf("Remove Sam"), confirmed)
+        assertEquals("the screen lock first, for this", listOf("Remove Sam from Book Club"), confirmed)
         assertEquals(listOf("DELETE /v1/guests/p1?app=book-club&by=person"), requests.map { it.line() })
         assertEquals("1", requests.single().header(AdminAPI.header))
         assertEquals(1, refreshes)
@@ -330,9 +331,10 @@ class SharingViewTests {
         val flow = MutableStateFlow(listOf(machine))
         show(state(flow = flow), SharingPage.App(machine.id, "book-club"))
         composeRule.onNodeWithContentDescription("Sam options").performClick()
-        composeRule.onNodeWithText("Remove Sam").performClick()
+        composeRule.onNodeWithText("Remove Sam from Book Club").performClick()
         flow.value = listOf(machine.copy(apps = machine.apps.filter { it.slug != "book-club" }))
         composeRule.waitForIdle()
+        inDialog("Remove Sam from the app?").assertIsDisplayed()
         inDialog("Sam can’t open the app anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.")
             .assertIsDisplayed()
     }
@@ -341,10 +343,10 @@ class SharingViewTests {
     fun testNothingIsRemovedWithoutTheScreenLock() {
         show(state(confirm = false), SharingPage.App(machine.id, "book-club"))
         composeRule.onNodeWithContentDescription("Kim options").performClick()
-        composeRule.onNodeWithText("Remove Kim").performClick()
+        composeRule.onNodeWithText("Remove Kim from Book Club").performClick()
         inDialog("Remove").performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf("Remove Kim"), confirmed)
+        assertEquals(listOf("Remove Kim from Book Club"), confirmed)
         assertEquals(emptyList<Request>(), requests)
     }
 
@@ -750,12 +752,12 @@ class SharingViewTests {
         }
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         composeRule.onNodeWithContentDescription("Sam options").performClick()
-        composeRule.onNodeWithText("Remove Sam").performClick()
+        composeRule.onNodeWithText("Remove Sam from Book Club").performClick()
         inDialog("Sam can’t open Book Club anymore, on any device. $devices $two Their unused invites to Book Club are canceled too.").assertIsDisplayed()
         inDialog("Cancel").performClick()
 
         composeRule.onNodeWithContentDescription("Kim options").performClick()
-        composeRule.onNodeWithText("Remove Kim").performClick()
+        composeRule.onNodeWithText("Remove Kim from Book Club").performClick()
         inDialog("Kim can’t open Book Club anymore, on any device. $devices $one").assertIsDisplayed()
         inDialog("Remove").performClick()
         composeRule.waitForIdle()

@@ -682,7 +682,8 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                 trailing = {
                                     RowMenu(person.name) { close ->
                                         AppMenuItem(close, stringResource(R.string.sharing_add_device_for, person.name), R.drawable.ic_add) { state.compose(machine, app, person) }
-                                        AppMenuItem(close, stringResource(R.string.sharing_remove_person, person.name), R.drawable.ic_person_remove, destructive = true) { removing = person }
+                                        // As the person's own page words it: "Remove Sam" alone takes Sam off every app.
+                                        AppMenuItem(close, stringResource(R.string.person_reason_from, person.name, app.name), R.drawable.ic_person_remove, destructive = true) { removing = person }
                                     }
                                 },
                                 onClick = { open(SharingPage.Person(machine.id, person.id)) },
@@ -727,13 +728,13 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
         // As the iPhone says it: an app missing from the list isn't named by its slug, which people don't know.
         val appName = app?.name ?: "the app"
         RemoveConfirmation(
-            stringResource(R.string.remove_title, person.name),
+            stringResource(R.string.person_remove_from_title, person.name, appName),
             stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, appName) +
                 SharingCopy.groupLinksCanceled(openGroups(person).size) + SharingCopy.invitesCanceled(machine.guests, person.id, page.slug, appName),
             onDismiss = { removing = null },
         ) {
             scope.launch {
-                if (!state.confirm(resources.getString(R.string.sharing_remove_person, person.name))) return@launch
+                if (!state.confirm(resources.getString(R.string.person_reason_from, person.name, appName))) return@launch
                 error = state.change(machine) { client -> client.removeGuest(person, page.slug).errors }
             }
         }
