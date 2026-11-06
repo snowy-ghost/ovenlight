@@ -34,9 +34,21 @@ func peerRefusal(sameUser, appContainer bool, integrity uint32) error {
 	return nil
 }
 
-// sandboxedError is what the CLI says instead of dialing from inside a sandbox
-// (callDaemonWith). The connector isn't at fault, so callers pass it on as it is, with no
-// advice to restart it.
+// inSandbox is ownSandbox, which tests replace.
+var inSandbox = ownSandbox
+
+// refuseSandboxed is the error of a process in a Windows sandbox, which can neither read the
+// connector's files nor reach it. The CLI checks it before any command but mcp, guide and
+// version, and the MCP server before each tool but guide.
+func refuseSandboxed() error {
+	if which := inSandbox(); which != "" {
+		return sandboxedError{which}
+	}
+	return nil
+}
+
+// sandboxedError is what the CLI says from inside a sandbox, and mcp what the MCP server's
+// tools say.
 type sandboxedError struct{ which string }
 
 func (e sandboxedError) Error() string {

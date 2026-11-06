@@ -531,9 +531,6 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	var checks []Check
 	p := &paths{config: configPath, state: stateDir}
 	reply, err := callDaemon(stateDir, "certs", 2*time.Minute)
-	if errors.As(err, new(sandboxedError)) {
-		return []Check{{ID: "daemon", Status: statusFail, Message: err.Error()}}
-	}
 	down := errors.Is(err, errDaemonDown)
 	if err != nil {
 		fix := startFix(p)

@@ -176,6 +176,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
 	}
+	if cmd != "mcp" && cmd != "guide" && cmd != "version" {
+		if err := refuseSandboxed(); err != nil {
+			fmt.Fprintln(os.Stderr, "ovenlight:", err)
+			os.Exit(1)
+		}
+	}
 	if err := run(args); err != nil {
 		fmt.Fprintln(os.Stderr, "ovenlight:", err)
 		os.Exit(1)
@@ -948,9 +954,6 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 		return nil, withHeld(p.state, err)
 	}
 	reply, daemonErr := callDaemon(p.state, "status", 10*time.Second)
-	if errors.As(daemonErr, new(sandboxedError)) {
-		return nil, daemonErr
-	}
 	if daemonErr != nil && !errors.Is(daemonErr, errDaemonDown) {
 		return nil, withHeld(p.state, fmt.Errorf("%w. %s", daemonErr, restartFix(p)))
 	}

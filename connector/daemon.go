@@ -806,13 +806,7 @@ func callDaemon(stateDir, cmd string, timeout time.Duration) (*controlReply, err
 	return callDaemonWith(stateDir, controlRequest{Cmd: cmd}, timeout)
 }
 
-// inSandbox is ownSandbox, which tests replace.
-var inSandbox = ownSandbox
-
 func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) (*controlReply, error) {
-	if which := inSandbox(); which != "" {
-		return nil, sandboxedError{which}
-	}
 	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)
 	if err != nil {
 		return nil, errDaemonDown
@@ -824,7 +818,8 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 	}
 	var reply controlReply
 	if err := json.NewDecoder(conn).Decode(&reply); err != nil {
-		return nil, fmt.Errorf("the connector didn't answer: %w", err)
+		// Windows ends its errors with a period, and callers add a sentence.
+		return nil, fmt.Errorf("the connector didn't answer: %s", strings.TrimSuffix(err.Error(), "."))
 	}
 	if !reply.OK {
 		return &reply, errors.New(reply.Error)

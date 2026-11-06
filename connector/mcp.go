@@ -580,6 +580,11 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		}
 		return nil, fmt.Errorf("%w. This server can't set the command the connector runs for an app, which would run as the person. %s", err, runNote(p, slug))
 	}
+	if name != "guide" {
+		if err := refuseSandboxed(); err != nil {
+			return nil, err
+		}
+	}
 	switch name {
 	case "guide":
 		return buildingGuide, nil
@@ -596,9 +601,6 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		}
 		return out, nil
 	case "doctor":
-		if which := inSandbox(); which != "" {
-			return nil, sandboxedError{which} // runDoctor would report it as a check
-		}
 		cfg, err := LoadConfig(p.config)
 		if err != nil {
 			return nil, err

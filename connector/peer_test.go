@@ -22,6 +22,9 @@ func TestPeerRefusal(t *testing.T) {
 		{"same user at low", true, false, 0x1000, "below medium integrity"},
 		{"same user at untrusted", true, false, 0, "below medium integrity"},
 		{"AppContainer at low", true, true, 0x1000, "an AppContainer"},
+		{"AppContainer at medium", true, true, 0x2000, "an AppContainer"},
+		{"same user just above medium", true, false, 0x2100, ""},
+		{"same user just below medium", true, false, 0x1fff, "below medium integrity"},
 		{"another user", false, false, 0x2000, "the client runs as another user"},
 	} {
 		err := peerRefusal(c.sameUser, c.appContainer, c.integrity)
