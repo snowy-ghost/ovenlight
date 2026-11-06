@@ -5426,8 +5426,8 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		if got := w.manifest(w.phone).Kind; got != mailbox.KindCopy {
 			w.t.Fatalf("Sam's slot under the refusal: %s", got)
 		}
-		if w.d.pilot.box.ledger.Read().Slots[w.slot].Owed.IsZero() {
-			w.t.Fatal("Sam's slot owes nothing")
+		if got := w.d.pilot.box.ledger.Read().Slots[w.slot]; got.Kind != mailbox.KindCopy || got.Owed.IsZero() {
+			w.t.Fatalf("Sam's slot doesn't owe its off over the copy: %+v", got)
 		}
 	}
 	unregister := func(w world) { // Sam's phone removed the app, or push.json was lost
