@@ -1030,6 +1030,10 @@ struct PilotLightComputers: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
             .sheet(item: $alertSheet) { SleepAlertSheet(host: $0.id, apps: names(on: $0.id)) }
+            // The row goes when Pilot Light lapses, and the sheet goes with it.
+            .onChange(of: withAlert) { _, hosts in
+                if let open = alertSheet, !hosts.contains(open.id) { alertSheet = nil }
+            }
         }
     }
 

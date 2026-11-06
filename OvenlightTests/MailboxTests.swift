@@ -2195,6 +2195,61 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertFalse(found.accessibilityTraits.contains(.notEnabled), "off while the computer is away")
     }
 
+    /// The sheet closes as Pilot Light lapses, since its row goes, and stays closed when it
+    /// comes back.
+    @MainActor
+    func testTheSleepAlertSheetClosesAsPilotLightLapses() async throws {
+        final class Cover: ObservableObject { @Published var covered = true }
+        struct Host: View {
+            @ObservedObject var cover: Cover
+            let computers: [String: PilotLightStore.Computer]
+            var body: some View { PilotLightComputers(computers: computers, apps: [], covered: cover.covered) }
+        }
+        let host = "lapse.tailabc123.ts.net", cover = Cover()
+        let computers = [host: PilotLightStore.Computer.status(try status(["active": true, "alerts": true, "alertsDefault": false]))]
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let hosting = UIHostingController(rootView: Host(cover: cover, computers: computers))
+        root.addChild(hosting)
+        hosting.view.frame = root.view.bounds
+        root.view.addSubview(hosting.view)
+        hosting.didMove(toParent: root)
+        func find(_ label: String, in object: NSObject) -> NSObject? {
+            if object.isAccessibilityElement, object.accessibilityLabel?.hasPrefix(label) == true { return object }
+            for element in object.accessibilityElements ?? [] {
+                if let element = element as? NSObject, let found = find(label, in: element) { return found }
+            }
+            return ((object as? UIView)?.subviews ?? []).lazy.compactMap { find(label, in: $0) }.first
+        }
+        var button: NSObject?
+        for _ in 0..<40 where button == nil {
+            button = find(PilotLightCopy.sleepAlert, in: window)
+            if button == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        let row = try XCTUnwrap(button, "no sleep alert row")
+        row.accessibilityActivate()
+        func presented() async throws -> Bool {
+            for _ in 0..<40 where root.presentedViewController == nil && hosting.presentedViewController == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return root.presentedViewController != nil || hosting.presentedViewController != nil
+        }
+        let opened = try await presented()
+        XCTAssertTrue(opened, "the sheet never opened")
+        cover.covered = false
+        for _ in 0..<60 where root.presentedViewController != nil || hosting.presentedViewController != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet stayed open after Pilot Light lapsed")
+        cover.covered = true
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(root.presentedViewController ?? hosting.presentedViewController, "the sheet came back with Pilot Light")
+    }
+
     /// The connector holds the settings, so they change only while it answers: a computer
     /// listed offline shows them read-only, and says when they can change.
     @MainActor
