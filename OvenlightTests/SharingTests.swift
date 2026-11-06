@@ -251,6 +251,8 @@ final class InviteLinkTests: XCTestCase {
         }
         XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")
         XCTAssertNil(InviteLink.guestName("Annie =?utf-8?b?Qm9i?="), "read by apps as an encoded name")
+        XCTAssertNil(InviteLink.guestName(" -Sam"), "read by commands as a flag")
+        XCTAssertEqual(InviteLink.guestName("Sam-Lee"), "Sam-Lee")
         for bidi in [0x061C, 0x200E, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029] {
             XCTAssertNil(InviteLink.guestName("Ann\(Character(Unicode.Scalar(bidi)!))ie"), String(bidi, radix: 16))
         }
@@ -268,7 +270,8 @@ final class InviteLinkTests: XCTestCase {
         for refused in [String(repeating: "a", count: 65), "An\u{7}nie", "\u{200B}", "Annie =?utf-8?b?Qm9i?="] {
             XCTAssertEqual(ConnectionCopy.nameProblem(refused), ConnectionCopy.nameRefused, refused)
         }
-        for taken in ["", " \n ", "Annie B", String(repeating: "a", count: 64)] {
+        XCTAssertEqual(ConnectionCopy.nameProblem(" -Sam"), "Try a name that doesn’t start with “-”, which commands would read as a flag.")
+        for taken in ["", " \n ", "Annie B", "Sam-Lee", String(repeating: "a", count: 64)] {
             XCTAssertNil(ConnectionCopy.nameProblem(taken), taken)
         }
     }

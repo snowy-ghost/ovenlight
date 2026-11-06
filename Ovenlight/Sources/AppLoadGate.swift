@@ -246,9 +246,11 @@ enum ConnectionCopy {
     /// refuses it (`InviteLink.guestName`). Nil for one it takes, or while nothing is typed.
     static func nameProblem(_ typed: String) -> String? {
         // Foundation's trim also drops U+200B, which Unicode doesn't count as white space.
-        typed.unicodeScalars.allSatisfy(\.properties.isWhitespace) || InviteLink.guestName(typed) != nil ? nil : nameRefused
+        guard !typed.unicodeScalars.allSatisfy(\.properties.isWhitespace), InviteLink.guestName(typed) == nil else { return nil }
+        return typed.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") ? nameStartsWithDash : nameRefused
     }
     static let nameRefused = "Try a shorter name, or one without hidden characters or “=?”."
+    static let nameStartsWithDash = "Try a name that doesn’t start with “-”, which commands would read as a flag."
     static let nameTakenTitle = "Choose Another Name"
     static func nameTaken(_ name: String) -> String {
         "Someone already joined as \(name). Try another name, like adding a last initial."
