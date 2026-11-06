@@ -33,7 +33,7 @@ directions. So:
   `guest-removed-with-errors`, `guest-moved`, `guest-moved-with-errors`, `feedback`,
   `feedback-sent`, `claim`, `whoami-owner`, `whoami-guest`, `site-manifest`
   (`/.well-known/ovenlight.json`), `copy`, `pilot-light` and an `error-<code>` file for
-  each code the phone reads except `unavailable` and `unknown_caller`, which comes only
+  each code the phone reads except `unavailable`, and `unknown_caller`, which comes only
   as a plain-text refusal ([Other refusals](#other-refusals)).
   `go -C connector test -run TestWireFiles -update` rewrites them, but refuses to drop a
   key a file already has unless `-allow-drop` is added, which is only for a key no
