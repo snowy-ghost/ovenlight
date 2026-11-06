@@ -547,15 +547,17 @@ func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
 // Discovery asks as the proxy does, with X-Forwarded-Proto: https, so an app that sends
 // plain http to https answers it, and a link the app builds from that scheme stays on it.
 func TestDiscoverAppThatRedirectsToHTTPS(t *testing.T) {
-	for _, absolute := range []bool{false, true} {
+	// The icon is relative, or built from the request with the scheme it was told, or with
+	// the plain one it came over: only the host and port count.
+	for _, scheme := range []string{"", "https://", "http://"} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("X-Forwarded-Proto") != "https" {
 				http.Redirect(w, r, "https://"+r.Host+r.URL.Path, http.StatusMovedPermanently)
 				return
 			}
 			icon := "i.png"
-			if absolute {
-				icon = "https://" + r.Host + "/i.png"
+			if scheme != "" {
+				icon = scheme + r.Host + "/i.png"
 			}
 			switch r.URL.Path {
 			case "/":
@@ -569,7 +571,7 @@ func TestDiscoverAppThatRedirectsToHTTPS(t *testing.T) {
 		up, _ := url.Parse(srv.URL)
 		got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"})
 		if err != nil || got.Icon == nil || *got.Icon != "/i.png" {
-			t.Errorf("absolute %v: %+v, %v", absolute, got, err)
+			t.Errorf("%q: %+v, %v", scheme, got, err)
 		}
 		srv.Close()
 	}
