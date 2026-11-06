@@ -37,28 +37,31 @@ struct ShareItem: Codable, Equatable {
 }
 
 extension ShareItem {
-    /// The first web URL and the first text a share sheet gives. A file's URL is not a share's:
-    /// this version takes no files, and Ovenlight never sends one on someone's say.
-    static func from(_ inputs: [NSExtensionItem]) async -> ShareItem {
+    /// The first web URL and the first text a share sheet gives, and whether a link or text
+    /// failed to load. A file's URL is not a share's: this version takes no files, and
+    /// Ovenlight never sends one on someone's say.
+    static func from(_ inputs: [NSExtensionItem]) async -> (item: ShareItem, unread: Bool) {
         var title = "", text = "", url = ""
-        var tookText = false
+        var tookText = false, unread = false
         for input in inputs {
             if title.isEmpty { title = input.attributedTitle?.string ?? "" }
             if text.isEmpty { text = input.attributedContentText?.string ?? "" }
             for provider in input.attachments ?? [] {
-                if url.isEmpty, provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                   let found = await load(URL.self, from: provider), ["http", "https"].contains(found.scheme?.lowercased()) {
-                    url = found.absoluteString
-                } else if !tookText, provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
-                          !provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                          let found = await self.text(from: provider), !found.isEmpty {
+                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                    guard url.isEmpty else { continue }
+                    guard let found = await load(URL.self, from: provider) else { unread = true; continue }
+                    if ["http", "https"].contains(found.scheme?.lowercased()) { url = found.absoluteString }
+                } else if !tookText, provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                    guard let found = await self.text(from: provider) else { unread = true; continue }
                     // What the provider holds is what was chosen: the content text is often only a caption.
-                    text = found
-                    tookText = true
+                    if !found.isEmpty {
+                        text = found
+                        tookText = true
+                    }
                 }
             }
         }
-        return ShareItem(title: title, text: text, url: url)
+        return (ShareItem(title: title, text: text, url: url), unread)
     }
 
     /// Whether a share brought a file, which this version doesn't take: one named by its URL, or

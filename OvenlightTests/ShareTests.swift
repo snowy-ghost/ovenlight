@@ -154,7 +154,7 @@ final class ShareTests: XCTestCase {
         let input = NSExtensionItem()
         input.attributedContentText = NSAttributedString(string: "caption")
         input.attachments = [NSItemProvider(object: "a" as NSString), NSItemProvider(object: "b" as NSString)]
-        let item = await ShareItem.from([input])
+        let item = await ShareItem.from([input]).item
         XCTAssertEqual(item.text, "a")
     }
 
@@ -172,7 +172,8 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(done.isEnabled)
     }
 
-    /// A share with no link or text in it isn't told it's a file: only a file is.
+    /// A share with no link or text in it isn't told it's a file: only a file is. One whose text
+    /// didn't load is told Ovenlight couldn't take it, as a failed hand-off is.
     func testAnEmptyTextShareIsNotCalledAFile() async throws {
         let empty = NSExtensionItem()
         empty.attributedTitle = NSAttributedString(string: "Empty note")
@@ -180,10 +181,17 @@ final class ShareTests: XCTestCase {
         let file = NSExtensionItem(), image = NSExtensionItem()
         file.attachments = [NSItemProvider(object: URL(fileURLWithPath: "/tmp/March export.csv") as NSURL)]
         image.attachments = [NSItemProvider(item: Data([1, 2]) as NSData, typeIdentifier: UTType.png.identifier)]
+        let unreadable = NSExtensionItem(), failing = NSItemProvider()
+        failing.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+            $0(nil, CocoaError(.fileReadUnknown))
+            return nil
+        }
+        unreadable.attachments = [failing]
         let handoff = handoff()
         defer { handoff.delete() }
         let files = "Ovenlight takes links and text, not files."
-        for (items, words) in [([empty], "Ovenlight found no link or text in this share."), ([file], files), ([image], files)] {
+        for (items, words) in [([empty], "Ovenlight found no link or text in this share."), ([file], files), ([image], files),
+                               ([unreadable], "Ovenlight couldn’t take this. Share it again.")] {
             let controller = ShareViewController()
             await controller.take(items, handoff: handoff) {}
             XCTAssertEqual(controller.message.text, words)
