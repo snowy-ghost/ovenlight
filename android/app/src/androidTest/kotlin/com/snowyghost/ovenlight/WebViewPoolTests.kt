@@ -138,6 +138,21 @@ class WebViewPoolTests {
         pool.discard(funnel.id)
     }
 
+    /**
+     * Android only: a view made on an app's old data store, as one asked for while Clear data
+     * carried the person over, gives way to one on its new store, rather than keeping the old
+     * store's sign-ins.
+     */
+    @Test
+    fun testANewDataStoreMakesTheViewAgain() = onMain {
+        val old = pool.page(direct)
+        val cleared = direct.copy(dataStoreID = UUID.randomUUID())
+        val current = pool.page(cleared)
+        assertNotSame("the view on the old data store was kept", old, current)
+        assertEquals(cleared.dataStoreID, current.app.dataStoreID)
+        pool.discard(direct.id)
+    }
+
     @Test
     fun testLoggingOutDropsTheViewsTheOwnersNodeCarried() {
         val (ownPage, directPage, revision) = onMain {
