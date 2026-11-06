@@ -244,7 +244,7 @@ object ConnectionCopy {
     const val aboutCantReach = "Show what this means"
     fun callsDetail(app: String, owner: String?, offline: Boolean): String {
         if (offline) return "This phone is offline, so $app can’t save or load anything until it’s back online. Ovenlight leaves the page as it is."
-        val whose = owner?.let { "$it’s computer" } ?: "Your computer"
+        val whose = computer(owner).replaceFirstChar(Char::uppercase)
         return "$whose isn’t answering, so $app can’t save or load anything until it’s back. Ovenlight leaves the page as it is."
     }
 
