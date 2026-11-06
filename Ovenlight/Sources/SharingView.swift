@@ -355,6 +355,8 @@ struct SharingAppView: View {
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
 
+    private var removalTitle: String { removing.map { SharingCopy.remove($0.name, from: app?.name) + "?" } ?? "" }
+
     /// The group links still open that `person` joined this app through.
     private func openGroups(_ person: GuestPerson) -> [AdminInvite] {
         machine?.guests.openGroups(of: person.guests.filter { $0.app == slug }) ?? []
@@ -498,7 +500,7 @@ struct SharingAppView: View {
         .refreshable { await sharing.refresh(apps: registry.apps) }
         .task { await sharing.refreshIfStale(apps: registry.apps) }
         .sheet(item: $composing) { InviteComposer(machine: $0.machine, app: $0.app, target: $0.target) }
-        .alert(removing.map { SharingCopy.remove($0.name, from: app?.name) + "?" } ?? "", isPresented: Binding(
+        .alert(removalTitle, isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { person in
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await remove(person) } }
