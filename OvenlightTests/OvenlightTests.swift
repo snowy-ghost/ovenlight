@@ -3537,6 +3537,29 @@ final class NodeManagerTests: XCTestCase {
         await logout.value
     }
 
+    /// A logout's wait for it to be stuck runs on its step's own clock, which starts once the
+    /// step ahead of it ends: one that ends within its limit, though past it from the call, isn't.
+    @MainActor
+    func testALogoutBehindASlowStepIsStuckOnlyByItsOwnClock() async throws {
+        let id = UUID().uuidString
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "logout-queue-test") }
+        defer { try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id)) }
+        await node.start()
+        // A step is stuck past 3 seconds, a logout past 11.
+        node.stepLimit = .seconds(3)
+        node.askLoopback = { _ in true }
+        node.sendLogout = { _ in try? await Task.sleep(for: .seconds(9)) }
+        node.front.stop()
+        let begun = FirstResult<Void>()
+        node.front.beforeStart = { begun.offer(()); try? await Task.sleep(for: .milliseconds(2_400)) }
+        let ahead = Task { await node.start() }
+        await begun.value
+        let ended = await node.logOutAndForget(untilStuck: true)
+        XCTAssertTrue(ended, "stuck by a clock that began before its step")
+        XCTAssertFalse(node.state.isStuck)
+        await ahead.value
+    }
+
     /// A stop that overtakes a start under way leaves the front proxy stopped: the start
     /// neither publishes its listener nor says the stores should be routed through it.
     func testAStopDuringAStartLeavesTheFrontProxyStopped() async {

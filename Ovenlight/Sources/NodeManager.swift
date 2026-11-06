@@ -620,7 +620,8 @@ final class MembershipNode: ObservableObject {
     /// first, after any start under way, so the device doesn't stay listed on the network.
     /// Offline, the logout fails and the state goes anyway. It's one step, so a stop or start
     /// meanwhile waits for it, and it holds `forgetting` throughout. `untilStuck` waits only
-    /// as long as the step has before the state says it's stuck, and is false if that ran out.
+    /// until the state says it's stuck, by the step's own clock or one ahead of it, and is
+    /// false if it did.
     @discardableResult
     func logOutAndForget(untilStuck: Bool = false) async -> Bool {
         let task = loggingOut ?? startLogout()
@@ -628,8 +629,8 @@ final class MembershipNode: ObservableObject {
             await task.value
             return true
         }
-        let limit = logoutStuckAfter
-        return await FirstResult<Bool>.ended(task) { try? await Self.wait(limit) }
+        let states = $state.values
+        return await FirstResult<Bool>.ended(task) { for await state in states where state.isStuck { return } }
     }
 
     /// Sleeps for `limit` in short sleeps, so a suspension with the phone awake counts as one of them.
