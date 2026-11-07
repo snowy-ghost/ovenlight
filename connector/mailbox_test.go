@@ -482,18 +482,21 @@ func (s *scene) quick() {
 	s.t.Cleanup(func() { planTimeout, buildWait = was, wait })
 }
 
+// keepWarm changes an app's Keep Warm as a config reload does, deleting the copies it
+// keeps no more (sweepCopies).
 func (s *scene) keepWarm(slug, keepWarm string) {
 	n := s.d.node(slug)
 	app := n.App()
 	app.KeepWarm = keepWarm
 	n.setApp(app)
 	s.d.mu.Lock()
-	defer s.d.mu.Unlock()
 	for i := range s.d.cfg.Apps {
 		if s.d.cfg.Apps[i].Slug == slug {
 			s.d.cfg.Apps[i] = app
 		}
 	}
+	s.d.mu.Unlock()
+	s.d.sweepCopies()
 }
 
 // addApp publishes another shareable app, served by a copyApp of its own.
@@ -2060,7 +2063,8 @@ func TestMailboxScenarios(t *testing.T) {
 		}},
 		{"14 an off with no answer, then copies again", func(t *testing.T, s *scene) {
 			// Keep Warm goes to the owner only and back. The off to Sam's phone lands with no
-			// answer, so the ledger no longer counts his copy as on the relay, and it goes again.
+			// answer, so the ledger no longer counts his copy as on the relay, and it goes again
+			// once Sam opens the app (owner only deleted Sam's copies).
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			s.guest("coach", "Sam", samDev)
@@ -2078,6 +2082,7 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatalf("Sam's slot after the off: %s", man.Kind)
 			}
 			s.keepWarm("coach", keepWarmEveryone)
+			s.send("coach", samDev, http.MethodGet, "/", "")
 			s.live(time.Hour)
 			if got := s.start(sam); got != s.greeting("coach", "Sam") {
 				t.Errorf("an hour after Keep Warm came back, Sam's phone holds %q", got)
@@ -5372,8 +5377,8 @@ func TestMailboxSendsNoDeadEndCopy(t *testing.T) {
 
 // What a guest's slot holds is worked out each round from what holds then: what the relay
 // may hold there, whether Sam reaches the app and as whom, whether the phone is
-// registered, and whether the app keeps Sam a copy (Keep Warm, or a build that found
-// none), never from what the slot owed before. Each row is a sequence that once went
+// registered, and whether the app keeps Sam a copy (Keep Warm, and the copies store),
+// never from what the slot owed before. Each row is a sequence that once went
 // wrong, or one next to it, then an hour with the relay answering.
 func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 	const unnamed = "unnamed"
@@ -5417,14 +5422,20 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 		if got := w.manifest(w.phone).Kind; got != mailbox.KindCopy {
 			w.t.Fatalf("Sam's slot under the refusal: %s", got)
 		}
-		if w.d.pilot.box.ledger.Read().Slots[w.slot].Owed.IsZero() {
-			w.t.Fatal("Sam's slot owes nothing")
+		if got := w.d.pilot.box.ledger.Read().Slots[w.slot]; got.Kind != mailbox.KindCopy || got.Owed.IsZero() {
+			w.t.Fatalf("Sam's slot doesn't owe its off over the copy: %+v", got)
 		}
 	}
 	unregister := func(w world) { // Sam's phone removed the app, or push.json was lost
 		w.t.Helper()
 		if err := w.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != w.dev.DeviceID }); err != nil {
 			w.t.Fatal(err)
+		}
+	}
+	unnamedNow := func(w world) {
+		w.t.Helper()
+		if got := w.d.pilot.box.ledger.Read().Slots[w.slot]; w.relay.object(w.slot) != nil || got.Kind != "" || got.As == "" {
+			w.t.Fatalf("Sam's slot isn't unnamed: %+v", got)
 		}
 	}
 	restart := func(w world) {
@@ -5482,15 +5493,63 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 			owed(w, noCopy)
 			unregister(w)
 		}, mailbox.KindOff},
+		// Keep Warm for the owner deleted Sam's copies, so the app keeps Sam none until Sam
+		// opens it again: a live phone gets off for that too.
 		{"DC-CON3-3: Keep Warm back to everyone as the registration goes", func(w world) {
 			owed(w, ownerOnly)
 			w.keepWarm("coach", keepWarmEveryone)
 			unregister(w)
-		}, unnamed},
-		{"Keep Warm back to everyone alone", func(w world) {
+		}, mailbox.KindOff},
+		{"Keep Warm back to everyone alone, then Sam opens the app", func(w world) {
 			owed(w, ownerOnly)
 			w.keepWarm("coach", keepWarmEveryone)
+			w.send("coach", w.dev, http.MethodGet, "/", "")
 		}, mailbox.KindCopy},
+		{"the registration goes alone", unregister, unnamed},
+		{"DC-CON4-1: the registration goes, then Keep Warm for the owner", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			w.keepWarm("coach", keepWarmOwner)
+		}, mailbox.KindOff},
+		{"DC-CON4-1: the registration goes, then Sam's phone finds the app refuses Sam", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			refuses(w, "Sam")
+			code := 0
+			for range 2 { // refused 10 minutes apart, the start page ends the copy
+				w.write("coach")
+				code = w.send("coach", w.dev, http.MethodGet, copyPath, "").Code
+				w.round(mailboxPace)
+			}
+			if code != http.StatusNotFound {
+				w.t.Fatalf("Sam's copy with the start page refused: %d", code)
+			}
+		}, mailbox.KindOff},
+		{"the registration goes, then 30 days without Sam opening the app", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			st, id := w.d.node("coach").copies, Guest{Person: w.sam}.UserID()
+			rs, _ := st.Requests(id)
+			st.SetRequests(id, rs, w.clock.now().Add(-31*24*time.Hour))
+		}, mailbox.KindOff},
+		{"the registration goes, then Sam's start page leads to a page the copy doesn't hold", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			w.apps["coach"].rootMoved.Store(true)
+			w.write("coach")
+			if code := w.send("coach", w.dev, http.MethodGet, copyPath, "").Code; code != http.StatusNotFound {
+				w.t.Fatalf("Sam's copy with / leading to a page it doesn't hold: %d", code)
+			}
+		}, mailbox.KindOff},
+		{"DC-CON4-2: an off owed for a build that found no copy, a restart, then the registration goes", func(w world) {
+			owed(w, noCopy)
+			restart(w)
+			unregister(w)
+		}, mailbox.KindOff},
 		{"a restart while the off is owed, then the registration goes", func(w world) {
 			owed(w, ownerOnly)
 			restart(w)
@@ -5501,7 +5560,7 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 			w.keepWarm("coach", keepWarmEveryone)
 			restart(w)
 			unregister(w)
-		}, unnamed},
+		}, mailbox.KindOff},
 		{"R2-04-1: a removal after a month-old off", func(w world) {
 			monthOldOff(w)
 			w.remove(w.sam)
@@ -7384,6 +7443,54 @@ func TestMailboxBudgetLetsACopyOverdrawItsPace(t *testing.T) {
 	s.live(mailboxPace)
 	if !s.current(owner) {
 		t.Errorf("the owner's copy, two writes against a pace's one: %q", s.start(owner))
+	}
+}
+
+// A relay clock that steps back across a pace's start begins neither that pace again nor,
+// once it comes forward, this one: the pace the budget began holds until the relay's clock
+// passes it, so its spent share and floors hold the next copies to the pace after.
+func TestMailboxBudgetKeepsThePaceWhenTheRelaysClockStepsBack(t *testing.T) {
+	s, owner, guests, _ := shortDay(t, 60, "Sam")
+	now := s.clock.now()
+	pace := paceOf(now).Add(2 * mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if !s.current(owner) || !s.current(guests[0]) {
+		t.Fatalf("the pace's first copies: the owner's went %v, Sam's %v", s.current(owner), s.current(guests[0]))
+	}
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-5 * time.Minute) } // back into the pace before
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.live(4 * time.Minute) // past the pace's start again, by the relay's clock
+	if puts := s.manifestPuts(from); len(puts) > 0 {
+		t.Errorf("after the relay's clock stepped back across the pace's start, copies went to %v on the pace's spent share and floors", puts)
+	}
+	s.live(mailboxPace)
+	if !s.current(owner) || !s.current(guests[0]) {
+		t.Errorf("the next pace's copies: the owner's went %v, Sam's %v", s.current(owner), s.current(guests[0]))
+	}
+}
+
+// A copy that needs more than half the writes left, but no more than are left, still goes.
+func TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 5)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	left := func() int {
+		s.relay.mu.Lock()
+		defer s.relay.mu.Unlock()
+		return s.relay.writes - s.relay.wrote[day]
+	}
+	before := left()
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) {
+		t.Fatalf("the owner's copy, with %d writes left: %q", before, s.start(owner))
+	}
+	if spent := before - left(); 2*spent <= before {
+		t.Errorf("the owner's copy took %d of the %d writes left, want more than half", spent, before)
 	}
 }
 

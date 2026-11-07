@@ -1159,6 +1159,33 @@ func TestClaimGroupInviteThroughAnotherApp(t *testing.T) {
 	}
 }
 
+// An unpublish ends sharing without the owner taking anyone off, so after the app is
+// published again its old guests can join it like anyone else. Someone the owner removed,
+// or whose phone was deleted from the tailnet, still needs an invite of their own.
+func TestGroupClaimAfterRepublish(t *testing.T) {
+	phone := Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"}
+	for _, c := range []struct {
+		why, device string
+		want        error
+	}{
+		{removedUnpublished, "nSam", nil},
+		{removedByOwner, "nSam", errNotInvited},
+		{removedDeviceDeleted, "nSamOld", errNotInvited},
+	} {
+		st := sharingState{
+			Guests: []Guest{
+				{DeviceID: "nSam", Person: "p-sam", Name: "Sam", App: "notes", InviteID: "i0"},
+				{DeviceID: c.device, Person: "p-sam", Name: "Sam", App: "coach", InviteID: "i1", RemovedAt: &t0, RemovedWhy: c.why},
+			},
+			Groups: []Invite{groupInvite()},
+		}
+		_, g, _, err := st.claimInvite(hashKey("key-group"), "notes", shareableApps, phone, t0, "", "")
+		if err != c.want || c.want == nil && (g == nil || !g.Active() || g.App != "coach" || g.Person != "p-sam") {
+			t.Errorf("%s: %+v %v", c.why, g, err)
+		}
+	}
+}
+
 // moveScene is Annie's phone under Eugene: it holds coach and notes and was taken off
 // echo. With eugenesPhone, Eugene has a phone of his own. Eugene has an open invite that
 // lists her phone, Kim has one to chores, and a store's reviewer holds coach.

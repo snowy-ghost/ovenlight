@@ -544,6 +544,39 @@ func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
 	}
 }
 
+// Discovery asks as the proxy does, with X-Forwarded-Proto: https, so an app that sends
+// plain http to https answers it, and a link the app builds from that scheme stays on it.
+func TestDiscoverAppThatRedirectsToHTTPS(t *testing.T) {
+	// The icon is relative, or built from the request with the scheme it was told, or with
+	// the plain one it came over: only the host and port count.
+	for _, scheme := range []string{"", "https://", "http://"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Forwarded-Proto") != "https" {
+				http.Redirect(w, r, "https://"+r.Host+r.URL.Path, http.StatusMovedPermanently)
+				return
+			}
+			icon := "i.png"
+			if scheme != "" {
+				icon = scheme + r.Host + "/i.png"
+			}
+			switch r.URL.Path {
+			case "/":
+				w.Write([]byte(`<link rel="manifest" href="/m.json">`))
+			case "/m.json":
+				fmt.Fprintf(w, `{"theme_color":"#123456","icons":[{"src":%q,"sizes":"512x512","type":"image/png"}]}`, icon)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		up, _ := url.Parse(srv.URL)
+		got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"})
+		if err != nil || got.Icon == nil || *got.Icon != "/i.png" {
+			t.Errorf("%q: %+v, %v", scheme, got, err)
+		}
+		srv.Close()
+	}
+}
+
 // appPages is an app whose page at /app/ links a web manifest with an icon.
 func appPages(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
@@ -917,12 +950,6 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	if err := (&Config{Apps: []App{coach, notes}}).Save(path); err != nil || exists(filepath.Join(dir, "keep-warm.json")) {
 		t.Errorf("keep-warm.json with no setting: %v", err)
 	}
-	// A bad setting in a file beside the config is reported as that file's.
-	os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"keepWarm": "sometimes", "name": "Coach", "port": 4317}}`), 0o600)
-	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), keepWarmPath(path)+": coach: ") {
-		t.Errorf("a bad Keep Warm setting: %v", err)
-	}
-	os.Remove(keepWarmPath(path))
 	os.WriteFile(commandsPath(path), []byte(`{"coach": {"run": "npm start", "dir": "rel"}}`), 0o600)
 	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), commandsPath(path)+": ") {
 		t.Errorf("a relative directory: %v", err)
@@ -983,6 +1010,15 @@ func TestKeepWarmSettingStaysWithItsApp(t *testing.T) {
 	os.WriteFile(keepWarmPath(path), []byte(`{"coach": "everyone"}`), 0o600)
 	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != "" || !strings.Contains(logs.String(), "ignoring the Keep Warm setting") {
 		t.Errorf("the old shape: %+v, %v, %q", cfg, err, logs.String())
+	}
+	// A hand-edited value that isn't a setting doesn't stop every app, and keeps no copy,
+	// whatever app it was set for.
+	for _, entry := range []string{`{"keepWarm": "Off", "name": "Coach", "port": 4317}`, `{"keepWarm": "everyone!", "name": "Notes", "port": 1}`} {
+		logs.Reset()
+		os.WriteFile(keepWarmPath(path), []byte(`{"coach": `+entry+`}`), 0o600)
+		if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != keepWarmOff || !strings.Contains(logs.String(), "so Keep Warm is off for coach until publish --keep-warm sets it") {
+			t.Errorf("%s: %+v, %v, %q", entry, cfg, err, logs.String())
+		}
 	}
 }
 

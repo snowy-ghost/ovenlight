@@ -153,6 +153,19 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 	plainHTTP := func(w http.ResponseWriter, r *http.Request) { // an app that ignores X-Forwarded-Proto
 		redirect(http.StatusFound, "http://"+r.Host+"/app")(w, r)
 	}
+	// docs redirects / to /docs/, which redirects relatively to .//app: from /docs/, a
+	// browser goes to /docs//app.
+	docs := func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			redirect(http.StatusFound, "/docs/")(w, r)
+		case "/docs/":
+			w.Header().Set("Location", ".//app")
+			w.WriteHeader(http.StatusFound)
+		default:
+			page(w, r)
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		h    http.HandlerFunc
@@ -181,6 +194,7 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"a full URL from the request's Host with a user", fromHost("%s://u@%s/app"), ""},
 		{"a full URL from the request's Host with a double slash", fromHost("%s://%s//app"), "redirects with a Location that isn't a path on the app"},
 		{"a dot before a double slash", redirect(http.StatusFound, "/.//app"), "redirects with a Location that isn't a path on the app"},
+		{"a relative redirect from a page past /", docs, ""},
 		{"a full URL from the request's Host with an empty fragment", fromHost("%s://%s/app#"), "redirects with a fragment"},
 		{"a full URL from the request's Host with a backslash", fromHost(`%s://%s/\app`), "redirects with a Location that isn't a path on the app"},
 		{"https only", forceSSL, ""},
@@ -199,7 +213,9 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 			t.Cleanup(s.Flush)
 			s.Opened(t.Context(), "alex")
 			s.Record(t.Context(), "alex", "/", "text/html")
-			s.Record(t.Context(), "alex", "/app", "text/html") // where the redirects that keep land
+			for _, path := range []string{"/app", "/docs/", "/docs//app"} { // where the redirects that keep lead
+				s.Record(t.Context(), "alex", path, "text/html")
+			}
 			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, path, accept string) (*http.Response, error) {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
@@ -214,6 +230,8 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				t.Errorf("the copy kept / %v: %+v, %v", kept, man, err)
 			} else if kept && !copies.LandsInCopy(man.Entries, testHost) {
 				t.Errorf("the copy kept / but lands on no page it holds: %+v", man)
+			} else if kept && tc.name == "a relative redirect from a page past /" && !slices.ContainsFunc(man.Entries, func(e copies.Entry) bool { return e.Path == "/docs//app" }) {
+				t.Errorf("the copy holds no /docs//app: %+v", man)
 			}
 		})
 	}
@@ -437,6 +455,26 @@ func TestCheckAppRedirects(t *testing.T) {
 	})
 	if c := findCheck(t, checkApp(missing, testHost, plain), "home-page"); c.Status != statusFail || !strings.Contains(c.Message, "/login, returned 404") {
 		t.Errorf("redirect to a missing page: %+v", c)
+	}
+	// A browser follows only 301, 302, 303, 307 and 308, and shows any other 3xx itself.
+	for _, status := range []int{300, 304, 305, 306} {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				w.Header().Set("Location", "/app")
+				w.WriteHeader(status)
+				return
+			}
+			w.Write([]byte(`<meta name="viewport" content="width=device-width, viewport-fit=cover">`))
+		})
+		checks := checkApp(app, testHost, plain)
+		if c := findCheck(t, checks, "home-page"); c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("returned %d", status)) {
+			t.Errorf("%d: %+v", status, c)
+		}
+		for _, c := range checks {
+			if c.ID == "redirect" {
+				t.Errorf("%d: followed: %+v", status, c)
+			}
+		}
 	}
 }
 

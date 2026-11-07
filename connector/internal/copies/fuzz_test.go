@@ -39,7 +39,7 @@ func FuzzLandsInCopy(f *testing.F) {
 			loc := e.Headers["Location"]
 			base, err := url.Parse(e.Path)
 			u, locErr := url.Parse(loc)
-			if err != nil || locErr != nil || !sameOrigin(loc, host) {
+			if err != nil || locErr != nil || !sameOrigin(e.Path, loc, host) {
 				want = false
 				break
 			}

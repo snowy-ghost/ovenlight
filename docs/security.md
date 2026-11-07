@@ -752,13 +752,26 @@ policy backups and the control socket. Only you can read them:
   atomically (the app list, the credential, the guest records) gets its own. Windows
   ignores Unix modes, so the check before using the credential reads its access list
   instead, and refuses one that grants reading to anyone but you, SYSTEM or the
-  Administrators group, the counterparts of root.
+  Administrators group, the counterparts of root. The state folder also carries a
+  mandatory label that keeps programs below medium integrity from reading what it holds,
+  not only from writing to it. Windows' default label stops only the writes, so without
+  it a sandboxed program running as you could read the connector's credential and node
+  keys. A config file you name with `--config` keeps the label of the folder you put it
+  in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system,
   Windows included, and only you can use it. On macOS and Linux its mode is 600. Windows
   can't be relied on to check a socket file's access list when a client connects (in
   testing it didn't), so there the connector asks Windows which process is calling, and
-  refuses any that doesn't run as you.
+  refuses any that doesn't run as you, or that runs sandboxed: below medium integrity, or
+  in an AppContainer. Some coding agents' sandboxes on Windows run commands in an
+  AppContainer, so there the agent runs `ovenlight` commands outside its sandbox, with
+  your approval, as it does for other commands that reach outside your project.
+  Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
+  as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
+  servers inside it too, so there Ovenlight's tools are refused. Either turn off
+  `chat.agent.sandbox.mcpServers` (which takes every local MCP server out of the sandbox)
+  or run `ovenlight` in your own terminal.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network

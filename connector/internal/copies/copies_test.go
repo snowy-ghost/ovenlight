@@ -1019,7 +1019,7 @@ func TestSameOrigin(t *testing.T) {
 		"https://coach.tail1.ts.net:8443/x": false, "": false, "javascript:alert(1)": false,
 		`/\evil.example.com/`: false, `\\evil.example.com/`: false, `\/evil.example.com/`: false,
 	} {
-		if got := sameOrigin(loc, host); got != want {
+		if got := sameOrigin("/", loc, host); got != want {
 			t.Errorf("%q: %v, want %v", loc, got, want)
 		}
 	}
@@ -1239,4 +1239,77 @@ func TestLandsInCopy(t *testing.T) {
 			t.Fatalf("%s: still following", name)
 		}
 	}
+}
+
+// A relative Location resolves against the page that answered, as a browser resolves it:
+// /docs/ redirecting to .//intro leads to /docs//intro, a path a copy holds.
+func TestRedirectResolvesAgainstThePageThatAnswered(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.Redirect(w, r, "/docs/", http.StatusFound)
+		case "/docs/":
+			w.Header().Set("Location", ".//intro")
+			w.WriteHeader(http.StatusFound)
+		default:
+			w.Write([]byte("intro"))
+		}
+	})
+	opens(t, s, "sam", "/docs/", "text/html")
+	s.Record(t.Context(), "sam", "/docs//intro", "text/html")
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || !LandsInCopy(man.Entries, host) {
+		t.Errorf("man = %+v, err = %v", man, err)
+	}
+}
+
+// Keeps is what the member's next Build finds with the app unchanged, from the member's
+// file as well as from memory.
+func TestKeepsIsWhatTheNextBuildFinds(t *testing.T) {
+	var mode atomic.Value // how the app answers /: "", "refuse" or "dead end"
+	mode.Store("")
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch m := mode.Load().(string); {
+		case r.URL.Path == "/" && m == "refuse":
+			w.WriteHeader(http.StatusForbidden)
+		case r.URL.Path == "/" && m == "dead end":
+			http.Redirect(w, r, "/home", http.StatusFound) // to a path the copy doesn't hold
+		default:
+			w.Write([]byte("page"))
+		}
+	})
+	s, c := storeIn(t)
+	build := func(m string) {
+		mode.Store(m)
+		c.add(Fresh + time.Minute)
+		s.Build(t.Context(), "sam", host, nil, a.fetchAs("sam"))
+	}
+	check := func(step string, want bool) {
+		t.Helper()
+		s.Flush()
+		again := newStore(s.dir)
+		again.Now = c.Now
+		if got, reopened := s.Keeps("sam", host), again.Keeps("sam", host); got != want || reopened != want {
+			t.Errorf("%s: %v, reopened %v, want %v", step, got, reopened, want)
+		}
+	}
+	check("never opened", false)
+	opens(t, s, "sam", "/", "text/html")
+	check("opened, never built", false)
+	build("")
+	check("built", true)
+	build("refuse")
+	check("refused for a moment", true)
+	c.add(refusalGrace)
+	build("refuse")
+	check("refused 10 minutes apart", false)
+	build("")
+	check("answered again", true)
+	build("dead end")
+	check("a start page leading to a page the copy doesn't hold", false)
+	build("")
+	check("answered again after the dead end", true)
+	c.add(requestTTL + time.Hour)
+	check("not opened for 30 days", false)
 }

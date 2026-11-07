@@ -424,6 +424,19 @@ func TestShareOutputHasNoAppLink(t *testing.T) {
 	}
 }
 
+// The review invite's revoke line pastes as printed, whatever the name holds.
+func TestPrintReviewInviteRevokeLine(t *testing.T) {
+	d, _ := testDaemon(t)
+	res, err := d.createInvite(guestRef{To: `Review \ $2`}, "coach", "terminal", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ := captureOutput(t, func() error { printReviewInvite(&res); return nil })
+	if want := "ovenlight revoke " + shellQuote(res.Invite.To) + " ("; !strings.Contains(out, want) {
+		t.Errorf("no %s in:\n%s", want, out)
+	}
+}
+
 func TestShareNeedsShareableTaggedApp(t *testing.T) {
 	d, f := testDaemon(t)
 	d.cfg.Apps[0].Shareable = false
@@ -3599,6 +3612,7 @@ func TestValidGuestName(t *testing.T) {
 		"\u200b":            "no visible characters",
 		"\u2060\u2060":      "no visible characters",
 		"Bob\x1b[2K":        "control characters",
+		"-Review":           `can't start with "-"`,
 	} {
 		if _, err := validGuestName(name); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", name, err, want)

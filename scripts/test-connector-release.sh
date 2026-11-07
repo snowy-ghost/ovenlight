@@ -1043,6 +1043,25 @@ scenario_secure() {
   refused "are signed with different keys" publish --promote 1.1.4
 }
 
+scenario_installed() {
+  fresh installed "a release whose install files changed since the release its reinstallBelow comes from"
+  keyfolder air1 paper1
+  keys air1 paper1
+  ship 1.1.0 1.0.6 air1 1.1.0
+  ship 1.1.1 1.0.6 air1
+  echo "# changed" >> "$repo/connector/systemd/ovenlight.service"
+  commit "the systemd unit changes"
+  refused "connector/systemd/ovenlight.service changed since 1.1.1, whose reinstallBelow 1.1.0 this would carry forward. Name 1.1.2's reinstallBelow: 1.1.2 if installed computers must run the install script again, or 1.1.0 if they needn't" release 1.1.2 1.0.6
+  build 1.1.2 1.0.6 1.1.2
+  [ "$(field reinstallBelow "$dry/build/index.json")" = 1.1.2 ] || fail "1.1.2's reinstallBelow isn't the one named"
+  pass "1.1.2 builds with the reinstallBelow named"
+  # Named to carry 1.1.0 over the change, the next release defaults to it from 1.1.2's files.
+  ship 1.1.2 1.0.6 air1 1.1.0
+  build 1.1.3 1.0.6
+  [ "$(field reinstallBelow "$dry/build/index.json")" = 1.1.0 ] || fail "1.1.3's reinstallBelow isn't 1.1.2's"
+  pass "1.1.3 takes 1.1.2's reinstallBelow, from 1.1.2's install files"
+}
+
 scenario_lower() {
   fresh lower "a release signed but not promoted keeps what it raised"
   keyfolder air1 paper1

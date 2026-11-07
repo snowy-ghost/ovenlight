@@ -199,6 +199,9 @@ func keptStatus(status int) bool {
 
 func isRedirect(status int) bool { return status >= 300 && status < 400 }
 
+// Followed reports whether a browser follows a redirect with this status.
+func Followed(status int) bool { return isRedirect(status) && keptStatus(status) }
+
 // NoStore reports whether an answer says it must never be stored, which keeps it out of
 // every copy.
 func NoStore(h http.Header) bool {
@@ -344,6 +347,21 @@ func requestPaths(rs []Request) []string {
 // paths, and the start page every build asks for, going.
 func (m *member) openedLately(now time.Time) bool {
 	return now.Sub(m.LastOpened) <= requestTTL
+}
+
+// Keeps reports whether the store keeps the member a copy that lands on host, as their
+// next Build would find it with the app unchanged: they opened the app within requestTTL,
+// and their last build made a copy (one that found none saved nil). It asks the app
+// nothing, and the member's file outlasts a restart.
+func (s *Store) Keeps(userID, host string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleted {
+		return false
+	}
+	s.loadLocked()
+	m := s.members[userID]
+	return m != nil && m.openedLately(s.Now()) && m.Manifest != nil && LandsInCopy(m.Manifest.Entries, host)
 }
 
 // settle moves the times noted while the clock ran ahead back to now, so they age from
@@ -739,7 +757,7 @@ func LandsInCopy(entries []Entry, host string) bool {
 	for hops := 0; ok && isRedirect(e.Status); hops++ {
 		base, err := url.Parse(e.Path)
 		loc, locErr := url.Parse(e.Headers["Location"])
-		if err != nil || locErr != nil || !sameOrigin(e.Headers["Location"], host) || hops == len(entries) {
+		if err != nil || locErr != nil || !sameOrigin(e.Path, e.Headers["Location"], host) || hops == len(entries) {
 			return false
 		}
 		if e, ok = held[base.ResolveReference(loc).RequestURI()]; !ok {
@@ -763,14 +781,14 @@ func fetchOne(ctx context.Context, r Request, host string, fetch Fetch) (result,
 	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests {
 		return result{outcome: failed}, nil
 	}
-	if Unkept(resp.StatusCode, resp.Header, host, 0) != "" { // before reading a body, since a stream's never ends
+	if Unkept(r.Path, resp.StatusCode, resp.Header, host, 0) != "" { // before reading a body, since a stream's never ends
 		return result{outcome: gone}, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	switch {
 	case err != nil:
 		return result{outcome: failed}, nil
-	case Unkept(resp.StatusCode, resp.Header, host, len(body)) != "":
+	case Unkept(r.Path, resp.StatusCode, resp.Header, host, len(body)) != "":
 		return result{outcome: gone}, nil
 	}
 	sum := sha256.Sum256(body)
@@ -817,13 +835,13 @@ func keptHeaders(resp *http.Response) map[string]string {
 // WhyNoStore is what Unkept says of an answer marked no-store.
 const WhyNoStore = "answers with Cache-Control: no-store"
 
-// Unkept is why no copy keeps the app's answer to a GET on host, the app's name, with
-// size bytes of body (0 before it's read), or "" when one can: one that isn't in full (a
+// Unkept is why no copy keeps the app's answer to a GET of from on host, the app's name,
+// with size bytes of body (0 before it's read), or "" when one can: one that isn't in full (a
 // 2xx but a partial one) or a 301, 302, 303, 307 or 308 redirect, one marked no-store, a
 // stream, one over MaxBody, and a redirect off the app's own host, with a query that may
 // hold a secret, or with a fragment, where a token can come too (as OAuth's implicit flow
 // puts it). It completes a sentence about the page, as check says it.
-func Unkept(status int, h http.Header, host string, size int) string {
+func Unkept(from string, status int, h http.Header, host string, size int) string {
 	switch {
 	case !keptStatus(status):
 		return fmt.Sprintf("answers with status %d", status)
@@ -839,7 +857,7 @@ func Unkept(status int, h http.Header, host string, size int) string {
 	loc := h.Get("Location")
 	u, err := url.Parse(loc)
 	switch {
-	case !sameOrigin(loc, host) || err != nil:
+	case !sameOrigin(from, loc, host) || err != nil:
 		return "redirects with a Location that isn't a path on the app"
 	case secretQuery(u.RawQuery):
 		return "redirects with a query that may hold a secret"
@@ -849,15 +867,17 @@ func Unkept(status int, h http.Header, host string, size int) string {
 	return ""
 }
 
-// sameOrigin reports whether a Location stays on https://host: a path, or a full URL
-// with that host, to a path a copy may hold (ownPath, dot segments resolved). A browser
-// reads a backslash as a slash, so one is never same-origin.
-func sameOrigin(loc, host string) bool {
+// sameOrigin reports whether a Location that from answered with stays on https://host: a
+// path, or a full URL with that host, to a path a copy may hold (ownPath, resolved against
+// from as a browser does). A browser reads a backslash as a slash, so one is never
+// same-origin.
+func sameOrigin(from, loc, host string) bool {
+	base, baseErr := url.Parse(from)
 	u, err := url.Parse(loc)
-	if err != nil || loc == "" || strings.Contains(loc, `\`) {
+	if err != nil || baseErr != nil || loc == "" || strings.Contains(loc, `\`) {
 		return false
 	}
-	if p := (&url.URL{Path: "/"}).ResolveReference(u).Path; p != "" && !ownPath(p) {
+	if p := base.ResolveReference(u).Path; p != "" && !ownPath(p) {
 		return false
 	}
 	if u.Scheme == "" && u.Host == "" {
