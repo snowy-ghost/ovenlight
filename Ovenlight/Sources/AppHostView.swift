@@ -234,8 +234,10 @@ private struct AppPage: View {
         .onChange(of: callsLabel != nil && !coordinator.calls.looking) { _, cantReach in
             if cantReach { AccessibilityNotification.Announcement(ConnectionCopy.cantReachComputer(owner: app.sharedBy)).post() }
         }
-        // The page under the node's screen takes no keys, nor keeps its keyboard up.
-        .onChange(of: nodeAction != nil) { _, covered in
+        // The page under the node's screen takes no keys, nor keeps its keyboard up, and
+        // raises nothing (`nodeCovered`). From the start too: the coordinator outlives the view.
+        .onChange(of: nodeAction != nil, initial: true) { _, covered in
+            coordinator.nodeCovered = covered
             if covered { webView.endEditing(true) }
         }
         // The alert's Try Again does nothing once the calls recover.

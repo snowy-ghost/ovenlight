@@ -477,6 +477,29 @@ final class PageOverSheetsTests: XCTestCase {
         }
     }
 
+    /// The node's screen, its sign-in for one, is Ovenlight's own: the page under it raises
+    /// nothing, and the dialog it had up goes as the screen comes, answered as if dismissed.
+    func testThePageUnderTheNodesScreenRaisesNothing() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let webView = try XCTUnwrap(coordinator.webView)
+        let frame = await FrameProbe.frame(at: "https://notes.tail1234.ts.net")
+        var answers = 0
+        coordinator.webView(webView, runJavaScriptAlertPanelWithMessage: "Hi", initiatedByFrame: frame) { answers += 1 }
+        for _ in 0..<50 where !(top.presentedViewController is UIAlertController) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(top.presentedViewController is UIAlertController, "the page's dialog didn't go up")
+        coordinator.nodeCovered = true
+        XCTAssertFalse(coordinator.isOnTop)
+        for _ in 0..<50 where top.presentedViewController != nil || answers == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(top.presentedViewController, "the page's dialog stayed over the node's screen")
+        XCTAssertEqual(answers, 1, "the dialog the node's screen took away went unanswered")
+        coordinator.webView(webView, runJavaScriptAlertPanelWithMessage: "Again", initiatedByFrame: frame) { answers += 1 }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(top.presentedViewController, "a page's dialog went over the node's screen")
+        XCTAssertEqual(answers, 2, "a dialog under the node's screen went unanswered")
+        coordinator.nodeCovered = false
+        XCTAssertTrue(coordinator.isOnTop)
+    }
+
     /// With Ovenlight inactive (the app switcher, Control Center) the privacy cover is over the
     /// pages: they are not on screen, so nothing they raise waits under it.
     func testAPageUnderThePrivacyCoverIsNotOnTop() throws {
