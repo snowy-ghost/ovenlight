@@ -872,7 +872,7 @@ func TestSharingEndToEnd(t *testing.T) {
 		}
 	}
 	out, err = r.sv(true, "", "guests", "--move", leeDevice, "--to", "Lee Park")
-	if err != nil || !strings.Contains(out, "from Lee to Lee Park: Echo") {
+	if err != nil || !strings.Contains(unfenced(out), "from Lee to Lee Park: Echo") {
 		t.Fatalf("guests --move: %v\n%s", err, out)
 	}
 	if h := headersOf(t, lee.must(t, "GET", appURL+"/page", "", nil, 200)); h.Get("Ovenlight-User-Id") != leeID || h.Get("Ovenlight-User") != "Lee Park" {
