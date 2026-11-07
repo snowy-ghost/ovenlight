@@ -1306,7 +1306,8 @@ func (r *boxRound) writeAhead() {
 // One with no answer may have landed too, but forgetting it is safe: the next index
 // deletes it, as no manifest names it. It forgets the bodies no slot names then, so an
 // index without them is no change. While the relay doesn't answer, or refuses what goes,
-// each round writes ahead anew, so the ledger holds at most one round's.
+// each round writes ahead anew, so the ledger holds at most one round's, but for a manifest
+// in doubt, whose bodies stay until a manifest lands.
 func (r *boxRound) unwrite() {
 	unsent := slices.DeleteFunc(slices.Clone(r.ahead), func(t *boxTarget) bool { return t.sent || len(t.added)+len(t.unsent) == 0 })
 	if len(unsent) == 0 {
