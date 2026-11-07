@@ -297,8 +297,8 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	m.keepWarm("coach", keepWarm)
 	// The copies of the people it leaves out go, refusals and all, and what they open while
 	// out isn't recorded, so the app keeps them none until a copy as them asks the app again,
-	// whose / goes like any path until they open it themselves (copies.Store's Build, Keeps
-	// and replay, and recordForCopy).
+	// whose / goes like any path until they open it themselves (the redesign doc's copies
+	// store under What is durable, and rule 8).
 	out := func(keep, id string) bool {
 		return keep == keepWarmOff || keep == keepWarmOwner && strings.HasPrefix(id, "guest:")
 	}
