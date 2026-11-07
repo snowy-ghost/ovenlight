@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // starterFiles is the app `ovenlight new` writes, with placeholders such as {{name}} that
@@ -242,17 +244,30 @@ func portFree(port int) bool {
 	return false
 }
 
-// writeStarter writes the starter app into dir, which must be missing or empty. When it
-// fails, it removes what it wrote, so the same command can run again.
+// writeStarter writes the starter app into dir, which must be missing, or empty and its
+// owner's alone. When it fails, it removes what it wrote, so the same command can run
+// again. It makes dir before it looks at what's there, so what it removes is only ever
+// what it made: a name something else holds, or takes meanwhile, is that thing's.
 func writeStarter(dir string, app starterApp) (err error) {
-	entries, err := os.ReadDir(dir)
-	switch {
-	case err == nil && len(entries) > 0:
-		return fmt.Errorf("%s already exists and isn't empty: choose another name, or another folder with --dir", dir)
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	made := err != nil
+	made := true
+	if err := os.Mkdir(dir, 0o755); errors.Is(err, fs.ErrExist) {
+		made = false
+		entries, err := os.ReadDir(dir)
+		switch {
+		case err != nil:
+			return err
+		case len(entries) > 0:
+			return fmt.Errorf("%s already exists and isn't empty: choose another name, or another folder with --dir", dir)
+		}
+		if err := jsonfile.CheckOwnFolder(dir); err != nil {
+			return fmt.Errorf("%v: choose another name, or another folder with --dir", err)
+		}
+	} else if err != nil {
+		return err
+	}
 	defer func() {
 		if err == nil {
 			return

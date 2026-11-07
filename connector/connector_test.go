@@ -443,10 +443,17 @@ func TestBuildSiteManifestThemeNewline(t *testing.T) {
 }
 
 // A command run as root with another account's HOME is refused, as sudo leaves HOME on
-// a Mac. Root with its own home, and anyone else, go ahead.
+// a Mac, and so is one without HOME, whose files would be found from the current folder.
+// Root with its own home, and anyone else, go ahead.
 func TestRootWithAnotherHomeRefused(t *testing.T) {
 	other := t.TempDir()
 	t.Setenv("HOME", other)
+	// A current folder that isn't root's alone, whoever runs the test.
+	elsewhere := t.TempDir()
+	if err := os.Chmod(elsewhere, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(elsewhere)
 	root, err := user.LookupId("0")
 	if err != nil {
 		// No account for root, as in a scratch container: no home to tell its own by.
@@ -461,6 +468,22 @@ func TestRootWithAnotherHomeRefused(t *testing.T) {
 	if err := rootWithAnotherHome(501); err != nil {
 		t.Errorf("another account: %v", err)
 	}
+	t.Setenv("HOME", "")
+	if err := rootWithAnotherHome(0); err == nil || err.Error() != noHomeAsRoot {
+		t.Errorf("root without HOME: %v", err)
+	}
+	// In a folder that's root's alone, as / is where a systemd unit without User= starts,
+	// the files found from it are root's; in one others may write into, they aren't.
+	t.Run("current folder", func(t *testing.T) {
+		t.Chdir("/")
+		if err := rootWithAnotherHome(0); err != nil {
+			t.Errorf("root without HOME in /: %v", err)
+		}
+		t.Chdir("/tmp")
+		if err := rootWithAnotherHome(0); err == nil || err.Error() != noHomeAsRoot {
+			t.Errorf("root without HOME in /tmp: %v", err)
+		}
+	})
 	t.Setenv("HOME", root.HomeDir)
 	if err := rootWithAnotherHome(0); err != nil {
 		t.Errorf("root with its own home: %v", err)
@@ -480,6 +503,21 @@ func TestRootWithAnotherHomeRefused(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root.HomeDir, ".local", "state"))
 	if err := rootWithAnotherHome(0); err != nil {
 		t.Errorf("root with its own XDG folders: %v", err)
+	}
+	// Without HOME, the XDG folders are still checked, and with both root's own, the
+	// connector's files are root's.
+	t.Setenv("HOME", "")
+	if err := rootWithAnotherHome(0); err != nil {
+		t.Errorf("root without HOME, with its own XDG folders: %v", err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", other)
+	if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with XDG_CONFIG_HOME set to "+other+", which is another account's folder. That account's app commands would then run as root, so run this as yourself, not through sudo or su." {
+		t.Errorf("root without HOME, with another XDG_CONFIG_HOME: %v", err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root.HomeDir, ".config"))
+	t.Setenv("XDG_STATE_HOME", "")
+	if err := rootWithAnotherHome(0); err == nil || err.Error() != noHomeAsRoot {
+		t.Errorf("root without HOME or XDG_STATE_HOME: %v", err)
 	}
 }
 

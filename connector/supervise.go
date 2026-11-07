@@ -146,7 +146,7 @@ func (s *supervisors) readEnv() {
 		log.Printf("the apps' commands keep the environment of the login shell as it was read last, since it can't be read now: %v", err)
 	default:
 		s.envErr = err.Error()
-		log.Printf("the apps' commands run with the connector's own environment, with PATH %s, since the login shell's can't be read: %v", os.Getenv("PATH"), err)
+		log.Printf("the apps' commands run with the connector's own environment, with PATH %s, since the login shell's can't be read: %v", pathIn(withLocalBin(os.Environ())), err)
 	}
 }
 
@@ -169,8 +169,9 @@ func (s *supervisors) readEnvAgain() {
 	s.mu.Unlock()
 }
 
-// commandEnv is the environment a command starts with: the login shell's as read last, or
-// the connector's own while none has been read, with why none has when a read failed.
+// commandEnv is the environment a command starts with: the login shell's as read last,
+// or the connector's own withLocalBin while none has been read, with why none has when a
+// read failed.
 func (s *supervisors) commandEnv() (env []string, failed string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -203,6 +204,16 @@ func withLocalBin(env []string) []string {
 	env = slices.Clone(env)
 	env[path] += string(filepath.ListSeparator) + dir
 	return env
+}
+
+// pathIn is env's PATH, the last one set, as a command sees it.
+func pathIn(env []string) string {
+	for _, v := range slices.Backward(env) {
+		if path, ok := strings.CutPrefix(v, "PATH="); ok {
+			return path
+		}
+	}
+	return ""
 }
 
 // envError is why the login shell's environment can't be read, while it never has been,
@@ -566,7 +577,7 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 	p.note("starting %q in %s (PORT=%d)", p.app.Run, p.app.Dir, p.app.Port) // before the command can print
 	if failed != "" {
 		p.note("this runs with the connector's own environment, with PATH %s, since the login shell's can't be read: %s. For the person to fix: %s",
-			os.Getenv("PATH"), failed, envFix([]string{p.app.Slug}))
+			pathIn(env), failed, envFix([]string{p.app.Slug}))
 	}
 	// Something answering on the port that lsof can't name, which watchServing would then
 	// take for this copy (see copyServes).

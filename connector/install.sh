@@ -7,6 +7,13 @@
 # the updater's state are kept.
 set -euo pipefail
 
+# The connector runs as you, so sudo would install it for root. On a Mac it runs in your
+# login session, which root has none of.
+if [ "$(id -u)" = 0 ] && { [ -n "${SUDO_USER:-}" ] || [ "$(uname -s)" = Darwin ]; }; then
+  echo "install.sh: run it as your own user, without sudo: the connector runs as you" >&2
+  exit 1
+fi
+
 here="$(cd "$(dirname "$0")" && pwd)"
 link="$HOME/.local/bin/ovenlight"
 os="$(uname -s)"
@@ -55,18 +62,33 @@ bin="$support/bin/ovenlight"
 # on Linux). If the loaded one runs a binary from another place, this install would stop that
 # connector and leave it unable to start, so it changes nothing.
 # The refusal prints the uninstall that works: uninstall.sh with what places the running
-# binary, worked out from its path as uninstall.sh's refuse_foreign does.
+# binary, worked out from its path as uninstall.sh's refuse_foreign does, or, for a binary
+# where no install puts it, the definition to remove.
 if [ "$os" = Darwin ]; then
   running="$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*program = //p' | head -n 1)"
 else
   running="$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null | sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' | head -n 1)"
 fi
 if [ -n "$running" ] && [ "$running" != "$bin" ]; then
-  case "$running" in
-  *"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${running%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
-  */.local/state/ovenlight/bin/ovenlight)
+  case "$os:$running" in
+  Darwin:*"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${running%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
+  Linux:*/.local/state/ovenlight/bin/ovenlight)
     place="HOME=$(printf %q "${running%/.local/state/ovenlight/bin/ovenlight}")${XDG_STATE_HOME:+ XDG_STATE_HOME=}${XDG_CONFIG_HOME:+ XDG_CONFIG_HOME=}" ;;
-  *) place="XDG_STATE_HOME=$(printf %q "${running%/ovenlight/bin/ovenlight}")" ;;
+  Linux:*/ovenlight/bin/ovenlight) place="XDG_STATE_HOME=$(printf %q "${running%/ovenlight/bin/ovenlight}")" ;;
+  *)
+    if [ "$os" = Darwin ]; then
+      definition="$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*path = //p' | head -n 1)"
+    else
+      definition="$(systemctl --user show -p FragmentPath --value "$label" 2>/dev/null || true)"
+    fi
+    cat >&2 <<EOF
+install.sh: the connector for this login already runs from $running, and this install
+would replace it with $bin, so it changed nothing. No Ovenlight install puts the
+connector there, so uninstall.sh can't remove that one. Stop that service and delete
+the file that starts it${definition:+, $definition}, then run this install again.
+EOF
+    exit 1
+    ;;
   esac
   cat >&2 <<EOF
 install.sh: the connector for this login already runs from $running, and this install
@@ -102,7 +124,9 @@ if [ -f "$prebuilt" ]; then
   if [ "$os" = Darwin ]; then xattr -d com.apple.quarantine "$bin.new" 2>/dev/null || true; fi
 else
   echo "building $bin"
-  (cd "$here" && go build -trimpath -o "$bin.new" .)
+  # The release's tags, from connector/build-tags.
+  tags="$(cat "$here/build-tags")"
+  (cd "$here" && go build -trimpath -tags "$tags" -o "$bin.new" .)
 fi
 # An update's trial and the binary it would roll back to go first, so the connector this
 # installs is never rolled back to it. update.json stays.

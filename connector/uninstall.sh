@@ -8,6 +8,13 @@
 # tailnet, offline, until you remove them in the admin console).
 set -euo pipefail
 
+# The connector runs as you, so under sudo this would look for root's. On a Mac it runs
+# in your login session, which root has none of.
+if [ "$(id -u)" = 0 ] && { [ -n "${SUDO_USER:-}" ] || [ "$(uname -s)" = Darwin ]; }; then
+  echo "uninstall.sh: run it as your own user, without sudo: the connector runs as you" >&2
+  exit 1
+fi
+
 # First the connector tells Pilot Light's relay to stop watching this computer, which a
 # stop alone leaves watching, so no sleep alert follows. With none running, the command
 # tells it itself. An older connector has nothing to say.
@@ -18,17 +25,24 @@ stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "
 # this would stop and leave unable to start, so it changes nothing. It prints this run
 # again with what places that binary, worked out from its path: HOME when the path is
 # under a home's default folders, so --purge and the ~/.local/bin link follow that home
-# too (with any XDG folder this login sets emptied), and XDG_STATE_HOME otherwise.
-# refuse_foreign <running binary>
+# too (with any XDG folder this login sets emptied), and XDG_STATE_HOME otherwise. For a
+# binary where no install puts it, it names the file that starts the service instead.
+# refuse_foreign <running binary> <the file that starts it>
 again="$(printf %q "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")")${1:+ $(printf %q "$1")}"
 refuse_foreign() {
   if [ -n "$1" ] && [ "$1" != "$support/bin/ovenlight" ]; then
   local place
-  case "$1" in
-  *"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${1%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
-  */.local/state/ovenlight/bin/ovenlight)
+  case "$os:$1" in
+  Darwin:*"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${1%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
+  Linux:*/.local/state/ovenlight/bin/ovenlight)
     place="HOME=$(printf %q "${1%/.local/state/ovenlight/bin/ovenlight}")${XDG_STATE_HOME:+ XDG_STATE_HOME=}${XDG_CONFIG_HOME:+ XDG_CONFIG_HOME=}" ;;
-  *) place="XDG_STATE_HOME=$(printf %q "${1%/ovenlight/bin/ovenlight}")" ;;
+  Linux:*/ovenlight/bin/ovenlight) place="XDG_STATE_HOME=$(printf %q "${1%/ovenlight/bin/ovenlight}")" ;;
+  *)
+    cat >&2 <<EOF
+uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. No Ovenlight install puts the connector there, so this can't remove that one. Stop that service and delete the file that starts it${2:+, $2}, then run this again.
+EOF
+    exit 1
+    ;;
   esac
     cat >&2 <<EOF
 uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. That happens when HOME (or XDG_STATE_HOME on Linux) isn't what it was for the install that's running. To uninstall that one, run:
@@ -38,13 +52,16 @@ EOF
   fi
 }
 
-case "$(uname -s)" in
+os="$(uname -s)"
+case "$os" in
 Darwin)
   label=com.snowyghost.ovenlight.connector
   support="$HOME/Library/Application Support/ovenlight"
+  # The agent's plist names no config, so it runs with the default under its home.
   data=("$support" "$HOME/.config/ovenlight" "$HOME/Library/Logs/ovenlight.log" "$HOME/Library/Logs/ovenlight.log.1"
     "$HOME/Library/Logs/ovenlight.stderr.log" "$HOME/Library/Logs/ovenlight")
-  refuse_foreign "$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | sed -n 's/^[[:space:]]*program = //p' | head -n 1)"
+  agent="$(launchctl print "gui/$(id -u)/$label" 2>/dev/null || true)"
+  refuse_foreign "$(sed -n 's/^[[:space:]]*program = //p' <<<"$agent" | head -n 1)" "$(sed -n 's/^[[:space:]]*path = //p' <<<"$agent" | head -n 1)"
   stop_sleep_watch
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/$label.plist"
@@ -52,12 +69,17 @@ Darwin)
 Linux)
   label=ovenlight
   support="${XDG_STATE_HOME:-$HOME/.local/state}/ovenlight"
-  data=("$support" "${XDG_CONFIG_HOME:-$HOME/.config}/ovenlight") # the logs are in $support
   if ! manager_env="$(systemctl --user show-environment 2>/dev/null)"; then
     echo "uninstall.sh can't reach your user's systemd to stop the connector: run it in a login of your own (a desktop or SSH login, not sudo or su)" >&2
     exit 1
   fi
-  refuse_foreign "$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null | sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' | head -n 1)"
+  exec_start="$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null || true)"
+  refuse_foreign "$(sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' <<<"$exec_start" | head -n 1)" \
+    "$(systemctl --user show -p FragmentPath --value "$label" 2>/dev/null || true)"
+  # The config folder the service runs with: the --config install.sh gave it, which this
+  # shell's XDG_CONFIG_HOME needn't match. systemctl joins the arguments unquoted.
+  config="$(sed -n 's/^.* argv\[\]=.* --config \(.*\/ovenlight\)\/config\.json --state .*/\1/p' <<<"$exec_start" | head -n 1)"
+  data=("$support" "${config:-${XDG_CONFIG_HOME:-$HOME/.config}/ovenlight}") # the logs are in $support
   stop_sleep_watch
   systemctl --user disable --now --quiet "$label" 2>/dev/null || true
   # Where install.sh put the unit: where your user's systemd looks, by its own environment.

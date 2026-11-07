@@ -970,6 +970,10 @@ func discoveryChecks(app App, host string, quote func(string) string) []Check {
 	return checks
 }
 
+// maxIconSide is the most pixels a side of an icon the phones read, which they check before
+// decoding it.
+const maxIconSide = 4096
+
 func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func(string) string) Check {
 	c := Check{ID: "icon", Actor: actorAgent}
 	const fix = `List a 512 px PNG in the manifest's icons with a relative src, such as {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}.`
@@ -1015,6 +1019,12 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func
 		return c
 	}
 	size := min(img.Width, img.Height)
+	if max(img.Width, img.Height) > maxIconSide {
+		c.Status = statusWarn
+		c.Message = fmt.Sprintf("the icon %s is %dx%d, larger than the %d px a side Ovenlight reads, so it shows the app without an icon", path, img.Width, img.Height, maxIconSide)
+		c.Fix = fix
+		return c
+	}
 	if size < 180 {
 		c.Status = statusWarn
 		c.Message = fmt.Sprintf("the icon %s is %dx%d, so it looks blurry in Ovenlight; 180 px is the least, 512 px looks sharpest", path, img.Width, img.Height)

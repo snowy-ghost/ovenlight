@@ -18,6 +18,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
+    # More than the tests' own -timeout, so a test that hangs reports where.
     timeout-minutes: 20
     defaults:
       run:
@@ -43,12 +44,12 @@ jobs:
       - name: go vet (darwin/arm64, cgo off)
         if: runner.os == 'Linux'
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
-      # The release build's tags, read once from the script that builds it. A Windows checkout
-      # can end the line in CR, and go vet takes any tag string, so a misread must fail here.
+      # The release build's tags, from the file every build reads. A Windows checkout can end
+      # the line in CR, and go vet takes any tag string, so a misread must fail here.
       - name: release tags
         run: |
-          tags="$(sed -n 's/^BUILD_TAGS=//p' ../scripts/release-connector.sh | tr -d '\r')"
-          [[ $tags =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] || { echo "error: BUILD_TAGS not read from release-connector.sh" >&2; exit 1; }
+          tags="$(tr -d '\r' < build-tags)"
+          [[ $tags =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] || { echo "error: no tags read from connector/build-tags" >&2; exit 1; }
           echo "RELEASE_TAGS=$tags" >> "$GITHUB_ENV"
       - name: go vet (release tags)
         run: go vet -tags "$RELEASE_TAGS" ./...
@@ -59,11 +60,11 @@ jobs:
         run: ../scripts/third-party-notices.sh . -tags "$RELEASE_TAGS" | grep -F 'Copyright (c) 2016 Caleb Spare'
       - name: go test -race
         if: runner.os == 'Linux'
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 15m ./...
       # The race detector needs cgo and a C compiler, which this runner doesn't promise.
       - name: go test
         if: runner.os == 'Windows'
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout 15m ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
       # go run with GOOS set would build govulncheck for darwin, so it's installed first.

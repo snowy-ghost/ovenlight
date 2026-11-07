@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -13,16 +14,19 @@ import (
 // whose service already runs a binary from another HOME (or, on Linux, another
 // XDG_STATE_HOME). Both must refuse, change nothing and print the uninstall that works,
 // which then goes ahead, since the service name is one per login. From another HOME it
-// removes that home's link and, with --purge, that home's config, not this one's. When the
-// service runs this HOME's own binary, or none is loaded, both go ahead. launchctl, systemctl and uname are stubs printing their real formats, and the
-// installed binary a stub too, each logging its calls. HOME has a space in it.
+// removes that home's link and, with --purge, the config the service names, not this
+// home's. A service running a binary from where no install puts it is refused too, naming
+// its definition to remove. When the service runs this HOME's own binary, or none is
+// loaded, both go ahead, and --purge deletes the config folder the service runs with.
+// launchctl, systemctl and uname are stubs printing their real formats, and the installed
+// binary a stub too, each logging its calls. HOME has a space in it.
 func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
 		t.Skip("needs bash, and a Mac or Linux")
 	}
 	for _, system := range []string{"Darwin", "Linux"} {
 		for _, script := range []string{"install.sh", "uninstall.sh"} {
-			for _, service := range []string{"foreign", "foreign-state", "own", "none"} {
+			for _, service := range []string{"foreign", "foreign-state", "elsewhere", "own", "none"} {
 				if service == "foreign-state" && system != "Linux" {
 					continue
 				}
@@ -63,13 +67,18 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 		running = installed(filepath.Join(dir, "other home"))
 	case "foreign-state":
 		running = filepath.Join(dir, "other state", "ovenlight/bin/ovenlight")
+	case "elsewhere":
+		running = filepath.Join(dir, "opt/other/ovenlight")
 	}
-	foreign := strings.HasPrefix(service, "foreign")
-	// Each home's config, and the other home's link to its binary.
+	foreign := service != "own" && service != "none"
+	// Each home's config, the config folder the Linux unit names, and the other home's link
+	// to its binary.
 	mine, theirs := filepath.Join(home, ".config/ovenlight"), filepath.Join(dir, "other home", ".config/ovenlight")
+	unitConfig := map[string]string{"own": filepath.Join(dir, "cfg/ovenlight"), "foreign": theirs,
+		"foreign-state": filepath.Join(dir, "other config/ovenlight"), "elsewhere": filepath.Join(dir, "opt/cfg/ovenlight")}[service]
 	theirLink := filepath.Join(dir, "other home", ".local/bin/ovenlight")
-	for _, d := range []string{mine, theirs, filepath.Dir(theirLink)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+	for _, d := range []string{mine, theirs, unitConfig, filepath.Dir(theirLink)} {
+		if err := os.MkdirAll(d, 0o755); d != "" && err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -84,10 +93,12 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	writeExec(t, own, binary)
 
 	writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
+	stubID(t, stubs, "1000") // a user's, so the scripts go ahead when the tests run as root
 	print, execStart := "", ""
 	if running != "" {
 		print = `printf '%s = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n' "$2" ` + sq(running) + " " + sq(running)
-		execStart = "echo " + sq("{ path="+running+" ; argv[]="+running+" run --service ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }")
+		state := strings.TrimSuffix(running, "/bin/ovenlight")
+		execStart = "echo " + sq("{ path="+running+" ; argv[]="+running+" run --service --log "+state+"/ovenlight.log --config "+unitConfig+"/config.json --state "+state+" ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }")
 	}
 	writeExec(t, filepath.Join(stubs, "launchctl"), "#!/bin/sh\n"+log+`case "$1" in
 print) `+print+` ;;
@@ -97,6 +108,7 @@ exit 0
 	writeExec(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\n"+log+`case "$*" in
 "--user show-environment") echo `+sq("HOME="+home)+` ;;
 "--user show -p ExecStart --value ovenlight") `+execStart+` ;;
+"--user show -p FragmentPath --value ovenlight") echo /x/ovenlight.service ;;
 esac
 exit 0
 `)
@@ -125,6 +137,9 @@ exit 0
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
 			t.Errorf("uninstall.sh didn't have the connector stop the sleep watch:\n%s", got)
 		}
+		if _, err := os.Stat(unitConfig); script == "uninstall.sh" && system == "Linux" && service == "own" && err == nil {
+			t.Errorf("uninstall.sh --purge left the unit's config folder %s", unitConfig)
+		}
 		return
 	}
 	if err == nil {
@@ -151,6 +166,13 @@ exit 0
 			}
 		}
 	}
+	if service == "elsewhere" {
+		definition := map[string]string{"Darwin": "/x.plist", "Linux": "/x/ovenlight.service"}[system]
+		if !strings.Contains(strings.Join(strings.Fields(string(out)), " "), "delete the file that starts it, "+definition+", then run this") || strings.Contains(string(out), "uninstall.sh --purge\n") {
+			t.Errorf("%s's refusal doesn't name the file %s that starts the service, or advises an uninstall:\n%s", script, definition, out)
+		}
+		return
+	}
 	// The refusal's last line is the uninstall that works, which goes ahead from this login.
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	again := strings.TrimSpace(lines[len(lines)-1])
@@ -166,20 +188,56 @@ exit 0
 	if got, _ := os.ReadFile(calls); !containsAny(string(got), changes) {
 		t.Errorf("%s didn't change the service:\n%s", again, got)
 	}
-	if service != "foreign" {
-		return
-	}
-	if _, err := os.Lstat(theirLink); err == nil {
+	if _, err := os.Lstat(theirLink); service == "foreign" && err == nil {
 		t.Errorf("%s left the other home's link %s", again, theirLink)
 	}
 	if script == "uninstall.sh" {
 		if _, err := os.Stat(mine); err != nil {
 			t.Errorf("%s purged this home's config %s: %v", again, mine, err)
 		}
-		if _, err := os.Stat(theirs); err == nil {
-			t.Errorf("%s left the other home's config %s", again, theirs)
+		if _, err := os.Stat(unitConfig); err == nil && (service == "foreign" || system == "Linux") {
+			t.Errorf("%s left the service's config %s", again, unitConfig)
 		}
 	}
+}
+
+// Under sudo, install.sh and uninstall.sh refuse before they write anything, as the
+// connector runs as its owner, and on a Mac in their login session.
+func TestInstallScriptsRefuseSudo(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs bash, and a Mac or Linux")
+	}
+	for _, system := range []string{"Darwin", "Linux"} {
+		for _, script := range []string{"install.sh", "uninstall.sh"} {
+			dir := t.TempDir()
+			home, release, stubs := filepath.Join(dir, "home"), filepath.Join(dir, "release"), filepath.Join(dir, "stubs")
+			for _, d := range []string{home, release} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			copyFile(t, script, filepath.Join(release, script))
+			writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
+			stubID(t, stubs, "0")
+			for _, name := range []string{"launchctl", "systemctl", "loginctl", "plutil", "go"} {
+				writeExec(t, filepath.Join(stubs, name), "#!/bin/sh\nexit 0\n")
+			}
+			cmd := exec.Command("bash", filepath.Join(release, script))
+			cmd.Env = []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C", "SUDO_USER=sam"}
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "without sudo") {
+				t.Errorf("%s/%s under sudo: %v\n%s", system, script, err, out)
+			}
+			if entries, _ := os.ReadDir(home); len(entries) > 0 {
+				t.Errorf("%s/%s under sudo wrote %s", system, script, entries[0].Name())
+			}
+		}
+	}
+}
+
+// stubID puts an id in stubs that answers uid to id -u, and is /usr/bin/id otherwise.
+func stubID(t *testing.T, stubs, uid string) {
+	writeExec(t, filepath.Join(stubs, "id"), "#!/bin/sh\n[ \"$1\" = -u ] && echo "+uid+" && exit 0\nexec /usr/bin/id \"$@\"\n")
 }
 
 func containsAny(s string, words []string) bool {
@@ -214,3 +272,35 @@ func writeExec(t *testing.T, path, body string) {
 
 // sq quotes s for sh.
 func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// Every build of the connector, the release's and both installers' from a checkout, takes
+// its tags from connector/build-tags, so none can build without the ones that keep guests
+// to the app.
+func TestBuildsReadTheReleaseTags(t *testing.T) {
+	build := regexp.MustCompile(`go build .*-tags "?\$(\w+)"? `)
+	for _, name := range []string{"install.sh", "install.ps1", "../scripts/release-connector.sh"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := string(b)
+		lines := 0
+		for _, line := range strings.Split(script, "\n") {
+			if !strings.Contains(line, "go build -") {
+				continue
+			}
+			lines++
+			m := build.FindStringSubmatch(line)
+			if m == nil {
+				t.Errorf("%s builds without -tags: %s", name, strings.TrimSpace(line))
+				continue
+			}
+			if read := regexp.MustCompile(`(?m)^\s*\$?` + m[1] + ` ?= ?.*\bbuild-tags\b`); !read.MatchString(script) {
+				t.Errorf("%s doesn't read $%s from build-tags", name, m[1])
+			}
+		}
+		if lines == 0 {
+			t.Errorf("%s has no go build line", name)
+		}
+	}
+}

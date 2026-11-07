@@ -5,7 +5,10 @@ package jsonfile
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
+	"syscall"
 )
 
 // MkdirPrivate makes dir and any missing parents, enterable only by the owner.
@@ -27,6 +30,38 @@ func CheckPrivate(path string) error {
 		return fmt.Errorf("%s is readable by other users (mode %v)", path, info.Mode().Perm())
 	}
 	return nil
+}
+
+// CheckOwnFolder refuses a folder another user owns or other users can write into, either
+// of whom could change what's put in it.
+func CheckOwnFolder(dir string) error { return CheckFolderOf(dir, os.Getuid()) }
+
+// CheckFolderOf refuses a folder uid doesn't own or other users can write into. Its group
+// may write when that's uid's private group: their primary group, named after them, as
+// Linux makes for each account, while a Mac's staff is shared.
+func CheckFolderOf(dir string, uid int) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if ok && int(st.Uid) != uid {
+		return fmt.Errorf("%s is another user's folder", dir)
+	}
+	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
+		return fmt.Errorf("%s is a folder other users can write into (mode %v)", dir, perm)
+	}
+	return nil
+}
+
+// privateGroup says whether gid is uid's primary group and has their name.
+func privateGroup(uid int, gid uint32) bool {
+	u, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil || u.Gid != strconv.FormatUint(uint64(gid), 10) {
+		return false
+	}
+	group, err := user.LookupGroupId(u.Gid)
+	return err == nil && group.Name == u.Username
 }
 
 // createTemp is os.CreateTemp, which makes the file mode 0600.

@@ -124,7 +124,7 @@ Each archive holds an `ovenlight-connector-<version>` folder, with `LICENSE`, `N
 `THIRD_PARTY_NOTICES.txt`, the licenses of what that system's build links. The archive
 names carry no version, so the latest release keeps the same URLs. It builds with the Go
 version on `connector/go.mod`'s `go` line (through `GOTOOLCHAIN`), as CI does, and with
-the `ts_omit_debug` and `ts_omit_peerapiserver` tags, as the phones' Tailscale is built.
+the tags in `connector/build-tags`, which the install scripts build from source with too.
 Unless `--unsigned`, it builds only a clean `HEAD` (no changes or untracked files) that is
 on `origin/master`, and checks with `go version -m` that each binary carries that commit.
 Run it in a clone: go1.26 stamps no commit in a git worktree.

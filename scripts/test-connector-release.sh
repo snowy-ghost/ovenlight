@@ -58,7 +58,7 @@ fresh() {
   printf 'Content-Type: application/json\nCache-Control: public, max-age=300\n' > "$dry/headers/connector/latest.json"
   cp "$dry/bucket/connector/latest.json" "$dry/1.0.9.json"
   (cd "$root" && tar cf - scripts/*-connector.sh scripts/connector-release-lib.sh scripts/testdata \
-    connector/go.mod connector/keys.go connector/install.sh connector/uninstall.sh \
+    connector/go.mod connector/keys.go connector/build-tags connector/install.sh connector/uninstall.sh \
     connector/install.ps1 connector/uninstall.ps1 connector/systemd connector/launchd \
     connector/testdata/releasekey/*.pub LICENSE NOTICE) | (cd "$repo" && tar xf -)
   mkdir -p "$repo/docs"

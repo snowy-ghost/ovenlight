@@ -63,7 +63,9 @@ if (Test-Path $prebuilt) {
 } else {
   Write-Output "building $bin"
   Push-Location $PSScriptRoot
-  try { go build -trimpath -o $new . } finally { Pop-Location }
+  # The release's tags, from connector/build-tags.
+  $tags = Get-Content build-tags
+  try { go build -trimpath -tags $tags -o $new . } finally { Pop-Location }
   if ($LASTEXITCODE) { Fail 'go build failed' }
 }
 
