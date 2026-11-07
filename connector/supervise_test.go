@@ -454,8 +454,10 @@ func TestWithLocalBin(t *testing.T) {
 			t.Errorf("withLocalBin(%q) = %q, want %q", path, got, want)
 		}
 	}
-	if got := withLocalBin("/usr/bin", ""); got != "/usr/bin" {
-		t.Errorf("without HOME: %q", got)
+	for _, h := range []string{"", "rel"} {
+		if got := withLocalBin("/usr/bin", h); got != "/usr/bin" {
+			t.Errorf("with HOME %q: %q", h, got)
+		}
 	}
 }
 
