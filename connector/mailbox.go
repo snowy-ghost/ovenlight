@@ -1696,10 +1696,10 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	t.sent = true
 	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation() && !t.placeholder()); err != nil {
 		var e *push.Error
-		if answered := errors.As(err, &e); answered && e.WroteNothing() {
+		if errors.As(err, &e) && e.WroteNothing() {
 			t.sent = false // the relay still holds what it held
-		} else if !answered && t.job != nil {
-			r.pace(t, false) // no answer: it may have landed
+		} else if t.job != nil {
+			r.pace(t, false) // no answer, or one in doubt: it may have landed
 		}
 		return err
 	}

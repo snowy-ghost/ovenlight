@@ -8991,9 +8991,9 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 	}
 }
 
-// A manifest the relay stored and then answered unavailable for may be the one it holds: the
-// next round writes a changed copy ahead and keeps the bodies the stored one names, so the
-// index ahead of that copy drops none of them.
+// A manifest the relay stored and then answered unavailable for may be the one it holds: it
+// counts against its pace, and the next copy written ahead keeps the bodies the stored one
+// names, so the index ahead of that copy drops none of them.
 func TestMailboxManifestInDoubtKeepsItsBodies(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -9018,8 +9018,17 @@ func TestMailboxManifestInDoubtKeepsItsBodies(t *testing.T) {
 	s.relay.mu.Lock()
 	s.relay.storeThen = nil
 	s.relay.mu.Unlock()
-	s.write("coach")
-	s.live(mailboxRetry + mailboxPace)
+	// It counts against the pace as one that landed: of two writes within the pace after it,
+	// only the first brings a copy.
+	puts := s.putsTo(slot)
+	for range 2 {
+		s.write("coach")
+		s.live(mailboxRetry + mailboxAfterWrite)
+	}
+	if got := s.putsTo(slot) - puts; got != 1 {
+		t.Errorf("%d copies went within the pace of one in doubt, not 1", got)
+	}
+	s.live(mailboxPace)
 	if gone := missingBodies(s, owner); len(gone) > 0 {
 		t.Errorf("the owner's copy names bodies the relay doesn't hold: %v", gone)
 	}
