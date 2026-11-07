@@ -98,8 +98,8 @@ goes. When it's done, open a new terminal window for the next steps it lists.
 
 ### Let your coding agent do it
 
-Claude Code can set up Ovenlight for you and put a starter app on your phone. Open it on
-the computer that will run your apps and paste in this prompt:
+Claude Code or Codex can set up Ovenlight for you and put a starter app on your phone.
+Open your agent on the computer that will run your apps and paste in this prompt:
 
 ```text
 Set up Ovenlight on this computer and put its starter app on my phone, following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web apps that run on my own computer, full screen on my phone, through my own Tailscale network.
