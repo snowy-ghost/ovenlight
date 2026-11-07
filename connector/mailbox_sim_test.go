@@ -1603,11 +1603,15 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			}
 		}
 		if m.d.pilot.box.ledger.Read().Rebuilding != nil {
+			regs := m.d.pilot.reg.All()
 			for _, p := range m.phones {
 				slot := slotOf(m.t, p.device)
 				// A copy that landed in a round whose settle was lost isn't known to have landed,
-				// and goes again after the index that ends the rebuild drops it.
-				if s := m.slots[slot]; p.gone < 0 && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && f.box[slot] != nil && !listed[slot] {
+				// and goes again after the index that ends the rebuild drops it. A slot is live
+				// while a registration that reaches the app has its key, and one that isn't has
+				// its copy go unnamed (the redesign doc's "What the relay should hold", 6).
+				live := slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
+				if s := m.slots[slot]; p.gone < 0 && live && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && f.box[slot] != nil && !listed[slot] {
 					m.fail("an index drops slot %s, whose copy landed since the ledger started over (index invariant)", slot)
 					return nil
 				}
