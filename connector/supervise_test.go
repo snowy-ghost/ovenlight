@@ -439,7 +439,8 @@ func TestLoginEnv(t *testing.T) {
 func TestWithLocalBin(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".local", "bin")
-	if got := withLocalBin("/usr/bin:/bin", home); got != "/usr/bin:/bin" {
+	pathOf := func(path, home string) string { return withLocalBin([]string{"HOME=" + home, "PATH=" + path})[1] }
+	if got := pathOf("/usr/bin:/bin", home); got != "PATH=/usr/bin:/bin" {
 		t.Errorf("without the folder: %q", got)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -450,14 +451,36 @@ func TestWithLocalBin(t *testing.T) {
 		dir + ":/usr/bin:/bin":      dir + ":/usr/bin:/bin",
 		"/usr/bin:" + dir + ":/bin": "/usr/bin:" + dir + ":/bin",
 	} {
-		if got := withLocalBin(path, home); got != want {
+		if got := pathOf(path, home); got != "PATH="+want {
 			t.Errorf("withLocalBin(%q) = %q, want %q", path, got, want)
 		}
 	}
 	for _, h := range []string{"", "rel"} {
-		if got := withLocalBin("/usr/bin", h); got != "/usr/bin" {
+		if got := pathOf("/usr/bin", h); got != "PATH=/usr/bin" {
 			t.Errorf("with HOME %q: %q", h, got)
 		}
+	}
+}
+
+// The connector's own environment, which commands start with while the login shell's
+// can't be read, has ~/.local/bin after its PATH too.
+func TestCommandEnvFallbackHasLocalBin(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	s := newSupervisors(t.TempDir())
+	s.envErr = "nu: reading this login shell's environment isn't supported"
+	env, failed := s.commandEnv()
+	path := ""
+	if i := slices.IndexFunc(env, func(v string) bool { return strings.HasPrefix(v, "PATH=") }); i >= 0 {
+		path = env[i]
+	}
+	if path != "PATH=/usr/bin:/bin:"+dir || failed != s.envErr {
+		t.Errorf("the fallback environment's %q, failed %q", path, failed)
 	}
 }
 

@@ -175,9 +175,34 @@ func (s *supervisors) commandEnv() (env []string, failed string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.env == nil {
-		return os.Environ(), s.envErr
+		return withLocalBin(os.Environ()), s.envErr
 	}
 	return slices.Clone(s.env), ""
+}
+
+// withLocalBin is env with $HOME/.local/bin after its PATH, when that folder exists and
+// PATH lacks it, outside Windows. install.sh links the connector there and coding agents
+// put tools such as Node there, while a terminal's shell often adds it only in ~/.zshrc or
+// ~/.bashrc, which a login shell doesn't read.
+func withLocalBin(env []string) []string {
+	home, path := "", -1
+	for i, v := range env {
+		if value, ok := strings.CutPrefix(v, "HOME="); ok {
+			home = value
+		} else if strings.HasPrefix(v, "PATH=") {
+			path = i
+		}
+	}
+	dir := filepath.Join(home, ".local", "bin")
+	if runtime.GOOS == "windows" || path < 0 || !filepath.IsAbs(home) || slices.Contains(filepath.SplitList(env[path][len("PATH="):]), dir) {
+		return env
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return env
+	}
+	env = slices.Clone(env)
+	env[path] += string(filepath.ListSeparator) + dir
+	return env
 }
 
 // envError is why the login shell's environment can't be read, while it never has been,
