@@ -3242,6 +3242,16 @@ final class AppHostViewTests: XCTestCase {
     }
 }
 
+final class FrontReturnTests: XCTestCase {
+    /// A locked return does its work once: Face ID's prompt makes Ovenlight inactive and active
+    /// again without leaving it.
+    func testOnlyTheFirstActivationAndTheFirstAfterTheBackgroundAreReturns() {
+        var front = FrontReturn()
+        let phases: [ScenePhase] = [.inactive, .active, .inactive, .active, .background, .inactive, .active, .inactive, .active]
+        XCTAssertEqual(phases.map { front.cameBack($0) }, [false, true, false, false, false, false, true, false, false])
+    }
+}
+
 final class AppLoadGateTests: XCTestCase {
     /// A stuck node's screen covers the page, as sign-in's and approval's do, and no waiting
     /// gets past it, so a look for the computer stops there.
