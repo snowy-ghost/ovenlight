@@ -22,6 +22,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
@@ -209,9 +210,10 @@ const noHomeAsRoot = "this runs as root without HOME, so the connector would loo
 // account's: as sudo leaves HOME on a Mac, or su without - the XDG folders. It would run
 // that account's app commands and profile as root, so anything running as that account
 // could take root. Each must be root's own, by path or by file. Without HOME, a folder
-// that falls back to it would be found from the current folder, which can be anyone's, so
-// root goes ahead only off a Mac with both XDG folders set. Without an account for root,
-// as in a scratch container, there's no home to tell its own by, and it goes ahead.
+// that falls back to it would be found from the current folder, so root goes ahead only
+// when that folder is root's alone, as / is where a systemd unit without User= starts, or
+// off a Mac with both XDG folders set. Without an account for root, as in a scratch
+// container, there's no home to tell its own by, and it goes ahead.
 func rootWithAnotherHome(euid int) error {
 	if euid != 0 {
 		return nil // Windows has no euid
@@ -221,7 +223,7 @@ func rootWithAnotherHome(euid int) error {
 		return nil
 	}
 	home, _ := os.UserHomeDir()
-	if home == "" && (runtime.GOOS == "darwin" || os.Getenv("XDG_CONFIG_HOME") == "" || os.Getenv("XDG_STATE_HOME") == "") {
+	if home == "" && (runtime.GOOS == "darwin" || os.Getenv("XDG_CONFIG_HOME") == "" || os.Getenv("XDG_STATE_HOME") == "") && jsonfile.CheckFolderOf(".", 0) != nil {
 		return errors.New(noHomeAsRoot)
 	}
 	dirs := [][3]string{{"HOME", home, root.HomeDir}}

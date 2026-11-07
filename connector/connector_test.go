@@ -448,6 +448,12 @@ func TestBuildSiteManifestThemeNewline(t *testing.T) {
 func TestRootWithAnotherHomeRefused(t *testing.T) {
 	other := t.TempDir()
 	t.Setenv("HOME", other)
+	// A current folder that isn't root's alone, whoever runs the test.
+	elsewhere := t.TempDir()
+	if err := os.Chmod(elsewhere, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(elsewhere)
 	root, err := user.LookupId("0")
 	if err != nil {
 		// No account for root, as in a scratch container: no home to tell its own by.
@@ -466,6 +472,18 @@ func TestRootWithAnotherHomeRefused(t *testing.T) {
 	if err := rootWithAnotherHome(0); err == nil || err.Error() != noHomeAsRoot {
 		t.Errorf("root without HOME: %v", err)
 	}
+	// In a folder that's root's alone, as / is where a systemd unit without User= starts,
+	// the files found from it are root's; in one others may write into, they aren't.
+	t.Run("current folder", func(t *testing.T) {
+		t.Chdir("/")
+		if err := rootWithAnotherHome(0); err != nil {
+			t.Errorf("root without HOME in /: %v", err)
+		}
+		t.Chdir("/tmp")
+		if err := rootWithAnotherHome(0); err == nil || err.Error() != noHomeAsRoot {
+			t.Errorf("root without HOME in /tmp: %v", err)
+		}
+	})
 	t.Setenv("HOME", root.HomeDir)
 	if err := rootWithAnotherHome(0); err != nil {
 		t.Errorf("root with its own home: %v", err)
