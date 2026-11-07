@@ -596,7 +596,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		d.sh.nameTaken[link] >= maxNameTaken*groupInviteDevices && d.sh.st.personOfDevice(caller.DeviceID) == "") {
 		err = errNotInvited
 	} else {
-		guests := len(d.sh.st.Guests)
+		guests := slices.Clone(d.sh.st.Guests)
 		inv, g, fresh, err = d.sh.st.claimInvite(keyHash, app.Slug, apps, caller, time.Now(), body.Name, cfg.OwnerLabel)
 		if errors.As(err, new(errJoinNameTaken)) {
 			if d.sh.nameTaken == nil {
@@ -609,7 +609,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 			if err = d.sh.saveLocked(); err != nil {
 				// Undone, so the phone's retry claims again and is saved, rather than
 				// finding a claim only memory holds.
-				d.sh.st.Guests, *inv = d.sh.st.Guests[:guests], was
+				d.sh.st.Guests, *inv = guests, was
 			}
 		}
 	}

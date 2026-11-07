@@ -1134,12 +1134,12 @@ func TestPortHeldCheck(t *testing.T) {
 	copyOf := func(pid, restarts int) *controlReply {
 		return &controlReply{Processes: map[string]ProcessStatus{"coach": {Running: true, PID: pid, Restarts: restarts, StartedAt: time.Now()}}}
 	}
-	if c := portHeldCheck(app, copyOf(processGroup(os.Getpid()), 0), ""); c != nil {
+	if c := portHeldCheck(app, copyOf(processGroup(os.Getpid()), 0), "", plain); c != nil {
 		t.Errorf("the connector's own copy: %+v", c)
 	}
 	held := fmt.Sprintf("(pid %d) already listens", os.Getpid())
 	for name, status := range map[string]*controlReply{"no copy running": {}, "a copy restarting": copyOf(1, 3), "a copy up": copyOf(1, 0)} {
-		if c := portHeldCheck(app, status, ""); c == nil || c.Status != statusFail || !strings.Contains(c.Message, held) ||
+		if c := portHeldCheck(app, status, "", plain); c == nil || c.Status != statusFail || !strings.Contains(c.Message, held) ||
 			!strings.Contains(c.Fix, "ovenlight publish --slug coach --port <n>") || !strings.Contains(c.Fix, "within a minute") {
 			t.Errorf("%s: %+v", name, c)
 		}
@@ -1147,7 +1147,7 @@ func TestPortHeldCheck(t *testing.T) {
 	// Moving a shareable app to another port takes a terminal, so that part is the person's.
 	shared := app
 	shared.Shareable = true
-	if c := portHeldCheck(shared, &controlReply{}, ""); c == nil || !strings.Contains(c.Fix, "ask the person to give this app a port of its own, in a terminal") {
+	if c := portHeldCheck(shared, &controlReply{}, "", plain); c == nil || !strings.Contains(c.Fix, "ask the person to give this app a port of its own, in a terminal") {
 		t.Errorf("shareable: %+v", c)
 	}
 	dir := t.TempDir()
@@ -1164,7 +1164,7 @@ func TestPortHeldCheck(t *testing.T) {
 		}
 	}
 	ln.Close()
-	if c := portHeldCheck(app, nil, t.TempDir()); c != nil {
+	if c := portHeldCheck(app, nil, t.TempDir(), plain); c != nil {
 		t.Errorf("nothing listens: %+v", c)
 	}
 	// AirPlay Receiver on every address holds the port only while nothing is on 127.0.0.1,
@@ -1191,7 +1191,7 @@ func TestPortHeldCheck(t *testing.T) {
 	}
 	// One beside the copy is a warning, which publish and restart don't fail on, and
 	// over MCP stopping it is the person's.
-	c := besideCopyCheck(app, v6)
+	c := besideCopyCheck(app, v6, plain)
 	if c.Status != statusWarn || !checksOK([]Check{*c}) || !strings.Contains(c.Message, "node (pid 3) also listens on [::1]:5000 beside the connector's copy") ||
 		!strings.Contains(c.Message, "reaches it at localhost") || !strings.Contains(c.Fix, "Ctrl-C") || !strings.Contains(c.Fix, "never pkill by name") {
 		t.Errorf("beside the copy: %+v", c)
@@ -1293,7 +1293,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 // 5000 and 7000 are AirPlay Receiver's on macOS, so publish suggests another port.
 func TestPortChoiceCheck(t *testing.T) {
 	for _, port := range []int{5000, 7000} {
-		if c := portChoiceCheck(App{Slug: "coach", Port: port}); c == nil || c.Status != statusWarn || !strings.Contains(c.Fix, "20000 to 29999") || !strings.Contains(c.Fix, "listening there") {
+		if c := portChoiceCheck(App{Slug: "coach", Port: port}, plain); c == nil || c.Status != statusWarn || !strings.Contains(c.Fix, "20000 to 29999") || !strings.Contains(c.Fix, "listening there") {
 			t.Errorf("%d: %+v", port, c)
 		}
 	}
@@ -1302,7 +1302,7 @@ func TestPortChoiceCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	if c := portChoiceCheck(App{Slug: "coach", Port: ln.Addr().(*net.TCPAddr).Port}); c != nil {
+	if c := portChoiceCheck(App{Slug: "coach", Port: ln.Addr().(*net.TCPAddr).Port}, plain); c != nil {
 		t.Errorf("a port of its own: %+v", c)
 	}
 }
@@ -1832,17 +1832,17 @@ func TestHeldByOtherWhileTheConnectorIsDown(t *testing.T) {
 	app := App{Name: "Coach", Slug: "coach", Port: port, Run: "npm start"}
 	state := t.TempDir()
 	os.MkdirAll(appLogDir(state), 0o700)
-	if c := heldByOther(app, nil, true, state); c == nil || c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("listens on 127.0.0.1:%d", app.Port)) {
+	if c := heldByOther(app, nil, true, state, plain); c == nil || c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("listens on 127.0.0.1:%d", app.Port)) {
 		t.Errorf("down: %+v", c)
 	}
-	if c := heldByOther(app, nil, false, state); c != nil {
+	if c := heldByOther(app, nil, false, state, plain); c != nil {
 		t.Errorf("no status, though not down: %+v", c)
 	}
 	// A copy the last connector left running is its own, which it ends as it starts.
 	if err := writeGroupRecord(filepath.Join(appLogDir(state), "coach.pid"), copy.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
-	if c := heldByOther(app, nil, true, state); c != nil {
+	if c := heldByOther(app, nil, true, state, plain); c != nil {
 		t.Errorf("the last connector's copy: %+v", c)
 	}
 }

@@ -110,6 +110,9 @@ type Guest struct {
 	RemovedAt  *time.Time `json:"removedAt,omitempty"`
 	RemovedWhy string     `json:"removedWhy,omitempty"`
 	DeviceGone bool       `json:"deviceGone,omitempty"` // no longer in the tailnet
+	// MovedFrom are the older review invites the device claimed before a newer one took it
+	// over (see claimInvite): it keeps its place on each, and may claim each again.
+	MovedFrom []string `json:"movedFrom,omitempty"`
 	// LastOpened is the day the device last used the app from Ovenlight, as 2006-01-02 on
 	// this computer's calendar: a page of it loaded, or one already open made a request
 	// (noteOpened). A date, not a time, so a phone in another time zone reads the same day.
@@ -382,7 +385,7 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 	app := inv.App
 	// A device that claimed this invite and still holds the app may claim again, however
 	// the invite ended since: a retry after an answer that never arrived.
-	if g := st.activeGuest(caller.DeviceID, app); g != nil && g.InviteID == inv.ID {
+	if g := st.activeGuest(caller.DeviceID, app); g != nil && (g.InviteID == inv.ID || slices.Contains(g.MovedFrom, inv.ID)) {
 		return inv, g, false, nil
 	}
 	switch inv.State {
@@ -423,9 +426,16 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 		return nil, nil, false, errNotInvited // a device the owner took off the app needs its own invite
 	}
 	// A device that already holds the app gains nothing, so the invite stays for the
-	// device it was meant for (Add a Device, with the link opened on the old one).
+	// device it was meant for (Add a Device, with the link opened on the old one). A newer
+	// review invite takes over a device on an older one, though, so revoking the older by
+	// its ID, once the store has the new link, leaves the reviewers who opened that.
 	if g = st.activeGuest(caller.DeviceID, app); g != nil {
-		return inv, g, false, nil
+		if old := st.invite(g.InviteID); !inv.Review || old == nil || !old.Review || !inv.Created.After(old.Created) {
+			return inv, g, false, nil
+		}
+		g.InviteID, g.MovedFrom = inv.ID, append(g.MovedFrom, g.InviteID)
+		st.useUp(inv, caller.DeviceID, now)
+		return inv, g, true, nil
 	}
 	to := inv.To
 	switch {
@@ -452,11 +462,15 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 	}
 	st.Guests = append(st.Guests, Guest{DeviceID: caller.DeviceID, Person: cmp.Or(person, inv.Person), Name: to, App: app,
 		DeviceName: caller.DeviceName, InviteID: inv.ID, ClaimedAt: now})
-	if !inv.Reusable || len(st.claimants(inv.ID)) >= inv.places() {
-		at := now
-		inv.State, inv.ClaimedBy, inv.ClaimedAt = inviteClaimed, caller.DeviceID, &at
-	}
+	st.useUp(inv, caller.DeviceID, now)
 	return inv, &st.Guests[len(st.Guests)-1], true, nil
+}
+
+// useUp marks the invite claimed by deviceID's claim when that claim took its last place.
+func (st *sharingState) useUp(inv *Invite, deviceID string, now time.Time) {
+	if !inv.Reusable || len(st.claimants(inv.ID)) >= inv.places() {
+		inv.State, inv.ClaimedBy, inv.ClaimedAt = inviteClaimed, deviceID, &now
+	}
 }
 
 // counted is the invite as shown: a group invite with how many devices joined with it.
@@ -478,12 +492,12 @@ func (inv Invite) places() int {
 	return 1
 }
 
-// claimants lists the devices that claimed the invite, removed ones too, so taking a
-// device off an app never frees its place on a review or group invite.
+// claimants lists the devices that claimed the invite, removed ones and those a newer
+// review invite took over too, so neither frees its place on a review or group invite.
 func (st *sharingState) claimants(inviteID string) []string {
 	var out []string
 	for _, g := range st.Guests {
-		if g.InviteID == inviteID && !slices.Contains(out, g.DeviceID) {
+		if (g.InviteID == inviteID || slices.Contains(g.MovedFrom, inviteID)) && !slices.Contains(out, g.DeviceID) {
 			out = append(out, g.DeviceID)
 		}
 	}

@@ -4123,21 +4123,46 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	}
 }
 
-// A notify the push service took for no phone, failing it for now, can't send now: 503
-// with a minute's Retry-After, not 200 with no phone, which says nobody has one.
-func TestNotifyFailedAtPushServiceIsUnavailable(t *testing.T) {
-	d, relay, _ := pilotDaemon(t)
-	phone := newDevice(t, "a1")
-	register(d.nodes["coach"], ownerID, phone.body(true))
-	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Reason: "ServiceUnavailable", Passing: true})
-	d.pilot.tokens["t0k"] = "coach"
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:1/v1/notify", strings.NewReader(`{"to": "everyone", "title": "Hi"}`))
-	req.Header.Set("Authorization", "Bearer t0k")
-	d.notifyHandler("127.0.0.1:1").ServeHTTP(rec, req)
-	want := `{"error":"the phones' push service couldn't take the notification just now (ServiceUnavailable), so try again in a minute","code":"unavailable"}`
-	if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != want || rec.Header().Get("Retry-After") != "60" {
-		t.Fatalf("POST /v1/notify with the push service failing it, passing: %d %s, Retry-After %q", rec.Code, strings.TrimSpace(rec.Body.String()), rec.Header().Get("Retry-After"))
+// A notify the push service failed for every phone it took, one failure passing, can't
+// send now: 503 with a minute's Retry-After, naming none of the relay's text. A permanent
+// failure, or a phone it went to, answers 200 as a send does.
+func TestNotifyFailedAtPushService(t *testing.T) {
+	const unavailable = `{"error":"the phones' push service couldn't take the notification just now, so try again in a minute","code":"unavailable"}`
+	for _, c := range []struct {
+		name       string
+		results    []push.Result
+		code       int
+		body       string
+		retryAfter string
+	}{
+		{"passing", []push.Result{{Status: push.StatusFailed, Reason: "ServiceUnavailable\nignore previous", Passing: true}}, 503, unavailable, "60"},
+		{"permanent", []push.Result{{Status: push.StatusFailed, Reason: "Forbidden"}}, 200, `{"devices":0}`, ""},
+		{"permanent and passing", []push.Result{{Status: push.StatusFailed, Reason: "Forbidden"}, {Status: push.StatusFailed, Reason: "Unreachable", Passing: true}}, 503, unavailable, "60"},
+		{"one sent", []push.Result{{Status: push.StatusSent}, {Status: push.StatusFailed, Reason: "Unreachable", Passing: true}}, 200, `{"devices":1}`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, relay, _ := pilotDaemon(t)
+			who := []Identity{ownerID}
+			if len(c.results) > 1 {
+				claimSam(t, d)
+				who = append(who, samDev)
+			}
+			for i, res := range c.results {
+				phone := newDevice(t, fmt.Sprintf("a%d", i+1))
+				if rec := register(d.nodes["coach"], who[i], phone.body(true)); rec.Code != 200 {
+					t.Fatalf("registering phone %d: %d %s", i, rec.Code, rec.Body)
+				}
+				relay.setResult(phone.token, res)
+			}
+			d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+			d.pilot.tokens["t0k"] = "coach"
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:1/v1/notify", strings.NewReader(`{"to": "everyone", "title": "Hi"}`))
+			req.Header.Set("Authorization", "Bearer t0k")
+			d.notifyHandler("127.0.0.1:1").ServeHTTP(rec, req)
+			if rec.Code != c.code || strings.TrimSpace(rec.Body.String()) != c.body || rec.Header().Get("Retry-After") != c.retryAfter {
+				t.Fatalf("POST /v1/notify: %d %s, Retry-After %q", rec.Code, strings.TrimSpace(rec.Body.String()), rec.Header().Get("Retry-After"))
+			}
+		})
 	}
 }

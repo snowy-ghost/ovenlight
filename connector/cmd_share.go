@@ -112,7 +112,7 @@ func cmdShare(args []string) error {
 		if len(pos) > 0 {
 			return errors.New("usage: ovenlight share --cancel <id>")
 		}
-		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share-cancel", ID: *cancelID}, 30*time.Second)
+		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share-cancel", ID: *cancelID}, time.Minute)
 		if err != nil {
 			return daemonRequired(p, err)
 		}
