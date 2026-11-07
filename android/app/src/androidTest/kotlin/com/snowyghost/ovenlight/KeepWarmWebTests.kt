@@ -6,7 +6,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -73,7 +72,7 @@ private class Browser(private val context: Context) {
             WebView(context).also { view ->
                 WebViewCompat.setProfile(view, profile)
                 WebViewSetup.configure(view)
-                view.webViewClient = object : WebViewClient() {
+                view.webViewClient = object : TestWebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         pages[request.url.toString()]?.let { return WebResourceResponse("text/html", "utf-8", it.byteInputStream()) }
                         return server?.answer(request)
@@ -370,7 +369,12 @@ class TypingTests {
     @Test
     fun testSeesFieldsInComponentsAndFrames() {
         webViewReady()
-        val view = onMain { WebView(ApplicationProvider.getApplicationContext()).also(WebViewSetup::configure) }
+        val view = onMain {
+            WebView(ApplicationProvider.getApplicationContext()).also { view ->
+                WebViewSetup.configure(view)
+                view.webViewClient = TestWebViewClient()
+            }
+        }
         try {
             val html = """
                 <input id="text"><button id="button">Go</button><div id="host"></div>

@@ -869,7 +869,7 @@ class WebViewPoolTests {
         }
         // Every view goes through the proxy, so the test server plays it.
         useProxy("http://127.0.0.1:${server.localPort}")
-        val view = onMain { WebView(context).apply { webViewClient = WebViewClient() } }
+        val view = onMain { WebView(context).apply { webViewClient = TestWebViewClient() } }
         try {
             val page = "http://localhost:${server.localPort}/share"
             onMain { view.loadUrl("$page?text=Soup", mapOf(ShareTarget.header to "1")) }
@@ -919,7 +919,7 @@ class WebViewPoolTests {
         val finished = CopyOnWriteArrayList<Pair<String, String?>>()
         val view = onMain {
             WebView(context).apply {
-                webViewClient = object : WebViewClient() {
+                webViewClient = object : TestWebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, asked: WebResourceRequest): WebResourceResponse? {
                         if (asked.isForMainFrame) request.set(AppPage.withoutFragment(asked.url.toString()) to asked.method)
                         return null

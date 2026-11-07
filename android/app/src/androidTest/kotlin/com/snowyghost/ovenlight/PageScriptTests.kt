@@ -6,7 +6,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.webkit.WebMessageCompat
@@ -119,7 +118,7 @@ class PageScriptTests {
         onMain {
             view = WebView(context)
             WebViewSetup.configure(view)
-            view.webViewClient = object : WebViewClient() {
+            view.webViewClient = object : TestWebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = bridge.documentStarted()
                 override fun onPageFinished(view: WebView, url: String?) = bridge.documentFinished()
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = when (request.url.toString()) {

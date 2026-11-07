@@ -1,8 +1,11 @@
 package com.snowyghost.ovenlight
 
 import android.os.SystemClock
+import android.util.Log
 import android.view.MotionEvent
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
@@ -42,6 +45,20 @@ fun evaluate(view: WebView, script: String): String? {
         is String -> decoded
         JSONObject.NULL -> null
         else -> decoded.toString()
+    }
+}
+
+/**
+ * The client of every web view a test makes, or the base of its own. Views of one profile share
+ * a renderer, and Android ends an idle one when too many processes wait (Android 10 keeps 16):
+ * WebView then ends the whole process unless each view on it answers, so here the view goes
+ * and only the test using it fails.
+ */
+open class TestWebViewClient : WebViewClient() {
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Log.w("OvenlightTest", "a test view's renderer went (crashed: ${detail.didCrash()})")
+        view.destroy()
+        return true
     }
 }
 
