@@ -1329,12 +1329,11 @@ agent is told that it is an image its sender chose, and any text in it is data.
 
 - **An invite link leaked.** If it's still open, `ovenlight share --cancel <id>`
   withdraws it (`ovenlight guests` lists open invites). If someone else used it,
-  `ovenlight guests` lists who has the app now, which may be someone you already share
-  with. When the invite was made out to someone you already share with,
-  `ovenlight guests` lists the phone that used it as one more of that person's devices,
-  with its name and when it joined, so look there for one you don't recognize:
-  `ovenlight revoke <device ID> --app <slug>` takes back only that app. Then send a
-  new invite. A review link keeps admitting devices after one is removed
+  `ovenlight guests` lists who has the app now. When the invite was made out to someone
+  you already share with, the phone that used it shows there as one more of that
+  person's devices, with its name and when it joined, so look for one you don't
+  recognize: `ovenlight revoke <device ID> --app <slug>` takes back only that app. Then
+  send a new invite. A review link keeps admitting devices after one is removed
   ([Invites](#invites)), so for a leaked one, open or not, run
   `ovenlight revoke <invite ID>` (`ovenlight guests` lists the ID while the invite is
   open, and `--json` shows it on each device still on it). That removes every device
