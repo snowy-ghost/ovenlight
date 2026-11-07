@@ -22,7 +22,7 @@ The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wher
 `ovenlight` or `node` isn't found below, start the command with
 `PATH="$HOME/.local/bin:$PATH"`.
 
-A Mac without Apple's developer tools has no `python3`, and running it opens a dialog
+A Mac without Apple's developer tools can't run `python3`: running it opens a dialog
 offering to install them, so use shell tools such as `grep`, `sed` and `shasum`.
 
 On Windows, the install needs an administrator PowerShell, which you can't open. Give the
@@ -39,10 +39,11 @@ The starter app needs Node 22.13 or later. If `node --version` is older or missi
 - Otherwise, without sudo: download Node 24's `.tar.gz` for this system (not the
   `.tar.xz`, since a minimal Linux may have no `xz`) from
   https://nodejs.org/dist/latest-v24.x/, check it against `SHASUMS256.txt` there, unpack
-  it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and add
-  `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (usually
-  `~/.zprofile` on a Mac and `~/.profile` on Linux). The connector starts apps with the
-  login shell's PATH, which `~/.zshrc` and `~/.bashrc` don't set.
+  it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and,
+  unless it's there already, add `export PATH="$HOME/.local/bin:$PATH"` to the login
+  shell's profile (usually `~/.zprofile` on a Mac and `~/.profile` on Linux). The
+  connector starts apps with the login shell's PATH, which `~/.zshrc` and `~/.bashrc`
+  don't set.
 
 On Windows, ask the person to install Node's LTS from https://nodejs.org.
 
