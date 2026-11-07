@@ -431,8 +431,7 @@ func discover(ctx context.Context, client *http.Client, upstream *url.URL) (*dis
 }
 
 // fetch returns u's body and the URL its redirects ended at. It asks as the proxy does,
-// with X-Forwarded-Proto: https, over the plain http the app answers on 127.0.0.1, and the
-// URL it returns is https, so links the app builds from that scheme stay on the app.
+// with X-Forwarded-Proto: https, over the plain http the app answers on 127.0.0.1.
 func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, *url.URL, error) {
 	dial := *u
 	dial.Scheme = "http"
@@ -450,9 +449,7 @@ func fetch(ctx context.Context, client *http.Client, u *url.URL) ([]byte, *url.U
 		return nil, nil, statusError{resp.Request.URL.Path, resp.Status, resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody))
-	final := *resp.Request.URL
-	final.Scheme = "https"
-	return body, &final, err
+	return body, resp.Request.URL, err
 }
 
 // statusError is an answer outside 2xx.
