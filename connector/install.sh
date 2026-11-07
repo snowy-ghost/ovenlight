@@ -54,16 +54,20 @@ bin="$support/bin/ovenlight"
 # The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME
 # on Linux). If the loaded one runs a binary from another place, this install would stop that
 # connector and leave it unable to start, so it changes nothing.
-# The refusal prints the uninstall that works: uninstall.sh with the variable that places
-# the running binary, worked out from its path.
+# The refusal prints the uninstall that works: uninstall.sh with what places the running
+# binary, worked out from its path as uninstall.sh's refuse_foreign does.
 if [ "$os" = Darwin ]; then
   running="$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*program = //p' | head -n 1)"
-  place="HOME=$(printf %q "${running%/Library/Application Support/ovenlight/bin/ovenlight}")"
 else
   running="$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null | sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' | head -n 1)"
-  place="XDG_STATE_HOME=$(printf %q "${running%/ovenlight/bin/ovenlight}")"
 fi
 if [ -n "$running" ] && [ "$running" != "$bin" ]; then
+  case "$running" in
+  *"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${running%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
+  */.local/state/ovenlight/bin/ovenlight)
+    place="HOME=$(printf %q "${running%/.local/state/ovenlight/bin/ovenlight}")${XDG_STATE_HOME:+ XDG_STATE_HOME=}${XDG_CONFIG_HOME:+ XDG_CONFIG_HOME=}" ;;
+  *) place="XDG_STATE_HOME=$(printf %q "${running%/ovenlight/bin/ovenlight}")" ;;
+  esac
   cat >&2 <<EOF
 install.sh: the connector for this login already runs from $running, and this install
 would replace it with $bin, so it changed nothing. That happens when HOME

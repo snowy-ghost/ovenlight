@@ -10,10 +10,11 @@ import (
 )
 
 // TestInstallScriptsKeepAnotherInstallsService runs install.sh and uninstall.sh as a login
-// whose service already runs a binary from another HOME. Both must refuse, change nothing
-// and print the uninstall that works, which then goes ahead, since the service name is one
-// per login. When the service runs this HOME's own binary, or none is loaded, both go
-// ahead. launchctl, systemctl and uname are stubs printing their real formats, and the
+// whose service already runs a binary from another HOME (or, on Linux, another
+// XDG_STATE_HOME). Both must refuse, change nothing and print the uninstall that works,
+// which then goes ahead, since the service name is one per login. From another HOME it
+// removes that home's link and, with --purge, that home's config, not this one's. When the
+// service runs this HOME's own binary, or none is loaded, both go ahead. launchctl, systemctl and uname are stubs printing their real formats, and the
 // installed binary a stub too, each logging its calls. HOME has a space in it.
 func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
@@ -21,7 +22,10 @@ func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	}
 	for _, system := range []string{"Darwin", "Linux"} {
 		for _, script := range []string{"install.sh", "uninstall.sh"} {
-			for _, service := range []string{"foreign", "own", "none"} {
+			for _, service := range []string{"foreign", "foreign-state", "own", "none"} {
+				if service == "foreign-state" && system != "Linux" {
+					continue
+				}
 				t.Run(system+"/"+script+"/"+service, func(t *testing.T) { testServiceOwner(t, system, script, service) })
 			}
 		}
@@ -57,6 +61,22 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 		running = own
 	case "foreign":
 		running = installed(filepath.Join(dir, "other home"))
+	case "foreign-state":
+		running = filepath.Join(dir, "other state", "ovenlight/bin/ovenlight")
+	}
+	foreign := strings.HasPrefix(service, "foreign")
+	// Each home's config, and the other home's link to its binary.
+	mine, theirs := filepath.Join(home, ".config/ovenlight"), filepath.Join(dir, "other home", ".config/ovenlight")
+	theirLink := filepath.Join(dir, "other home", ".local/bin/ovenlight")
+	for _, d := range []string{mine, theirs, filepath.Dir(theirLink)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if service == "foreign" {
+		if err := os.Symlink(running, theirLink); err != nil {
+			t.Fatal(err)
+		}
 	}
 	log := `echo "$(basename "$0") $*" >> ` + sq(calls) + "\n"
 	// An installed binary that logs, which a refused uninstall must leave as it is, uncalled.
@@ -85,13 +105,17 @@ exit 0
 	writeExec(t, filepath.Join(stubs, "xattr"), "#!/bin/sh\nexit 0\n")
 
 	env := []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C"}
-	cmd := exec.Command("bash", filepath.Join(release, script))
+	args := []string{filepath.Join(release, script)}
+	if script == "uninstall.sh" {
+		args = append(args, "--purge")
+	}
+	cmd := exec.Command("bash", args...)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	got, _ := os.ReadFile(calls)
 	changes := []string{"bootout", "bootstrap", "kickstart", "restart", "enable", "disable", "daemon-reload"}
 
-	if service != "foreign" {
+	if !foreign {
 		if err != nil {
 			t.Fatalf("%s refused with the service %s: %v\n%s", script, service, err, out)
 		}
@@ -117,6 +141,9 @@ exit 0
 	if b, err := os.ReadFile(own); err != nil || string(b) != binary {
 		t.Errorf("%s touched %s: %v", script, own, err)
 	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Errorf("%s removed %s: %v", script, mine, err)
+	}
 	if script == "install.sh" {
 		for _, p := range []string{filepath.Join(home, "Library/LaunchAgents"), filepath.Join(home, ".config/systemd"), filepath.Join(home, ".local/bin")} {
 			if _, err := os.Stat(p); err == nil {
@@ -127,7 +154,7 @@ exit 0
 	// The refusal's last line is the uninstall that works, which goes ahead from this login.
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	again := strings.TrimSpace(lines[len(lines)-1])
-	if !strings.HasSuffix(again, "/release/uninstall.sh") {
+	if !strings.HasSuffix(strings.TrimSuffix(again, " --purge"), "/release/uninstall.sh") {
 		t.Fatalf("%s's refusal doesn't end with the uninstall to run:\n%s", script, out)
 	}
 	os.Remove(calls)
@@ -138,6 +165,20 @@ exit 0
 	}
 	if got, _ := os.ReadFile(calls); !containsAny(string(got), changes) {
 		t.Errorf("%s didn't change the service:\n%s", again, got)
+	}
+	if service != "foreign" {
+		return
+	}
+	if _, err := os.Lstat(theirLink); err == nil {
+		t.Errorf("%s left the other home's link %s", again, theirLink)
+	}
+	if script == "uninstall.sh" {
+		if _, err := os.Stat(mine); err != nil {
+			t.Errorf("%s purged this home's config %s: %v", again, mine, err)
+		}
+		if _, err := os.Stat(theirs); err == nil {
+			t.Errorf("%s left the other home's config %s", again, theirs)
+		}
 	}
 }
 
