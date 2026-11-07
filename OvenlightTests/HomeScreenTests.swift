@@ -353,5 +353,10 @@ final class TapAndVoiceOverTests: XCTestCase {
         defer { Announcer.post = post }
         XCTAssertNoThrow(try frame(of: "Removing", in: WorkingIndicator("Removing")))
         XCTAssertEqual(said, ["Removing"])
+
+        // In a row, which isn't built while scrolled off, the page says it instead.
+        said = []
+        XCTAssertNoThrow(try frame(of: "Removing", in: WorkingIndicator("Removing", announces: false)))
+        XCTAssertEqual(said, [])
     }
 }

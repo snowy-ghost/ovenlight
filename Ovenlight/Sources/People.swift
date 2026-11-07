@@ -236,6 +236,8 @@ struct SharingPersonView: View {
     @State private var removing: Removal?
     @State private var moving: Moving?
     @State private var working = false
+    /// Said and shown while a removal is under way.
+    private static let removalLabel = "Removing"
     @State private var error: String?
 
     /// A device "This Is Someone Else" moves, and when it joined when they have several, with
@@ -326,7 +328,7 @@ struct SharingPersonView: View {
                 }
                 Section {
                     if working {
-                        HStack { Spacer(); WorkingIndicator("Removing"); Spacer() }
+                        HStack { Spacer(); WorkingIndicator(Self.removalLabel, announces: false); Spacer() }
                     } else {
                         if devices.count == 1, let device = devices.first?.first?.deviceId, machine.guests.canMove(devices[0]) {
                             Button(SharingCopy.thisIsSomeoneElse) { moving = Moving(machine: machine, person: person, deviceID: device) }
@@ -345,6 +347,8 @@ struct SharingPersonView: View {
         .ovenlightGroupedBackground()
         .navigationTitle(person?.name ?? "")
         .announcing(error)
+        // The page says it, since the row with the spinner may be scrolled off and not built.
+        .announcing(working ? Self.removalLabel : nil)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             error = nil

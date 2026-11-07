@@ -239,15 +239,20 @@ private struct LightCone: View, Animatable {
 }
 
 /// A change under way, in place of the control that started it, which had VoiceOver's focus:
-/// `label` names the spinner and is said as the change starts.
+/// `label` names the spinner and is said as the change starts, unless the page says it
+/// (`announces: false`, for a row that isn't built while scrolled off).
 struct WorkingIndicator: View {
     let label: String
-    init(_ label: String) { self.label = label }
+    let announces: Bool
+    init(_ label: String, announces: Bool = true) {
+        self.label = label
+        self.announces = announces
+    }
 
     var body: some View {
         ProgressView()
             .accessibilityLabel(label)
-            .announcing(label, initially: true)
+            .announcing(announces ? label : nil, initially: true)
     }
 }
 
