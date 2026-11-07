@@ -1098,9 +1098,12 @@ private struct FeedbackDetail: View {
                 .foregroundStyle(Color.secondaryText)
                 if item.hasScreenshot {
                     if shots.failed(item.id, .screen) {
-                        Text("Couldn’t load the screenshot.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondaryText)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Couldn’t load the screenshot.")
+                                .font(.footnote)
+                                .foregroundStyle(Color.secondaryText)
+                            Button("Try Again") { Task { await shots.load(item.id, .screen, from: machine) } }
+                        }
                     } else if let image = shots.image(item.id, .screen) ?? shots.image(item.id, .thumbnail) {
                         // The list's thumbnail, the same shape, until the sharp one arrives.
                         Image(uiImage: image)
