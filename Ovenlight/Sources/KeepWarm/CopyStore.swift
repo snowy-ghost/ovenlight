@@ -170,17 +170,25 @@ struct CopyStore: Sendable {
     /// The store's copy, unless there's none, it's too old, which is then deleted, or it was
     /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
-        guard let data = try? Data(contentsOf: copyFile(storeID)),
-              let file = try? JSONSerialization.jsonObject(with: data.shallowJSON(limit: Self.fileDepth)) as? [String: Any],
-              let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
-              let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
-              let manifest = CopyManifest.decode(manifestData), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
+        guard let (fetched, manifest, raw) = readCopy(storeID) else { return nil }
         guard Self.young(fetched, now: now) else {
             expire(storeID, now: now)
             return nil
         }
         let whoami = (raw as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
         return Copy(manifest: manifest, whoami: whoami, directory: directory(for: storeID))
+    }
+
+    /// The store's copy file as `commit` wrote it, whatever its age: when it was fetched, its
+    /// manifest, and the manifest as it came. Nil when there's none, it can't be read, or it
+    /// was built for someone else.
+    private func readCopy(_ storeID: UUID) -> (fetched: Date, manifest: CopyManifest, raw: Any)? {
+        guard let data = try? Data(contentsOf: copyFile(storeID)),
+              let file = try? JSONSerialization.jsonObject(with: data.shallowJSON(limit: Self.fileDepth)) as? [String: Any],
+              let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
+              let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
+              let manifest = CopyManifest.decode(manifestData), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
+        return (fetched, manifest, raw)
     }
 
     /// What `warm` reads of `copy.json`, which `commit` checked whole: the dates and the
@@ -316,25 +324,24 @@ struct CopyStore: Sendable {
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
         // Never over a whoami written meanwhile.
         if names, person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
-        collect(storeID, named: Set(manifest.entries.map(\.body)))
+        collect(storeID)
     }
 
-    /// Before a fetch brings `manifest`'s bodies: deletes those neither it nor the copy here
-    /// names, as `Mailbox.stage` does its own, so failed fetches of a changing copy leave one
-    /// copy's worth at most. Never while the copy here can't be read.
-    func collect(_ storeID: UUID, keeping manifest: CopyManifest) {
-        let copy = copy(for: storeID)
-        guard copy != nil || !exists(storeID) else { return }
-        collect(storeID, named: Set((manifest.entries + (copy?.manifest.entries ?? [])).map(\.body)))
-    }
-
-    /// Deletes the bodies `named` leaves out, once no other fetch is under way: one may have
-    /// written or counted on a body for a copy it hasn't saved yet, and a later collection takes
-    /// what this one leaves. Under the lock, so no fetch starts partway through.
-    private func collect(_ storeID: UUID, named: Set<String>) {
+    /// Deletes the bodies neither the copy here nor `manifest`, about to be fetched, names, as
+    /// `Mailbox.stage` does its own, so failed fetches of a changing copy leave one copy's worth
+    /// at most. Never while the copy here can't be read or has aged, nor while another fetch is
+    /// under way: it may have written or counted on a body for a copy it hasn't saved yet, and
+    /// a later collection takes what this one leaves. The copy is read under the lock the
+    /// fetches are counted under, so none commits or starts partway through.
+    func collect(_ storeID: UUID, keeping manifest: CopyManifest? = nil) {
         let folder = directory(for: storeID)
         fetches.withLock { fetches in
             guard fetches[storeID] ?? 0 <= 1 else { return }
+            var named = Set(manifest?.entries.map(\.body) ?? [])
+            if exists(storeID) {
+                guard let copy = readCopy(storeID), Self.young(copy.fetched, now: .now) else { return }
+                named.formUnion(copy.manifest.entries.map(\.body))
+            }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
                 where name != "copy.json" && name != "made" && !named.contains(name) {
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
