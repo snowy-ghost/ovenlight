@@ -357,7 +357,7 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   connector couldn't send it, and 503 `unavailable` when it can't send now: while Pilot
   Light's relay can't be reached or turns the request down for another reason, the
   owner's purchase is in use on its 10 computers, or the app's node or the computer's
-  apps are still starting.
+  apps are still starting, and with `Retry-After` when no phone's send went through.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
   messages an hour to one person and 600 an hour in all.
