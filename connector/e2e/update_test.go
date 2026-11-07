@@ -177,11 +177,7 @@ func (r *updateRig) build(v string, crash bool) {
 		ldflags += " -X main.testCrash=1"
 	}
 	bin := filepath.Join(dir, exeName("ovenlight"))
-	cmd := exec.Command("go", "build", "-trimpath", "-tags", "ovenlight_testkey", "-ldflags", ldflags, "-o", bin, ".")
-	cmd.Dir = ".."
-	if out, err := cmd.CombinedOutput(); err != nil {
-		r.t.Fatalf("building %s: %v\n%s", v, err, out)
-	}
+	buildConnector(r.t, bin, "ovenlight_testkey", "-trimpath", "-ldflags", ldflags)
 	scripts := []string{"install.sh", "uninstall.sh", "systemd/ovenlight.service", "launchd/com.snowyghost.ovenlight.connector.plist"}
 	if runtime.GOOS == "windows" {
 		scripts = []string{"install.ps1", "uninstall.ps1"}

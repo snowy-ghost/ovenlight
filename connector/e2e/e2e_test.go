@@ -67,6 +67,42 @@ func freePort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
+// buildConnector builds the connector at bin as a release builds it, with the tags in
+// build-tags and then extra, and fails unless the binary's build info names every tag in
+// build-tags, as release-connector.sh's checkstamp does, so the e2e tests what ships.
+func buildConnector(t *testing.T, bin, extra string, flags ...string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "build-tags"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := strings.TrimRight(string(b), "\r\n")
+	tags := release
+	if extra != "" {
+		tags += "," + extra
+	}
+	cmd := exec.Command("go", append(append([]string{"build", "-tags", tags}, flags...), "-o", bin, ".")...)
+	cmd.Dir = ".."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building %s: %v\n%s", bin, err, out)
+	}
+	out, err := exec.Command("go", "version", "-m", bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go version -m %s: %v\n%s", bin, err, out)
+	}
+	var built string
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "build" && strings.HasPrefix(f[1], "-tags=") {
+			built = "," + strings.TrimPrefix(f[1], "-tags=") + ","
+		}
+	}
+	for _, tag := range strings.Split(release, ",") {
+		if !strings.Contains(built, ","+tag+",") {
+			t.Fatalf("%s was built without the release tag %s:\n%s", bin, tag, out)
+		}
+	}
+}
+
 func (r *rig) hs(args ...string) []byte {
 	r.t.Helper()
 	out, err := exec.Command(r.hsBin, append([]string{"-c", r.hsConfig}, args...)...).CombinedOutput()
@@ -453,9 +489,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	r := &rig{t: t, dir: dir, hsBin: hsBin, config: filepath.Join(dir, "cfg", "config.json"), state: filepath.Join(dir, "st")}
 
 	r.bin = filepath.Join(dir, "ovenlight")
-	if out, err := exec.Command("go", "build", "-o", r.bin, "..").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	buildConnector(t, r.bin, "")
 	certFile, keyFile := r.writeCerts()
 	r.startHeadscale()
 	r.hs("users", "create", "owner")
