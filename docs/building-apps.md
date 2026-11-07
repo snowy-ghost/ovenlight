@@ -99,7 +99,9 @@ project's folder: run there, `python3 -m http.server`, `express.static(".")` and
 dev server hand anyone who opens the app the data file, the server's code and
 `package.json`. For an app published with `--run`, `check` fails when it can fetch the
 files at the top of the app's folder, or its database files, at `/` or under the folders
-the home page loads assets from.
+the home page loads assets from. In a folder it doesn't read, your home folder itself or one
+macOS asks about first (such as Desktop or Documents), it asks only for `/.env` and
+`/package.json`.
 
 **A frontend build plus an API.** In development, proxy `/api` to the server with
 `server.proxy` in `vite.config.js`. Publish the build: have `npm start` run
