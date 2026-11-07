@@ -22,6 +22,13 @@
   Content-Security-Policy: default-src 'none'; script-src https://ovenlight.app/join.js; style-src 'unsafe-inline'; img-src https://ovenlight.app; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
 
+# The trial's bridge to Claude: the box's address and sign-in code ride in the fragment,
+# under the join page's policy, with connect.js the one script. Search engines leave it out.
+/connect
+  Content-Security-Policy: default-src 'none'; script-src https://ovenlight.app/connect.js; style-src 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex
+
 # The home, support and privacy pages run no script and fetch nothing from elsewhere,
 # so nothing injected into them (Cloudflare's analytics beacon, say) can run either:
 # the site promises no analytics code or tracking. The home page also plays the launch clip.
