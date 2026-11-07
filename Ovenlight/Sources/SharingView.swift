@@ -1179,7 +1179,10 @@ final class ScreenshotCache: ObservableObject {
             client.session.finishTasksAndInvalidate()
         }
         let data = try? await client.screenshot(id)
-        guard let image = await Task.detached(operation: { data.flatMap { Screenshot.image(from: $0, maxPixels: size.rawValue) } }).value else {
+        let image = await Task.detached(operation: { data.flatMap { Screenshot.image(from: $0, maxPixels: size.rawValue) } }).value
+        // A page that went cancels its load: nothing kept, and nothing failed to show when it's back.
+        guard !Task.isCancelled else { return }
+        guard let image else {
             failures.insert(key)
             return
         }
