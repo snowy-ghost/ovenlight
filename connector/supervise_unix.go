@@ -95,7 +95,7 @@ func loginEnv(env []string) ([]string, error) {
 		}
 		return nil, errors.New(shell + ": " + err.Error())
 	}
-	return withLocalBin(login), nil
+	return login, nil
 }
 
 // loginShell is $SHELL, or else zsh, the macOS default, or else sh.

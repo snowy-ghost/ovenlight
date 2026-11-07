@@ -208,6 +208,12 @@ func TestCopyServes(t *testing.T) {
 // started again gets the one read last, and a failed read keeps it.
 func TestSupervisorRunsInTheLoginShellsEnvironment(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
+	home := t.TempDir()
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
 	s, dir := testSupervisors(t, quick)
 	var reads atomic.Int32
 	var login atomic.Pointer[[]string] // nil: the read fails
@@ -235,7 +241,9 @@ func TestSupervisorRunsInTheLoginShellsEnvironment(t *testing.T) {
 		t.Errorf("read the environment %d times for 3 starts", n)
 	}
 	const note = "since the login shell's can't be read: /bin/zsh took over 10s to start. For the person to fix: Make ~/.profile finish within 10 s, without `exit` or `exec`ing another shell, then run ovenlight restart coach."
-	if got := s.envError(); got != "/bin/zsh took over 10s to start" || !strings.Contains(appLog(s, "coach"), note) {
+	// The note names the PATH the command runs with.
+	own := "with PATH " + os.Getenv("PATH") + string(os.PathListSeparator) + localBin + ", since"
+	if got := s.envError(); got != "/bin/zsh took over 10s to start" || !strings.Contains(appLog(s, "coach"), note) || !strings.Contains(appLog(s, "coach"), own) {
 		t.Errorf("envError %q, log:\n%s", got, appLog(s, "coach"))
 	}
 
@@ -377,10 +385,6 @@ func TestMain(m *testing.M) {
 // without what describes the shell itself or would log the connector's nodes in.
 func TestLoginEnv(t *testing.T) {
 	home := t.TempDir()
-	localBin := filepath.Join(home, ".local", "bin")
-	if err := os.MkdirAll(localBin, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TS_AUTHKEY=connector"}
 	profiles := map[string]struct{ file, line string }{
 		"/bin/sh":   {".profile", "echo welcome; PATH=/profile/bin:$PATH; FOO='a b'; TS_CONTROL_URL=x; export PATH FOO TS_CONTROL_URL\n"},
@@ -404,7 +408,7 @@ func TestLoginEnv(t *testing.T) {
 			name, value, _ := strings.Cut(v, "=")
 			vars[name] = value
 		}
-		if err != nil || !strings.HasPrefix(vars["PATH"], "/profile/bin:") || !strings.Contains(vars["PATH"], "/usr/bin") || !strings.HasSuffix(vars["PATH"], ":"+localBin) || vars["FOO"] != "a b" || vars["HOME"] != home {
+		if err != nil || !strings.HasPrefix(vars["PATH"], "/profile/bin:") || !strings.Contains(vars["PATH"], "/usr/bin") || vars["FOO"] != "a b" || vars["HOME"] != home {
 			t.Errorf("%s: %q, %v", shell, got, err)
 		}
 		for _, name := range []string{"PWD", "OLDPWD", "SHLVL", "_", exeVar, "TS_AUTHKEY", "TS_CONTROL_URL"} {
@@ -462,9 +466,9 @@ func TestWithLocalBin(t *testing.T) {
 	}
 }
 
-// The connector's own environment, which commands start with while the login shell's
-// can't be read, has ~/.local/bin after its PATH too.
-func TestCommandEnvFallbackHasLocalBin(t *testing.T) {
+// A command's environment has ~/.local/bin after its PATH, both the login shell's and the
+// connector's own, which commands start with while the login shell's can't be read.
+func TestCommandEnvHasLocalBin(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -475,12 +479,12 @@ func TestCommandEnvFallbackHasLocalBin(t *testing.T) {
 	s := newSupervisors(t.TempDir())
 	s.envErr = "nu: reading this login shell's environment isn't supported"
 	env, failed := s.commandEnv()
-	path := ""
-	if i := slices.IndexFunc(env, func(v string) bool { return strings.HasPrefix(v, "PATH=") }); i >= 0 {
-		path = env[i]
+	if path := pathIn(env); path != "/usr/bin:/bin:"+dir || failed != s.envErr {
+		t.Errorf("the fallback environment's PATH %q, failed %q", path, failed)
 	}
-	if path != "PATH=/usr/bin:/bin:"+dir || failed != s.envErr {
-		t.Errorf("the fallback environment's %q, failed %q", path, failed)
+	s.env, s.envErr = []string{"HOME=" + home, "PATH=/profile/bin"}, ""
+	if env, _ := s.commandEnv(); pathIn(env) != "/profile/bin:"+dir || s.env[1] != "PATH=/profile/bin" {
+		t.Errorf("the login shell's environment: %q, read %q", env, s.env)
 	}
 }
 
