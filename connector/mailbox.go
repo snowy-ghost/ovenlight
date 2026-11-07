@@ -542,7 +542,7 @@ func (d *daemon) mailboxRound() bool {
 	}
 	if !slices.Equal(names, box.indexed) {
 		// No index the relay answered leaves them out yet, so the relay may still hold what
-		// they name: they leave the ledger once one does.
+		// they name: they leave the ledger once one does (the redesign doc's rebuild residual).
 		clear(r.drop)
 		clear(r.unname)
 	}
