@@ -1054,13 +1054,21 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
-	sent := p.settle(slug, outs, results)
+	sent, failed := p.settle(slug, outs, results)
 	if err != nil {
 		err = relayRefusal(err)
 		if ne := (*notifyError)(nil); errors.As(err, &ne) && ne.code == codeNotSubscribed {
 			p.counts.refused(slug)
 		}
 		return sent, err
+	}
+	if sent.Devices == 0 && len(failed) > 0 {
+		// The push service failed every phone it took: it can't send now, which isn't nobody
+		// having a phone.
+		reasons := strings.Join(slices.Compact(slices.Sorted(slices.Values(failed))), ", ")
+		log.Printf("[%s] notifications: the phones' push service failed all %d: %s", slug, len(failed), reasons)
+		return sent, &notifyError{http.StatusServiceUnavailable, codeUnavailable,
+			fmt.Sprintf("the phones' push service couldn't take it just now (%s), so try again in a minute", reasons), time.Minute}
 	}
 	return sent, nil
 }
@@ -1085,22 +1093,24 @@ func sealable(regs []push.Registration) []keyed {
 
 // settle drops the registrations whose address their push service no longer takes, or
 // whose grant the phone no longer allows, counts the alerts the relay's line of
-// push.LinePhones didn't deliver, and says where the message went.
-func (p *pilot) settle(slug string, sent []push.Outgoing, results []push.Result) notified {
-	var out notified
+// push.LinePhones didn't deliver, and says where the message went, and the push service's
+// reasons for those it failed.
+func (p *pilot) settle(slug string, sent []push.Outgoing, results []push.Result) (out notified, failed []string) {
 	for _, res := range results {
 		switch res.Status {
 		case push.StatusSent:
 			out.Devices++
 		case push.StatusPhoneLimit:
 			out.PhoneLimit++
+		case push.StatusFailed:
+			failed = append(failed, res.Reason)
 		}
 	}
 	p.counts.phoneLimit(slug, out.PhoneLimit)
 	if err := p.reg.Refused(sent, results); err != nil {
 		log.Printf("notifications: forgetting the addresses of phones that no longer take them: %v", err)
 	}
-	return out
+	return out, failed
 }
 
 // relayRefusal says what the relay's refusal means for whoever asked to notify.
