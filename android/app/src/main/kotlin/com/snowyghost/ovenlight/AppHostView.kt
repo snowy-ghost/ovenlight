@@ -217,6 +217,12 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                         Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
                         is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
                         is Cover.Node -> {
+                            // Ovenlight's own screen over the page: what the page raised goes, and it raises nothing more.
+                            CoversPage()
+                            DisposableEffect(Unit) {
+                                page.edges.takenAway()
+                                onDispose {}
+                            }
                             NodeActionCard(
                                 app, cover.action, deviceName = model.nodes.deviceName,
                                 connect = {

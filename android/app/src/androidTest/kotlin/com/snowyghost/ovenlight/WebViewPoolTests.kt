@@ -6,9 +6,11 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -2311,6 +2313,70 @@ class WebViewPoolTests {
         }
         composeRule.waitForIdle()
         assertTrue("the page under the node's screen takes keys", onMain { !page.view.isFocusable && !page.view.hasFocus() })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * The node's screen, here its sign-in, is Ovenlight's own: as it comes over a page, the
+     * page's dialog is answered once with its fallback and full screen ends, under it the page
+     * raises neither and a dialog it asks for is answered at once, and once the screen goes the
+     * page raises again.
+     */
+    @Test
+    fun testThePageUnderTheNodesScreenRaisesNothing() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://raises.tail0000.ts.net/")) }
+        val page = onMain { model.pool.page(listed) }
+        // The bare page, the app's screen with the node's over it, or nothing between the two.
+        var hosted by mutableStateOf<Boolean?>(false)
+        composeRule.setContent {
+            when (hosted) {
+                true -> OvenlightTheme { AppHostView(model, listed, onClose = {}) }
+                false -> AndroidView({ context -> page.attach(context); page.view.also { (it.parent as? ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
+                null -> {}
+            }
+        }
+        onMain { model.pool.onScreen = listed.id }
+        val address = listed.startURL.toString()
+        onMain { page.view.loadDataWithBaseURL(address, "<!doctype html><title>Raises</title><script>var answers = []</script><p>A page", "text/html", "utf-8", address) }
+        waitFor("the page") { evaluate(page.view, "document.title") == "Raises" }
+        val hidden = AtomicInteger()
+        val callback = WebChromeClient.CustomViewCallback { hidden.incrementAndGet() }
+        // Each confirm's answer, in order, false being its fallback.
+        fun raise() = onMain {
+            page.view.webChromeClient!!.onShowCustomView(View(page.view.context), callback)
+            page.view.evaluateJavascript("setTimeout(() => answers.push(confirm('Delete?')))", null)
+        }
+        raise()
+        waitFor("the page's full screen and dialog") { onMain { page.edges.fullscreen.value != null && page.edges.dialog.value != null } }
+
+        hosted = true
+        waitFor("the node's sign-in", 30_000) {
+            onMain { NodeActionOverlay.action(model.nodes.owner.state.value, listed, model.nodes.ownerEnabled.value) } == NodeActionOverlay.Action.SignIn
+        }
+        composeRule.waitForIdle()
+        waitFor("both taken away") { onMain { page.edges.fullscreen.value == null && page.edges.dialog.value == null } }
+        assertEquals("full screen ended", 1, hidden.get())
+        waitFor("the dialog answered with its fallback") { evaluate(page.view, "answers.join()") == "false" }
+        assertTrue("the page is in front, so only the node's screen can stop it", onMain { page.edges.mayAct })
+        assertFalse(onMain { page.edges.mayRaise })
+        raise()
+        waitFor("the dialog asked for under the screen answered with its fallback") { evaluate(page.view, "answers.join()") == "false,false" }
+        assertNull("full screen over the node's screen", onMain { page.edges.fullscreen.value })
+        assertNull("a dialog over the node's screen", onMain { page.edges.dialog.value })
+
+        // Gone before the bare page is back, since the app's screen lets the page's view go as it goes.
+        hosted = null
+        composeRule.waitForIdle()
+        hosted = false
+        composeRule.waitForIdle()
+        onMain { model.pool.onScreen = listed.id }
+        waitFor("the page in front again") { onMain { page.edges.mayRaise } }
+        raise()
+        waitFor("the page's full screen and dialog once the screen goes") { onMain { page.edges.fullscreen.value != null && page.edges.dialog.value is PageEdges.Dialog.Confirm } }
+        onMain { page.edges.dismiss(page.edges.dialog.value!!) }
+        waitFor("that dialog answered") { evaluate(page.view, "answers.join()") == "false,false,false" }
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }
