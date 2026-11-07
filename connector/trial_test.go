@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -597,7 +598,7 @@ func TestTrialBackstopOrTick(t *testing.T) {
 	}
 	tr, dir, _ := startTrialing(t, "coach")
 	d := serving(tr)
-	tr.givingUp = true
+	tr.rollingBack = true
 	if !tr.pass(10*time.Minute) || d.upd.st.Updated != nil || !exists(filepath.Join(dir, updateTrialFile)) {
 		t.Error("a tick passed the trial the backstop is rolling back")
 	}
@@ -1031,5 +1032,59 @@ func TestBackstopLeavesRollbackUnderWay(t *testing.T) {
 	rolledBack(t, dir, installed)
 	if <-gaveUp {
 		t.Error("the backstop rolled back a trial a rollback was ending")
+	}
+}
+
+// A tick's rollback stuck recording the failure through an updater that hangs holding its
+// lock has no claim on the trial yet: the backstop still rolls back.
+func TestBackstopOvertakesRollbackStuckRecording(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	tr, dir, installed := startTrialing(t, "coach")
+	d, _ := testDaemon(t) // coach not serving: the tick fails the trial
+	d.upd = &updater{d: d, now: tr.clock.now}
+	tr.attach(d)
+	d.upd.mu.Lock() // the release's updater hung holding its lock
+	ticked := make(chan bool, 1)
+	go func() { ticked <- tr.pass(10 * time.Minute) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		buf := make([]byte, 1<<20)
+		if strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*trial).record") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the tick never reached record")
+		}
+	}
+	gave := tr.giveUp()
+	d.upd.mu.Unlock()
+	<-ticked
+	if !gave {
+		t.Fatal("the backstop left a rollback stuck recording, and nothing rolls back")
+	}
+	if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "didn't end its trial") {
+		t.Errorf("%+v", f)
+	}
+}
+
+// An index the release can't verify while another rollback is putting .prev back leaves
+// that rollback to end the connector: verifyIndex doesn't return, so main neither exits
+// mid-rollback nor starts the release's daemon.
+func TestVerifyIndexLeavesRollbackUnderWay(t *testing.T) {
+	tr, dir, installed := startTrialing(t, "coach")
+	tr.rec.Namespace = "" // an index it can't verify
+	tr.mu.Lock()
+	tr.rollingBack = true // tick's rollback is putting .prev back
+	tr.mu.Unlock()
+	verified := make(chan bool, 1)
+	go func() { verified <- tr.verifyIndex() }() // parked for good once it's right
+	select {
+	case <-verified:
+		t.Error("verifyIndex returned while another rollback was under way")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if readFile(t, installed) != "new" || !exists(filepath.Join(dir, updateTrialFile)) {
+		t.Error("touched the trial")
 	}
 }

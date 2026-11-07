@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -207,4 +208,42 @@ func TestTrialWindowsSignIn(t *testing.T) {
 		t.Fatal("a crash in the same sign-in went on")
 	}
 	rolledBack(t, dir, installed)
+}
+
+// An index the release can't verify, while tick's rollback is between moveIn's two
+// renames with nothing at the service's path, leaves that rollback to finish: verifyIndex
+// doesn't return, and the binary put back lands.
+func TestVerifyIndexWaitsOutRollbackBetweenRenames(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	tr, dir, installed := startTrialing(t) // no daemon up: the tick rolls back
+	tr.rec.Namespace = ""                  // an index it can't verify
+	held, release := make(chan struct{}), make(chan struct{})
+	defer func(f func()) { betweenRenames = f }(betweenRenames)
+	betweenRenames = func() { close(held); <-release }
+	ticked := make(chan bool, 1)
+	go func() { ticked <- tr.pass(10 * time.Minute) }()
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tick never reached the renames")
+	}
+	verified := make(chan bool, 1)
+	go func() { verified <- tr.verifyIndex() }() // parked for good once it's right
+	select {
+	case <-verified:
+		t.Error("verifyIndex returned while nothing was at the service's path")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if exists(installed) {
+		t.Error("not between the renames")
+	}
+	close(release)
+	if !<-ticked {
+		t.Fatal("not over")
+	}
+	if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "didn't finish starting") || len(tr.exits) != 1 {
+		t.Errorf("%+v, exits %q", f, tr.exits)
+	}
 }
