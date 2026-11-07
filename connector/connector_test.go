@@ -1084,6 +1084,54 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	}
 }
 
+// A save that fails partway, as on a full disk, loads as the old config or the new one,
+// never a mix: an unpublish that fails keeps the app's command and Keep Warm setting, and
+// a publish that fails doesn't half-apply a changed command.
+func TestFailedSaveLoadsAsBeforeOrAfter(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	coach := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "npm start", Dir: dir, KeepWarm: keepWarmEveryone}
+	notes := App{Name: "Notes", Slug: "notes", Port: 4400, Run: "make serve", Dir: dir}
+	saved := []App{coach, notes}
+	newRun, keepWarmOwn := coach, coach
+	newRun.Run, newRun.Dir = "npm run serve", t.TempDir()
+	keepWarmOwn.KeepWarm = keepWarmOwner
+	diary := App{Name: "Diary", Slug: "diary", Port: 4500, Run: "go run .", Dir: dir, KeepWarm: keepWarmOff}
+	t.Cleanup(func() { saveFile = jsonfile.Save })
+	for name, apps := range map[string][]App{
+		"unpublish":             {notes},
+		"unpublish every app":   {},
+		"publish":               {coach, notes, diary},
+		"change a command":      {newRun, notes},
+		"change Keep Warm":      {keepWarmOwn, notes},
+		"unpublish and publish": {notes, diary},
+	} {
+		for _, failed := range []string{path, commandsPath(path), keepWarmPath(path)} {
+			saveFile = jsonfile.Save
+			if err := (&Config{Apps: slices.Clone(saved)}).Save(path); err != nil {
+				t.Fatal(err)
+			}
+			saveFile = func(p string, v any) error {
+				if p == failed {
+					return errors.New("no space left on device")
+				}
+				return jsonfile.Save(p, v)
+			}
+			err := (&Config{Apps: slices.Clone(apps)}).Save(path)
+			cfg, lerr := LoadConfig(path)
+			if lerr != nil {
+				t.Fatalf("%s, failing %s: %v", name, filepath.Base(failed), lerr)
+			}
+			switch {
+			case err == nil && !slices.Equal(cfg.Apps, apps):
+				t.Errorf("%s, failing %s: saved, but loaded %+v", name, filepath.Base(failed), cfg.Apps)
+			case !slices.Equal(cfg.Apps, saved) && !slices.Equal(cfg.Apps, apps):
+				t.Errorf("%s, failing %s (%v): loaded %+v, neither the old config nor the new one", name, filepath.Base(failed), err, cfg.Apps)
+			}
+		}
+	}
+}
+
 // A Keep Warm setting belongs to the app it was set for: after a rollback to a connector
 // without Keep Warm, another app can be published under the same slug, and the returning
 // release must not apply the old app's setting to it.
