@@ -10,29 +10,27 @@ import (
 )
 
 // TestInstallScriptsKeepAnotherInstallsService runs install.sh and uninstall.sh as a login
-// whose service already runs a binary from another HOME. Both must refuse and change
-// nothing, since the service name is one per login. When the service runs this HOME's own
-// binary, both go ahead. launchctl, systemctl and uname are stubs printing their real formats.
+// whose service already runs a binary from another HOME. Both must refuse, change nothing
+// and print the uninstall that works, which then goes ahead, since the service name is one
+// per login. When the service runs this HOME's own binary, or none is loaded, both go
+// ahead. launchctl, systemctl and uname are stubs printing their real formats, and the
+// installed binary a stub too, each logging its calls. HOME has a space in it.
 func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
 		t.Skip("needs bash, and a Mac or Linux")
 	}
 	for _, system := range []string{"Darwin", "Linux"} {
 		for _, script := range []string{"install.sh", "uninstall.sh"} {
-			for _, foreign := range []bool{true, false} {
-				name := system + "/" + script + "/own"
-				if foreign {
-					name = system + "/" + script + "/foreign"
-				}
-				t.Run(name, func(t *testing.T) { testServiceOwner(t, system, script, foreign) })
+			for _, service := range []string{"foreign", "own", "none"} {
+				t.Run(system+"/"+script+"/"+service, func(t *testing.T) { testServiceOwner(t, system, script, service) })
 			}
 		}
 	}
 }
 
-func testServiceOwner(t *testing.T, system, script string, foreign bool) {
+func testServiceOwner(t *testing.T, system, script, service string) {
 	dir := t.TempDir()
-	home := filepath.Join(dir, "home")
+	home := filepath.Join(dir, "a home")
 	release := filepath.Join(dir, "release")
 	stubs := filepath.Join(dir, "stubs")
 	calls := filepath.Join(dir, "calls")
@@ -41,36 +39,44 @@ func testServiceOwner(t *testing.T, system, script string, foreign bool) {
 			t.Fatal(err)
 		}
 	}
-	copyFile(t, script, filepath.Join(release, script))
+	copyFile(t, "install.sh", filepath.Join(release, "install.sh"))
+	copyFile(t, "uninstall.sh", filepath.Join(release, "uninstall.sh"))
 	copyFile(t, "launchd/com.snowyghost.ovenlight.connector.plist", filepath.Join(release, "launchd/com.snowyghost.ovenlight.connector.plist"))
 	copyFile(t, "systemd/ovenlight.service", filepath.Join(release, "systemd/ovenlight.service"))
 	writeExec(t, filepath.Join(release, "ovenlight"), "#!/bin/sh\nexit 0\n") // the release's binary
 
-	support := filepath.Join(home, "Library/Application Support/ovenlight")
-	if system == "Linux" {
-		support = filepath.Join(home, ".local/state/ovenlight")
-	}
-	own := filepath.Join(support, "bin/ovenlight")
-	running := own
-	if foreign {
-		running = "/Users/someone else/Library/Application Support/ovenlight/bin/ovenlight"
+	installed := func(home string) string {
 		if system == "Linux" {
-			running = "/home/someone/.local/state/ovenlight/bin/ovenlight"
+			return filepath.Join(home, ".local/state/ovenlight/bin/ovenlight")
 		}
+		return filepath.Join(home, "Library/Application Support/ovenlight/bin/ovenlight")
 	}
-	// An installed binary and a sentinel, which a refused uninstall must leave.
-	writeExec(t, own, "#!/bin/sh\nexit 0\n")
-
+	own, running := installed(home), ""
+	switch service {
+	case "own":
+		running = own
+	case "foreign":
+		running = installed(filepath.Join(dir, "other home"))
+	}
 	log := `echo "$(basename "$0") $*" >> ` + sq(calls) + "\n"
+	// An installed binary that logs, which a refused uninstall must leave as it is, uncalled.
+	binary := "#!/bin/sh\n" + log + "exit 0\n"
+	writeExec(t, own, binary)
+
 	writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
+	print, execStart := "", ""
+	if running != "" {
+		print = `printf '%s = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n' "$2" ` + sq(running) + " " + sq(running)
+		execStart = "echo " + sq("{ path="+running+" ; argv[]="+running+" run --service ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }")
+	}
 	writeExec(t, filepath.Join(stubs, "launchctl"), "#!/bin/sh\n"+log+`case "$1" in
-print) printf '%s = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n' "$2" `+sq(running)+" "+sq(running)+` ;;
+print) `+print+` ;;
 esac
 exit 0
 `)
 	writeExec(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\n"+log+`case "$*" in
-"--user show-environment") echo "HOME=`+home+`" ;;
-"--user show -p ExecStart --value ovenlight") echo "{ path=`+running+` ; argv[]=`+running+` run --service ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }" ;;
+"--user show-environment") echo `+sq("HOME="+home)+` ;;
+"--user show -p ExecStart --value ovenlight") `+execStart+` ;;
 esac
 exit 0
 `)
@@ -78,18 +84,22 @@ exit 0
 	writeExec(t, filepath.Join(stubs, "plutil"), "#!/bin/sh\nexit 0\n")
 	writeExec(t, filepath.Join(stubs, "xattr"), "#!/bin/sh\nexit 0\n")
 
+	env := []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C"}
 	cmd := exec.Command("bash", filepath.Join(release, script))
-	cmd.Env = []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C"}
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	got, _ := os.ReadFile(calls)
 	changes := []string{"bootout", "bootstrap", "kickstart", "restart", "enable", "disable", "daemon-reload"}
 
-	if !foreign {
+	if service != "foreign" {
 		if err != nil {
-			t.Fatalf("%s refused its own install's service: %v\n%s", script, err, out)
+			t.Fatalf("%s refused with the service %s: %v\n%s", script, service, err, out)
 		}
 		if !containsAny(string(got), changes) {
 			t.Fatalf("%s didn't change the service:\ncalls:\n%s\noutput:\n%s", script, got, out)
+		}
+		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
+			t.Errorf("uninstall.sh didn't have the connector stop the sleep watch:\n%s", got)
 		}
 		return
 	}
@@ -100,11 +110,11 @@ exit 0
 		t.Errorf("%s's refusal doesn't name %s and say it changed nothing:\n%s", script, running, out)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(got)), "\n") {
-		if containsAny(line, changes) {
+		if containsAny(line, changes) || strings.HasPrefix(line, "ovenlight ") {
 			t.Errorf("%s changed the service anyway: %s", script, line)
 		}
 	}
-	if b, err := os.ReadFile(own); err != nil || string(b) != "#!/bin/sh\nexit 0\n" {
+	if b, err := os.ReadFile(own); err != nil || string(b) != binary {
 		t.Errorf("%s touched %s: %v", script, own, err)
 	}
 	if script == "install.sh" {
@@ -113,6 +123,21 @@ exit 0
 				t.Errorf("install.sh created %s", p)
 			}
 		}
+	}
+	// The refusal's last line is the uninstall that works, which goes ahead from this login.
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	again := strings.TrimSpace(lines[len(lines)-1])
+	if !strings.HasSuffix(again, "/release/uninstall.sh") {
+		t.Fatalf("%s's refusal doesn't end with the uninstall to run:\n%s", script, out)
+	}
+	os.Remove(calls)
+	cmd = exec.Command("bash", "-c", again)
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", again, err, out)
+	}
+	if got, _ := os.ReadFile(calls); !containsAny(string(got), changes) {
+		t.Errorf("%s didn't change the service:\n%s", again, got)
 	}
 }
 
