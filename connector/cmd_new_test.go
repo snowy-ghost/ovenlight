@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -120,6 +121,15 @@ func TestWriteStarterCleansUpOnError(t *testing.T) {
 		starterTree = starterFiles
 		if err == nil {
 			t.Fatalf("existed %v: no error", existed)
+		}
+		// The cleanup removes the folder it made, and keeps one that was there, empty, and
+		// what holds either.
+		entries, err := os.ReadDir(dir)
+		if existed && (err != nil || len(entries) > 0) || !existed && !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("existed %v: after the cleanup the folder holds %d, %v", existed, len(entries), err)
+		}
+		if _, err := os.Stat(filepath.Dir(dir)); err != nil {
+			t.Errorf("existed %v: the folder that holds it: %v", existed, err)
 		}
 		if err := writeStarter(dir, app); err != nil {
 			t.Errorf("existed %v: the retry: %v", existed, err)
