@@ -1969,6 +1969,47 @@ final class FeedbackTests: XCTestCase {
         await capped.value
     }
 
+    /// A page opened again while the cancelled load of the one before is still out gets its
+    /// screenshot from that load. One that went keeps nothing, marks nothing failed, and leaves
+    /// the next load free to fetch.
+    @MainActor
+    func testAScreenshotAskedForAgainComesFromTheLoadStillOut() async throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        }.pngData())
+        var replies: [CheckedContinuation<Data?, Never>] = []
+        let shots = ScreenshotCache { _, _ in await withCheckedContinuation { replies.append($0) } }
+        let machine = OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [])
+        func open(_ count: Int) async -> Task<Void, Never> {
+            let page = Task { await shots.load("f1", .screen, from: machine) }
+            while replies.count < count { await Task.yield() }
+            return page
+        }
+
+        let gone = await open(1)
+        gone.cancel()
+        await shots.load("f1", .screen, from: machine)
+        replies[0].resume(returning: png)
+        await gone.value
+        XCTAssertNotNil(shots.image("f1", .screen), "the page open now")
+
+        shots.drop("f1", .screen)
+        let closed = await open(2)
+        closed.cancel()
+        await shots.load("f1", .screen, from: machine)
+        shots.drop("f1", .screen)
+        replies[1].resume(returning: png)
+        await closed.value
+        XCTAssertNil(shots.image("f1", .screen), "opened again and gone again")
+        XCTAssertFalse(shots.failed("f1", .screen))
+
+        let next = await open(3)
+        replies[2].resume(returning: png)
+        await next.value
+        XCTAssertNotNil(shots.image("f1", .screen))
+    }
+
     func testScreenshotsAreDecodedSmall() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

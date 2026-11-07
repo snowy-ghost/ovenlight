@@ -1156,6 +1156,20 @@ final class ScreenshotCache: ObservableObject {
     /// Oldest first.
     private var thumbnails: [Key] = []
     private var loading: Set<Key> = []
+    /// Loads under way that a page asked for again after the one that started them went.
+    private var wanted: Set<Key> = []
+    /// A screenshot's bytes from its computer, nil when they couldn't be fetched.
+    private let fetch: (String, OwnerSharing.Machine) async -> Data?
+
+    init(fetch: @escaping (String, OwnerSharing.Machine) async -> Data? = ScreenshotCache.screenshot) {
+        self.fetch = fetch
+    }
+
+    private static func screenshot(_ id: String, from machine: OwnerSharing.Machine) async -> Data? {
+        guard let client = OwnerSharing.shared.client(for: machine) else { return nil }
+        defer { client.session.finishTasksAndInvalidate() }
+        return try? await client.screenshot(id)
+    }
 
     func image(_ id: String, _ size: Size) -> UIImage? { images[Key(id: id, size: size)] }
 
@@ -1163,25 +1177,27 @@ final class ScreenshotCache: ObservableObject {
 
     func drop(_ id: String, _ size: Size) {
         images[Key(id: id, size: size)] = nil
+        wanted.remove(Key(id: id, size: size))
     }
 
     func load(_ id: String, _ size: Size, from machine: OwnerSharing.Machine) async {
         let key = Key(id: id, size: size)
-        guard images[key] == nil, !loading.contains(key) else { return }
-        guard let client = OwnerSharing.shared.client(for: machine) else {
-            failures.insert(key)
+        guard images[key] == nil else { return }
+        guard !loading.contains(key) else {
+            wanted.insert(key)
             return
         }
         loading.insert(key)
         failures.remove(key)
         defer {
             loading.remove(key)
-            client.session.finishTasksAndInvalidate()
+            wanted.remove(key)
         }
-        let data = try? await client.screenshot(id)
+        let data = await fetch(id, machine)
         let image = await Task.detached(operation: { data.flatMap { Screenshot.image(from: $0, maxPixels: size.rawValue) } }).value
-        // A page that went cancels its load: nothing kept, and nothing failed to show when it's back.
-        guard !Task.isCancelled else { return }
+        // A page that went cancels its load: nothing kept, and nothing failed to show when it's
+        // back, unless a page asked for it again meanwhile.
+        guard !Task.isCancelled || wanted.contains(key) else { return }
         guard let image else {
             failures.insert(key)
             return
