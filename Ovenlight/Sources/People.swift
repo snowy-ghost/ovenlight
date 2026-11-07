@@ -137,7 +137,10 @@ struct SharingPeopleList: View {
                 }
             }
         }
-        .refreshable { await sharing.refresh(apps: registry.apps) }
+        .refreshable {
+            error = nil
+            await sharing.refresh(apps: registry.apps)
+        }
         .task { await sharing.refreshIfStale(apps: registry.apps) }
         .animation(.default, value: sharing.machines)
         // Whoever left the list (removed elsewhere, say) can't stay selected.
@@ -343,7 +346,10 @@ struct SharingPersonView: View {
         .navigationTitle(person?.name ?? "")
         .announcing(error)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await sharing.refresh(apps: registry.apps) }
+        .refreshable {
+            error = nil
+            await sharing.refresh(apps: registry.apps)
+        }
         // A person whose only device moved is gone from the list: back to it.
         .sheet(item: $moving, onDismiss: { if person == nil, error == nil { dismiss() } }) { moving in
             MoveDeviceSheet(machine: moving.machine, person: moving.person, deviceID: moving.deviceID, joined: moving.joined) {

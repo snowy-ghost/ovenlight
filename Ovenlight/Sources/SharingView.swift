@@ -539,7 +539,11 @@ struct SharingAppView: View {
         .toolbar {
             if working { ToolbarItem(placement: .topBarTrailing) { ProgressView() } }
         }
-        .refreshable { await sharing.refresh(apps: registry.apps) }
+        // A failed change's words go as the refresh starts: a refresh that fails says so itself.
+        .refreshable {
+            error = nil
+            await sharing.refresh(apps: registry.apps)
+        }
         .task { await sharing.refreshIfStale(apps: registry.apps) }
         .sheet(item: $composing) { InviteComposer(machine: $0.machine, app: $0.app, target: $0.target) }
         .alert(removalTitle, isPresented: Binding(
