@@ -102,8 +102,9 @@ class FeedbackDraft(val screenshot: Bitmap?, val pageURL: URI?) {
 /**
  * Send feedback from the app menu, as a full-screen dialog: a note and, unless left out, what
  * the screen showed, [density] of its pixels to a dp. [send] posts the payload (FeedbackSender
- * in the app) in [scope], which outlives the dialog so a lock mid-send still records how it went;
- * once it's sent the dialog says so and closes after 1.4 s, and a failure shows under the note.
+ * in the app) in [scope], which outlives the dialog so a lock mid-send still records how it went.
+ * Once it's sent the dialog says so and closes after 1.4 s, or as long as the person's
+ * accessibility timeout asks, and a failure shows under the note.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
