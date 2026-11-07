@@ -318,7 +318,11 @@ up to 10 devices for 90 days, and a group invite, on up to 10 for 3 days), and o
 one app, since the policy lets its guest tag
 reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
 link first, a single-use invite doesn't work for the guest you invited, and your guest
-list shows who has it, so you can remove them.
+list shows who has it, so you can remove them. An invite for someone you already share
+with (`--existing` or `--person`, or chosen in Ovenlight) makes whoever claims it that
+person: a stranger who claims it first gets their place in the app, with what the app
+keeps for them, their Keep Warm copy and their notifications, and your guest list shows
+the stranger's phone as one more of theirs.
 
 When an invite was opened on someone else's phone, `guests --move` (in a terminal) or
 "This is someone else" in Ovenlight's People & Sharing puts that phone, with every app it
@@ -1321,7 +1325,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - **An invite link leaked.** If it's still open, `ovenlight share --cancel <id>`
   withdraws it (`ovenlight guests` lists open invites). If someone else used it,
   `ovenlight guests` lists who has the app now, which may be someone you already share
-  with: `ovenlight revoke <device ID> --app <slug>` takes back only that app. Then send a
+  with. An invite made out to someone you already share with lists whoever used it as
+  one more of that person's devices, so look there for one you don't recognize:
+  `ovenlight revoke <device ID> --app <slug>` takes back only that app. Then send a
   new invite. A review link keeps admitting devices after one is removed
   ([Invites](#invites)), so for a leaked one, open or not, run
   `ovenlight revoke <invite ID>` (`ovenlight guests` lists the ID while the invite is
