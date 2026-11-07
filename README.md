@@ -183,6 +183,10 @@ docs/development.md ([iPhone](docs/development.md#the-iphone-app),
 You can start on the computer you have, even a laptop. For apps that open any time, run them
 on [your own server](docs/always-on.md).
 
+Claude Code can do this setup for you and put a starter app on your phone: paste
+[the setup prompt](docs/connector.md#let-your-coding-agent-do-it) into it, and it asks you
+only for the steps that are yours (on Windows, the install is one).
+
 ### 1. Turn on HTTPS certificates
 
 In the Tailscale admin console, under [DNS](https://console.tailscale.com/admin/dns), turn

@@ -15,8 +15,9 @@ curl -fsSL https://ovenlight.app/install.sh | sh
 
 It checks the download, installs the `ovenlight` binary, keeps the connector running as a
 launchd agent on a Mac or a systemd user service on Linux, and links
-`~/.local/bin/ovenlight`. On Linux, if it prints a `sudo loginctl enable-linger` command,
-give it to the person to run.
+`~/.local/bin/ovenlight`. It keeps its own scripts, `uninstall.sh` among them, in
+`~/ovenlight-connector`, so leave that folder in place. On Linux, if it prints a
+`sudo loginctl enable-linger` command, give it to the person to run.
 
 The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wherever
 `ovenlight` or `node` isn't found below, start the command with
