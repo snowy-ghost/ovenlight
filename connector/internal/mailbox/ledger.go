@@ -95,8 +95,11 @@ type Slot struct {
 	// Sent is when the relay last confirmed it, or when its first copy was written ahead.
 	Sent time.Time `json:"sent,omitzero"`
 	// Bodies are every body a manifest the relay may hold there names: the confirmed one's
-	// and those written ahead since, until a manifest lands.
+	// and those written ahead since, until a manifest lands. Unsent are those of them no
+	// such manifest names, the relay having taken them for a copy whose manifest never went:
+	// the next copy written ahead keeps only those it names too.
 	Bodies []string `json:"bodies,omitempty"`
+	Unsent []string `json:"unsent,omitempty"`
 	// Wake is a revocation's wake not yet delivered, carrying the record as sent: tried
 	// again while the relay paces it or fails for a moment.
 	Wake *push.Device `json:"wake,omitempty"`

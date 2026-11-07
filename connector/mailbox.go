@@ -363,7 +363,8 @@ type boxTarget struct {
 	changed bool               // whether it differs from what the relay was confirmed to hold
 	seq     int64              // a changed one's, written ahead
 	added   []string           // the bodies writeAhead added to its slot
-	sent    bool               // whether its PUT went, so the relay may hold it, answered or not
+	unsent  []string           // and those it kept there from an unsent copy (see unwrite)
+	sent    bool               // whether the relay may hold it: its PUT went, and no refusal came back
 	landed  bool
 }
 
@@ -413,7 +414,7 @@ type boxRound struct {
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
 	jobs    map[string][]*job     // the jobs that may build, by app
-	owners  map[string]*job       // the node owner's job, waiting or not, by app (see decide)
+	owners  map[string]*job       // the node owner's job, waiting or not, by app (see build)
 	targets []*boxTarget
 	ahead   []*boxTarget // those written ahead (see unwrite)
 	// uploaded is each body tried this round, and how it went.
@@ -809,15 +810,7 @@ func (r *boxRound) consider(j *job) {
 	if j.inv == nil && j.regs[0].Owner && sameUser(j.userID, j.n.ownerLogin()) {
 		r.owners[app] = j
 	}
-	owed := false
-	if box.waits[j.key].off {
-		for _, key := range j.slots() {
-			if slot := r.rec.Slots[key]; slot.Kind == mailbox.KindCopy {
-				r.revoke(key, slot, mailbox.KindOff)
-				owed = true
-			}
-		}
-	}
+	owed := box.waits[j.key].off && r.noCopy(j)
 	if w := box.waits[j.key]; !owed && (!w.lasting || w.cut) && !r.tooLarge[app] {
 		r.wanted = append(r.wanted, j.slots()...) // what the relay won't take holds no index off
 	}
@@ -855,8 +848,13 @@ func (r *boxRound) consider(j *job) {
 // revoke has the slot hold the revocation of kind: sent unless the relay holds it, and
 // dropped mailbox.RevocationKept after the slot came to owe it, landed or not, since the
 // phone keeps no copy that long once it lost access. A slot whose recipient isn't known is
-// dropped: there's nothing to seal for.
+// dropped: there's nothing to seal for. A slot owes one thing a round: the first
+// revocation recorded for it stands, as the plan's rules come before rule 8's off, and
+// no copy goes to it (see decide).
 func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
+	if r.owing[key] != "" {
+		return
+	}
 	var pushKey []byte
 	var err error
 	if slot.For != nil {
@@ -966,15 +964,18 @@ func (r *boxRound) finish() {
 	box.mu.Unlock()
 }
 
-// noCopy has a person's job wait for the app to change, a build having found no copy for
-// them, and each of their slots that holds a copy turn off meanwhile, once a round.
-func (r *boxRound) noCopy(j *job) {
-	r.fare(j, jobNoCopy)
+// noCopy is rule 8's off: each of the person's slots still holding a copy turns off, and
+// whether any did. A build that found them no copy brings it, this round's (see decide)
+// or the last one's, which their lasting wait carries (see consider).
+func (r *boxRound) noCopy(j *job) bool {
+	owed := false
 	for _, key := range j.slots() {
-		if slot, ok := r.rec.Slots[key]; ok && slot.Kind == mailbox.KindCopy && r.owing[key] != mailbox.KindOff {
+		if slot, ok := r.rec.Slots[key]; ok && slot.Kind == mailbox.KindCopy {
 			r.revoke(key, slot, mailbox.KindOff)
+			owed = true
 		}
 	}
+	return owed
 }
 
 // fare notes how a job fared, keeping the highest outcome.
@@ -1003,6 +1004,7 @@ type job struct {
 	err     error
 	tried   bool
 	spent   bool // built on a spent day only to find an off (see consider)
+	none    bool // a person's: a build this round found them no copy (see build and decide)
 }
 
 func (j *job) kind() string {
@@ -1086,6 +1088,19 @@ func (r *boxRound) buildAll(round context.Context) {
 // copy or starter whose manifest passes maxManifest, which copies.Store never builds:
 // each waits until the app changes.
 func (r *boxRound) decide(app string, jobs []*job) {
+	// Rule 8: a person a build of theirs found no copy for this round, their own or a
+	// starter's (see build), turns off and waits for the app to change, unless their own
+	// job built a copy since.
+	people := slices.DeleteFunc(slices.Clone(jobs), func(j *job) bool { return j.inv != nil })
+	if o := r.owners[app]; o != nil && !slices.Contains(people, o) {
+		people = append(people, o)
+	}
+	for _, p := range people {
+		if p.none && p.man == nil {
+			r.fare(p, jobNoCopy)
+			r.noCopy(p)
+		}
+	}
 	var objs []*boxTarget
 	for _, j := range jobs {
 		switch {
@@ -1094,22 +1109,19 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		case j.man == nil && !errors.Is(j.err, copies.ErrNoCopy):
 			r.fare(j, jobFailed)
 		case j.inv != nil:
-			if o := r.owners[app]; o != nil && o.man == nil && !foundCopy(j.owner, j.host) {
-				// Its build of the owner's found none, and the owner's own job built none this
-				// round: the owner's phones turn off as that job's would.
-				r.noCopy(o)
-			}
 			if t := r.starter(j); t != nil {
 				objs = append(objs, t)
 			} else {
 				r.holdName(j.key, r.rec.Slots[j.key], []Invite{*j.inv})
 				r.fare(j, jobLasting)
 			}
-		case j.man == nil:
-			r.noCopy(j)
+		case j.man == nil: // rule 8, above
 		case j.spent: // its copy waits for the relay's next day, and so does its wait
 		default:
 			for _, key := range j.to {
+				if r.owing[key] != "" {
+					continue // it owes a revocation this round (see revoke)
+				}
 				reg := j.reg(key)
 				objs = append(objs, &boxTarget{key: key, app: app, job: j, as: j.as, to: recipient(reg.Registration),
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
@@ -1224,10 +1236,12 @@ func (r *boxRound) fit() {
 
 // writeAhead records, before any PUT, what the changed copies and starters about to go
 // will have the relay hold: their recipients, kinds and persons, their bodies' names and
-// keys, and their seqs, with each slot's sum cleared until its PUT is confirmed. The
-// ledger takes it only once it's saved: if it can't be, none of them goes. An empty
-// starter names nothing new, so it isn't written ahead: the slot keeps whose content it
-// may hold until it lands.
+// keys, and their seqs, with each slot's sum cleared until its PUT is confirmed. A slot's
+// bodies are then exactly those a manifest the relay may hold names and this copy's: the
+// bodies an unsent copy left there that this one doesn't name go, and the index that
+// follows deletes them. The ledger takes it only once it's saved: if it can't be, none of
+// them goes. An empty starter names nothing new, so it isn't written ahead: the slot
+// keeps whose content it may hold until it lands.
 func (r *boxRound) writeAhead() {
 	var ahead []*boxTarget
 	for _, t := range r.targets {
@@ -1248,10 +1262,21 @@ func (r *boxRound) writeAhead() {
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
 			slot.For, slot.Hold = t.to, t.expires
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
-			t.seq, t.added = slot.Seq, nil
+			t.seq, t.added, t.unsent = slot.Seq, nil, nil
 			if slot.Sent.IsZero() {
 				slot.Sent = r.now // so a slot never confirmed still ages out (see plan)
 			}
+			slot.Bodies = slices.DeleteFunc(slices.Clone(slot.Bodies), func(h string) bool {
+				if !slices.Contains(slot.Unsent, h) {
+					return false
+				}
+				if slices.Contains(t.bodies(), h) {
+					t.unsent = append(t.unsent, h)
+					return false
+				}
+				return true
+			})
+			slot.Unsent = nil
 			for _, h := range t.bodies() {
 				f.Bodies[h] = r.rec.Bodies[h]
 				if !slices.Contains(slot.Bodies, h) {
@@ -1260,6 +1285,7 @@ func (r *boxRound) writeAhead() {
 			}
 			f.Slots[t.key] = slot
 		}
+		forgetUnnamed(f)
 	})
 	if err != nil {
 		log.Printf("Pilot Light: the mailbox's ledger can't be saved, so no changed copy goes: %v", err)
@@ -1276,15 +1302,16 @@ func (r *boxRound) writeAhead() {
 	r.rec.Bodies = bodies
 }
 
-// unwrite takes the bodies written ahead for a copy or starter whose PUT never went back
-// off its slot, since no manifest the relay may hold names them, but for those the relay
-// took, which its next try then needn't send again. One with no answer may have landed
-// too, but forgetting it is safe: the next index deletes it, as no manifest names it. It
-// forgets the bodies no slot names then, so an index without them is no change. While the
-// relay doesn't answer, or refuses what goes, each round writes ahead anew, so the ledger
-// holds at most one round's.
+// unwrite takes the bodies written ahead for a copy or starter whose PUT never went, or
+// was refused, back off its slot, since no manifest the relay may hold names them, but
+// for those the relay took, which its next try then needn't send again: they stay as the
+// slot's Unsent until the next copy written ahead keeps those it names (see writeAhead).
+// One with no answer may have landed too, but forgetting it is safe: the next index
+// deletes it, as no manifest names it. It forgets the bodies no slot names then, so an
+// index without them is no change. While the relay doesn't answer, or refuses what goes,
+// each round writes ahead anew, so the ledger holds at most one round's.
 func (r *boxRound) unwrite() {
-	unsent := slices.DeleteFunc(slices.Clone(r.ahead), func(t *boxTarget) bool { return t.sent || len(t.added) == 0 })
+	unsent := slices.DeleteFunc(slices.Clone(r.ahead), func(t *boxTarget) bool { return t.sent || len(t.added)+len(t.unsent) == 0 })
 	if len(unsent) == 0 {
 		return
 	}
@@ -1298,6 +1325,7 @@ func (r *boxRound) unwrite() {
 		for _, t := range unsent {
 			if slot, ok := f.Slots[t.key]; ok {
 				slot.Bodies = slices.DeleteFunc(slot.Bodies, func(h string) bool { return slices.Contains(t.added, h) && !held(h) })
+				slot.Unsent = append(slices.DeleteFunc(slices.Clone(t.added), func(h string) bool { return !held(h) }), t.unsent...)
 				f.Slots[t.key] = slot
 			}
 		}
@@ -1670,7 +1698,9 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	kind, name, _ := strings.Cut(t.key, "/")
 	t.sent = true
 	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation() && !t.placeholder()); err != nil {
-		if t.job != nil && !errors.As(err, new(*push.Error)) {
+		if errors.As(err, new(*push.Error)) {
+			t.sent = false // the relay refused it, so still holds what it held
+		} else if t.job != nil {
 			r.pace(t, false) // no answer: it may have landed
 		}
 		return err
@@ -1982,7 +2012,7 @@ func (r *boxRound) settle(lost map[string]bool) {
 		}
 		for key := range r.unname {
 			if slot, ok := f.Slots[key]; ok {
-				slot.Kind, slot.Sum, slot.Bodies, slot.Wake = "", "", nil, nil
+				slot.Kind, slot.Sum, slot.Bodies, slot.Unsent, slot.Wake = "", "", nil, nil, nil
 				f.Slots[key] = slot
 			}
 		}
@@ -2191,24 +2221,36 @@ func rateLimited(err error) bool {
 // phone is sent: the starter is checked for one itself (see starter).
 func (r *boxRound) build(ctx context.Context, j *job) {
 	n, owner := j.n, j.n.ownerLogin()
-	once := func(userID string) (*copies.Manifest, error) {
+	// once builds a person's copy, and is where every such build is judged: one whose start
+	// page doesn't land on a page on the host that a copy keeps is a dead end, which found no
+	// copy as copies.ErrNoCopy does, its manifest kept for a starter to match against. One
+	// that found none marks the person's job p, if they have one, for rule 8 (see decide).
+	once := func(userID string, p *job) (*copies.Manifest, error) {
 		c, ok := r.d.memberCaller(n, userID)
 		if !ok {
 			return nil, errors.New("no such member")
 		}
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
 		defer cancel()
-		return n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
+		man, err := n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
+		if err == nil && !copies.LandsInCopy(man.Entries, j.host) {
+			err = copies.ErrNoCopy
+		}
+		if errors.Is(err, copies.ErrNoCopy) && p != nil {
+			p.none = true
+		}
+		return man, err
 	}
 	if j.inv == nil {
-		j.man, j.err = once(j.userID)
-		if j.err == nil && !foundCopy(j.man, j.host) {
-			j.man, j.err = nil, copies.ErrNoCopy // the phone's last copy goes
+		if j.man, j.err = once(j.userID, j); j.err != nil {
+			j.man = nil // with no copy, the phone's last copy goes
 		}
 		return
 	}
 	if j.owner == nil {
-		if j.owner, j.err = once(owner); j.err != nil {
+		owned, err := once(owner, r.owners[j.n.App().Slug])
+		if j.owner = owned; owned == nil {
+			j.err = err
 			return
 		}
 	}
@@ -2256,12 +2298,6 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 			return
 		}
 	}
-}
-
-// foundCopy is whether a build found a copy: a start page whose redirects don't end on a page
-// on the host that a copy keeps is a dead end, which no phone is sent.
-func foundCopy(man *copies.Manifest, host string) bool {
-	return man != nil && copies.LandsInCopy(man.Entries, host)
 }
 
 // entries are a copy's entries, each with its body's object and key: the ledger's, or new.

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -6987,29 +6988,47 @@ func TestStarterThatFindsTheOwnerNoCopyTurnsTheOwnerOff(t *testing.T) {
 	}
 }
 
-// A starter whose build of the owner's found no copy leaves the owner's phones alone when
-// the owner's own job built one in that round, as the app's answer changed between the
-// two. A scene can't order the two builds' answers, so the round is decided by hand.
-func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltLeavesTheOwner(t *testing.T) {
+// A starter whose build of the owner's copy found none leaves the owner's phones alone when
+// the owner's own job builds a copy after it in the round, as when the app answers again
+// after a write between the two: a copy wins over rule 8's off, and only one goes to each
+// slot. A scene can't change the app's answers between two builds of one round, so the
+// round's builds are made here by hand.
+func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
 	s.write("coach")
 	r := s.d.mailboxPlan(s.clock.now())
 	if r == nil || r.owners["coach"] == nil {
 		t.Fatal("no round with the owner's job")
 	}
 	o := r.owners["coach"]
+	a.mu.Lock()
+	a.refuses = "Alex"
+	a.mu.Unlock()
+	r.build(t.Context(), o) // the start page's first refusal
+	s.clock.step(11 * time.Minute)
+	inv := Invite{ID: "i1", To: "Sam", App: "coach", Expires: s.clock.now().Add(time.Hour)}
+	st := &job{n: o.n, host: o.host, key: starterKey(inv, o.host), userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv}
+	r.build(t.Context(), st)
+	if !errors.Is(st.err, copies.ErrNoCopy) || n.copies.Keeps(ownerID.Login, n.DNSName()) {
+		t.Fatalf("the starter's build of Alex's copy: %v", st.err)
+	}
+	a.mu.Lock()
+	a.refuses = ""
+	a.mu.Unlock()
+	s.write("coach")
 	r.build(t.Context(), o)
 	if o.man == nil {
 		t.Fatalf("the owner's job built no copy: %v", o.err)
 	}
-	o.tried = true
-	inv := Invite{ID: "i1", To: "Sam", App: "coach", Expires: s.clock.now().Add(time.Hour)}
-	st := &job{n: o.n, host: o.host, key: starterKey(inv, o.host), inv: &inv, tried: true, err: copies.ErrNoCopy}
+	st.tried, o.tried = true, true
 	r.decide("coach", []*job{st, o})
-	if key := slotOf(t, owner.device); r.owing[key] == mailbox.KindOff || r.outcome[o.key] == jobNoCopy {
-		t.Errorf("the owner's slot owes %q and the owner's job fared %d, with its copy built", r.owing[key], r.outcome[o.key])
+	key := slotOf(t, owner.device)
+	copied := slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.key == key && t.man.Kind == mailbox.KindCopy })
+	if r.owing[key] != "" || r.outcome[o.key] == jobNoCopy || !copied {
+		t.Errorf("the owner's slot owes %q, gets a copy %v, and the owner's job fared %d", r.owing[key], copied, r.outcome[o.key])
 	}
 }
 
@@ -8878,22 +8897,26 @@ func (h *heldIndex) release(t *testing.T) {
 	res.Body.Close()
 }
 
-// While the relay doesn't answer, fails only the bodies, or its box is full, each round
-// builds the copies due again and writes them ahead, and the ledger keeps only one round's:
-// a slot names the bodies of its copy the relay holds, and mailbox.json stays the size it
-// was, however long it lasts. Once the relay answers again, every phone takes its copy.
+// While the relay doesn't answer, fails only the bodies or the manifests, or its box is
+// full, each round builds the copies due again and writes them ahead, and the ledger keeps
+// only one round's: a slot names the bodies of its copy the relay holds, and mailbox.json
+// stays the size it was, however long it lasts. A start page the relay took ahead of a
+// manifest it refused goes once the next build no longer names it. Once the relay answers
+// again, every phone takes its copy.
 func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
+	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 	for _, c := range []struct {
 		name   string
 		refuse *push.Error
-		bodies bool // only the bodies' PUTs fail, the index answers
+		only   string // when set, only the PUTs to these objects fail, the index answers
 		room   int
 	}{
-		{"down", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, false, 0},
-		{"cut", errCut, false, 0},
-		{"bodies failing", &push.Error{Status: http.StatusInternalServerError}, true, 0},
-		{"bodies busy", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, true, 0},
-		{"full", nil, false, 1},
+		{"down", busy, "", 0},
+		{"cut", errCut, "", 0},
+		{"bodies failing", &push.Error{Status: http.StatusInternalServerError}, push.BoxBody, 0},
+		{"bodies busy", busy, push.BoxBody, 0},
+		{"manifests busy", busy, push.BoxManifest, 0},
+		{"full", nil, "", 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
@@ -8903,7 +8926,7 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 			s.converged()
 			s.apps["coach"].nonce.Store(true) // every build is a new copy
 			s.refuseFor(func(path string) *push.Error {
-				if c.bodies && !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				if c.only != "" && !strings.HasPrefix(path, "/v1/box/"+c.only+"/") {
 					return nil
 				}
 				return c.refuse
