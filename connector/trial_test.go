@@ -988,3 +988,48 @@ func TestRollbackWithLoopRetriesStop(t *testing.T) {
 		t.Errorf("the rollback's stops: %d, not 3", len(stops))
 	}
 }
+
+// A backstop due while a rollback's stops go unanswered leaves that rollback alone: it
+// doesn't call the trial hung, put .prev back again or exit.
+func TestBackstopLeavesRollbackUnderWay(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	tr, dir, installed := startTrialing(t, "coach")
+	relay := watchedRelay(t, dir)
+	gaveUp := make(chan bool, 1)
+	var asked bool
+	relay.refuseFor = func(path string) *push.Error {
+		if path != "/v1/heartbeat/stop" {
+			return nil
+		}
+		if !asked {
+			asked = true
+			go func() { gaveUp <- tr.giveUp() }()
+		}
+		if len(gaveUp) == 0 {
+			return errCut // no answer until the backstop has had its turn
+		}
+		return nil
+	}
+	defer func(after time.Duration) { stopRetryAfter = after }(stopRetryAfter)
+	stopRetryAfter = time.Millisecond
+	os.WriteFile(pilotPath(dir), fmt.Appendf(nil, `{"watched": "proof1", "connector": "c1", "sent": %q}`, time.Now().Format(time.RFC3339Nano)), 0o600)
+	d, _ := testDaemon(t)
+	p, err := openPilot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.counts.flush)
+	d.stateDir, d.pilot = dir, p
+	d.upd = &updater{d: d, now: tr.clock.now}
+	d.startHeartbeat()
+	tr.attach(d)
+	if !tr.pass(10 * time.Minute) {
+		t.Fatal("not over")
+	}
+	rolledBack(t, dir, installed)
+	if <-gaveUp {
+		t.Error("the backstop rolled back a trial a rollback was ending")
+	}
+}
