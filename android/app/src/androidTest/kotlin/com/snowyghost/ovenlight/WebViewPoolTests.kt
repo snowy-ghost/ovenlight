@@ -1933,6 +1933,53 @@ class WebViewPoolTests {
     }
 
     /**
+     * A touch that comes while the copy is being read, after the check found the page untouched,
+     * keeps the live page all the same.
+     */
+    @Test
+    fun testATouchWhileTheCopyOpensKeepsTheLivePage() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        evaluate(page.view, "window.kept = 'yes'")
+        // The store's lock, held so the copy's opening waits as it counts its fetch.
+        @Suppress("UNCHECKED_CAST")
+        val locks = CopyStore::class.java.getDeclaredField("locks").apply { isAccessible = true }.get(CopyStore.shared) as ConcurrentHashMap<UUID, Any>
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        thread {
+            synchronized(locks.computeIfAbsent(app.dataStoreID) { Any() }) {
+                held.countDown()
+                release.await(60, TimeUnit.SECONDS)
+            }
+        }
+        held.await()
+        try {
+            reachable.set(false)
+            onMain { page.appeared() }
+            waitFor("the copy's opening, held", 20_000) {
+                Thread.getAllStackTraces().any { (blocked, stack) ->
+                    blocked.state == Thread.State.BLOCKED && stack.any { it.className == CopyStore::class.java.name && it.methodName == "fetching" }
+                }
+            }
+            onMain {
+                val now = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                    page.view.dispatchTouchEvent(touch)
+                    touch.recycle()
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+        waitFor("the check's end", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
+        assertEquals("yes", evaluate(page.view, "String(window.kept)"))
+    }
+
+    /**
      * A live page of the app at /notes, [body] with [script], after its start page, marked kept.
      * Its computer goes while it's on screen, so it gives way to its copy, at the copy's start
      * page. [answer] answers each request the copy would once it's open.

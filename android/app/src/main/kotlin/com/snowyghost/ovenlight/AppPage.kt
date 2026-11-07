@@ -921,9 +921,10 @@ class AppPage(
      * Shows the app's Keep Warm copy in place of the live page, when it has one, and reports
      * whether it does. A copy already open whose page is gone shows again where the person was
      * in it. A copy that opens looks for its computer (see [retryQuietly]), unless told not to,
-     * which the caller starts.
+     * which the caller starts. One that opens gives way, the live page staying, once
+     * [stillWanted] says no as the page would clear.
      */
-    private suspend fun showCopy(lookingForLive: Boolean = true, landing: String? = null): Boolean {
+    private suspend fun showCopy(lookingForLive: Boolean = true, landing: String? = null, stillWanted: suspend () -> Boolean = { true }): Boolean {
         failShare()
         val keepWarm = keepWarm ?: return false
         // Unseen, the page that replaces it shows the copy (see [copyWhenGone]).
@@ -932,7 +933,7 @@ class AppPage(
             // One open for every call meanwhile, such as a Reload that cancels the gate opening
             // it: each goes on once the copy shows. A call cancelled meanwhile doesn't end it,
             // since another may be waiting for it.
-            val opening = copyOpening ?: scope.async { openCopy(lookingForLive, landing) }.also { copyOpening = it }
+            val opening = copyOpening ?: scope.async { openCopy(lookingForLive, landing, stillWanted) }.also { copyOpening = it }
             return opening.await()
         }
         error.value = null
@@ -941,7 +942,7 @@ class AppPage(
         return true
     }
 
-    private suspend fun openCopy(lookingForLive: Boolean, landing: String?): Boolean {
+    private suspend fun openCopy(lookingForLive: Boolean, landing: String?, stillWanted: suspend () -> Boolean): Boolean {
         try {
             val keepWarm = keepWarm ?: return false
             if (!missCounted) {
@@ -957,7 +958,7 @@ class AppPage(
             var replaced: String? = null
             val made = keepWarm.open(app.name, refused = { scope.launch { refused() } }) { server ->
                 replaced = view.url
-                !destroyed && clearPage(server)
+                !destroyed && stillWanted() && clearPage(server)
             } ?: return false
             if (destroyed) {
                 keepWarm.close()
@@ -1134,9 +1135,10 @@ class AppPage(
                     }
                 }
             }
-            val touched = view.lastTouch?.let { it >= back } == true
-            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || touched || isActing()) return@launch
-            if (showCopy()) watchForLive()
+            // Asked again as the copy would clear the page, since getting it ready takes a while.
+            val untouched: suspend () -> Boolean = { view.lastTouch?.let { it >= back } != true && !isActing() }
+            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || !untouched()) return@launch
+            if (showCopy(stillWanted = untouched)) watchForLive()
         }
     }
 
