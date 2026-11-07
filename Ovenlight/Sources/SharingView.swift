@@ -378,6 +378,8 @@ struct SharingAppView: View {
     /// A review invite, which a stray swipe would cancel with the review under way.
     @State private var cancelingReview: AdminInvite?
     @State private var error: String?
+    /// A Remove or Cancel Invite under way, shown in the bar while the rows' actions wait for it.
+    @State private var working = false
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
@@ -469,14 +471,18 @@ struct SharingAppView: View {
                                 GuestPersonRow(name: person.name, detail: person.summary(since: machine.guests.openedSince))
                             }
                             .swipeActions {
-                                // Not destructive, so the row stays while the confirmation asks.
-                                Button("Remove") { removing = person }
-                                    .tint(.red)
-                                Button("Add Device") { compose(.person(person)) }.tint(.accentColor)
+                                if !working {
+                                    // Not destructive, so the row stays while the confirmation asks.
+                                    Button("Remove") { removing = person }
+                                        .tint(.red)
+                                    Button("Add Device") { compose(.person(person)) }.tint(.accentColor)
+                                }
                             }
                             .contextMenu {
-                                Button("Add a Device for \(person.name)", systemImage: "plus.rectangle.on.rectangle") { compose(.person(person)) }
-                                Button(SharingCopy.remove(person.name, from: app.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
+                                if !working {
+                                    Button("Add a Device for \(person.name)", systemImage: "plus.rectangle.on.rectangle") { compose(.person(person)) }
+                                    Button(SharingCopy.remove(person.name, from: app.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
+                                }
                             }
                         }
                     } header: {
@@ -488,11 +494,11 @@ struct SharingAppView: View {
                             ForEach(invites) { invite in
                                 GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
                                     .swipeActions {
-                                        if invite.state == AdminInvite.sent, invite.review == true {
+                                        if !working, invite.state == AdminInvite.sent, invite.review == true {
                                             // Not destructive, so the row stays while the owner answers.
                                             Button("Cancel Invite") { cancelingReview = invite }
                                                 .tint(.red)
-                                        } else if invite.state == AdminInvite.sent {
+                                        } else if !working, invite.state == AdminInvite.sent {
                                             Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
                                         }
                                     }
@@ -530,6 +536,9 @@ struct SharingAppView: View {
         .navigationTitle(app?.name ?? "App")
         .announcing(error)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if working { ToolbarItem(placement: .topBarTrailing) { ProgressView() } }
+        }
         .refreshable { await sharing.refresh(apps: registry.apps) }
         .task { await sharing.refreshIfStale(apps: registry.apps) }
         .sheet(item: $composing) { InviteComposer(machine: $0.machine, app: $0.app, target: $0.target) }
@@ -550,30 +559,31 @@ struct SharingAppView: View {
     }
 
     private func remove(_ person: GuestPerson) async {
-        guard let machine, await OwnerAuth.confirm(SharingCopy.remove(person.name, from: app?.name)) else { return }
-        guard let client = sharing.client(for: machine) else {
-            error = AdminError.unreachable.message
-            return
-        }
-        defer { client.session.finishTasksAndInvalidate() }
-        do {
-            error = try await client.removeGuest(person, app: slug).errors?.first
-        } catch {
-            self.error = AdminError.message(for: error)
-        }
-        await sharing.refresh(apps: registry.apps)
+        guard !working, await OwnerAuth.confirm(SharingCopy.remove(person.name, from: app?.name)) else { return }
+        await change { try await $0.removeGuest(person, app: slug).errors?.first }
     }
 
     private func cancel(_ invite: AdminInvite) async {
-        guard let machine else { return }
+        await change { client in
+            _ = try await client.cancelInvite(invite.id)
+            return nil
+        }
+    }
+
+    /// One change at a time: its error, or none, then the page as it is now.
+    private func change(_ work: (AdminClient) async throws -> String?) async {
+        guard let machine, !working else { return }
         guard let client = sharing.client(for: machine) else {
             error = AdminError.unreachable.message
             return
         }
-        defer { client.session.finishTasksAndInvalidate() }
+        working = true
+        defer {
+            working = false
+            client.session.finishTasksAndInvalidate()
+        }
         do {
-            _ = try await client.cancelInvite(invite.id)
-            error = nil
+            error = try await work(client)
         } catch {
             self.error = AdminError.message(for: error)
         }
