@@ -96,6 +96,27 @@ Copy the command, paste it into the terminal (Command-V on a Mac, Ctrl-Shift-V o
 Ctrl-V on Windows) and press Return (Enter on a PC). The script says what it does as it
 goes. When it's done, open a new terminal window for the next steps it lists.
 
+### Let your coding agent do it
+
+Claude Code can set up Ovenlight for you and put a starter app on your phone. Open it on
+the computer that will run your apps and paste in this prompt:
+
+```text
+Set up Ovenlight on this computer and put its starter app on my phone, following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web apps that run on my own computer, full screen on my phone, through my own Tailscale network.
+
+You have my OK to:
+- install the Ovenlight connector with `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it running in the background and, if my PATH doesn't have ~/.local/bin yet, adds it in my shell profile
+- install Node without sudo if the starter app needs it, adding ~/.local/bin to my login shell's profile too
+- connect the connector's MCP server to you
+- create and publish the starter app in ~/src
+
+Some steps only I can do, so ask me for each one when it comes up: signing in to Tailscale at the link you're given, turning on MagicDNS and HTTPS certificates in Tailscale's admin console, installing Ovenlight on my phone and signing in there, and any other step the page leaves to me.
+```
+
+On Windows, it asks you to run [the Windows install](#install) in an administrator
+PowerShell instead, and to install Node if yours is missing or too old.
+[Set up Ovenlight with a coding agent](agent-setup.md) is the page it follows.
+
 ### Read the script first
 
 To read the script before it runs, save a copy, read it, and run that copy. On a Mac or
@@ -223,9 +244,9 @@ or an npm script, and a Python virtual environment's tools by path (`.venv/bin/u
 or `.venv\Scripts\uvicorn` on Windows) or through `uv run`.
 
 On macOS and Linux, the command runs with `/bin/sh` in your login shell's environment,
-without what only a terminal's shell sets up, and with `~/.local/bin` on its `PATH` when
-that folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc` (nvm, pyenv) isn't
-found, and `ovenlight logs <slug>` says command not found.
+without what only a terminal's shell sets up, plus `~/.local/bin` at the end of its `PATH`
+when that folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc` (nvm, pyenv)
+isn't found, and `ovenlight logs <slug>` says command not found.
 Put its directory first on `PATH` in the command, such as
 `--run 'PATH=/path/to/node/bin:$PATH npm start'`, with the directory from
 `command -v node`. A variable exported only in those files is missing too, and nothing

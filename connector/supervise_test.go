@@ -1576,7 +1576,7 @@ func TestCommandWord(t *testing.T) {
 		t.Errorf("missing: %+v", c)
 	}
 	// Node and Python themselves are no project's tools, and a computer may have no Node at all.
-	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c != nil && (strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed: install Node 22.13 or later")) {
+	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c != nil && (strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed. Install it from https://nodejs.org")) {
 		t.Errorf("npm: %+v", c)
 	}
 	if c := commandFoundCheck(App{Slug: "coach", Run: "true && uvicorn-not-here app:app", Dir: dir}); c != nil {
