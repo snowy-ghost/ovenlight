@@ -1842,7 +1842,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if settings, let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         }
         let alert = UIAlertController(title: "Ovenlight Can’t Use the \(device)",
-                                      message: "Allow it in Settings, then try again in \(app.name).", preferredStyle: .alert)
+                                      message: "Allow access in Settings, then try again in \(app.name).", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Not Now", style: .cancel) { _ in answer(false) })
         alert.addAction(UIAlertAction(title: "Open Settings", style: .default) { _ in answer(true) })
         raised = alert
@@ -2472,13 +2472,19 @@ extension WKSecurityOrigin {
 /// them) and every other origin get WebKit's prompt. Nothing gets either while Ovenlight
 /// is locked, while the page is kept off screen, or once the person stopped its dialogs.
 enum MediaCapturePolicy {
-    /// The device the person refused Ovenlight in Settings that this request needs, camera
-    /// first; nil when iOS would still ask, or already allows it.
+    /// The devices the person refused Ovenlight in Settings that this request needs, both when
+    /// it needs both, so allowing one doesn't leave the other to fail it; nil when iOS would
+    /// still ask, or already allows them.
     static func refusedDevice(for type: WKMediaCaptureType,
                               status: (AVMediaType) -> AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for:)) -> String? {
-        if type != .microphone, status(.video) == .denied { return "Camera" }
-        if type != .camera, status(.audio) == .denied { return "Microphone" }
-        return nil
+        let camera = type != .microphone && status(.video) == .denied
+        let microphone = type != .camera && status(.audio) == .denied
+        switch (camera, microphone) {
+        case (true, true): return "Camera and Microphone"
+        case (true, false): return "Camera"
+        case (false, true): return "Microphone"
+        case (false, false): return nil
+        }
     }
 
     /// `origin`: the asking frame's, nil when WebKit's can't be read.

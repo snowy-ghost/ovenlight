@@ -1288,7 +1288,7 @@ final class MediaCapturePolicyTests: XCTestCase {
     }
 
     /// A camera or microphone refused in Settings would fail the page's request without a
-    /// word: Ovenlight names the one to allow, the camera first.
+    /// word: Ovenlight names the ones to allow, both when a request needs both.
     func testARefusedCameraOrMicrophoneSaysWhereToAllowIt() {
         func refused(_ type: WKMediaCaptureType, _ denied: Set<AVMediaType>) -> String? {
             MediaCapturePolicy.refusedDevice(for: type) { denied.contains($0) ? .denied : .notDetermined }
@@ -1296,7 +1296,8 @@ final class MediaCapturePolicyTests: XCTestCase {
         XCTAssertEqual(refused(.microphone, [.audio]), "Microphone")
         XCTAssertEqual(refused(.camera, [.video, .audio]), "Camera")
         XCTAssertEqual(refused(.cameraAndMicrophone, [.audio]), "Microphone")
-        XCTAssertEqual(refused(.cameraAndMicrophone, [.video, .audio]), "Camera")
+        XCTAssertEqual(refused(.cameraAndMicrophone, [.video]), "Camera")
+        XCTAssertEqual(refused(.cameraAndMicrophone, [.video, .audio]), "Camera and Microphone", "allowing the camera alone would still fail")
         XCTAssertNil(refused(.microphone, [.video]), "the camera isn't asked for")
         XCTAssertNil(refused(.cameraAndMicrophone, []), "iOS still asks")
     }
