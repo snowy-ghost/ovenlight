@@ -759,10 +759,11 @@ administrators, can't read them:
   service runs the connector with umask 077. The apps it starts inherit it, so the files
   they create are readable only by your account too, unless an app sets other permissions
   itself. A connector you start in a terminal, and its apps, keep that terminal's umask.
-  The modes keep out the computer's other accounts, not programs running as you. A coding
-  agent's sandbox that lets commands read your home folder lets them read the API
-  credential and node keys too, unless it blocks the app list's folder and the state
-  directory.
+  The modes keep out the computer's other accounts, not programs running as you, and the
+  connector refuses no process of yours here. What keeps a coding agent's sandbox from
+  reading the API credential and node keys, or using the control socket, is the sandbox's
+  own policy, which has to keep commands out of the app list's folder and the state
+  directory, the socket included.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
