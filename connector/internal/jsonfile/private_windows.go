@@ -115,6 +115,9 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 // Administrators group.
 func CheckOwnFolder(string) error { return nil }
 
+// CheckFolderOf goes ahead, as CheckOwnFolder does.
+func CheckFolderOf(string, int) error { return nil }
+
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
 // Administrators group can read, the Windows counterparts of the owner and root.
 func CheckPrivate(path string) error {
