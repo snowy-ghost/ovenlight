@@ -93,6 +93,7 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	writeExec(t, own, binary)
 
 	writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
+	stubID(t, stubs, "1000") // a user's, so the scripts go ahead when the tests run as root
 	print, execStart := "", ""
 	if running != "" {
 		print = `printf '%s = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n' "$2" ` + sq(running) + " " + sq(running)
@@ -217,7 +218,7 @@ func TestInstallScriptsRefuseSudo(t *testing.T) {
 			}
 			copyFile(t, script, filepath.Join(release, script))
 			writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
-			writeExec(t, filepath.Join(stubs, "id"), "#!/bin/sh\n[ \"$1\" = -u ] && echo 0 && exit 0\nexec /usr/bin/id \"$@\"\n")
+			stubID(t, stubs, "0")
 			for _, name := range []string{"launchctl", "systemctl", "loginctl", "plutil", "go"} {
 				writeExec(t, filepath.Join(stubs, name), "#!/bin/sh\nexit 0\n")
 			}
@@ -232,6 +233,11 @@ func TestInstallScriptsRefuseSudo(t *testing.T) {
 			}
 		}
 	}
+}
+
+// stubID puts an id in stubs that answers uid to id -u, and is /usr/bin/id otherwise.
+func stubID(t *testing.T, stubs, uid string) {
+	writeExec(t, filepath.Join(stubs, "id"), "#!/bin/sh\n[ \"$1\" = -u ] && echo "+uid+" && exit 0\nexec /usr/bin/id \"$@\"\n")
 }
 
 func containsAny(s string, words []string) bool {
