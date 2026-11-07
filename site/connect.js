@@ -57,7 +57,15 @@
   var app = label(params.get("fix"));
 
   if (mcp && /^[0-9]{6}$/.test(code)) {
-    document.getElementById("add").href = claude("/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + encodeURIComponent(mcp));
+    // The code rides in the connector's URL, so the box's sign-in page only asks to let
+    // Claude in. The tap copies it too, for a sign-in page that asks for it anyway.
+    var withCode = new URL(mcp);
+    withCode.pathname = "/mcp/" + code;
+    var add = document.getElementById("add");
+    add.href = claude("/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + encodeURIComponent(withCode.href));
+    add.addEventListener("click", function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).catch(function () {});
+    });
     var shown = document.getElementById("code");
     [code.slice(0, 3), code.slice(3)].forEach(function (group) {
       var span = document.createElement("span");
