@@ -1049,9 +1049,16 @@ scenario_installed() {
   keys air1 paper1
   ship 1.1.0 1.0.6 air1 1.1.0
   ship 1.1.1 1.0.6 air1
-  echo "# changed" >> "$repo/connector/systemd/ovenlight.service"
-  commit "the systemd unit changes"
-  refused "connector/systemd/ovenlight.service changed since 1.1.1, whose reinstallBelow 1.1.0 this would carry forward. Name 1.1.2's reinstallBelow: 1.1.2 if installed computers must run the install script again, or 1.1.0 if they needn't" release 1.1.2 1.0.6
+  # Each installed file the release script compares, one at a time: the one before goes
+  # back as it was, and the systemd unit's change stays for the builds after.
+  local f last=
+  for f in install.sh install.ps1 launchd/com.snowyghost.ovenlight.connector.plist systemd/ovenlight.service; do
+    [ -z "$last" ] || git -C "$repo" checkout -q HEAD~1 -- "connector/$last"
+    echo "# changed" >> "$repo/connector/$f"
+    commit "connector/$f changes"
+    refused "connector/$f changed since 1.1.1, whose reinstallBelow 1.1.0 this would carry forward. Name 1.1.2's reinstallBelow: 1.1.2 if installed computers must run the install script again, or 1.1.0 if they needn't" release 1.1.2 1.0.6
+    last=$f
+  done
   build 1.1.2 1.0.6 1.1.2
   [ "$(field reinstallBelow "$dry/build/index.json")" = 1.1.2 ] || fail "1.1.2's reinstallBelow isn't the one named"
   pass "1.1.2 builds with the reinstallBelow named"
