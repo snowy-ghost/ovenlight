@@ -237,7 +237,7 @@ func readBeside(path string, v any) error {
 // Save writes the config, the commands file and the Keep Warm file atomically, readable
 // only by the owner. The loader reads the files beside the config only for the apps the
 // config lists, so writing the config commits the save: entries for apps it doesn't list
-// yet go in before it, and the others change after it. A save that fails partway loads as
+// yet are set before it, and the others change after it. A save that fails partway loads as
 // the old config or the new one, except that one changing both an app's name or port and
 // its command or Keep Warm setting can load the new name or port with the old command or
 // setting.
@@ -277,20 +277,27 @@ func (c *Config) Save(path string) error {
 	return saveBeside(keepWarmPath(path), keepWarm)
 }
 
-// addBeside adds to a file beside the config the entries of apps the saved config doesn't
-// list, which the loader skips until it does.
+// addBeside sets, in a file beside the config, the entries of apps the saved config doesn't
+// list, which the loader skips until it does: it adds the new ones and deletes the others,
+// which only a save that failed can have left.
 func addBeside[T comparable](path string, byApp map[string]T, listed map[string]bool) error {
 	saved := map[string]T{}
 	if err := readBeside(path, &saved); err != nil {
 		return err
 	}
-	added := false
+	changed := false
 	for slug, entry := range byApp {
 		if !listed[slug] && saved[slug] != entry {
-			saved[slug], added = entry, true
+			saved[slug], changed = entry, true
 		}
 	}
-	if !added {
+	for slug := range saved {
+		if _, ok := byApp[slug]; !ok && !listed[slug] {
+			delete(saved, slug)
+			changed = true
+		}
+	}
+	if !changed {
 		return nil
 	}
 	return saveBeside(path, saved)
