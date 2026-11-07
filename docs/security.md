@@ -763,11 +763,11 @@ policy backups and the control socket. Only you can read them:
   mandatory label that keeps programs below medium integrity from reading what it holds,
   not only from writing to it. Windows' default label stops only the writes, so without
   it a sandboxed program running as you could read the connector's credential and node
-  keys. It keeps out only programs below medium integrity: a sandbox that runs commands
-  as you with a restricted token, as Codex's unelevated one does, can still read the
-  state folder, as it reads your other files. Its `bin` folder keeps the default label,
-  since it holds only the connector's release binaries. A config file you name with
-  `--config` keeps the label of the folder you put it in.
+  keys. A sandbox that runs commands as you at medium integrity with a restricted token,
+  as Codex's unelevated one does, can still read the state folder, as it reads your other
+  files. Its `bin` folder keeps the default label, since it holds only the connector's
+  release binaries. A config file you name with `--config` keeps the label of the folder
+  you put it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system,
   Windows included, and only you can use it. On macOS and Linux its mode is 600. Windows
