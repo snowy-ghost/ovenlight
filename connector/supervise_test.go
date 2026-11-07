@@ -1293,7 +1293,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 // 5000 and 7000 are AirPlay Receiver's on macOS, so publish suggests another port.
 func TestPortChoiceCheck(t *testing.T) {
 	for _, port := range []int{5000, 7000} {
-		if c := portChoiceCheck(App{Slug: "coach", Port: port}); c == nil || c.Status != statusWarn || !strings.Contains(c.Fix, "20000 to 29999") || !strings.Contains(c.Fix, "listening there") {
+		if c := portChoiceCheck(App{Slug: "coach", Port: port}, plain); c == nil || c.Status != statusWarn || !strings.Contains(c.Fix, "20000 to 29999") || !strings.Contains(c.Fix, "listening there") {
 			t.Errorf("%d: %+v", port, c)
 		}
 	}
@@ -1302,7 +1302,7 @@ func TestPortChoiceCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	if c := portChoiceCheck(App{Slug: "coach", Port: ln.Addr().(*net.TCPAddr).Port}); c != nil {
+	if c := portChoiceCheck(App{Slug: "coach", Port: ln.Addr().(*net.TCPAddr).Port}, plain); c != nil {
 		t.Errorf("a port of its own: %+v", c)
 	}
 }

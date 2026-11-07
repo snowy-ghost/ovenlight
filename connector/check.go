@@ -73,7 +73,7 @@ func checkPublished(p *paths, slug string, quote func(string) string) ([]Check, 
 		return nil, err
 	}
 	host, status, problem := tailnetHost(p, app)
-	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host, quote), app)
+	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host, quote), app, quote)
 	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon", p.state, quote); c != nil {
 		checks = append([]Check{*c}, checks...)
 	}

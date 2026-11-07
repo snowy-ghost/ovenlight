@@ -368,12 +368,12 @@ func besideCopyCheck(app App, l listener, quote func(string) string) *Check {
 // portChoiceCheck warns of a port another program listens on too, on every address:
 // 5000 and 7000, where macOS's AirPlay Receiver (ControlCenter) does, or one where a
 // program other than the app does (see appListeners).
-func portChoiceCheck(app App) *Check {
+func portChoiceCheck(app App, quote func(string) string) *Check {
 	all, _ := listeners(app.Port)
 	_, others := appListeners(all)
 	what := "macOS's AirPlay Receiver (ControlCenter) listens on every address while it is on"
 	if i := slices.IndexFunc(others, func(l listener) bool { return l.host() == "*" && !airPlay(l) }); i >= 0 {
-		what = fmt.Sprintf("%s (pid %d) listens on %s too", cmp.Or(clip(others[i].name, 40), "a process"), others[i].pid, others[i].addr)
+		what = fmt.Sprintf("%s (pid %d) listens on %s too", cmp.Or(quote(clip(others[i].name, 40)), "a process"), others[i].pid, others[i].addr)
 	} else if app.Port != 5000 && app.Port != 7000 && !slices.ContainsFunc(others, airPlay) {
 		return nil
 	}
@@ -392,11 +392,11 @@ func otherPortFix(app App) string {
 
 // withPortChoice adds portChoiceCheck to an app's checks, for check and doctor, unless
 // they say already that AirPlay Receiver answers on its port.
-func withPortChoice(checks []Check, app App) []Check {
+func withPortChoice(checks []Check, app App, quote func(string) string) []Check {
 	if c := findID(checks, "port-listening"); c != nil && strings.Contains(c.Message, "AirPlay Receiver") {
 		return checks
 	}
-	if c := portChoiceCheck(app); c != nil {
+	if c := portChoiceCheck(app, quote); c != nil {
 		checks = append(checks, *c)
 	}
 	return checks
@@ -505,7 +505,7 @@ func restartProcess(p *paths, slug string, quote func(string) string) (*restartR
 // once it does, whether it serves its folder's files or lets other websites read it,
 // which a change to its code can do.
 func restartChecks(app App, quote func(string) string) []Check {
-	checks := withPortChoice(appChecks(app, "", quote), app)
+	checks := withPortChoice(appChecks(app, "", quote), app, quote)
 	if up := findID(checks, "upstream"); !reached(checks) || up != nil && up.unanswered != "" {
 		return checks
 	}

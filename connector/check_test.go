@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,13 +9,16 @@ import (
 	"html/template"
 	"image"
 	"image/png"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -669,6 +673,52 @@ func TestProcessNameFenced(t *testing.T) {
 	if note := ownCopy(app, f.wrap); !strings.Contains(note, fmt.Sprintf("(%s, pid %d)", name, os.Getpid())) {
 		t.Errorf("publish's note: %s", note)
 	}
+	ln.Close()
+
+	// Another program on every address beside the app, in a process group of its own.
+	helper := exec.Command(os.Args[0], "-test.run=^TestListenEverywhereHelper$")
+	helper.Env = append(os.Environ(), "OVENLIGHT_TEST_LISTEN="+strconv.Itoa(app.Port))
+	stdin, _ := helper.StdinPipe()
+	stdout, _ := helper.StdoutPipe()
+	newProcessGroup(helper)
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer helper.Wait()
+	defer stdin.Close()
+	if line, _ := bufio.NewReader(stdout).ReadString('\n'); line != "ready\n" {
+		t.Skipf("the helper didn't listen on every address: %q", line)
+	}
+	if ln, err = net.Listen("tcp", ln.Addr().String()); err != nil {
+		t.Skipf("can't listen on 127.0.0.1 beside every address: %v", err)
+	}
+	defer ln.Close()
+	all, _ = listeners(app.Port)
+	i = slices.IndexFunc(all, func(l listener) bool { return l.pid == helper.Process.Pid && l.name != "" })
+	if i < 0 {
+		t.Skipf("lsof doesn't name the helper listening: %v", all)
+	}
+	name = f.open() + clip(all[i].name, 40) + f.end()
+	if c := portChoiceCheck(app, f.quote); c == nil || !strings.Contains(c.Message, fmt.Sprintf("%s (pid %d) listens on", name, helper.Process.Pid)) {
+		t.Errorf("port choice: %+v", c)
+	}
+}
+
+// TestListenEverywhereHelper is the program TestProcessNameFenced starts: it listens on
+// every address on $OVENLIGHT_TEST_LISTEN until its stdin closes.
+func TestListenEverywhereHelper(t *testing.T) {
+	port := os.Getenv("OVENLIGHT_TEST_LISTEN")
+	if port == "" {
+		t.Skip("TestProcessNameFenced runs it")
+	}
+	ln, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer ln.Close()
+	fmt.Println("ready")
+	io.Copy(io.Discard, os.Stdin)
 }
 
 // check_app runs through MCP. Without a connector nothing is served, so it fails, and
@@ -1349,7 +1399,7 @@ func TestAirPlayAloneOnThePort(t *testing.T) {
 		t.Skipf("AirPlay Receiver isn't alone on 5000 here: %v %v", all, err)
 	}
 	app := App{Name: "Coach", Slug: "coach", Port: 5000}
-	checks := withPortChoice(appChecks(app, "", plain), app)
+	checks := withPortChoice(appChecks(app, "", plain), app, plain)
 	if c := findCheck(t, checks, "port-listening"); c.Status != statusFail || !strings.Contains(c.Message, "nothing of the app's listens on 127.0.0.1:5000; AirPlay Receiver") ||
 		!strings.Contains(c.Fix, "20000 to 29999") {
 		t.Errorf("%+v", c)

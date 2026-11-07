@@ -627,7 +627,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		if c := heldByOther(app, status, down, stateDir, f.wrap); c != nil {
 			found = append([]Check{*c}, found...)
 		}
-		checks = append(checks, withPortChoice(found, app)...)
+		checks = append(checks, withPortChoice(found, app, f.wrap)...)
 		if reply == nil {
 			continue
 		}

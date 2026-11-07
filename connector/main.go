@@ -487,7 +487,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		}
 	}
 	check := func() {
-		for _, c := range withPortChoice(appChecks(app, "", quote), app) {
+		for _, c := range withPortChoice(appChecks(app, "", quote), app, quote) {
 			if c.Status != statusOK {
 				res.Problems = append(res.Problems, c)
 			}
@@ -513,7 +513,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		if errors.Is(err, errDaemonDown) {
 			if app.Run != "" {
 				add(portHeldCheck(app, nil, p.state, quote)) // the connector starts it once it runs
-				add(portChoiceCheck(app))
+				add(portChoiceCheck(app, quote))
 			} else if hadRun {
 				check()
 			}
