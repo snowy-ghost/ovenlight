@@ -159,11 +159,11 @@ On macOS and Linux, it runs the command with `/bin/sh` in the environment of the
 login shell, which leaves out what only a terminal's shell loads: zsh, the macOS default,
 reads `~/.zprofile` but not `~/.zshrc`, and bash on Ubuntu and Debian skips what
 `~/.bashrc` sets up. The only thing the connector adds is `~/.local/bin` at the end of
-its `PATH`, when that folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc`
-(nvm, pyenv) isn't found, nor one from a virtual environment activated in a terminal
-(run that from `.venv/bin`, above): for a simple command `publish` warns about it, and for
-any command `ovenlight logs <slug>` says command not found. Put the tool's directory first on `PATH`
-in the command, with the directory from `command -v node`, such as
+that environment's `PATH`, when the folder exists. So a tool set up only in `~/.zshrc` or
+`~/.bashrc` (nvm, pyenv) isn't found, nor one from a virtual environment activated in a
+terminal (run that from `.venv/bin`, above): for a simple command `publish` warns about it,
+and for any command `ovenlight logs <slug>` says command not found. Put the tool's directory
+first on `PATH` in the command, with the directory from `command -v node`, such as
 `ovenlight publish --slug recipes --run 'PATH=/path/to/node/bin:$PATH npm start'`.
 
 A variable exported only in `~/.zshrc` or `~/.bashrc` is missing too, and nothing warns
