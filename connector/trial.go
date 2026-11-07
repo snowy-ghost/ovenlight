@@ -207,7 +207,15 @@ func (t *trial) verifyIndex() bool {
 	if err == nil && idx.Latest != t.rec.To {
 		err = fmt.Errorf("it names %s", idx.Latest)
 	}
-	if err != nil && !t.rollback(fmt.Errorf("%s doesn't verify the index that brought it: %w", t.rec.To, err), nil) {
+	if err != nil && t.rollback(fmt.Errorf("%s doesn't verify the index that brought it: %w", t.rec.To, err), nil) {
+		return true
+	}
+	// Either way, a rollback that claimed the trial meanwhile, such as the deadline's, ends
+	// the connector itself.
+	t.mu.Lock()
+	held := t.rollingBack
+	t.mu.Unlock()
+	if held {
 		select {}
 	}
 	return err != nil
