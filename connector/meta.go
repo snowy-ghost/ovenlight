@@ -341,8 +341,9 @@ func buildSiteManifest(app App, pageURL *url.URL, page pageInfo, manifestURL *ur
 	out := SiteManifest{Name: app.Name, Slug: app.Slug, Version: 1}
 	theme := page.ThemeColor
 	if manifest != nil {
-		if manifest.ThemeColor != "" {
-			theme = manifest.ThemeColor
+		// The manifest's wins when it's a form the phones read, or the page has none.
+		if m := manifest.ThemeColor; m != "" && (hexColor.MatchString(strings.TrimSpace(m)) || theme == "") {
+			theme = m
 		}
 		if src := manifest.bestIcon(); src != "" {
 			if p, ok := sameOriginPath(manifestURL, src); ok {

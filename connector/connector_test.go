@@ -397,6 +397,23 @@ func TestBestIcon(t *testing.T) {
 	}
 }
 
+// The manifest's theme color wins over the page's only when it's one Ovenlight reads,
+// so a page's meta tag, which check suggests, takes effect.
+func TestSiteManifestThemeFallsBackToPage(t *testing.T) {
+	base, _ := url.Parse("http://127.0.0.1:4317/")
+	for _, c := range []struct{ manifest, page, want string }{
+		{"rgb(1, 2, 3)", "#abc", "#abc"},
+		{"#123456", "#abc", "#123456"},
+		{"rgb(1, 2, 3)", "", "rgb(1, 2, 3)"}, // check names what the app gave
+		{"", "#abc", "#abc"},
+	} {
+		got := buildSiteManifest(App{Name: "T", Slug: "t"}, base, pageInfo{ThemeColor: c.page}, base, &webManifest{ThemeColor: c.manifest})
+		if got.ThemeColor == nil || *got.ThemeColor != c.want {
+			t.Errorf("manifest %q, page %q: %v, want %q", c.manifest, c.page, got.ThemeColor, c.want)
+		}
+	}
+}
+
 func TestSiteManifestWithoutWebManifest(t *testing.T) {
 	base, _ := url.Parse("http://127.0.0.1:4317/")
 	got := buildSiteManifest(App{Name: "Plain", Slug: "plain"}, base, pageInfo{}, nil, nil)
