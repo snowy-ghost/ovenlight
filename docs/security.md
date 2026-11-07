@@ -751,12 +751,15 @@ The connector keeps everything as you, in the places connector.md's
 [table](connector.md#what-it-installs) lists for each system: the app list with the
 API credential beside it, and the state directory, with each node's keys and
 certificates, the guest and invite records, the feedback inbox, the Keep Warm copies, the
-policy backups and the control socket. Only you can read them:
+policy backups and the control socket. Only your account can read them:
 
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the installed
   service runs the connector with umask 077. The apps it starts inherit it, so the files
   they create are readable only by your account too, unless an app sets other permissions
   itself. A connector you start in a terminal, and its apps, keep that terminal's umask.
+  The modes keep out the computer's other accounts, not programs running as you: a coding
+  agent's sandbox that lets commands read your home folder reads the credential and node
+  keys too, unless it keeps them out of the app list's folder and the state directory.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
