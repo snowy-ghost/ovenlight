@@ -602,6 +602,29 @@ func TestCheckAppIconAndColor(t *testing.T) {
 	}
 }
 
+// An icon over 4096 px a side, which both phones refuse before decoding it, is warned of.
+func TestIconCheckOversized(t *testing.T) {
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewRGBA(image.Rect(0, 0, 4097, 16))); err != nil {
+		t.Fatal(err)
+	}
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<link rel="manifest" href="m.json">`)
+		case "/m.json":
+			w.Write([]byte(`{"icons": [{"src": "i.png", "sizes": "512x512"}]}`))
+		case "/i.png":
+			w.Write(icon.Bytes())
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	if c := findCheck(t, checkApp(app, testHost, plain), "icon"); c.Status != statusWarn || !strings.Contains(c.Message, "4096") {
+		t.Errorf("icon %+v", c)
+	}
+}
+
 // An icon or a stylesheet behind a redirect that stays on the app is read where it leads,
 // as the phones follow it, by a relative path or the app's own https URL. An icon behind
 // one that leaves the app isn't, though the app serves an icon at that path.
