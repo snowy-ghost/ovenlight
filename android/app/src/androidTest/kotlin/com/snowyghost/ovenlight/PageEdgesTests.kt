@@ -13,7 +13,6 @@ import android.provider.MediaStore
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
@@ -123,7 +122,7 @@ class PageEdgesTests {
                 home = { homes += 1; view.loadDataWithBaseURL(base, home, "text/html", "utf-8", base) }, stopDownloads = {},
                 controlHosts = { NavigationPolicy.tailscalePages }, inStarter = { false },
             )
-            view.webViewClient = object : WebViewClient() {
+            view.webViewClient = object : TestWebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     edges.shouldOverrideUrlLoading(request).also { seen += request.url.toString() to it }
 

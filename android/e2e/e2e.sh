@@ -2008,8 +2008,11 @@ if [[ $SCENARIO == sharing ]]; then
     KEEP_LOCK=1 await_text 20 "Invite for Ann" || { shot sharing-failed; fail "the screen lock entered, but no invite for Ann: $(screen_text | tr '\n' '|')"; }
     absent "a second prompt after the screen lock's own screen" -xE 'Unlock Ovenlight|Ovenlight is locked' -- screen_text
     note "the screen lock entered on its own screen made Ann's invite, with no second prompt"
+    # Neither sent nor copied, the invite asks before it closes.
     tap_text Close
-    await_text 10 Recipes || fail "Close didn't close the invite"
+    KEEP_LOCK=1 await_text 5 "Close without sending?" || fail "Close didn't ask about the unsent invite: $(screen_text | tr '\n' '|')"
+    tap_text Close
+    KEEP_LOCK=1 await_text 10 Recipes || fail "Close didn't close the invite, or locked Ovenlight: $(screen_text | tr '\n' '|')"
 
     for way in icon Recents; do
       share_recipes "Bo $way"
@@ -2027,8 +2030,9 @@ if [[ $SCENARIO == sharing ]]; then
       guests | python3 -c 'import json, sys; sys.exit(0 if not any(i["to"].startswith("Bo") for i in json.load(sys.stdin)["invites"]) else 1)' || fail "an invite for Bo without the screen lock"
       note "Home from the screen lock's screen, back through the $way: Ovenlight is locked, and no invite was made"
       unlock_now
-      a shell input keyevent KEYCODE_BACK; sleep 2
-      await_text 10 Recipes || fail "the launcher didn't come back: $(screen_text | tr '\n' '|')"
+      # The unlock brings back the field and its keyboard: Back closes the keyboard, then the invite.
+      for i in 1 2 3; do a shell input keyevent KEYCODE_BACK; sleep 2; await_text 3 Recipes && break; done
+      await_text 2 Recipes || fail "the launcher didn't come back after three Backs: $(screen_text | tr '\n' '|')"
     done
   fi
 
