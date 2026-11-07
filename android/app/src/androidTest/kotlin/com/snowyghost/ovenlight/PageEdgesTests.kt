@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.accessibility.disableAccessibilityChecks
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
@@ -213,6 +214,18 @@ class PageEdgesTests {
         composeRule.waitForIdle()
     }
 
+    /**
+     * Taps Open until a tap counts. Its wait of [PROMPT_DELAY_MILLIS] starts once the composition
+     * sees its window take focus, and this rule recomposes only when the test syncs, so the test
+     * can't sleep from that moment.
+     */
+    private fun tapOpenUntilItCounts() = waitFor("Open to take a tap", PROMPT_DELAY_MILLIS + 5_000) {
+        if (composeRule.onAllNodesWithText("Open").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithText("Open").performClick()
+        }
+        started.intents.isNotEmpty()
+    }
+
     // Navigation
 
     /**
@@ -266,9 +279,7 @@ class PageEdgesTests {
         composeRule.onNodeWithText("Open").performClick()
         composeRule.waitForIdle()
         assertTrue("an early tap does nothing", started.intents.isEmpty())
-        Thread.sleep(PROMPT_DELAY_MILLIS + 500)
-        composeRule.onNodeWithText("Open").performClick()
-        waitFor("the reader") { started.intents.isNotEmpty() }
+        tapOpenUntilItCounts()
         val opened = started.intents.single()
         assertEquals(Intent.ACTION_VIEW, opened.action)
         assertEquals("zxing://scan/", opened.dataString)
@@ -284,9 +295,7 @@ class PageEdgesTests {
         tapped("intent:")
         val asked = edges.dialog.value as PageEdges.Dialog.OpenElsewhere
         assertNull(asked.intent.getStringExtra("browser_fallback_url"))
-        Thread.sleep(PROMPT_DELAY_MILLIS + 500)
-        composeRule.onNodeWithText("Open").performClick()
-        waitFor("the start") { started.intents.isNotEmpty() }
+        tapOpenUntilItCounts()
         Thread.sleep(1_000)
         val opened = started.intents.single()
         assertEquals("zxing://scan/", opened.dataString)
