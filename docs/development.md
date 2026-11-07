@@ -587,8 +587,8 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   back without following the finger. A pull that starts in the page only brings the chrome
   back. The status bar takes the taps on it, and a pull from the screen's top edge opens
   Notification Center, so the handle's tap and pull also reach 28 points into the
-  page at its middle, 120 wide (`AppChrome.reachesIntoPage`). A band wholly below a status
-  bar at the top, a Home button's or over a copy, needs no reach. Tapping the status bar
+  page at its middle, 120 wide (`AppChrome.handleReach`). That strip always shows, so the
+  handle takes a touch at least 44 points tall. Tapping the status bar
   scrolls the page to the top, as iOS does, and leaves the chrome alone. Ovenlight removes
   WebRTC and WebTransport from the page in every frame
   (`WebViewPool.noDirectConnections`), with the gaps that security.md names. Over a Keep

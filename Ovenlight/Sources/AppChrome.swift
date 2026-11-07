@@ -35,8 +35,7 @@ struct AppChrome: View {
     /// The handle's height, where the band at the top of the open app (`AppPage`) holds it
     /// below the top safe area.
     static let handleHeight: CGFloat = 20
-    /// How far the handle's touch target reaches into the page below the band, which makes it
-    /// at least 44 points tall wherever it shows (`ChromeHandle`).
+    /// How far the handle's touch target reaches into the page below the band (`ChromeHandle`).
     static let handleReach: CGFloat = 28
     /// The classic status bar's height. iOS keeps this much of the screen's top for the status
     /// bar's taps, which scroll the page to the top, even where the bar runs down a side (the
@@ -270,8 +269,9 @@ struct ChromeTip: Tip {
 ///
 /// The status bar takes the taps on it (to scroll the page to the top), up to the handle's
 /// mark under an island, and a pull from the screen's top edge opens Notification Center, so
-/// there the handle also takes touches a little way into the page: 28 points below the band,
-/// 120 wide, leaving the rest of the page's top row its own.
+/// the handle also takes touches a little way into the page, 120 wide, leaving the rest of the
+/// page's top row its own (`AppChrome.handleReach`). That strip always shows, so the handle
+/// takes a touch at least 44 points tall.
 private struct ChromeHandle: View {
     let header: Color
     /// The band's height below the top safe area (`AppChrome.bandBelowSafeArea`). With none,

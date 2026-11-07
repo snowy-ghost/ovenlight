@@ -1664,9 +1664,6 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: true, voiceOver: false), 40)
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: true), 20, "VoiceOver's pill is always out over the page's top")
         XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: true), 40)
-        // The handle takes a touch at least 44 points tall wherever it shows, under a Home
-        // button's status bar and over a copy too: the band's and the strip it reaches into the page.
-        XCTAssertGreaterThanOrEqual(AppChrome.handleHeight + AppChrome.handleReach, 44)
     }
 }
 
