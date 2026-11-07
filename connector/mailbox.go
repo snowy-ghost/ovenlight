@@ -849,8 +849,7 @@ func (r *boxRound) consider(j *job) {
 // dropped mailbox.RevocationKept after the slot came to owe it, landed or not, since the
 // phone keeps no copy that long once it lost access. A slot whose recipient isn't known is
 // dropped: there's nothing to seal for. A slot owes one thing a round: the first
-// revocation recorded for it stands, as the plan's rules come before rule 8's off, and
-// no copy goes to it (see decide).
+// revocation recorded for it stands, as the plan's rules come before rule 8's off.
 func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
 	if r.owing[key] != "" {
 		return
@@ -1119,9 +1118,6 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		case j.spent: // its copy waits for the relay's next day, and so does its wait
 		default:
 			for _, key := range j.to {
-				if r.owing[key] != "" {
-					continue // it owes a revocation this round (see revoke)
-				}
 				reg := j.reg(key)
 				objs = append(objs, &boxTarget{key: key, app: app, job: j, as: j.as, to: recipient(reg.Registration),
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
