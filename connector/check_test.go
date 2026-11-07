@@ -598,35 +598,45 @@ func TestCheckAppIconAndColor(t *testing.T) {
 	}
 }
 
-// An icon behind a redirect that stays on the app is read where it leads, as the phones
-// follow it, by a relative path or the app's own https URL. One that leaves the app isn't.
+// An icon or a stylesheet behind a redirect that stays on the app is read where it leads,
+// as the phones follow it, by a relative path or the app's own https URL. An icon behind
+// one that leaves the app isn't, though the app serves an icon at that path.
 func TestCheckIconBehindRedirect(t *testing.T) {
 	icon := pngIcon(t, 512)
 	for location, want := range map[string]string{
 		"/static/i.png":                         "icon /i.png, 512x512",
 		"https://" + testHost + "/static/i.png": "icon /i.png, 512x512",
-		"https://cdn.example.com/i.png":         "GET returned 302 Found",
+		"https://cdn.example.com/static/i.png":  "GET returned 302 Found",
 	} {
 		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/static/") && r.Host != testHost {
+				http.Error(w, "asked for "+r.Host, http.StatusMisdirectedRequest)
+				return
+			}
 			switch r.URL.Path {
 			case "/":
-				fmt.Fprint(w, `<meta name="viewport" content="width=device-width, viewport-fit=cover"><link rel="manifest" href="m.json">`)
+				w.Header().Set("Content-Type", "text/html")
+				fmt.Fprint(w, `<meta name="viewport" content="width=device-width, viewport-fit=cover"><link rel="manifest" href="m.json"><link rel="stylesheet" href="s.css">`)
 			case "/m.json":
 				w.Write([]byte(`{"icons": [{"src": "i.png", "sizes": "512x512"}]}`))
 			case "/i.png":
 				http.Redirect(w, r, location, http.StatusFound)
+			case "/s.css":
+				http.Redirect(w, r, "/static/s.css", http.StatusFound)
 			case "/static/i.png":
-				if r.Host != testHost {
-					http.Error(w, "asked for "+r.Host, http.StatusMisdirectedRequest)
-					return
-				}
 				w.Write(icon)
+			case "/static/s.css":
+				fmt.Fprint(w, "body { padding-bottom: env(safe-area-inset-bottom); }")
 			default:
 				http.NotFound(w, r)
 			}
 		})
-		if c := findCheck(t, checkApp(app, testHost, plain), "icon"); !strings.Contains(c.Message, want) {
+		checks := checkApp(app, testHost, plain)
+		if c := findCheck(t, checks, "icon"); !strings.Contains(c.Message, want) {
 			t.Errorf("%s: icon %+v", location, c)
+		}
+		if c := findCheck(t, checks, "safe-area"); c.Status != statusOK || c.Message != "/s.css pads with env(safe-area-inset-*)" {
+			t.Errorf("%s: safe area %+v", location, c)
 		}
 	}
 }
