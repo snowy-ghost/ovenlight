@@ -35,14 +35,15 @@ Ovenlight is built so that:
 
 Out of scope: anything running as you on the computer, a coding agent with a shell
 included, can do what you can. On Windows, that includes administrator rights
-([On the computer](#on-the-computer)). A tailnet admin can change the policy (the connector
-warns: [Later changes](#later-changes)), and an app that listens on a LAN address can be reached
-around the connector. The computer's other
-accounts can reach an app on `127.0.0.1` directly too, so they must belong to people you
-trust. And every device signed in to Tailscale as you, such as a server you keep on or a
-NAS, reaches your apps as you, along with everything on it: its other accounts and its
-containers included. Their other accounts must belong to people you trust too, and run
-only containers you trust on those devices.
+([On the computer](#on-the-computer)). An app a sandboxed agent writes is no exception: the
+connector runs an app's code as you, outside any sandbox. A tailnet admin can change the
+policy (the connector warns: [Later changes](#later-changes)), and an app that listens on
+a LAN address can be reached around the connector. The computer's other accounts can reach
+an app on `127.0.0.1` directly too, so they must belong to people you trust. And every
+device signed in to Tailscale as you, such as a server you keep on or a NAS, reaches your
+apps as you, along with everything on it: its other accounts and its containers included.
+Their other accounts must belong to people you trust too, and run only containers you
+trust on those devices.
 
 The connector's nodes send logs to Tailscale and may open a port mapping on your router:
 [What goes to Tailscale](#what-goes-to-tailscale) has the details.
@@ -244,24 +245,24 @@ a node's key expires within 30 days.
   such as the Hangul fillers), with every run of spaces as one (U+2800, the blank Braille
   pattern, counts as a space) and trimmed, and never changes the name it keeps. Any name,
   yours included, is refused with a line or paragraph separator, with no visible
-  character, with any Unicode direction mark (U+200E, U+200F and U+061C included) or with
-  `=?`, which apps would read as an encoded name. A name that merely looks like another
-  isn't refused, so apps tell you apart from guests by role, never by name. The refusal
-  tells whoever holds the link that a name is taken here, so each phone learns that at
-  most 3 times per link, and is then refused it. The link as a whole tells that at most 30
-  times, 3 for each of its places, and then takes no one new, whatever name they type:
-  only a phone that already belongs to someone you share with still joins, as that person,
-  which tells no name. The counts live in the connector's memory, so a restart starts them
-  again. When you remove someone who joined with a group link, from any phone or your
-  computer, Ovenlight cancels the link: from a reset phone or any other, they could join
-  with it again as someone new, and nothing they bring tells them apart. Deleting their
-  device in the Tailscale admin console doesn't cancel it, since a device can leave the
-  tailnet for reasons other than a removal. Everyone else who joined keeps the app, and
-  the link stays listed as canceled, with the reason, until it would have expired. The
-  invite itself belongs to no one: it never tags a phone ahead of its claim and has no
-  starter copy. Its key is deleted once the tenth device has claimed, when it's canceled,
-  or by the sync once it expires. Revoking the invite's ID removes every device that
-  joined with it.
+  character, with any Unicode direction mark (U+200E, U+200F and U+061C included), with
+  `=?`, which apps would read as an encoded name, or with a leading `-`. A name that
+  merely looks like another isn't refused, so apps tell you apart from guests by role,
+  never by name. The refusal tells whoever holds the link that a name is taken here, so
+  each phone learns that at most 3 times per link, and is then refused it. The link as a
+  whole tells that at most 30 times, 3 for each of its places, and then takes no one new,
+  whatever name they type: only a phone that already belongs to someone you share with
+  still joins, as that person, which tells no name. The counts live in the connector's
+  memory, so a restart starts them again. When you remove someone who joined with a group
+  link, from any phone or your computer, Ovenlight cancels the link: from a reset phone or
+  any other, they could join with it again as someone new, and nothing they bring tells
+  them apart. Deleting their device in the Tailscale admin console doesn't cancel it,
+  since a device can leave the tailnet for reasons other than a removal. Everyone else who
+  joined keeps the app, and the link stays listed as canceled, with the reason, until it
+  would have expired. The invite itself belongs to no one: it never tags a phone ahead of
+  its claim and has no starter copy. Its key is deleted once the tenth device has claimed,
+  when it's canceled, or by the sync once it expires. Revoking the invite's ID removes
+  every device that joined with it.
 - A leaked group link is bounded twice. Its places cap who can join the app. And while its
   key works, any number of devices can join your tailnet with it without claiming, each a
   tagged device the connector refuses. So the sync cancels a group link, deleting its key,
@@ -279,7 +280,10 @@ a node's key expires within 30 days.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
   The page's own script reads the key in the browser, though, so whoever controls
-  ovenlight.app could take invites opened before Ovenlight is installed.
+  ovenlight.app could take any invite opened in a browser: on a computer, in an app's
+  own browser, from a pasted link, or on a phone where the link didn't open Ovenlight.
+  They could also change the files that have phones open these links in Ovenlight, so
+  that every invite opens in the browser.
 - A device belongs to one person. A device already admitted to any of your apps can only
   claim that person's invites; any other invite stays unused. The exception is an invite
   for someone who has never had a device, opened on a phone that holds another of your
@@ -328,16 +332,16 @@ the phone takes another person's ID, its feedback moves with it, its notificatio
 registrations follow it, so the old person's notifications stop reaching it, and the old
 person's Keep Warm copies and recorded paths for its apps are deleted from this computer.
 With Pilot Light the next mailbox round wipes the copies it held as the old person,
-whatever the pace. In any case the phone deletes them as soon as it next reaches this
-computer and learns it's someone else, even one on screen or while the app can't make the
-new person's. The phone keeps, for each app, the person this computer last took it for,
-and opens or takes only that person's copies: a mailbox copy for anyone else is refused
-and deletes the copy held, since a copy made before a move can't be told from one made
-after a move back. Its tags follow the new person's
-open invites. What it did inside an app as the old person stays in that app's own data,
-which Ovenlight can't reach. A phone can't be
-moved to someone you took off an app it holds, and one that joined through a review
-invite can't be moved at all.
+whatever the pace, unless this computer lost its mailbox ledger after sending them. Then
+the phone keeps them until the new person's copy reaches it. In any case the phone
+deletes them as soon as it next reaches this computer and learns it's someone else, even
+one on screen or while the app can't make the new person's. The phone keeps, for each
+app, the person this computer last took it for, and opens or takes only that person's
+copies: a mailbox copy for anyone else is refused and deletes the copy held, since a copy
+made before a move can't be told from one made after a move back. Its tags follow the new
+person's open invites. What it did inside an app as the old person stays in that app's
+own data, which Ovenlight can't reach. A phone can't be moved to someone you took off an
+app it holds, and one that joined through a review invite can't be moved at all.
 
 ## Revocation
 
@@ -378,6 +382,11 @@ on request. Until Tailscale's servers answer (in moments, or for as long as they
 reached), such a node still lets in a guest whose device you deleted in the admin console,
 or whose tag or access you took away there, while the computer was asleep or off. Removing
 a guest in Ovenlight isn't affected. Connector 1.2.0 never starts on a saved map.
+
+Connector 1.1.4 and earlier run Tailscale's peer API server on each app's node. Through
+it, a guest's device could have the node look up names on your computer's own networks,
+such as your router's DNS or a company's. It reached no app and no data. Connector 1.2.0
+builds Tailscale without that server, as the phones do ([On the phone](#on-the-phone)).
 
 ## The proxy
 
@@ -740,9 +749,10 @@ API credential beside it, and the state directory, with each node's keys and
 certificates, the guest and invite records, the feedback inbox, the Keep Warm copies, the
 policy backups and the control socket. Only you can read them:
 
-- **macOS and Linux:** the directories are mode 700 and the files 600, and the connector
-  runs with umask 077. The apps it starts inherit it, so the files they create are
-  readable only by your account too, unless an app sets other permissions itself.
+- **macOS and Linux:** the directories are mode 700 and the files 600, and the installed
+  service runs the connector with umask 077. The apps it starts inherit it, so the files
+  they create are readable only by your account too, unless an app sets other permissions
+  itself. A connector you start in a terminal, and its apps, keep that terminal's umask.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
@@ -753,17 +763,21 @@ policy backups and the control socket. Only you can read them:
   mandatory label that keeps programs below medium integrity from reading what it holds,
   not only from writing to it. Windows' default label stops only the writes, so without
   it a sandboxed program running as you could read the connector's credential and node
-  keys. A config file you name with `--config` keeps the label of the folder you put it
-  in.
+  keys. A sandbox that runs commands as you at medium integrity with a restricted token,
+  as Codex's unelevated one does, can still read the state folder, like your other files.
+  Its `bin` folder keeps the default label, since it holds only the connector's release
+  binaries. A config file you name with `--config` keeps the label of the folder you put
+  it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system,
   Windows included, and only you can use it. On macOS and Linux its mode is 600. Windows
   can't be relied on to check a socket file's access list when a client connects (in
   testing it didn't), so there the connector asks Windows which process is calling, and
-  refuses any that doesn't run as you, or that runs sandboxed: below medium integrity, or
-  in an AppContainer. Some coding agents' sandboxes on Windows run commands in an
-  AppContainer, so there the agent runs `ovenlight` commands outside its sandbox, with
-  your approval, as it does for other commands that reach outside your project.
+  refuses any that doesn't run as you, or that runs sandboxed: below medium integrity, in
+  an AppContainer or with a restricted token. Some coding agents' sandboxes on Windows run
+  commands in an AppContainer or with a restricted token, so there the agent runs
+  `ovenlight` commands outside its sandbox, with your approval, as it does for other
+  commands that reach outside your project.
   Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
   as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
   servers inside it too, so there Ovenlight's tools are refused. Either turn off
@@ -1184,6 +1198,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
   microphone or camera stream already running in an open app, on screen or kept in the
   background. Nor does a page kept in the background get them: closing an app to the
   launcher stops its streams, and it can't start one until it's on screen again.
+- On iPhone, WebKit's fraudulent website warning is off in app views. Their pages come
+  only from apps on tailnets Ovenlight knows, but a page can still embed another site's
+  frames, scripts and images, which load unchecked.
 - A page that navigates to another site opens it in the phone's browser, tapped or not,
   but Ovenlight refuses Tailscale's sign-in and admin hosts (`login.tailscale.com`,
   `controlplane.tailscale.com` and `console.tailscale.com`), a custom control host,

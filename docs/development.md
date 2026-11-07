@@ -97,13 +97,17 @@ the [iPhone app's tests](#tests-1).
 On the mini, in `~/src/ovenlight`:
 
 ```sh
-scripts/release-connector.sh 1.2.0 1.1.4
+scripts/release-connector.sh 1.2.0 1.2.0 1.1.0
 ```
 
 It takes the version, the oldest secure one, and optionally `reinstallBelow`, the oldest
-version that may update to it by binary alone (by default the highest `reinstallBelow` of
-the releases below it, so it carries forward). `--unsigned`, before the version, skips
-all signing, to test the rest.
+version that may update to it by binary alone. Left out, it carries forward the highest
+`reinstallBelow` of the releases below, and refuses when `install.sh`, `install.ps1`,
+`launchd/` or `systemd/` changed since the newest of them. 1.2.0 carries 1.1.4's 1.1.0,
+since its install change is a guard that acts only while the script runs: naming 1.2.0
+there would stop every 1.1.x computer updating on its own. Once a canary is signed the
+choice is final, since no later version can go below it and a version is signed only
+once. `--unsigned`, before the version, skips all signing, to test the rest.
 
 `release-connector.sh` writes the release to `build/release/`, replacing the one before:
 
@@ -119,10 +123,11 @@ all signing, to test the rest.
 Each archive holds an `ovenlight-connector-<version>` folder, with `LICENSE`, `NOTICE` and
 `THIRD_PARTY_NOTICES.txt`, the licenses of what that system's build links. The archive
 names carry no version, so the latest release keeps the same URLs. It builds with the Go
-version on `connector/go.mod`'s `go` line (through `GOTOOLCHAIN`), as CI does. Unless
-`--unsigned`, it builds only a clean `HEAD` (no changes or untracked files) that is on
-`origin/master`, and checks with `go version -m` that each binary carries that commit. Run
-it in a clone: go1.26 stamps no commit in a git worktree.
+version on `connector/go.mod`'s `go` line (through `GOTOOLCHAIN`), as CI does, and with
+the `ts_omit_debug` and `ts_omit_peerapiserver` tags, as the phones' Tailscale is built.
+Unless `--unsigned`, it builds only a clean `HEAD` (no changes or untracked files) that is
+on `origin/master`, and checks with `go version -m` that each binary carries that commit.
+Run it in a clone: go1.26 stamps no commit in a git worktree.
 
 Notarization uses an App Store Connect API key, named by the environment variables
 `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_PATH`. Over SSH, unlock the login keychain
@@ -717,8 +722,9 @@ computer has to stay on and the connector running until the review is done. Whil
 reviewer is still a guest or has an open invite, another review invite needs
 `--existing`.
 
-Revoke it after the review: `ovenlight revoke "App Review"`. `share --cancel <id>` only
-stops more devices from claiming it: those that have keep the app until revoked.
+Revoke it after the review with the `ovenlight revoke` line it prints, which names the
+invite's ID. `share --cancel <id>` only stops more devices from claiming it: those that
+have keep the app until revoked.
 
 Google Play's review needs a review invite of its own, for another person such as
 `--to "Play Review"`, so revoking one store's reviewers leaves the other's. Paste its link

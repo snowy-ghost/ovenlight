@@ -99,7 +99,9 @@ project's folder: run there, `python3 -m http.server`, `express.static(".")` and
 dev server hand anyone who opens the app the data file, the server's code and
 `package.json`. For an app published with `--run`, `check` fails when it can fetch the
 files at the top of the app's folder, or its database files, at `/` or under the folders
-the home page loads assets from.
+the home page loads assets from. In a folder it doesn't read (the home folder itself, one
+in `~/Library`, or one macOS asks about first, such as Desktop or Documents), it asks only
+for `/.env` and `/package.json`.
 
 **A frontend build plus an API.** In development, proxy `/api` to the server with
 `server.proxy` in `vite.config.js`. Publish the build: have `npm start` run
@@ -156,12 +158,12 @@ your own shell replaces it with nothing first:
 On macOS and Linux, it runs the command with `/bin/sh` in the environment of the person's
 login shell, which leaves out what only a terminal's shell loads: zsh, the macOS default,
 reads `~/.zprofile` but not `~/.zshrc`, and bash on Ubuntu and Debian skips what
-`~/.bashrc` sets up. The connector adds only `~/.local/bin`, at the end of that `PATH`,
-when the folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc`
-(nvm, pyenv) isn't found, nor one from a virtual environment activated in a terminal
-(run that from `.venv/bin`, above): for a simple command `publish` warns about it, and for
-any command `ovenlight logs <slug>` says command not found. Put the tool's directory first on `PATH`
-in the command, with the directory from `command -v node`, such as
+`~/.bashrc` sets up. The only thing the connector adds is `~/.local/bin` at the end of
+that environment's `PATH`, when the folder exists. So a tool set up only in `~/.zshrc` or
+`~/.bashrc` (nvm, pyenv) isn't found, nor one from a virtual environment activated in a
+terminal (run that from `.venv/bin`, above): for a simple command `publish` warns about it,
+and for any command `ovenlight logs <slug>` says command not found. Put the tool's directory
+first on `PATH` in the command, with the directory from `command -v node`, such as
 `ovenlight publish --slug recipes --run 'PATH=/path/to/node/bin:$PATH npm start'`.
 
 A variable exported only in `~/.zshrc` or `~/.bashrc` is missing too, and nothing warns
@@ -423,7 +425,8 @@ app's name.
 
 **Icon and color.** A web manifest gives the app its icon and color in Ovenlight:
 `theme_color`, and in `icons` a 512 by 512 PNG. Use relative URLs: the connector reads
-them from `127.0.0.1` and ignores absolute ones. It reads them when the app is published,
+them from `127.0.0.1` and ignores an absolute URL to any other host, the app's `ts.net`
+name included. It reads them when the app is published,
 so after changing them run `ovenlight publish --slug <slug>` again (for a command that
 builds, after `ovenlight restart <slug>` has served the new build); a phone that already
 shows an icon keeps it until the person touches and holds the app in Ovenlight and
@@ -434,8 +437,8 @@ URL the page made) and a page load answered with `Content-Disposition: attachmen
 the share sheet, where the person saves or sends the file. On Android they open
 Ovenlight's own Save, Share and Open sheet (a PDF too), and Ovenlight fetches the file
 again as a GET with the page's cookies: serve downloads from GET links that answer the
-same twice, never from a form's POST. A `blob:` file may be up to 32 MB, a `data:` URL up
-to 2 MB.
+same twice, never from a form's POST. On Android, a `blob:` file may be up to 32 MB and a
+`data:` URL up to 2 MB.
 
 **Telling it runs in Ovenlight.** The user agent ends in `Ovenlight/<version>`. Use it
 only to adjust presentation: anyone can send that string.

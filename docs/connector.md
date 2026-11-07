@@ -102,15 +102,26 @@ Claude Code can set up Ovenlight for you and put a starter app on your phone. Op
 the computer that will run your apps and paste in this prompt:
 
 ```text
-Set up Ovenlight on this computer and put its starter app on my phone, following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web apps that run on my own computer, full screen on my phone, through my own Tailscale network.
+Set up Ovenlight on this computer and put its starter app on my phone,
+following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
+apps that run on my own computer, full screen on my phone, through my
+own Tailscale network.
 
 You have my OK to:
-- install the Ovenlight connector with `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it running in the background and, if my PATH doesn't have ~/.local/bin yet, adds it in my shell profile
-- install Node without sudo if the starter app needs it, adding ~/.local/bin to my login shell's profile too
+- install the Ovenlight connector with
+  `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it
+  running in the background and, if my PATH doesn't have ~/.local/bin
+  yet, adds it in my shell profile
+- install Node without sudo if the starter app needs it, adding
+  ~/.local/bin to my login shell's profile too
 - connect the connector's MCP server to you
 - create and publish the starter app in ~/src
 
-Some steps only I can do, so ask me for each one when it comes up: signing in to Tailscale at the link you're given, turning on MagicDNS and HTTPS certificates in Tailscale's admin console, installing Ovenlight on my phone and signing in there, and any other step the page leaves to me.
+Some steps only I can do, so ask me for each one when it comes up:
+signing in to Tailscale at the link you're given, turning on MagicDNS
+and HTTPS certificates in Tailscale's admin console, installing
+Ovenlight on my phone and signing in there, and any other step the page
+leaves to me.
 ```
 
 On Windows, it asks you to run [the Windows install](#install) in an administrator
