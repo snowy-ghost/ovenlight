@@ -208,12 +208,14 @@ const noHomeAsRoot = "this runs as root without HOME, so the connector would loo
 // rootWithAnotherHome refuses a command run as root (euid 0) while HOME, or a folder the
 // connector reads before it (XDG_CONFIG_HOME and XDG_STATE_HOME off a Mac), is another
 // account's: as sudo leaves HOME on a Mac, or su without - the XDG folders. It would run
-// that account's app commands and profile as root, so anything running as that account
-// could take root. Each must be root's own, by path or by file. Without HOME, a folder
-// that falls back to it would be found from the current folder, so root goes ahead only
-// when that folder is root's alone, as / is where a systemd unit without User= starts, or
-// off a Mac with both XDG folders set. Without an account for root, as in a scratch
-// container, there's no home to tell its own by, and it goes ahead.
+// that account's app commands and profile as root, and leave root-owned files in that
+// account's folders. It catches the mistake, not an attacker: a shell reached by sudo or
+// su without - is already that account's (security.md). Each must be root's own, by path
+// or by file. Without HOME, a folder that falls back to it would be found from the current
+// folder, so root goes ahead only when that folder is root's alone, as / is where a
+// systemd unit without User= starts, or off a Mac with both XDG folders set. Without an
+// account for root, as in a scratch container, there's no home to tell its own by, and it
+// goes ahead.
 func rootWithAnotherHome(euid int) error {
 	if euid != 0 {
 		return nil // Windows has no euid
