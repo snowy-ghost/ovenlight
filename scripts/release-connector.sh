@@ -79,7 +79,7 @@ conn="$root/connector"
 # drops the node's debug LocalAPI, pprof and debug HTTP handlers, and ts_omit_peerapiserver
 # the peer API, so an app's node serves guests nothing but the app. The notices are listed
 # with the same tags, and checkstamp refuses a build without the last three.
-BUILD_TAGS="$(cat "$conn/build-tags")"
+build_tags="$(cat "$conn/build-tags")"
 name="ovenlight-connector-$version"
 # The keys no release may trust: the test key, and outside a dry run, whose stand-ins may
 # hold the mock release keys, every fixture key.
@@ -247,7 +247,7 @@ build() {
     chmod +x "$out"
     return
   fi
-  (cd "$conn" && env "${unset_go[@]}" "$@" go build -trimpath -tags "$BUILD_TAGS" -ldflags "-X main.releaseVersion=$version" -o "$out" .)
+  (cd "$conn" && env "${unset_go[@]}" "$@" go build -trimpath -tags "$build_tags" -ldflags "-X main.releaseVersion=$version" -o "$out" .)
 }
 
 # notices <env>...: the notices of what that build links, in the same environment.
@@ -255,7 +255,7 @@ notices() {
   if [ -n "$dry" ]; then
     echo "A dry run's stand-in."
   else
-    env "${unset_go[@]}" "$@" "$root/scripts/third-party-notices.sh" "$conn" -tags "$BUILD_TAGS"
+    env "${unset_go[@]}" "$@" "$root/scripts/third-party-notices.sh" "$conn" -tags "$build_tags"
   fi
 }
 

@@ -124,7 +124,7 @@ if [ -f "$prebuilt" ]; then
   if [ "$os" = Darwin ]; then xattr -d com.apple.quarantine "$bin.new" 2>/dev/null || true; fi
 else
   echo "building $bin"
-  # The release's tags (see scripts/release-connector.sh).
+  # The release's tags, from connector/build-tags.
   tags="$(cat "$here/build-tags")"
   (cd "$here" && go build -trimpath -tags "$tags" -o "$bin.new" .)
 fi
