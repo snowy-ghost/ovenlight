@@ -2010,6 +2010,28 @@ final class FeedbackTests: XCTestCase {
         XCTAssertNotNil(shots.image("f1", .screen))
     }
 
+    /// One Face ID prompt at a time: a second tap while it's up asks nothing and does nothing,
+    /// so each change can show it's under way only once the owner said yes.
+    @MainActor
+    func testASecondOwnerConfirmWhileOneAsksIsRefused() async {
+        let evaluate = OwnerAuth.evaluate
+        defer { OwnerAuth.evaluate = evaluate }
+        var asked = 0
+        var answer: CheckedContinuation<Bool, Never>?
+        OwnerAuth.evaluate = { _ in
+            asked += 1
+            if asked > 1 { return true }
+            return await withCheckedContinuation { answer = $0 }
+        }
+        let first = Task { await OwnerAuth.confirm("Remove Sam") }
+        while answer == nil { await Task.yield() }
+        let second = await OwnerAuth.confirm("Remove Sam")
+        answer?.resume(returning: true)
+        let confirmed = await first.value
+        XCTAssertEqual([confirmed, second], [true, false])
+        XCTAssertEqual(asked, 1)
+    }
+
     func testScreenshotsAreDecodedSmall() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

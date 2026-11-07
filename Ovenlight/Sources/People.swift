@@ -560,10 +560,9 @@ struct MoveDeviceSheet: View {
     private func move() async {
         guard let target, !working, !done else { return }
         error = nil
-        // From the first tap, so a second one during Face ID can't move it twice.
+        guard await OwnerAuth.confirm("Move \(SharingCopy.device(of: person.name, joined: joined)) to \(chosen?.name ?? trimmed)") else { return }
         working = true
         defer { working = false }
-        guard await OwnerAuth.confirm("Move \(SharingCopy.device(of: person.name, joined: joined)) to \(chosen?.name ?? trimmed)") else { return }
         guard let client = OwnerSharing.shared.client(for: machine) else {
             error = AdminError.unreachable.message
             return

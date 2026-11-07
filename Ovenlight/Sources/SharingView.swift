@@ -11,15 +11,22 @@ enum OwnerAuth {
     /// The prompt is up. It makes Ovenlight inactive, which is no reason for the privacy
     /// cover over the sheet that asked.
     private(set) static var isAsking = false
+    /// Face ID or the passcode, for `reason`; tests replace it.
+    static var evaluate: (String) async throws -> Bool = {
+        try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: $0)
+    }
 
+    /// One prompt at a time: a second tap while it's up asks nothing and does nothing, so a
+    /// change shows it's under way only once the owner said yes.
     static func confirm(_ reason: String) async -> Bool {
+        guard !isAsking else { return false }
         isAsking = true
         defer {
             isAsking = false
             OverlayPresenter.ownerAuthEnded()
         }
         do {
-            return try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            return try await evaluate(reason)
         } catch {
             return LockManager.isPasscodeNotSet(error)
         }
@@ -792,10 +799,9 @@ struct InviteComposer: View {
             fail(ConnectionCopy.notConnected)
             return
         }
-        // From the first tap, so a second one during Face ID can't make a second invite.
+        guard await OwnerAuth.confirm("Share \(app.name) with \(who)") else { return }
         working = true
         defer { working = false }
-        guard await OwnerAuth.confirm("Share \(app.name) with \(who)") else { return }
         guard let client = OwnerSharing.shared.client(for: machine) else {
             fail(AdminError.unreachable.message)
             return
