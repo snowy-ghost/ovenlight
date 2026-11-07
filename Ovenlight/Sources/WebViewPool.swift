@@ -1999,7 +1999,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): download failed: \(error.localizedDescription, privacy: .public)")
+        // Not the error's words, which can quote the file's name.
+        let ns = error as NSError
+        Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): download failed: \(ns.domain, privacy: .public) \(ns.code)")
         // None after `stop()`, which cancelled them all.
         guard let failed = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         if let file = failed.file { DownloadPolicy.removeFolder(of: file) }

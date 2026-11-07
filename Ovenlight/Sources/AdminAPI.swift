@@ -580,6 +580,17 @@ enum AdminError: Error, Equatable {
         }
     }
 
+    /// For the log, which is public: the case only, since the connector's words can name an
+    /// app or a person.
+    var logDescription: String {
+        switch self {
+        case .notOwner: "notOwner"
+        case .unreachable: "unreachable"
+        case .failed: "failed"
+        case .notFound: "notFound"
+        }
+    }
+
     /// The connector's words, or that the computer didn't answer.
     static func message(for failure: Error) -> String {
         (failure as? AdminError)?.message ?? unreachable.message
@@ -813,7 +824,7 @@ final class OwnerSharing: ObservableObject {
         var asked = Set<String>()
         var failedHosts: [String: AdminError] = [:]
         func failed(_ host: String, _ error: AdminError) {
-            log.info("admin \(host, privacy: .private(mask: .hash)): \(String(describing: error), privacy: .public)")
+            log.info("admin \(host, privacy: .private(mask: .hash)): \(error.logDescription, privacy: .public)")
             failedHosts[host] = error
         }
         var round = Self.firstRound(candidates, known: machines)
