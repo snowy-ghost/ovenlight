@@ -102,7 +102,9 @@ if [ -f "$prebuilt" ]; then
   if [ "$os" = Darwin ]; then xattr -d com.apple.quarantine "$bin.new" 2>/dev/null || true; fi
 else
   echo "building $bin"
-  (cd "$here" && go build -trimpath -o "$bin.new" .)
+  # The release's tags (see scripts/release-connector.sh).
+  tags="$(cat "$here/build-tags")"
+  (cd "$here" && go build -trimpath -tags "$tags" -o "$bin.new" .)
 fi
 # An update's trial and the binary it would roll back to go first, so the connector this
 # installs is never rolled back to it. update.json stays.

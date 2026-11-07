@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -214,3 +215,35 @@ func writeExec(t *testing.T, path, body string) {
 
 // sq quotes s for sh.
 func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// Every build of the connector, the release's and both installers' from a checkout, takes
+// its tags from connector/build-tags, so none can build without the ones that keep guests
+// to the app.
+func TestBuildsReadTheReleaseTags(t *testing.T) {
+	build := regexp.MustCompile(`go build .*-tags "?\$(\w+)"? `)
+	for _, name := range []string{"install.sh", "install.ps1", "../scripts/release-connector.sh"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := string(b)
+		lines := 0
+		for _, line := range strings.Split(script, "\n") {
+			if !strings.Contains(line, "go build -") {
+				continue
+			}
+			lines++
+			m := build.FindStringSubmatch(line)
+			if m == nil {
+				t.Errorf("%s builds without -tags: %s", name, strings.TrimSpace(line))
+				continue
+			}
+			if read := regexp.MustCompile(`(?m)^\s*\$?` + m[1] + ` ?= ?.*\bbuild-tags\b`); !read.MatchString(script) {
+				t.Errorf("%s doesn't read $%s from build-tags", name, m[1])
+			}
+		}
+		if lines == 0 {
+			t.Errorf("%s has no go build line", name)
+		}
+	}
+}

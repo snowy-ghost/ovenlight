@@ -43,12 +43,12 @@ jobs:
       - name: go vet (darwin/arm64, cgo off)
         if: runner.os == 'Linux'
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
-      # The release build's tags, read once from the script that builds it. A Windows checkout
-      # can end the line in CR, and go vet takes any tag string, so a misread must fail here.
+      # The release build's tags, from the file every build reads. A Windows checkout can end
+      # the line in CR, and go vet takes any tag string, so a misread must fail here.
       - name: release tags
         run: |
-          tags="$(sed -n 's/^BUILD_TAGS=//p' ../scripts/release-connector.sh | tr -d '\r')"
-          [[ $tags =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] || { echo "error: BUILD_TAGS not read from release-connector.sh" >&2; exit 1; }
+          tags="$(tr -d '\r' < build-tags)"
+          [[ $tags =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] || { echo "error: no tags read from connector/build-tags" >&2; exit 1; }
           echo "RELEASE_TAGS=$tags" >> "$GITHUB_ENV"
       - name: go vet (release tags)
         run: go vet -tags "$RELEASE_TAGS" ./...
