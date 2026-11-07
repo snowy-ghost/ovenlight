@@ -9025,6 +9025,7 @@ func TestMailboxManifestInDoubtKeepsItsBodies(t *testing.T) {
 	}
 	s.apps["coach"].nonce.Store(false)
 	s.refuseFor(nil)
+	s.write("coach")
 	s.converged()
 }
 
