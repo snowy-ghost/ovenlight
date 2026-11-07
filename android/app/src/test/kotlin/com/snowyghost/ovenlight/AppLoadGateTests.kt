@@ -114,6 +114,16 @@ class AppLoadGateTests {
         assertEquals("nor an approval's", 30.seconds, deadline.left(NodeState.Starting))
     }
 
+    /** A stuck node's screen covers the page, as sign-in's and approval's do, and no waiting gets past it, so a look for the computer stops there. */
+    @Test
+    fun testALookForTheComputerStopsUnderTheNodesScreen() {
+        assertEquals(LiveLook.Stop, AppLoadGate.liveLook(NodeState.Failed(ConnectionCopy.stuck), online = true))
+        assertEquals(LiveLook.Stop, AppLoadGate.liveLook(NodeState.Failed(ConnectionCopy.stuck), online = false))
+        assertEquals(LiveLook.Stop, AppLoadGate.liveLook(NodeState.AwaitingApproval, online = true))
+        assertEquals("another failure starts again", LiveLook.Wait, AppLoadGate.liveLook(NodeState.Failed("Couldn't connect"), online = true))
+        assertEquals(LiveLook.Probe, AppLoadGate.liveLook(NodeState.Ready, online = true))
+    }
+
     @Test
     fun testACallThatMissedSaysSoOnlyOnceALookStillCantReachTheComputer() {
         val clock = TestTimeSource()
