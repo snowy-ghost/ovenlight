@@ -55,6 +55,34 @@ class AppLifecycleTests {
         assertEquals(2, r.fronts)
     }
 
+    /** A locked return does its work once: the screen lock's own screen stops Ovenlight without the person leaving it. */
+    @Test
+    fun testOnlyTheFirstActivationAndTheFirstAfterTheBackgroundAreReturns() = runTest {
+        val r = Recorder()
+        val life = lifecycle(r)
+        life.activityStarted()
+        runCurrent()
+        assertEquals("the first start", 1, r.fronts)
+        life.beginExcursion(forScreenLock = true)
+        life.activityStopped()
+        advanceTimeBy(30_000)
+        life.activityStarted()
+        runCurrent()
+        assertEquals("back from the screen lock's screen", 1, r.fronts)
+        life.activityStopped()
+        advanceTimeBy(30_000)
+        life.activityStarted()
+        runCurrent()
+        assertEquals("back from the background", 2, r.fronts)
+        life.beginExcursion(forScreenLock = true)
+        life.activityStopped()
+        advanceTimeBy(6 * 60_000 + 1_000)
+        life.activityStarted()
+        runCurrent()
+        assertEquals("the nodes closed while the screen lock's screen was up", 1, r.closes)
+        assertEquals("so they start again", 3, r.fronts)
+    }
+
     @Test
     fun testComingBackWithinTheMinuteKeepsTheNodes() = runTest {
         val r = Recorder()

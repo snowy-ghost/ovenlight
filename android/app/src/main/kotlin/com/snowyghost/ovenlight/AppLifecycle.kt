@@ -31,6 +31,7 @@ class AppLifecycle(
     private val cameToFront: suspend () -> Unit,
 ) {
     private var excursionStartedAt: Long? = null
+    private var forScreenLock = false
     private var leftAt: Long? = null
     /** The close of this time away has begun; it always runs to the end. */
     private var closing = false
@@ -46,9 +47,15 @@ class AppLifecycle(
     val inExcursion: Boolean get() = excursionStartedAt != null && leftAt == null
     private var away: Job? = null
 
-    /** Ovenlight is about to send the person somewhere that hands a result back. */
-    fun beginExcursion() {
+    /**
+     * Ovenlight is about to send the person somewhere that hands a result back. [forScreenLock]
+     * is the screen lock's own screen, which stops Ovenlight without the person leaving it, as a
+     * fingerprint prompt drawn over it doesn't: back from it within its five minutes is no
+     * return to the front.
+     */
+    fun beginExcursion(forScreenLock: Boolean = false) {
         excursionStartedAt = now()
+        this.forScreenLock = forScreenLock
     }
 
     /**
@@ -65,12 +72,14 @@ class AppLifecycle(
         away?.cancel()
         away = null
         val closeDue = !closing && closeIsDue()
+        val returned = !forScreenLock || leftAt != null || closeDue
+        forScreenLock = false
         excursionStartedAt = null
         leftAt = null
         setAway(false)
         scope.launch {
             if (closeDue) close()
-            cameToFront()
+            if (returned) cameToFront()
         }
     }
 
