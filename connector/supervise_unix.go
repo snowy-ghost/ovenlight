@@ -115,7 +115,7 @@ func loginEnv(env []string) ([]string, error) {
 // doesn't read.
 func withLocalBin(path, home string) string {
 	dir := filepath.Join(home, ".local", "bin")
-	if home == "" || slices.Contains(filepath.SplitList(path), dir) {
+	if !filepath.IsAbs(home) || slices.Contains(filepath.SplitList(path), dir) {
 		return path
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {

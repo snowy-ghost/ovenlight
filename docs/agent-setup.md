@@ -39,11 +39,11 @@ The starter app needs Node 22.13 or later. If `node --version` is older or missi
 - Otherwise, without sudo: download Node 24's `.tar.gz` for this system (not the
   `.tar.xz`, since a minimal Linux may have no `xz`) from
   https://nodejs.org/dist/latest-v24.x/, check it against `SHASUMS256.txt` there, unpack
-  it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and,
-  unless it's there already, add `export PATH="$HOME/.local/bin:$PATH"` to the login
-  shell's profile (usually `~/.zprofile` on a Mac and `~/.profile` on Linux). The
-  connector starts apps with the login shell's PATH, which `~/.zshrc` and `~/.bashrc`
-  don't set.
+  it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and
+  add `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (usually
+  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. Your
+  own shell having `~/.local/bin` on its PATH doesn't count: the connector starts apps
+  with the login shell's PATH, which `~/.zshrc` and `~/.bashrc` don't set.
 
 On Windows, ask the person to install Node's LTS from https://nodejs.org.
 

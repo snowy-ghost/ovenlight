@@ -378,7 +378,9 @@ func TestMain(m *testing.M) {
 func TestLoginEnv(t *testing.T) {
 	home := t.TempDir()
 	localBin := filepath.Join(home, ".local", "bin")
-	os.MkdirAll(localBin, 0o755)
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TS_AUTHKEY=connector"}
 	profiles := map[string]struct{ file, line string }{
 		"/bin/sh":   {".profile", "echo welcome; PATH=/profile/bin:$PATH; FOO='a b'; TS_CONTROL_URL=x; export PATH FOO TS_CONTROL_URL\n"},
@@ -432,7 +434,6 @@ func TestLoginEnv(t *testing.T) {
 	}
 }
 
-// A profile that hangs leaves nothing running once the read times out.
 // ~/.local/bin, where install.sh and coding agents link tools, comes after the profile's
 // PATH when it exists, once.
 func TestWithLocalBin(t *testing.T) {
@@ -441,7 +442,9 @@ func TestWithLocalBin(t *testing.T) {
 	if got := withLocalBin("/usr/bin:/bin", home); got != "/usr/bin:/bin" {
 		t.Errorf("without the folder: %q", got)
 	}
-	os.MkdirAll(dir, 0o755)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for path, want := range map[string]string{
 		"/usr/bin:/bin":             "/usr/bin:/bin:" + dir,
 		dir + ":/usr/bin:/bin":      dir + ":/usr/bin:/bin",
@@ -456,6 +459,7 @@ func TestWithLocalBin(t *testing.T) {
 	}
 }
 
+// A profile that hangs leaves nothing running once the read times out.
 func TestLoginEnvEndsAProfileThatHangs(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SHELL", "/bin/sh")
