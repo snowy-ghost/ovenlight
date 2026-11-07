@@ -56,7 +56,7 @@ func TestMailboxSimulator(t *testing.T) {
 			m.proof = m.proofNow()
 			a := m.apps["coach"]
 			a.mu.Lock()
-			a.now, a.noCopy, a.refusedAt = m.clock.now, map[string]bool{}, map[string]time.Time{}
+			a.now, a.noCopy, a.refusedAt, a.unopened = m.clock.now, map[string]bool{}, map[string]time.Time{}, map[string]bool{}
 			a.mu.Unlock()
 			for range 40 {
 				m.step()
@@ -292,15 +292,21 @@ func (m *sim) step() {
 // longer allows go, and the mailbox is poked.
 func (m *sim) setKeepWarm(keepWarm string) {
 	m.note("Keep Warm %s", keepWarm)
+	was := m.keep
 	m.keep = keepWarm
 	m.keepWarm("coach", keepWarm)
-	// The copies of the people it leaves out go, refusals and all, so the app keeps them none
-	// until they open it again and a copy's / is answered (copies.Store's Build and Keeps).
+	// The copies of the people it leaves out go, refusals and all, and what they open while
+	// out isn't recorded, so the app keeps them none until a copy as them asks the app again,
+	// whose / goes like any path until they open it themselves (copies.Store's Build, Keeps
+	// and replay, and recordForCopy).
+	out := func(keep, id string) bool {
+		return keep == keepWarmOff || keep == keepWarmOwner && strings.HasPrefix(id, "guest:")
+	}
 	a := m.apps["coach"]
 	a.mu.Lock()
 	for _, id := range slices.Concat(slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
-		if keepWarm == keepWarmOff || keepWarm == keepWarmOwner && strings.HasPrefix(id, "guest:") {
-			a.noCopy[id] = true
+		if out(keepWarm, id) || out(was, id) {
+			a.noCopy[id], a.unopened[id] = true, true
 			delete(a.refusedAt, id)
 		}
 	}
