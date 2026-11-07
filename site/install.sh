@@ -107,13 +107,7 @@ main() {
 add_path() {
   shell="${SHELL:-}"
   case "${shell##*/}" in
-  zsh)
-    profile="${ZDOTDIR:-$HOME}/.zshrc"
-    # On a Mac, Terminal starts zsh as a login shell, which reads .zprofile too, and the
-    # connector runs apps with a login shell's PATH, which .zshrc doesn't set. So a tool
-    # linked into ~/.local/bin, such as Node, reaches the apps as well.
-    [ "$system" = macos ] && profile="${ZDOTDIR:-$HOME}/.zprofile"
-    ;;
+  zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
   bash)
     profile="$HOME/.bashrc"
     if [ "$system" = macos ]; then

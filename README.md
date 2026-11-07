@@ -235,8 +235,8 @@ curl -fsSL https://downloads.ovenlight.app/connector/latest/ovenlight-connector-
 If the script prints a line for your shell profile, as it does on a new Mac, add it:
 
 ```sh
-echo >> ~/.zprofile
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+echo >> ~/.zshrc
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
 
 Then open a new Terminal window, so the commands below work as written.
