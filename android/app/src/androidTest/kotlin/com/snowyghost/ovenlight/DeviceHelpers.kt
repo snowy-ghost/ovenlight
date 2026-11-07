@@ -49,8 +49,8 @@ fun evaluate(view: WebView, script: String): String? {
 }
 
 /**
- * The client of every web view a test makes, or the base of its own. Views of one profile share
- * a renderer, and Android ends an idle one when too many processes wait (Android 10 keeps 16):
+ * The client of every web view a test makes, or the base of its own. The test views without a
+ * profile share one renderer, and Android ends an idle one when too many processes wait (Android 10 keeps 16):
  * WebView then ends the whole process unless each view on it answers, so here the view goes
  * and only the test using it fails.
  */
