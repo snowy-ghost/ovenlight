@@ -214,18 +214,21 @@ when nothing is promoted before it, or a fresh pull for a pull.
 `--pull`, signed and published like a promote, takes the live release back out by
 publishing the index of the release before it, signed again. Computers that already took
 the pulled release keep it, since the connector never installs an older one, so the fix is
-the next release. `--resign` publishes the live index signed again, to supersede a signed
-promote that mustn't ship. Before signing anything the Air fetches `latest.json`, which
-must be the last index it saw go up, so a signature is built only on what you were last
-shown. `--check` also takes the newest index it signed, and marks it seen. After signing
-an index for `latest.json` the Air waits until `latest.json` is that index, which Ctrl-C
-leaves to `--check`. Its refusals say what to do, as when a pull signed and not yet
-published blocks a promote or resign. Each script's header says what it checks, and
-`scripts/test-connector-release.sh` dry-runs them all. Each release restarts every owner's
-connector, and one promoted within two weeks of the last restarts the wait of every
-computer that hasn't taken the last yet (a computer off for a long weekend, or two, can
-take thirteen days), so batch what isn't urgent. A `--resign` restarts the wait too, for a
-computer whose daily check fetches it before its moment to swap.
+the next release. A release that raised `secure` or `reinstallBelow` can't be pulled at
+all: the index before it would lower them, which `--pull` refuses, and so does any
+connector that has read the release's index. Fix it forward instead. `--resign` publishes
+the live index signed again, to supersede a signed promote that mustn't ship. Before
+signing anything the Air fetches `latest.json`, which must be the last index it saw go up,
+so a signature is built only on what you were last shown. `--check` also takes the newest
+index it signed, and marks it seen. After signing an index for `latest.json` the Air waits
+until `latest.json` is that index, which Ctrl-C leaves to `--check`. Its refusals say what
+to do, as when a pull signed and not yet published blocks a promote or resign. Each
+script's header says what it checks, and `scripts/test-connector-release.sh` dry-runs them
+all. Each release restarts every owner's connector, and one promoted within two weeks of
+the last restarts the wait of every computer that hasn't taken the last yet (a computer
+off for a long weekend, or two, can take thirteen days), so batch what isn't urgent. A
+`--resign` restarts the wait too, for a computer whose daily check fetches it before its
+moment to swap.
 
 Uploads go to the R2 bucket behind `https://downloads.ovenlight.app`, through `wrangler`
 (the one `package-lock.json` pins, installed by `npm ci`; signed in with
