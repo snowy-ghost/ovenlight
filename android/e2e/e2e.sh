@@ -1967,10 +1967,10 @@ if [[ $SCENARIO == sharing ]]; then
   note "Sam's invite left the list, and the connector has it canceled"
 
   say "sharing: Remove Kim, after the screen lock"
-  tap_text "Kim options" && await_text 5 "Remove Kim" && tap_text "Remove Kim" || fail "no Remove Kim in Kim's menu"
-  await_text 5 "Remove Kim?" || fail "Remove Kim didn't ask first"
+  tap_text "Kim options" && await_text 5 "Remove Kim from Recipes" && tap_text "Remove Kim from Recipes" || fail "no Remove Kim from Recipes in Kim's menu"
+  await_text 5 "Remove Kim from Recipes?" || fail "Remove Kim from Recipes didn't ask first"
   tap_text Remove
-  confirm_with_finger "Remove Kim"
+  confirm_with_finger "Remove Kim from Recipes"
   for i in $(seq 1 20); do screen_text | grep -xF Kim >/dev/null || break; sleep 1; done
   absent "Kim is still listed" -xF Kim -- screen_text
   shot sharing-removed
