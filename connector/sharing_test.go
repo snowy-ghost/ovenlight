@@ -222,6 +222,39 @@ func TestClaimReviewInvite(t *testing.T) {
 	}
 }
 
+// A reviewer's device that opens the newer review link moves to that invite, so revoking
+// the older one by its ID removes only the devices still on it. Opening the older link
+// again doesn't move it back.
+func TestRevokeOldReviewInviteKeepsDeviceOnNewOne(t *testing.T) {
+	older, newer := sentInvite("r1", "App Review", "coach", "key-r1"), sentInvite("r2", "App Review", "coach", "key-r2")
+	newer.Created = t0.Add(time.Hour)
+	for _, inv := range []*Invite{&older, &newer} {
+		inv.Review, inv.Reusable = true, true
+	}
+	st := sharingState{Invites: []Invite{older}}
+	dev := func(i int) Identity {
+		return Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprint("n", i), DeviceName: fmt.Sprint("review-", i)}
+	}
+	for i := range 2 {
+		if _, _, fresh, err := st.claimInvite(hashKey("key-r1"), "coach", shareableApps, dev(i), t0, "", ""); err != nil || !fresh {
+			t.Fatalf("claim %d of the older invite: %v %v", i, fresh, err)
+		}
+	}
+	st.Invites = append(st.Invites, newer)
+	if _, g, fresh, err := st.claimInvite(hashKey("key-r2"), "coach", shareableApps, dev(0), t0.Add(time.Hour), "", ""); err != nil || !fresh || g.InviteID != "r2" || len(st.Guests) != 2 {
+		t.Fatalf("the newer invite from a device on the older one: %+v %v %v, guests %d", g, fresh, err, len(st.Guests))
+	}
+	if _, g, fresh, err := st.claimInvite(hashKey("key-r1"), "coach", shareableApps, dev(0), t0.Add(time.Hour), "", ""); err != nil || fresh || g.InviteID != "r2" {
+		t.Errorf("the older invite again: %+v %v %v", g, fresh, err)
+	}
+	if idx := match(t, &st, "r1", ""); len(idx) != 1 || st.Guests[idx[0]].DeviceID != "n1" {
+		t.Errorf("revoking the older invite takes %v", idx)
+	}
+	if got := st.claimants("r2"); !slices.Equal(got, []string{"n0"}) {
+		t.Errorf("the newer invite's places: %v", got)
+	}
+}
+
 // A device that claimed may claim again after its invite was canceled or expired (a
 // retry after a lost answer); no other device may.
 func TestClaimAgainAfterTheInviteEnded(t *testing.T) {

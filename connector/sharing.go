@@ -423,9 +423,16 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 		return nil, nil, false, errNotInvited // a device the owner took off the app needs its own invite
 	}
 	// A device that already holds the app gains nothing, so the invite stays for the
-	// device it was meant for (Add a Device, with the link opened on the old one).
+	// device it was meant for (Add a Device, with the link opened on the old one). A newer
+	// review invite takes over a device on an older one, though, so revoking the older by
+	// its ID, once the store has the new link, leaves the reviewers who opened that.
 	if g = st.activeGuest(caller.DeviceID, app); g != nil {
-		return inv, g, false, nil
+		if old := st.invite(g.InviteID); !inv.Review || old == nil || !old.Review || !inv.Created.After(old.Created) {
+			return inv, g, false, nil
+		}
+		g.InviteID = inv.ID
+		st.useUp(inv, caller.DeviceID, now)
+		return inv, g, true, nil
 	}
 	to := inv.To
 	switch {
@@ -452,11 +459,15 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 	}
 	st.Guests = append(st.Guests, Guest{DeviceID: caller.DeviceID, Person: cmp.Or(person, inv.Person), Name: to, App: app,
 		DeviceName: caller.DeviceName, InviteID: inv.ID, ClaimedAt: now})
-	if !inv.Reusable || len(st.claimants(inv.ID)) >= inv.places() {
-		at := now
-		inv.State, inv.ClaimedBy, inv.ClaimedAt = inviteClaimed, caller.DeviceID, &at
-	}
+	st.useUp(inv, caller.DeviceID, now)
 	return inv, &st.Guests[len(st.Guests)-1], true, nil
+}
+
+// useUp marks the invite claimed by deviceID's claim when that claim took its last place.
+func (st *sharingState) useUp(inv *Invite, deviceID string, now time.Time) {
+	if !inv.Reusable || len(st.claimants(inv.ID)) >= inv.places() {
+		inv.State, inv.ClaimedBy, inv.ClaimedAt = inviteClaimed, deviceID, &now
+	}
 }
 
 // counted is the invite as shown: a group invite with how many devices joined with it.
