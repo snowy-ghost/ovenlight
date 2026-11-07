@@ -95,7 +95,7 @@ func FuzzMailboxLedger(f *testing.F) {
 		now := time.Unix(w.Day*86_400, 0).UTC().Add(time.Duration(minute%1440) * time.Minute)
 		box.writes.For = proofSum("proof")
 		budget, left, floors, known := box.budget(now, "proof")
-		if !known && box.writes.PaceAt.After(now) {
+		if !known && box.writes.PaceAt.After(now) && !now.Before(box.writes.PaceAt.Add(-mailboxPace)) {
 			return // a relay clock back in the minutes before the next day's first pace: that pace's day (see nowLocked)
 		}
 		if !known || left != w.Left {
