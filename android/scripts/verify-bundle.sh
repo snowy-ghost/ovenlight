@@ -80,8 +80,8 @@ allowed=(
   com.google.android.c2dm.permission.RECEIVE android.permission.WAKE_LOCK com.android.vending.BILLING
   com.snowyghost.ovenlight.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 )
-asked="$(grep -oE '<uses-permission(-sdk-23)? [^>]*android:name="[^"]*"' "$manifest" | sed -E 's/.*android:name="([^"]*)"/\1/')"
-[ -n "$asked" ] || fail "no permissions read from the manifest"
+asked="$(grep -oE '<uses-permission(-sdk-23)? [^>]*android:name="[^"]*"' "$manifest" | sed -E 's/.*android:name="([^"]*)"/\1/')" ||
+  fail "no permissions read from the manifest"
 for permission in $asked; do
   [[ " ${allowed[*]} " == *" $permission "* ]] || fail "the manifest asks for $permission"
 done
