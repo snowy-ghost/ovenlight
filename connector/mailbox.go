@@ -114,7 +114,7 @@ type mailboxState struct {
 	paced   map[string]pace  // each device's pace (see pace), by app and device, and each starter's, by slot
 	undone  stamp            // the last round that left something undone: the next waits mailboxRetry
 	seq     int64            // the highest seq written ahead or sent (see nextSeq)
-	last    time.Time        // when a round last reached the relay
+	last    time.Time        // when an index last answered: zero until one has since the start (see mailboxRound)
 	indexed []string         // the names it last indexed: a round is due when they change
 
 	mu       sync.Mutex
@@ -528,10 +528,8 @@ func (d *daemon) mailboxRound() bool {
 		}
 		if err != nil {
 			// A revocation or an empty starter needs no index first: it names no body, and the
-			// next index names its slot. Copies and starters go after one, and so do deletions.
+			// next index names its slot. Copies and starters go after one.
 			r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !t.placeholder() })
-			clear(r.drop)
-			clear(r.unname)
 		} else {
 			box.last, box.indexed = now, names
 			if rb := r.rec.Rebuilding; rb != nil {
@@ -542,9 +540,11 @@ func (d *daemon) mailboxRound() bool {
 			}
 		}
 	}
-	if !slices.Equal(names, box.indexed) {
-		// No index the relay answered leaves them out yet, so the relay may still hold what
-		// they name: they leave the ledger once one does (the redesign doc's rebuild residual).
+	if box.last.IsZero() || !slices.Equal(names, box.indexed) {
+		// No index the relay answered since the start leaves them out yet, so the relay may
+		// still hold what they name: they leave the ledger once one does (the redesign doc's
+		// rebuild residual). An index the relay refused changes nothing it holds, so this
+		// rules a round whose index was refused too.
 		clear(r.drop)
 		clear(r.unname)
 	}

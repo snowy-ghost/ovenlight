@@ -5740,6 +5740,144 @@ func TestMailboxUnnamedWithoutIndexKeepsRelayBodies(t *testing.T) {
 	}
 }
 
+// The same with Sam's the only copy landed since the ledger started over: the index
+// names nothing then, which is no index the relay answered leaving his slot out.
+func TestMailboxUnnamedOnlyLandedWithoutIndexKeepsRelayBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.addApp("zeta")
+	s.keepWarm("zeta", keepWarmEveryone)
+	zeta := s.phone("zeta", ownerID, "Alex", "c3", true)
+	s.live(time.Hour)
+	slot, zslot := slotOf(t, sam.device), slotOf(t, zeta.device)
+	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+	refuse := map[string]bool{zslot: true}
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if refuse[name] {
+			return busy
+		}
+		return nil
+	})
+	s.loseLedger()
+	s.clock.add(time.Second)
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.write("coach")
+	s.write("zeta")
+	s.live(2 * mailboxPace)
+	if rb := s.d.pilot.box.ledger.Read().Rebuilding; rb == nil || !rb.Slots[slot] || rb.Slots[zslot] || indexes() != from {
+		t.Fatalf("setup: the rebuild %+v, indexes %d", rb, indexes()-from)
+	}
+	before := len(s.d.pilot.box.ledger.Read().Slots[slot].Bodies)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; indexes() != from || len(got.Bodies) != before {
+		t.Errorf("Sam's slot unnamed with no index answered: bodies %d of %d, indexes %d", len(got.Bodies), before, indexes()-from)
+	}
+	s.relay.mu.Lock()
+	refuse[zslot], refuse[slot] = false, true
+	s.relay.mu.Unlock()
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != 200 {
+		t.Fatalf("registering again: %d", rec.Code)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.write("coach")
+	s.live(time.Hour)
+	if s.d.pilot.box.ledger.Read().Rebuilding != nil {
+		t.Fatal("the rebuild didn't end once zeta landed")
+	}
+	if gone := missingBodies(s, sam); len(gone) > 0 {
+		t.Errorf("Sam's copy on the relay names bodies the relay deleted: %v", gone)
+	}
+}
+
+// After a restart whose first index a rate limit refuses, a paused round sends no index, so
+// a guest's slot unnamed in it keeps the bodies of the copy the relay still holds there,
+// though the round names nothing: Kim's phone registering on a new token brings the round,
+// and Kim's slot holds no copy.
+func TestMailboxUnnamedWhilePausedAfterARestartKeepsRelayBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.guest("coach", "Kim", kimDev)
+	kim := s.phone("coach", kimDev, "Kim", "e1", true)
+	s.live(time.Hour)
+	slot, kslot := slotOf(t, sam.device), slotOf(t, kim.device)
+	// The claimed invites' starters are past their holds, which the scene's clock can't
+	// reach (they're taken from the wall clock's).
+	if err := s.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+		maps.DeleteFunc(f.Slots, func(key string, _ mailbox.Slot) bool { return strings.HasPrefix(key, push.BoxStarter+"/") })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != kimDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(time.Hour)
+	for key, got := range s.d.pilot.box.ledger.Read().Slots {
+		if named := got.Kind != ""; named != (key == slot) || key == kslot && got.For == nil {
+			t.Fatalf("setup: slot %s holds %q for %+v", key, got.Kind, got.For)
+		}
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.clock.add(time.Second) // a restart takes at least that
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/box/index" {
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+		}
+		return nil
+	})
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.live(time.Minute)
+	if indexes() != from+1 {
+		t.Fatalf("setup: indexes after the restart %d", indexes()-from)
+	}
+	before := len(s.d.pilot.box.ledger.Read().Slots[slot].Bodies)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	kim.token = strings.Repeat("d4", 32)
+	if rec := s.send("coach", kimDev, http.MethodPost, pushPath, kim.device.body(true)); rec.Code != 200 {
+		t.Fatalf("Kim registering again: %d", rec.Code)
+	}
+	s.live(20 * time.Minute)
+	rec := s.d.pilot.box.ledger.Read()
+	if to := rec.Slots[kslot].For; to == nil || to.To == nil || to.To.APNs == nil || to.To.APNs.Token != kim.token {
+		t.Fatalf("setup: no paused round took Kim's new token: %+v", to)
+	}
+	if got := rec.Slots[slot]; indexes() != from+1 || len(got.Bodies) != before {
+		t.Errorf("Sam's slot unnamed in a paused round: bodies %d of %d, indexes %d", len(got.Bodies), before, indexes()-from)
+	}
+	// Sam's phone registers again with the same key, and its new copy can't land.
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != 200 {
+		t.Fatalf("Sam registering again: %d", rec.Code)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.refuseFor(nil)
+	s.write("coach")
+	s.live(11 * time.Hour)
+	if indexes() == from+1 {
+		t.Fatal("no index went once the pause ended")
+	}
+	if gone := missingBodies(s, sam); len(gone) > 0 {
+		t.Errorf("Sam's copy on the relay names bodies the relay deleted: %v", gone)
+	}
+}
+
 // An off that lands during a lost ledger's rebuild stays named by the index that ends it,
 // though a copy written ahead over it hasn't landed: the relay holds the record there, not
 // a copy from before.
