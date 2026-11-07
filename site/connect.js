@@ -1,10 +1,11 @@
 // The bridge from a box page in Ovenlight to Claude's app. A box's Connect Claude opens
 // #u=<the box's MCP URL>&k=<six-digit sign-in code>, and its Fix with Claude opens
 // #fix=<the app's name>. The page reads the fragment once, then clears it, so a reload or
-// the history shows neither, and never sends it anywhere: no requests, no storage (the
-// page's Content-Security-Policy blocks them too). Its links go to claude.ai paths that
-// Claude's apps claim (/customize/connectors with modal=add-custom-connector, and /new):
-// a universal link on iPhone, and on Android an intent: link naming Claude's package.
+// the history shows neither, and sends it nowhere but Add to Claude's link: no requests,
+// no storage (the page's Content-Security-Policy blocks them too). Its links go to
+// claude.ai paths that Claude's apps claim (/customize/connectors with
+// modal=add-custom-connector, and /new): a universal link on iPhone, and on Android an
+// intent: link naming Claude's package.
 (function () {
   "use strict";
 
