@@ -1475,7 +1475,9 @@ func (m *sim) current(p *simPhone) bool {
 // paced checks that pacing holds (invariant 4): each relay pace's copy writes are at most
 // its share and two single copies, the largest in it and the largest guest's, where the connector heard every
 // answer and kept its ledger. A copy in flight across a pace's end is charged, in each
-// pace, the writes of it that land there. A new proof's probe goes alone, as the day's
+// pace, the writes of it that land there. A relay clock that steps back across a pace's
+// start stays in the pace it had reached, so a write in the minutes it repeats counts there.
+// A new proof's probe goes alone, as the day's
 // first copy does, so each probe copy in a pace after its first is charged none, and so is
 // a new proof's on a day the connector had word of: it may follow a copy that went on a
 // reading another computer already spent, the one overdraw the largest copy allows (the
@@ -1496,8 +1498,13 @@ func (m *sim) paced() {
 	}
 	stats := map[time.Time]*stat{}
 	var order []time.Time
+	var reached time.Time // the latest pace the relay's clock reached
 	for _, w := range m.puts {
 		at := w.at.Truncate(mailboxPace)
+		if at.Before(reached) {
+			at = reached
+		}
+		reached = at
 		s := stats[at]
 		if s == nil {
 			s = &stat{left: w.left, of: map[int]int{}, probe: -1}
