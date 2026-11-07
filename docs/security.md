@@ -1190,6 +1190,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
   microphone or camera stream already running in an open app, on screen or kept in the
   background. Nor does a page kept in the background get them: closing an app to the
   launcher stops its streams, and it can't start one until it's on screen again.
+- On iPhone, WebKit's fraudulent website warning is off in app views. Their pages come
+  only from apps on tailnets Ovenlight knows, but a page can still embed another site's
+  frames, scripts and images, which load unchecked.
 - A page that navigates to another site opens it in the phone's browser, tapped or not,
   but Ovenlight refuses Tailscale's sign-in and admin hosts (`login.tailscale.com`,
   `controlplane.tailscale.com` and `console.tailscale.com`), a custom control host,
