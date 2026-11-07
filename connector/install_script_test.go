@@ -14,16 +14,19 @@ import (
 // whose service already runs a binary from another HOME (or, on Linux, another
 // XDG_STATE_HOME). Both must refuse, change nothing and print the uninstall that works,
 // which then goes ahead, since the service name is one per login. From another HOME it
-// removes that home's link and, with --purge, that home's config, not this one's. When the
-// service runs this HOME's own binary, or none is loaded, both go ahead. launchctl, systemctl and uname are stubs printing their real formats, and the
-// installed binary a stub too, each logging its calls. HOME has a space in it.
+// removes that home's link and, with --purge, the config the service names, not this
+// home's. A service running a binary from where no install puts it is refused too, naming
+// its definition to remove. When the service runs this HOME's own binary, or none is
+// loaded, both go ahead, and --purge deletes the config folder the service runs with.
+// launchctl, systemctl and uname are stubs printing their real formats, and the installed
+// binary a stub too, each logging its calls. HOME has a space in it.
 func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
 		t.Skip("needs bash, and a Mac or Linux")
 	}
 	for _, system := range []string{"Darwin", "Linux"} {
 		for _, script := range []string{"install.sh", "uninstall.sh"} {
-			for _, service := range []string{"foreign", "foreign-state", "own", "none"} {
+			for _, service := range []string{"foreign", "foreign-state", "elsewhere", "own", "none"} {
 				if service == "foreign-state" && system != "Linux" {
 					continue
 				}
@@ -64,13 +67,18 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 		running = installed(filepath.Join(dir, "other home"))
 	case "foreign-state":
 		running = filepath.Join(dir, "other state", "ovenlight/bin/ovenlight")
+	case "elsewhere":
+		running = filepath.Join(dir, "opt/other/ovenlight")
 	}
-	foreign := strings.HasPrefix(service, "foreign")
-	// Each home's config, and the other home's link to its binary.
+	foreign := service != "own" && service != "none"
+	// Each home's config, the config folder the Linux unit names, and the other home's link
+	// to its binary.
 	mine, theirs := filepath.Join(home, ".config/ovenlight"), filepath.Join(dir, "other home", ".config/ovenlight")
+	unitConfig := map[string]string{"own": filepath.Join(dir, "cfg/ovenlight"), "foreign": theirs,
+		"foreign-state": filepath.Join(dir, "other config/ovenlight"), "elsewhere": filepath.Join(dir, "opt/cfg/ovenlight")}[service]
 	theirLink := filepath.Join(dir, "other home", ".local/bin/ovenlight")
-	for _, d := range []string{mine, theirs, filepath.Dir(theirLink)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+	for _, d := range []string{mine, theirs, unitConfig, filepath.Dir(theirLink)} {
+		if err := os.MkdirAll(d, 0o755); d != "" && err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -88,7 +96,8 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	print, execStart := "", ""
 	if running != "" {
 		print = `printf '%s = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n' "$2" ` + sq(running) + " " + sq(running)
-		execStart = "echo " + sq("{ path="+running+" ; argv[]="+running+" run --service ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }")
+		state := strings.TrimSuffix(running, "/bin/ovenlight")
+		execStart = "echo " + sq("{ path="+running+" ; argv[]="+running+" run --service --log "+state+"/ovenlight.log --config "+unitConfig+"/config.json --state "+state+" ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }")
 	}
 	writeExec(t, filepath.Join(stubs, "launchctl"), "#!/bin/sh\n"+log+`case "$1" in
 print) `+print+` ;;
@@ -98,6 +107,7 @@ exit 0
 	writeExec(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\n"+log+`case "$*" in
 "--user show-environment") echo `+sq("HOME="+home)+` ;;
 "--user show -p ExecStart --value ovenlight") `+execStart+` ;;
+"--user show -p FragmentPath --value ovenlight") echo /x/ovenlight.service ;;
 esac
 exit 0
 `)
@@ -126,6 +136,9 @@ exit 0
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
 			t.Errorf("uninstall.sh didn't have the connector stop the sleep watch:\n%s", got)
 		}
+		if _, err := os.Stat(unitConfig); script == "uninstall.sh" && system == "Linux" && service == "own" && err == nil {
+			t.Errorf("uninstall.sh --purge left the unit's config folder %s", unitConfig)
+		}
 		return
 	}
 	if err == nil {
@@ -152,6 +165,13 @@ exit 0
 			}
 		}
 	}
+	if service == "elsewhere" {
+		definition := map[string]string{"Darwin": "/x.plist", "Linux": "/x/ovenlight.service"}[system]
+		if !strings.Contains(string(out), "definition, "+definition+",") || strings.Contains(string(out), "uninstall.sh --purge\n") {
+			t.Errorf("%s's refusal doesn't name the definition %s to remove, or advises an uninstall:\n%s", script, definition, out)
+		}
+		return
+	}
 	// The refusal's last line is the uninstall that works, which goes ahead from this login.
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	again := strings.TrimSpace(lines[len(lines)-1])
@@ -167,18 +187,15 @@ exit 0
 	if got, _ := os.ReadFile(calls); !containsAny(string(got), changes) {
 		t.Errorf("%s didn't change the service:\n%s", again, got)
 	}
-	if service != "foreign" {
-		return
-	}
-	if _, err := os.Lstat(theirLink); err == nil {
+	if _, err := os.Lstat(theirLink); service == "foreign" && err == nil {
 		t.Errorf("%s left the other home's link %s", again, theirLink)
 	}
 	if script == "uninstall.sh" {
 		if _, err := os.Stat(mine); err != nil {
 			t.Errorf("%s purged this home's config %s: %v", again, mine, err)
 		}
-		if _, err := os.Stat(theirs); err == nil {
-			t.Errorf("%s left the other home's config %s", again, theirs)
+		if _, err := os.Stat(unitConfig); err == nil && (service == "foreign" || system == "Linux") {
+			t.Errorf("%s left the service's config %s", again, unitConfig)
 		}
 	}
 }
