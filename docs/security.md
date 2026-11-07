@@ -292,9 +292,10 @@ a node's key expires within 30 days.
   covers inviting someone you already share with under a new name, and two people
   sharing one phone. Only that invite moves, and each key still opens only its own app,
   so holding one invite never grants another's app. A phone that already has the app
-  gains nothing, so the invite stays open for whoever else it was meant for. Review
-  invites never move, and none settles onto a phone whose person the owner took off that
-  app.
+  gains nothing, so the invite stays open for whoever else it was meant for, unless it's
+  a newer review invite for the phone's own person: the phone moves onto it from the
+  older one and takes one of its places. A review invite never becomes another person's,
+  and no invite settles onto a phone whose person the owner took off that app.
 - Making an invite with `share` takes a terminal. The MCP server can't share at all.
 - `share --cancel <id>` withdraws an unused invite, or a review or group invite with
   places left (devices that joined with it keep the app), and deletes its key. If the delete
