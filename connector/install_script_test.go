@@ -304,9 +304,9 @@ func writeExec(t *testing.T, path, body string) {
 // sq quotes s for sh.
 func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// Every build of the connector, the release's and both installers' from a checkout, takes
-// its tags from connector/build-tags, so none can build without the ones that keep guests
-// to the app.
+// Every build of the connector, the release's, both installers' from a checkout and the
+// e2e's, takes its tags from connector/build-tags, so none can build without the ones that
+// keep guests to the app. The e2e builds all go through buildConnector, which reads them.
 func TestBuildsReadTheReleaseTags(t *testing.T) {
 	build := regexp.MustCompile(`go build .*-tags "?\$(\w+)"? `)
 	for _, name := range []string{"install.sh", "install.ps1", "../scripts/release-connector.sh"} {
@@ -333,5 +333,30 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 		if lines == 0 {
 			t.Errorf("%s has no go build line", name)
 		}
+	}
+	e2e, err := filepath.Glob("e2e/*.go")
+	if err != nil || len(e2e) == 0 {
+		t.Fatalf("no e2e sources: %v", err)
+	}
+	helper := regexp.MustCompile(`(?s)\nfunc buildConnector\(.*?\n}\n`)
+	reads := false
+	for _, name := range e2e {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		if h := helper.FindString(src); h != "" {
+			reads = strings.Contains(h, `"build-tags"`) && strings.Contains(h, `"-tags", tags`)
+			src = strings.Replace(src, h, "", 1)
+		}
+		for _, line := range strings.Split(src, "\n") {
+			if strings.Contains(line, `"go", "build"`) {
+				t.Errorf("%s builds without -tags: %s", name, strings.TrimSpace(line))
+			}
+		}
+	}
+	if !reads {
+		t.Error("e2e has no buildConnector building with the tags it reads from build-tags")
 	}
 }
