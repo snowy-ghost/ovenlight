@@ -299,13 +299,18 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	// The copies of the people it leaves out go, refusals and all, and what they open while
 	// out isn't recorded, so the app keeps them none until a copy as them asks the app again,
 	// whose / goes like any path until they open it themselves (the redesign doc's copies
-	// store under What is durable, and rule 8).
+	// store under What is durable, and rule 8). That holds for everyone it left out, with or
+	// without a copy asked for as them yet.
 	out := func(keep, id string) bool {
 		return keep == keepWarmOff || keep == keepWarmOwner && strings.HasPrefix(id, "guest:")
 	}
+	var people []string
+	for _, p := range m.phones {
+		people = append(people, m.personOf(p))
+	}
 	a := m.apps["coach"]
 	a.mu.Lock()
-	for _, id := range slices.Concat(slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
+	for _, id := range slices.Concat(people, slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
 		if out(keepWarm, id) || out(was, id) {
 			a.noCopy[id], a.unopened[id] = true, true
 			delete(a.refusedAt, id)
