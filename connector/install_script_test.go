@@ -266,6 +266,47 @@ func TestInstallScriptsRefuseSudo(t *testing.T) {
 	}
 }
 
+// install.sh refuses a HOME the service's unit or plist can't name before it writes
+// anything: an & would have sed write the match into the path, and a | would end sed's
+// expression after the binary was already in place.
+func TestInstallRefusesHomeTheServiceCantName(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs bash, and a Mac or Linux")
+	}
+	for _, system := range []string{"Darwin", "Linux"} {
+		for _, c := range []string{"&", "|"} {
+			dir := t.TempDir()
+			home, release, stubs := filepath.Join(dir, "a"+c+"home"), filepath.Join(dir, "release"), filepath.Join(dir, "stubs")
+			for _, d := range []string{home, filepath.Join(release, "launchd"), filepath.Join(release, "systemd")} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range []string{"install.sh", "launchd/com.snowyghost.ovenlight.connector.plist", "systemd/ovenlight.service"} {
+				copyFile(t, f, filepath.Join(release, f))
+			}
+			writeExec(t, filepath.Join(release, "ovenlight"), "#!/bin/sh\nexit 0\n")
+			writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
+			stubID(t, stubs, "1000")
+			// No service is loaded, and the rest succeed, so only the refusal stops the install.
+			writeExec(t, filepath.Join(stubs, "launchctl"), "#!/bin/sh\n[ \"$1\" = print ] && exit 113\nexit 0\n")
+			writeExec(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\n[ \"$2\" = show-environment ] && echo "+sq("HOME="+home)+"\nexit 0\n")
+			for _, name := range []string{"loginctl", "plutil"} {
+				writeExec(t, filepath.Join(stubs, name), "#!/bin/sh\nexit 0\n")
+			}
+			cmd := exec.Command("bash", filepath.Join(release, "install.sh"))
+			cmd.Env = []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C"}
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "install.sh: HOME holds one of") {
+				t.Errorf("%s with %s in HOME: %v\n%s", system, c, err, out)
+			}
+			if entries, _ := os.ReadDir(home); len(entries) > 0 {
+				t.Errorf("%s with %s in HOME wrote %s", system, c, entries[0].Name())
+			}
+		}
+	}
+}
+
 // stubID puts an id in stubs that answers uid to id -u, and is /usr/bin/id otherwise.
 func stubID(t *testing.T, stubs, uid string) {
 	writeExec(t, filepath.Join(stubs, "id"), "#!/bin/sh\n[ \"$1\" = -u ] && echo "+uid+" && exit 0\nexec /usr/bin/id \"$@\"\n")
