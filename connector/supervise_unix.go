@@ -95,7 +95,33 @@ func loginEnv(env []string) ([]string, error) {
 		}
 		return nil, errors.New(shell + ": " + err.Error())
 	}
+	home := ""
+	for _, v := range login {
+		if value, ok := strings.CutPrefix(v, "HOME="); ok {
+			home = value
+		}
+	}
+	for i, v := range login {
+		if value, ok := strings.CutPrefix(v, "PATH="); ok {
+			login[i] = "PATH=" + withLocalBin(value, home)
+		}
+	}
 	return login, nil
+}
+
+// withLocalBin is path with ~/.local/bin after it, when that folder exists and path lacks
+// it. install.sh links the connector there and coding agents put tools such as Node there,
+// while a terminal's shell often adds it only in ~/.zshrc or ~/.bashrc, which a login shell
+// doesn't read.
+func withLocalBin(path, home string) string {
+	dir := filepath.Join(home, ".local", "bin")
+	if !filepath.IsAbs(home) || slices.Contains(filepath.SplitList(path), dir) {
+		return path
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return path
+	}
+	return path + string(filepath.ListSeparator) + dir
 }
 
 // loginShell is $SHELL, or else zsh, the macOS default, or else sh.

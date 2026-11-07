@@ -723,6 +723,16 @@ func TestBindAddressParsing(t *testing.T) {
 	}
 }
 
+func TestLingerCheck(t *testing.T) {
+	if c := lingerCheck("yes\n", "alex"); c.Status != statusOK {
+		t.Errorf("linger on: %+v", c)
+	}
+	c := lingerCheck("no\n", "alex")
+	if c.Status != statusWarn || c.Actor != actorPerson || !strings.Contains(c.Fix, "sudo loginctl enable-linger alex") {
+		t.Errorf("linger off: %+v", c)
+	}
+}
+
 func TestSleepCheck(t *testing.T) {
 	pmset := func(sleep string) string {
 		return "System-wide power settings:\nCurrently in use:\n standby              1\n Sleep On Power Button 1\n disksleep            10\n" +
@@ -1655,5 +1665,22 @@ func TestUpstreamErrorLogsABoundedMethod(t *testing.T) {
 	d.nodes["coach"].proxy.ErrorHandler(httptest.NewRecorder(), r, errors.New("refused"))
 	if got := logs.String(); len(got) > 400 {
 		t.Errorf("logged %d bytes: %s", len(got), got)
+	}
+}
+
+// Publish's key-expiry note names the date once signed in, the default before, and says
+// nothing needs doing now.
+func TestKeyExpiryNote(t *testing.T) {
+	expiry := time.Date(2027, 5, 5, 12, 0, 0, 0, time.Local)
+	want := "family-list's node stays signed in until 5 May 2027, then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. To keep it signed in for good, choose Disable key expiry for family-list.demo.ts.net in the Tailscale admin console's Machines page, or store an API credential with `ovenlight auth set` and the connector does it."
+	if got := keyExpiryNote("family-list", "family-list.demo.ts.net", &expiry, false); got != want {
+		t.Errorf("signed in:\n%s\nwant\n%s", got, want)
+	}
+	want = "Once family-list's node signs in, it stays signed in for as long as your tailnet's key expiry allows (180 days by default), then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before it runs out. To keep it signed in for good, choose Disable key expiry for family-list in the Tailscale admin console's Machines page, or store an API credential with `ovenlight auth set` and the connector does it."
+	if got := keyExpiryNote("family-list", "", nil, true); got != want {
+		t.Errorf("awaiting login:\n%s\nwant\n%s", got, want)
+	}
+	if got := keyExpiryNote("family-list", "", nil, false); got != "" {
+		t.Errorf("neither: %q", got)
 	}
 }
