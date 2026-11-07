@@ -2008,8 +2008,11 @@ if [[ $SCENARIO == sharing ]]; then
     KEEP_LOCK=1 await_text 20 "Invite for Ann" || { shot sharing-failed; fail "the screen lock entered, but no invite for Ann: $(screen_text | tr '\n' '|')"; }
     absent "a second prompt after the screen lock's own screen" -xE 'Unlock Ovenlight|Ovenlight is locked' -- screen_text
     note "the screen lock entered on its own screen made Ann's invite, with no second prompt"
+    # Neither sent nor copied, the invite asks before it closes.
     tap_text Close
-    await_text 10 Recipes || fail "Close didn't close the invite"
+    KEEP_LOCK=1 await_text 5 "Close without sending?" || fail "Close didn't ask about the unsent invite: $(screen_text | tr '\n' '|')"
+    tap_text Close
+    KEEP_LOCK=1 await_text 10 Recipes || fail "Close didn't close the invite, or locked Ovenlight: $(screen_text | tr '\n' '|')"
 
     for way in icon Recents; do
       share_recipes "Bo $way"
