@@ -54,6 +54,10 @@ func TestMailboxSimulator(t *testing.T) {
 			m.relay.refuseFor = m.gate("")
 			m.relay.mu.Unlock()
 			m.proof = m.proofNow()
+			a := m.apps["coach"]
+			a.mu.Lock()
+			a.now, a.noCopy, a.refusedAt = m.clock.now, map[string]bool{}, map[string]time.Time{}
+			a.mu.Unlock()
 			for range 40 {
 				m.step()
 			}
@@ -283,6 +287,16 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	m.note("Keep Warm %s", keepWarm)
 	m.keep = keepWarm
 	m.keepWarm("coach", keepWarm)
+	// The copies of the people it leaves out go, and with them what the app's answers to
+	// those copies said.
+	a := m.apps["coach"]
+	a.mu.Lock()
+	out := func(id string) bool {
+		return keepWarm == keepWarmOff || keepWarm == keepWarmOwner && strings.HasPrefix(id, "guest:")
+	}
+	maps.DeleteFunc(a.noCopy, func(id string, _ bool) bool { return out(id) })
+	maps.DeleteFunc(a.refusedAt, func(id string, _ time.Time) bool { return out(id) })
+	a.mu.Unlock()
 	m.d.sweepCopies()
 	m.d.pilot.pokeMailbox()
 	m.live(time.Minute)
@@ -312,18 +326,19 @@ func (m *sim) refuse() {
 }
 
 // keepsNone is whether the app keeps p's person no copy now: Keep Warm leaves them out, or
-// the connector's last build as them found none, as for a refused or no-store start page.
+// the app's answers to the copies as them end their copy (see copyApp.noCopy).
 func (m *sim) keepsNone(p *simPhone) bool {
 	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" || m.foundNone(m.personOf(p))
 }
 
-// foundNone is whether the connector's last build as person found no copy, which waits for
-// the app to change.
+// foundNone is whether the app's answers to the copies as person end their copy, which the
+// connector's build waits on for the app to change. It is the app's record, not the
+// connector's, so it holds across a restart that forgets the build.
 func (m *sim) foundNone(person string) bool {
-	box := m.d.pilot.box
-	box.mu.Lock()
-	defer box.mu.Unlock()
-	return box.waits["coach "+person].off
+	a := m.apps["coach"]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.noCopy[person]
 }
 
 // holdsOff is whether p's slot holds off, or removed for an owner's phone whose
