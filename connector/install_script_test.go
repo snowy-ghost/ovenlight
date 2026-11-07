@@ -92,6 +92,18 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 			t.Fatal(err)
 		}
 	}
+	// This home's link: the earlier install's for own-link, spelled through the home link as
+	// its service is, and another binary's for own, which neither script touches.
+	myLink := filepath.Join(home, ".local/bin/ovenlight")
+	linkTo := map[string]string{"own-link": running, "own": filepath.Join(dir, "opt/other/ovenlight")}[service]
+	if linkTo != "" {
+		if err := os.MkdirAll(filepath.Dir(myLink), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(linkTo, myLink); err != nil {
+			t.Fatal(err)
+		}
+	}
 	log := `echo "$(basename "$0") $*" >> ` + sq(calls) + "\n"
 	// An installed binary that logs, which a refused uninstall must leave as it is, uncalled.
 	binary := "#!/bin/sh\n" + log + "exit 0\n"
@@ -149,6 +161,15 @@ exit 0
 		}
 		if _, err := os.Stat(unitConfig); script == "uninstall.sh" && system == "Linux" && service == "own" && err == nil {
 			t.Errorf("uninstall.sh --purge left the unit's config folder %s", unitConfig)
+		}
+		target, _ := os.Readlink(myLink)
+		switch {
+		case service == "own" && target != linkTo:
+			t.Errorf("%s changed the link to another binary: now %q", script, target)
+		case service == "own-link" && script == "install.sh" && target != own:
+			t.Errorf("install.sh didn't relink its own link, spelled through the home link: %q\n%s", target, out)
+		case service == "own-link" && script == "uninstall.sh" && target != "":
+			t.Errorf("uninstall.sh left its own link, spelled through the home link: %q", target)
 		}
 		return
 	}

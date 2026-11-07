@@ -57,6 +57,8 @@ EOF
   ;;
 esac
 bin="$support/bin/ovenlight"
+# ours reports whether a path names this install's binary, as spelled or through a link.
+ours() { [ "$1" = "$bin" ] || [ "$1" -ef "$bin" ]; }
 
 # The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME
 # on Linux). If the loaded one runs another binary (not this one by a path through a
@@ -73,7 +75,7 @@ else
   exec_start="$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null || true)"
   running="$(sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' <<<"$exec_start" | head -n 1)"
 fi
-if [ -n "$running" ] && [ "$running" != "$bin" ] && ! [ "$running" -ef "$bin" ]; then
+if [ -n "$running" ] && ! ours "$running"; then
   case "$os:$running" in
   Darwin:*"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${running%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
   Linux:*/.local/state/ovenlight/bin/ovenlight)
@@ -191,7 +193,7 @@ fi
 
 # Put `ovenlight` on PATH with a link in ~/.local/bin, never over a file this didn't make.
 cmd="$(printf %q "$bin")"
-if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || [ "$(readlink "$link")" = "$bin" ]; then
+if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || ours "$(readlink "$link")"; then
   if mkdir -p "$(dirname "$link")" && ln -sfn "$bin" "$link"; then
     echo "linked $link"
   else
