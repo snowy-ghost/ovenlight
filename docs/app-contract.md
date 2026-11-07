@@ -147,9 +147,9 @@ app's home page (`/`) and its web manifest:
 - **Icon**: the raster icon in the manifest's `icons` closest to 512 px (of two equally
   close, the larger), skipping SVG, which Ovenlight can't use. Without one, the page's
   `<link rel="apple-touch-icon">`.
-- **Theme color**: the manifest's `theme_color` when it's 3 or 6 hex digits (`#rgb` or
-  `#rrggbb`, in either case, the `#` optional), else the page's first
-  `<meta name="theme-color">`, else the manifest's in any form.
+- **Theme color**: the manifest's `theme_color` when it's a hex color (`#rgb` or
+  `#rrggbb` in upper or lower case, with or without the `#`), else the page's first
+  `<meta name="theme-color">`, else the manifest's value in any other form.
 - **Share target**: the manifest's `share_target`, when a phone can use it, so people can
   share links and text into the app ([building-apps.md](building-apps.md#receive-a-share)).
 
