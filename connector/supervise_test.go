@@ -482,9 +482,10 @@ func TestCommandEnvHasLocalBin(t *testing.T) {
 	if path := pathIn(env); path != "/usr/bin:/bin:"+dir || failed != s.envErr {
 		t.Errorf("the fallback environment's PATH %q, failed %q", path, failed)
 	}
-	s.env, s.envErr = []string{"HOME=" + home, "PATH=/profile/bin"}, ""
-	if env, _ := s.commandEnv(); pathIn(env) != "/profile/bin:"+dir || s.env[1] != "PATH=/profile/bin" {
-		t.Errorf("the login shell's environment: %q, read %q", env, s.env)
+	t.Setenv("SHELL", "/bin/sh")
+	s.readEnv()
+	if env, failed := s.commandEnv(); !strings.HasSuffix(pathIn(env), string(os.PathListSeparator)+dir) || strings.Count(pathIn(env), dir) != 1 || failed != "" {
+		t.Errorf("the login shell's environment's PATH %q, failed %q", pathIn(env), failed)
 	}
 }
 
@@ -1629,6 +1630,16 @@ func TestCommandWord(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if c := commandFoundCheck(App{Slug: "coach", Run: "serve", Dir: t.TempDir()}); c == nil || !strings.Contains(c.Fix, "PATH=<dir>:$PATH") {
 		t.Errorf("serve on the caller's PATH: %+v", c)
+	}
+	// In ~/.local/bin only, where commands find it too.
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(home, ".local", "bin", "serve-local"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("HOME", home)
+	if c := commandFoundCheck(App{Slug: "coach", Run: "serve-local", Dir: t.TempDir()}); c != nil {
+		t.Errorf("serve-local in ~/.local/bin: %+v", c)
 	}
 }
 

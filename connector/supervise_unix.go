@@ -42,6 +42,7 @@ var loginEnvTimeout = 10 * time.Second
 // print what it exports, so fish, which keeps PATH as a list, exports it joined with
 // colons too, and nothing depends on the system's env. Left out are the variables that
 // describe the shell that read it, and tsnetEnv, which the connector clears from its own.
+// The environment it returns is withLocalBin, as commands find what's there.
 //
 // The shell runs in a process group of its own, which is ended as a whole once the read
 // is done or times out, so nothing the profile starts or hangs in is left running.
@@ -95,7 +96,7 @@ func loginEnv(env []string) ([]string, error) {
 		}
 		return nil, errors.New(shell + ": " + err.Error())
 	}
-	return login, nil
+	return withLocalBin(login), nil
 }
 
 // loginShell is $SHELL, or else zsh, the macOS default, or else sh.
