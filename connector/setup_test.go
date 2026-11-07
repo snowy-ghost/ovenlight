@@ -398,6 +398,26 @@ func TestSetupSharingRestoreRefusesWhatGuestsWouldReach(t *testing.T) {
 	}
 }
 
+// A guest who joins while the owner reads the restore's diff stops the restore too.
+func TestRestoreRechecksGuestsAfterYes(t *testing.T) {
+	f, run, out := setupFixture(t, "yes\n")
+	if _, err := run.apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	applied, writes := string(f.Policy), len(f.PolicyWrites)
+	run.in = bufio.NewReader(yesThen{func() {
+		f.Mu.Lock()
+		defer f.Mu.Unlock()
+		f.Devices = append(f.Devices, tsapi.Device{NodeID: "nSam", Name: "sam.tail1.ts.net", Hostname: "sam", Tags: []string{policy.GuestTag("coach")}})
+	}})
+	if err := run.restore(t.Context()); !errors.Is(err, errRefused) {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if string(f.Policy) != applied || len(f.PolicyWrites) != writes {
+		t.Errorf("restored over a guest who joined during the prompt (%d writes):\n%s", len(f.PolicyWrites), f.Policy)
+	}
+}
+
 // An open invite's key counts as a guest to come: --rollback waits until it is gone.
 // An expired key doesn't count.
 func TestSetupSharingRestoreWaitsForOpenInvites(t *testing.T) {

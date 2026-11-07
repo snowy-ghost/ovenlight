@@ -459,6 +459,26 @@ func (s *setupRun) rollbackTo(ctx context.Context, backup, proposed []byte, etag
 	return fmt.Errorf("%s, and the rollback failed (%v): restore %s by hand in the admin console (Access controls)", reason, err, backupPath)
 }
 
+// checkRestore refuses the backup at path when, with the tailnet's guests and open invites
+// as they are now, it would let guest devices reach more than their apps.
+func (s *setupRun) checkRestore(ctx context.Context, path string, backup []byte) error {
+	devices, err := s.api.Devices(ctx)
+	if err != nil {
+		return err
+	}
+	keyTags, err := s.openKeyTags(ctx)
+	if err != nil {
+		return err
+	}
+	err = policy.CheckRestore(backup, policyDevices(devices), keyTags)
+	var refusal *policy.Refusal
+	if errors.As(err, &refusal) {
+		s.printf("Not restoring %s: guests or open invites are on your tailnet, and it would let guest devices reach more than their apps.\n%s\n", path, refusal.Error())
+		return errRefused
+	}
+	return err
+}
+
 // restore puts the latest backup back, after the owner types yes.
 func (s *setupRun) restore(parent context.Context) error {
 	path, backup, err := latestBackup(s.stateDir)
@@ -475,19 +495,7 @@ func (s *setupRun) restore(parent context.Context) error {
 		s.printf("The live policy already matches the last backup (%s). Nothing to do.\n", path)
 		return nil
 	}
-	devices, err := s.api.Devices(ctx)
-	if err != nil {
-		return err
-	}
-	keyTags, err := s.openKeyTags(ctx)
-	if err != nil {
-		return err
-	}
-	var refusal *policy.Refusal
-	if err := policy.CheckRestore(backup, policyDevices(devices), keyTags); errors.As(err, &refusal) {
-		s.printf("Not restoring %s: guests or open invites are on your tailnet, and it would let guest devices reach more than their apps.\n%s\n", path, refusal.Error())
-		return errRefused
-	} else if err != nil {
+	if err := s.checkRestore(ctx, path, backup); err != nil {
 		return err
 	}
 	s.printf("Restoring %s would change the live policy like this:\n\n%s\n", path, policy.Diff(string(cur.Body), string(backup)))
@@ -501,6 +509,11 @@ func (s *setupRun) restore(parent context.Context) error {
 	}
 	ctx, cancel = s.withTimeout(parent)
 	defer cancel()
+	// An invite doesn't change the policy's ETag, so a guest who joined during the prompt
+	// is caught only here.
+	if err := s.checkRestore(ctx, path, backup); err != nil {
+		return err
+	}
 	if err := s.api.ValidatePolicy(ctx, backup); err != nil {
 		return fmt.Errorf("nothing changed: %w", err)
 	}
