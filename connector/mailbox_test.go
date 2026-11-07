@@ -1954,17 +1954,31 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.manifest(tablet).Kind != mailbox.KindRemoved {
 				t.Fatalf("Sam's slot after the removal: %s", s.manifest(tablet).Kind)
 			}
+			reached := false
 			for range 3 {
 				s.write("zeta")
-				// The hung app's first build holds back the uploads, its others don't.
-				start := time.Now()
+				// The hung app's first build holds back the uploads, its others don't: no one
+				// else's build reaches coach in that round.
+				a.mu.Lock()
+				from := len(a.asked)
+				a.mu.Unlock()
 				s.round(mailboxPace)
-				if took := time.Since(start); took >= 2*buildWait {
-					t.Errorf("the round took %v with coach hung", took)
+				a.mu.Lock()
+				asked := map[string]bool{}
+				for _, req := range a.asked[from:] {
+					user, _, _ := strings.Cut(req, " ")
+					asked[user] = true
+				}
+				a.mu.Unlock()
+				if reached = reached || len(asked) > 0; len(asked) > 1 {
+					t.Errorf("one round with coach hung built for %v", slices.Sorted(maps.Keys(asked)))
 				}
 				if !s.current(zeta) || !s.starterCurrent(lee) || s.manifest(tablet).Kind != mailbox.KindRemoved || s.start(owner) != last {
 					t.Fatalf("with coach hung: zeta's copy %v, its starter %v, Sam's slot %s", s.current(zeta), s.starterCurrent(lee), s.manifest(tablet).Kind)
 				}
+			}
+			if !reached {
+				t.Error("no build reached coach while it hung")
 			}
 			a.mu.Lock()
 			a.hang = nil
