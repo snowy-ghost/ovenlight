@@ -1598,10 +1598,17 @@ func TestCommandWord(t *testing.T) {
 		!strings.Contains(c.Fix, "uv run uvicorn-not-here") {
 		t.Errorf("missing: %+v", c)
 	}
-	// Node and Python themselves are no project's tools, and a computer may have no Node at all.
-	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c != nil && (strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed. Install it from https://nodejs.org")) {
+	// Node and Python themselves are no project's tools, and a computer may have no Node at
+	// all, as a login shell whose PATH is an empty folder has none.
+	empty, login := t.TempDir(), filepath.Join(t.TempDir(), "login")
+	if err := os.WriteFile(login, []byte("#!/bin/sh\nPATH="+empty+" exec /bin/sh -c \"$2\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", login)
+	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c == nil || strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed. Install it from https://nodejs.org") {
 		t.Errorf("npm: %+v", c)
 	}
+	t.Setenv("SHELL", "/bin/sh")
 	if c := commandFoundCheck(App{Slug: "coach", Run: "true && uvicorn-not-here app:app", Dir: dir}); c != nil {
 		t.Errorf("a compound command: %+v", c)
 	}
