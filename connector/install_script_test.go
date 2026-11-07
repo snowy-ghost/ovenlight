@@ -94,7 +94,9 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 
 	writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
 	stubID(t, stubs, "1000") // a user's, so the scripts go ahead when the tests run as root
-	print, execStart := "", ""
+	// With no service loaded, launchctl print fails as it does, and systemctl show names
+	// nothing, as for a unit that's missing.
+	print, execStart := `echo "Bad request." >&2; exit 113`, ""
 	if running != "" {
 		print = `printf '%s = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n' "$2" ` + sq(running) + " " + sq(running)
 		state := strings.TrimSuffix(running, "/bin/ovenlight")
@@ -133,6 +135,9 @@ exit 0
 		}
 		if !containsAny(string(got), changes) {
 			t.Fatalf("%s didn't change the service:\ncalls:\n%s\noutput:\n%s", script, got, out)
+		}
+		if start := map[string]string{"Darwin": "launchctl bootstrap ", "Linux": "systemctl --user enable "}[system]; script == "install.sh" && service == "none" && !strings.Contains(string(got), start) {
+			t.Errorf("install.sh didn't start the service with %q:\n%s", start, got)
 		}
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
 			t.Errorf("uninstall.sh didn't have the connector stop the sleep watch:\n%s", got)
