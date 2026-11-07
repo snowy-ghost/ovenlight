@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,6 +71,31 @@ func captureOutput(t *testing.T, fn func() error) (stdout, stderr string, err er
 		got[i] = string(b)
 	}
 	return got[0], got[1], err
+}
+
+// A command that ended as its shell does when it doesn't find the program, sh's 127 or
+// cmd's 9009 on Windows, gets the fix for a missing program, worded for that shell.
+func TestStillStartingNamesAMissingProgram(t *testing.T) {
+	app := App{Name: "Coach", Slug: "coach"}
+	exit := map[bool]string{false: "exit status 127", true: "exit status 9009"}[runtime.GOOS == "windows"]
+	checks := []Check{{ID: "port-listening", Status: statusFail, Message: "nothing is listening"}}
+	began := time.Now()
+	stillStarting(checks, app, &controlReply{Processes: map[string]ProcessStatus{"coach": {LastExit: exit, LastExitAt: began.Add(time.Second)}}}, began)
+	if checks[0].Fix != missingProgramFix(runtime.GOOS, exit, "coach") || checks[0].Fix == "" {
+		t.Errorf("%s on %s: %+v", exit, runtime.GOOS, checks[0])
+	}
+	for _, tc := range []struct{ goos, exit, want string }{
+		{"darwin", "exit status 127", "The login shell didn't find"},
+		{"linux", "exit status 127", "The login shell didn't find"},
+		{"windows", "exit status 9009", "`cmd` didn't find the command's program (`ovenlight logs coach` names it). Install it, or add its folder to your account's PATH, then run `ovenlight restart coach`, which reads that PATH again."},
+		{"windows", "exit status 127", ""},
+		{"linux", "exit status 9009", ""},
+		{"linux", "exit status 1", ""},
+	} {
+		if got := missingProgramFix(tc.goos, tc.exit, "coach"); tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			t.Errorf("%s, %s: %q", tc.goos, tc.exit, got)
+		}
+	}
 }
 
 func pngIcon(t *testing.T, size int) []byte {

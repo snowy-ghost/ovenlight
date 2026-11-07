@@ -235,8 +235,12 @@ func readBeside(path string, v any) error {
 }
 
 // Save writes the config, the commands file and the Keep Warm file atomically, readable
-// only by the owner. The files beside the config go first, so a save that fails halfway
-// loses nothing.
+// only by the owner. The loader reads the files beside the config only for the apps the
+// config lists, so writing the config commits the save: entries for apps it doesn't list
+// yet are set before it, and the others change after it. A save that fails partway loads
+// as the old config or the new one, except that one changing both an app's name or port
+// and its command or Keep Warm setting can load the new name or port with the old command
+// or setting.
 func (c *Config) Save(path string) error {
 	if c.Apps == nil {
 		c.Apps = []App{}
@@ -250,19 +254,62 @@ func (c *Config) Save(path string) error {
 			keepWarm[app.Slug] = keepWarmEntry{app.KeepWarm, app.Name, app.Port}
 		}
 	}
+	var saved Config
+	if err := readBeside(path, &saved); err != nil {
+		return err
+	}
+	listed := map[string]bool{}
+	for _, app := range saved.Apps {
+		listed[app.Slug] = true
+	}
+	if err := addBeside(commandsPath(path), commands, listed); err != nil {
+		return err
+	}
+	if err := addBeside(keepWarmPath(path), keepWarm, listed); err != nil {
+		return err
+	}
+	if err := saveFile(path, c); err != nil {
+		return err
+	}
 	if err := saveBeside(commandsPath(path), commands); err != nil {
 		return err
 	}
-	if err := saveBeside(keepWarmPath(path), keepWarm); err != nil {
+	return saveBeside(keepWarmPath(path), keepWarm)
+}
+
+// addBeside sets, in a file beside the config, the entries of apps the saved config doesn't
+// list, which the loader skips until it does: it adds the new ones and deletes the others,
+// which only a save that failed can have left.
+func addBeside[T comparable](path string, byApp map[string]T, listed map[string]bool) error {
+	saved := map[string]T{}
+	if err := readBeside(path, &saved); err != nil {
 		return err
 	}
-	return jsonfile.Save(path, c)
+	changed := false
+	for slug, entry := range byApp {
+		if !listed[slug] && saved[slug] != entry {
+			saved[slug], changed = entry, true
+		}
+	}
+	for slug := range saved {
+		if _, ok := byApp[slug]; !ok && !listed[slug] {
+			delete(saved, slug)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return saveBeside(path, saved)
 }
+
+// saveFile saves the config's files: jsonfile.Save, which tests replace to fail a write.
+var saveFile = jsonfile.Save
 
 // saveBeside writes a file beside the config, or removes it when no app has an entry.
 func saveBeside[T any](path string, byApp map[string]T) error {
 	if len(byApp) > 0 {
-		return jsonfile.Save(path, byApp)
+		return saveFile(path, byApp)
 	}
 	if err := jsonfile.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

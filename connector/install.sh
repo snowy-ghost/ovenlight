@@ -57,19 +57,25 @@ EOF
   ;;
 esac
 bin="$support/bin/ovenlight"
+# ours reports whether a path names this install's binary, as spelled or through a link.
+ours() { [ "$1" = "$bin" ] || [ "$1" -ef "$bin" ]; }
 
 # The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME
-# on Linux). If the loaded one runs a binary from another place, this install would stop that
-# connector and leave it unable to start, so it changes nothing.
+# on Linux). If the loaded one runs another binary (not this one by a path through a
+# link), this install would stop that connector and leave it unable to start, so it
+# changes nothing.
 # The refusal prints the uninstall that works: uninstall.sh with what places the running
 # binary, worked out from its path as uninstall.sh's refuse_foreign does, or, for a binary
 # where no install puts it, the definition to remove.
+# With no service loaded, launchctl print fails, which pipefail would turn into an exit.
 if [ "$os" = Darwin ]; then
-  running="$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*program = //p' | head -n 1)"
+  agent="$(launchctl print "$domain/$label" 2>/dev/null || true)"
+  running="$(sed -n 's/^[[:space:]]*program = //p' <<<"$agent" | head -n 1)"
 else
-  running="$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null | sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' | head -n 1)"
+  exec_start="$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null || true)"
+  running="$(sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' <<<"$exec_start" | head -n 1)"
 fi
-if [ -n "$running" ] && [ "$running" != "$bin" ]; then
+if [ -n "$running" ] && ! ours "$running"; then
   case "$os:$running" in
   Darwin:*"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${running%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
   Linux:*/.local/state/ovenlight/bin/ovenlight)
@@ -77,7 +83,7 @@ if [ -n "$running" ] && [ "$running" != "$bin" ]; then
   Linux:*/ovenlight/bin/ovenlight) place="XDG_STATE_HOME=$(printf %q "${running%/ovenlight/bin/ovenlight}")" ;;
   *)
     if [ "$os" = Darwin ]; then
-      definition="$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*path = //p' | head -n 1)"
+      definition="$(sed -n 's/^[[:space:]]*path = //p' <<<"$agent" | head -n 1)"
     else
       definition="$(systemctl --user show -p FragmentPath --value "$label" 2>/dev/null || true)"
     fi
@@ -187,7 +193,7 @@ fi
 
 # Put `ovenlight` on PATH with a link in ~/.local/bin, never over a file this didn't make.
 cmd="$(printf %q "$bin")"
-if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || [ "$(readlink "$link")" = "$bin" ]; then
+if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || ours "$(readlink "$link")"; then
   if mkdir -p "$(dirname "$link")" && ln -sfn "$bin" "$link"; then
     echo "linked $link"
   else

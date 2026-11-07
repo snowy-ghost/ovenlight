@@ -1084,6 +1084,94 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	}
 }
 
+// A save that fails partway, as on a full disk, loads as the old config or the new one,
+// never a mix: an unpublish that fails keeps the app's command and Keep Warm setting, and
+// a publish that fails doesn't half-apply a changed command.
+func TestFailedSaveLoadsAsBeforeOrAfter(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	coach := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "npm start", Dir: dir, KeepWarm: keepWarmEveryone}
+	notes := App{Name: "Notes", Slug: "notes", Port: 4400, Run: "make serve", Dir: dir}
+	saved := []App{coach, notes}
+	newRun, keepWarmOwn := coach, coach
+	newRun.Run, newRun.Dir = "npm run serve", t.TempDir()
+	keepWarmOwn.KeepWarm = keepWarmOwner
+	diary := App{Name: "Diary", Slug: "diary", Port: 4500, Run: "go run .", Dir: dir, KeepWarm: keepWarmOff}
+	t.Cleanup(func() { saveFile = jsonfile.Save })
+	for name, apps := range map[string][]App{
+		"unpublish":             {notes},
+		"unpublish every app":   {},
+		"publish":               {coach, notes, diary},
+		"change a command":      {newRun, notes},
+		"change Keep Warm":      {keepWarmOwn, notes},
+		"unpublish and publish": {notes, diary},
+	} {
+		for _, failed := range []string{path, commandsPath(path), keepWarmPath(path)} {
+			saveFile = jsonfile.Save
+			if err := (&Config{Apps: slices.Clone(saved)}).Save(path); err != nil {
+				t.Fatal(err)
+			}
+			saveFile = func(p string, v any) error {
+				if p == failed {
+					return errors.New("no space left on device")
+				}
+				return jsonfile.Save(p, v)
+			}
+			err := (&Config{Apps: slices.Clone(apps)}).Save(path)
+			cfg, lerr := LoadConfig(path)
+			if lerr != nil {
+				t.Fatalf("%s, failing %s: %v", name, filepath.Base(failed), lerr)
+			}
+			switch {
+			case err == nil && !slices.Equal(cfg.Apps, apps):
+				t.Errorf("%s, failing %s: saved, but loaded %+v", name, filepath.Base(failed), cfg.Apps)
+			case !slices.Equal(cfg.Apps, saved) && !slices.Equal(cfg.Apps, apps):
+				t.Errorf("%s, failing %s (%v): loaded %+v, neither the old config nor the new one", name, filepath.Base(failed), err, cfg.Apps)
+			}
+		}
+	}
+}
+
+// An entry a save left behind when it failed at config.json goes with the next save, even
+// one that fails at its last write, so it can't attach itself to the app listed then.
+func TestFailedSaveLeavesNoOrphanForTheNext(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	t.Cleanup(func() { saveFile = jsonfile.Save })
+	failing := func(failed string) {
+		saveFile = func(p string, v any) error {
+			if p == failed {
+				return errors.New("no space left on device")
+			}
+			return jsonfile.Save(p, v)
+		}
+	}
+	// notes keeps both files beside the config, so each is written, not removed.
+	notes := App{Name: "Notes", Slug: "notes", Port: 4400, Run: "make serve", Dir: dir, KeepWarm: keepWarmOwner}
+	diary := App{Name: "Diary", Slug: "diary", Port: 4500, Run: "go run .", Dir: dir, KeepWarm: keepWarmEveryone}
+	bare := App{Name: "Diary", Slug: "diary", Port: 4500}
+	for _, last := range []string{commandsPath(path), keepWarmPath(path)} {
+		saveFile = jsonfile.Save
+		if err := (&Config{Apps: []App{notes}}).Save(path); err != nil {
+			t.Fatal(err)
+		}
+		failing(path) // publishing diary with a command and Keep Warm fails at config.json
+		if err := (&Config{Apps: []App{notes, diary}}).Save(path); err == nil {
+			t.Fatal("the failing save went through")
+		}
+		failing(last) // publishing it with neither fails writing a file beside the config
+		(&Config{Apps: []App{notes, bare}}).Save(path)
+		saveFile = jsonfile.Save
+		cfg, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []App{notes, bare}; !slices.Equal(cfg.Apps, want) && !slices.Equal(cfg.Apps, []App{notes}) {
+			t.Errorf("failing %s: loaded %+v, neither the old config nor the new one", filepath.Base(last), cfg.Apps)
+		}
+	}
+}
+
 // A Keep Warm setting belongs to the app it was set for: after a rollback to a connector
 // without Keep Warm, another app can be published under the same slug, and the returning
 // release must not apply the old app's setting to it.

@@ -26,7 +26,7 @@ func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	}
 	for _, system := range []string{"Darwin", "Linux"} {
 		for _, script := range []string{"install.sh", "uninstall.sh"} {
-			for _, service := range []string{"foreign", "foreign-state", "elsewhere", "own", "none"} {
+			for _, service := range []string{"foreign", "foreign-state", "elsewhere", "own", "own-link", "none"} {
 				if service == "foreign-state" && system != "Linux" {
 					continue
 				}
@@ -63,6 +63,11 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	switch service {
 	case "own":
 		running = own
+	case "own-link": // this install's binary, named through a link to this home
+		running = installed(filepath.Join(dir, "home link"))
+		if err := os.Symlink(home, filepath.Join(dir, "home link")); err != nil {
+			t.Fatal(err)
+		}
 	case "foreign":
 		running = installed(filepath.Join(dir, "other home"))
 	case "foreign-state":
@@ -70,7 +75,7 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	case "elsewhere":
 		running = filepath.Join(dir, "opt/other/ovenlight")
 	}
-	foreign := service != "own" && service != "none"
+	foreign := service != "own" && service != "own-link" && service != "none"
 	// Each home's config, the config folder the Linux unit names, and the other home's link
 	// to its binary.
 	mine, theirs := filepath.Join(home, ".config/ovenlight"), filepath.Join(dir, "other home", ".config/ovenlight")
@@ -87,6 +92,18 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 			t.Fatal(err)
 		}
 	}
+	// This home's link: the earlier install's for own-link, spelled through the home link as
+	// its service is, and another binary's for own, which neither script touches.
+	myLink := filepath.Join(home, ".local/bin/ovenlight")
+	linkTo := map[string]string{"own-link": running, "own": filepath.Join(dir, "opt/other/ovenlight")}[service]
+	if linkTo != "" {
+		if err := os.MkdirAll(filepath.Dir(myLink), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(linkTo, myLink); err != nil {
+			t.Fatal(err)
+		}
+	}
 	log := `echo "$(basename "$0") $*" >> ` + sq(calls) + "\n"
 	// An installed binary that logs, which a refused uninstall must leave as it is, uncalled.
 	binary := "#!/bin/sh\n" + log + "exit 0\n"
@@ -94,7 +111,9 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 
 	writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
 	stubID(t, stubs, "1000") // a user's, so the scripts go ahead when the tests run as root
-	print, execStart := "", ""
+	// With no service loaded, launchctl print fails as it does, and systemctl show names
+	// nothing, as for a unit that's missing.
+	print, execStart := `echo "Bad request." >&2; exit 113`, ""
 	if running != "" {
 		print = `printf '%s = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n' "$2" ` + sq(running) + " " + sq(running)
 		state := strings.TrimSuffix(running, "/bin/ovenlight")
@@ -134,11 +153,23 @@ exit 0
 		if !containsAny(string(got), changes) {
 			t.Fatalf("%s didn't change the service:\ncalls:\n%s\noutput:\n%s", script, got, out)
 		}
+		if start := map[string]string{"Darwin": "launchctl bootstrap ", "Linux": "systemctl --user enable "}[system]; script == "install.sh" && service == "none" && !strings.Contains(string(got), start) {
+			t.Errorf("install.sh didn't start the service with %q:\n%s", start, got)
+		}
 		if script == "uninstall.sh" && !strings.Contains(string(got), "ovenlight pilot-light uninstalling --state ") {
 			t.Errorf("uninstall.sh didn't have the connector stop the sleep watch:\n%s", got)
 		}
 		if _, err := os.Stat(unitConfig); script == "uninstall.sh" && system == "Linux" && service == "own" && err == nil {
 			t.Errorf("uninstall.sh --purge left the unit's config folder %s", unitConfig)
+		}
+		target, _ := os.Readlink(myLink)
+		switch {
+		case service == "own" && target != linkTo:
+			t.Errorf("%s changed the link to another binary: now %q", script, target)
+		case service == "own-link" && script == "install.sh" && target != own:
+			t.Errorf("install.sh didn't relink its own link, spelled through the home link: %q\n%s", target, out)
+		case service == "own-link" && script == "uninstall.sh" && target != "":
+			t.Errorf("uninstall.sh left its own link, spelled through the home link: %q", target)
 		}
 		return
 	}

@@ -20,17 +20,21 @@ fi
 # tells it itself. An older connector has nothing to say.
 stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "$support" >/dev/null 2>&1 || true; }
 
+# ours reports whether a path names this install's binary, as spelled or through a link.
+ours() { [ "$1" = "$support/bin/ovenlight" ] || [ "$1" -ef "$support/bin/ovenlight" ]; }
+
 # The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME on
-# Linux): a loaded service running a binary from another place is another install's, which
-# this would stop and leave unable to start, so it changes nothing. It prints this run
-# again with what places that binary, worked out from its path: HOME when the path is
-# under a home's default folders, so --purge and the ~/.local/bin link follow that home
-# too (with any XDG folder this login sets emptied), and XDG_STATE_HOME otherwise. For a
-# binary where no install puts it, it names the file that starts the service instead.
+# Linux): a loaded service running another binary (not this one by a path through a link)
+# is another install's, which this would stop and leave unable to start, so it changes
+# nothing. It prints this run again with what places that binary, worked out from its
+# path: HOME when the path is under a home's default folders, so --purge and the
+# ~/.local/bin link follow that home too (with any XDG folder this login sets emptied), and
+# XDG_STATE_HOME otherwise. For a binary where no install puts it, it names the file that
+# starts the service instead.
 # refuse_foreign <running binary> <the file that starts it>
 again="$(printf %q "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")")${1:+ $(printf %q "$1")}"
 refuse_foreign() {
-  if [ -n "$1" ] && [ "$1" != "$support/bin/ovenlight" ]; then
+  if [ -n "$1" ] && ! ours "$1"; then
   local place
   case "$os:$1" in
   Darwin:*"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${1%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
@@ -95,7 +99,7 @@ esac
 
 # The link install.sh made, only if it still points at our binary.
 link="$HOME/.local/bin/ovenlight"
-[ "$(readlink "$link" 2>/dev/null)" = "$support/bin/ovenlight" ] && rm "$link"
+ours "$(readlink "$link" 2>/dev/null)" && rm "$link"
 rm -f "$support/bin/ovenlight" "$support/bin/ovenlight.prev" "$support/bin/ovenlight.next" "$support/bin/ovenlight.download" \
   "$support/update-trial.json" "$support/ovenlight.sock" "$support/ovenlight.lock"
 # The copies hold the apps' pages and data as each person saw them, and only a running

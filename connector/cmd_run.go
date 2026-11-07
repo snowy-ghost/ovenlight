@@ -419,8 +419,8 @@ func stillStarting(checks []Check, app App, status *controlReply, began time.Tim
 		switch {
 		case pr.LastExit != "" && pr.LastExitAt.After(began):
 			checks[i].Message = fmt.Sprintf("%s: its command ended (%s), and the connector starts it again after a wait that grows each time", c.Message, pr.LastExit)
-			if pr.LastExit == "exit status 127" { // the shell's "command not found", not the app's own failure
-				checks[i].Fix = fmt.Sprintf("The login shell didn't find the command's program (`ovenlight logs %s` names it). Install it, or put its folder on the login shell's PATH, then run `ovenlight restart %s`.", app.Slug, app.Slug)
+			if fix := missingProgramFix(runtime.GOOS, pr.LastExit, app.Slug); fix != "" {
+				checks[i].Fix = fix
 			}
 		case pr.Running && pr.Restarts == 0 && !pr.StartedAt.Before(began):
 			checks[i].Status = statusWarn
@@ -428,6 +428,20 @@ func stillStarting(checks []Check, app App, status *controlReply, began time.Tim
 			checks[i].Fix = fmt.Sprintf("Run `ovenlight check %s` once `ovenlight logs %s` shows it listening.", app.Slug, app.Slug)
 		}
 	}
+}
+
+// missingProgramFix is the fix when a command ended with exit because the shell running it
+// on goos didn't find its program, not by the app's own failure, and "" otherwise: sh exits
+// 127 then, and cmd on Windows 9009. Restarting reads the environment again, the account's
+// PATH on Windows.
+func missingProgramFix(goos, exit, slug string) string {
+	switch {
+	case goos == "windows" && exit == "exit status 9009":
+		return fmt.Sprintf("`cmd` didn't find the command's program (`ovenlight logs %s` names it). Install it, or add its folder to your account's PATH, then run `ovenlight restart %s`, which reads that PATH again.", slug, slug)
+	case goos != "windows" && exit == "exit status 127":
+		return fmt.Sprintf("The login shell didn't find the command's program (`ovenlight logs %s` names it). Install it, or put its folder on the login shell's PATH, then run `ovenlight restart %s`.", slug, slug)
+	}
+	return ""
 }
 
 // inCopy reports whether pid is in the connector's copy of an app whose leader is leader:

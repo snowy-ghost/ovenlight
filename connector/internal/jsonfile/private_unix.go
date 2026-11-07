@@ -32,10 +32,6 @@ func CheckPrivate(path string) error {
 	return nil
 }
 
-// CheckOwnFolder refuses a folder another user owns or other users can write into, either
-// of whom could change what's put in it.
-func CheckOwnFolder(dir string) error { return CheckFolderOf(dir, os.Getuid()) }
-
 // CheckFolderOf refuses a folder uid doesn't own or other users can write into. Its group
 // may write when that's uid's private group: their primary group, named after them, as
 // Linux makes for each account, while a Mac's staff is shared.
