@@ -110,7 +110,7 @@ type sim struct {
 	most     int                // the most writes a copy took
 	reading  simReading         // the day's writes left, as the connector last heard
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
-	restarts []time.Time        // when the connector started again without its ledger
+	restarts []simRestart       // when the connector started again without its ledger
 	wiped    map[time.Time]int  // the restarts each relay day without the ledger
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
@@ -163,6 +163,13 @@ type simPut struct {
 	lost                  bool // refused for a seq the relay held from before a ledger lost it
 	again                 bool // the at-once resend of a manifest the relay just refused stale
 	copy                  int  // the copy it is a write of (see copyID)
+}
+
+// simRestart is a start without the ledger: when, by the relay's clock, and the box PUTs
+// before it.
+type simRestart struct {
+	at   time.Time
+	puts int
 }
 
 // simReading is the day's writes left, as the last answer that said put it.
@@ -768,7 +775,7 @@ func (m *sim) restart(lost bool) {
 	if _, failing := m.failing["mailbox.json"]; lost || failing {
 		m.note("restart without mailbox.json")
 		now := m.relayNow()
-		m.reading, m.probed, m.restarts = simReading{}, map[time.Time]bool{}, append(m.restarts, now)
+		m.reading, m.probed, m.restarts = simReading{}, map[time.Time]bool{}, append(m.restarts, simRestart{now, len(m.puts)})
 		m.wiped[now.UTC().Truncate(24*time.Hour)]++
 		// Its slots go with it: the relay keeps what a slot held until the index drops it, and
 		// a phone owes its removed record only once a copy lands in its slot again.
@@ -856,7 +863,7 @@ func (m *sim) cut() {
 	reading := m.atProbe
 	m.loseSeqs(m.cutSeqs)
 	m.restart(false)
-	m.reading, m.restarts = reading, append(m.restarts, m.relayNow())
+	m.reading, m.restarts = reading, append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
 }
 
 // live runs the loop for d, a minute at a time, with the guest sync every 3 minutes, and
@@ -1518,12 +1525,29 @@ func (m *sim) paced() {
 	}
 	stats := map[time.Time]*stat{}
 	var order []time.Time
-	var reached time.Time // the latest pace the relay's clock reached
-	for _, w := range m.puts {
-		at := w.at.Truncate(mailboxPace)
-		if at.Before(reached) {
-			at = reached
+	// A relay clock that steps back across a pace's start stays in the pace it had reached,
+	// and the minutes it repeats count there (the redesign doc's "Pacing: when, never what").
+	// A step back further sets the clock right, and its own pace begins (see nowLocked).
+	var reached time.Time // the pace the relay's clock reached
+	paceAt := func(t time.Time) time.Time {
+		if at := t.Truncate(mailboxPace); !at.Equal(reached.Add(-mailboxPace)) {
+			return at
 		}
+		return reached
+	}
+	// A restart without the ledger falls in the pace the writes around it do, and that pace
+	// begins again with it (the doc's accepted residual for a restart's first copy while the
+	// ledger rebuilds).
+	var restarted []time.Time
+	next := 0
+	restarts := func(puts int) {
+		for ; next < len(m.restarts) && m.restarts[next].puts <= puts; next++ {
+			restarted = append(restarted, paceAt(m.restarts[next].at))
+		}
+	}
+	for i, w := range m.puts {
+		restarts(i)
+		at := paceAt(w.at)
 		reached = at
 		s := stats[at]
 		if s == nil {
@@ -1554,8 +1578,9 @@ func (m *sim) paced() {
 			s.who = append(s.who, fmt.Sprintf("%s (%d)", w.who, w.cost))
 		}
 	}
-	for _, at := range m.restarts {
-		if s := stats[at.Truncate(mailboxPace)]; s != nil {
+	restarts(len(m.puts))
+	for _, at := range restarted {
+		if s := stats[at]; s != nil {
 			s.skip = true
 		}
 	}
