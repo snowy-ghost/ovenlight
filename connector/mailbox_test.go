@@ -1219,8 +1219,9 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatalf("the next round is due in %v", due.Sub(s.clock.now()))
 			} else {
 				s.round(mailboxRetry)
-				if limit.on == "" && limit.err == errCut {
-					// The copy with no answer may have landed: its phone waits out the pace.
+				if limit.on == "" && !limit.err.WroteNothing() {
+					// The copy with no answer, or one in doubt, may have landed: its phone waits out
+					// the pace.
 					s.round(mailboxPace - mailboxRetry)
 				}
 			}
