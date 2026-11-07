@@ -5381,7 +5381,7 @@ func TestMailboxSendsNoDeadEndCopy(t *testing.T) {
 // never from what the slot owed before. Each row is a sequence that once went
 // wrong, or one next to it, then an hour with the relay answering.
 func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
-	const unnamed = "unnamed"
+	const unnamed, dropped = "unnamed", "dropped"
 	type world struct {
 		*scene
 		sam   string
@@ -5535,6 +5535,16 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 			rs, _ := st.Requests(id)
 			st.SetRequests(id, rs, w.clock.now().Add(-31*24*time.Hour))
 		}, mailbox.KindOff},
+		// A phone keeps a copy no longer than RevocationKept after it last landed, so its slot
+		// goes with no off, though the app keeps Sam none by then.
+		{"the registration goes, then a month with no copy landing", func(w world) {
+			unregister(w)
+			w.live(10 * time.Minute)
+			unnamedNow(w)
+			for range 62 {
+				w.round(mailboxRefresh)
+			}
+		}, dropped},
 		{"the registration goes, then Sam's start page leads to a page the copy doesn't hold", func(w world) {
 			unregister(w)
 			w.live(10 * time.Minute)
@@ -5606,6 +5616,9 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 			case tc.want == unnamed && (s.relay.object(w.slot) != nil || !held || slot.Kind != "" || slot.As == ""):
 				t.Errorf("Sam's slot isn't unnamed: on the relay %v, %+v", s.relay.object(w.slot) != nil, slot)
 			case tc.want == unnamed:
+			case tc.want == dropped && (s.relay.object(w.slot) != nil || held):
+				t.Errorf("Sam's slot wasn't dropped: on the relay %v, %+v", s.relay.object(w.slot) != nil, slot)
+			case tc.want == dropped:
 			case s.relay.object(w.slot) == nil:
 				t.Errorf("Sam's slot was dropped, with no %s", tc.want)
 			case s.manifest(w.phone).Kind != tc.want:
