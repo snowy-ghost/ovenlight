@@ -383,6 +383,11 @@ reached), such a node still lets in a guest whose device you deleted in the admi
 or whose tag or access you took away there, while the computer was asleep or off. Removing
 a guest in Ovenlight isn't affected. Connector 1.2.0 never starts on a saved map.
 
+Connector 1.2.0 builds Tailscale without its peer API server, as the phones do
+([On the phone](#on-the-phone)). Through it, 1.1.4 and earlier let a guest's device have
+an app's node look up names on your computer's own networks, such as your router's DNS
+or a company's.
+
 ## The proxy
 
 - HTTPS on port 443 with the node's real `ts.net` certificate, to `127.0.0.1:<port>`
