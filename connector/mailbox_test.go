@@ -8915,8 +8915,9 @@ func (h *heldIndex) release(t *testing.T) {
 // full, each round builds the copies due again and writes them ahead, and the ledger keeps
 // only one round's: a slot names the bodies of its copy the relay holds, and mailbox.json
 // stays the size it was, however long it lasts. A start page the relay took ahead of a
-// manifest it refused goes once the next build no longer names it. Once the relay answers
-// again, every phone takes its copy.
+// manifest it refused goes once the next build no longer names it. A manifest it stored and
+// then answered unavailable for is in doubt instead: no index drops a body the manifest it
+// holds names. Once the relay answers again, every phone takes its copy.
 func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 	for _, c := range []struct {
@@ -8924,27 +8925,37 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 		refuse *push.Error
 		only   string // when set, only the PUTs to these objects fail, the index answers
 		room   int
+		stored bool // the relay stores each PUT that fails, then answers the error
 	}{
-		{"down", busy, "", 0},
-		{"cut", errCut, "", 0},
-		{"bodies failing", &push.Error{Status: http.StatusInternalServerError}, push.BoxBody, 0},
-		{"bodies busy", busy, push.BoxBody, 0},
-		{"manifests busy", busy, push.BoxManifest, 0},
-		{"full", nil, "", 1},
+		{"down", busy, "", 0, false},
+		{"cut", errCut, "", 0, false},
+		{"bodies failing", &push.Error{Status: http.StatusInternalServerError}, push.BoxBody, 0, false},
+		{"bodies busy", busy, push.BoxBody, 0, false},
+		{"manifests busy", busy, push.BoxManifest, 0, false},
+		{"manifests stored, answered unavailable", &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}, push.BoxManifest, 0, true},
+		{"full", nil, "", 1, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
-			s.phone("coach", ownerID, "Alex", "a1", true)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.guest("coach", "Sam", samDev)
-			s.phone("coach", samDev, "Sam", "b2", true)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
 			s.converged()
 			s.apps["coach"].nonce.Store(true) // every build is a new copy
-			s.refuseFor(func(path string) *push.Error {
-				if c.only != "" && !strings.HasPrefix(path, "/v1/box/"+c.only+"/") {
+			fails := func(name string) *push.Error {
+				if c.only != "" && !strings.HasPrefix(name, c.only+"/") {
 					return nil
 				}
 				return c.refuse
-			})
+			}
+			if c.stored {
+				keepsBodiesOf(s, owner, tablet)
+				s.relay.mu.Lock()
+				s.relay.storeThen = fails
+				s.relay.mu.Unlock()
+			} else {
+				s.refuseFor(func(path string) *push.Error { return fails(strings.TrimPrefix(path, "/v1/box/")) })
+			}
 			s.relay.mu.Lock()
 			s.relay.room = c.room
 			s.relay.mu.Unlock()
@@ -8960,23 +8971,61 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 			s.live(time.Hour)
 			after := size()
 			s.live(11 * time.Hour)
+			// Doubt keeps each round's bodies until a manifest lands (an accepted residual).
 			for key, slot := range s.d.pilot.box.ledger.Read().Slots {
-				if len(slot.Bodies) > 2 {
+				if len(slot.Bodies) > 2 && !c.stored {
 					t.Errorf("slot %s names %d bodies after 12 hours, its copy 2", key, len(slot.Bodies))
 				}
 			}
-			if got := size(); got > after {
+			if got := size(); got > after && !c.stored {
 				t.Errorf("mailbox.json grew from %d bytes after an hour to %d after 12", after, got)
 			}
 			s.apps["coach"].nonce.Store(false)
 			s.refuseFor(nil)
 			s.relay.mu.Lock()
-			s.relay.room = 0
+			s.relay.room, s.relay.storeThen = 0, nil
 			s.relay.mu.Unlock()
 			s.live(10 * time.Minute)
 			s.converged()
 		})
 	}
+}
+
+// A manifest the relay stored and then answered unavailable for may be the one it holds: the
+// next round writes a changed copy ahead and keeps the bodies the stored one names, so the
+// index ahead of that copy drops none of them.
+func TestMailboxManifestInDoubtKeepsItsBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.converged()
+	s.apps["coach"].nonce.Store(true) // every build is a new start page
+	keepsBodiesOf(s, owner)
+	slot := slotOf(t, owner.device)
+	s.relay.mu.Lock()
+	s.relay.storeThen = func(name string) *push.Error {
+		if name != slot {
+			return nil
+		}
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	}
+	s.relay.mu.Unlock()
+	was := s.relay.object(slot)
+	s.write("coach")
+	s.round(mailboxPace)
+	if bytes.Equal(s.relay.object(slot), was) {
+		t.Fatal("the relay stored no manifest")
+	}
+	s.relay.mu.Lock()
+	s.relay.storeThen = nil
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxRetry + mailboxPace)
+	if gone := missingBodies(s, owner); len(gone) > 0 {
+		t.Errorf("the owner's copy names bodies the relay doesn't hold: %v", gone)
+	}
+	s.apps["coach"].nonce.Store(false)
+	s.refuseFor(nil)
+	s.converged()
 }
 
 // An index refused stale, as after one the relay applied whose seq the connector lost, then

@@ -1299,7 +1299,8 @@ func (r *boxRound) writeAhead() {
 }
 
 // unwrite takes the bodies written ahead for a copy or starter whose PUT never went, or
-// was refused, back off its slot, since no manifest the relay may hold names them, but
+// that the relay answered it wrote nothing for (see push.Error.WroteNothing), back off its
+// slot, since no manifest the relay may hold names them, but
 // for those the relay took, which its next try then needn't send again: they stay as the
 // slot's Unsent until the next copy written ahead keeps those it names (see writeAhead).
 // One with no answer may have landed too, but forgetting it is safe: the next index
@@ -1694,9 +1695,10 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	kind, name, _ := strings.Cut(t.key, "/")
 	t.sent = true
 	if err := r.store(ctx, conn, kind, name, object, seq, t.expires, !t.revocation() && !t.placeholder()); err != nil {
-		if errors.As(err, new(*push.Error)) {
-			t.sent = false // the relay refused it, so still holds what it held
-		} else if t.job != nil {
+		var e *push.Error
+		if answered := errors.As(err, &e); answered && e.WroteNothing() {
+			t.sent = false // the relay still holds what it held
+		} else if !answered && t.job != nil {
 			r.pace(t, false) // no answer: it may have landed
 		}
 		return err

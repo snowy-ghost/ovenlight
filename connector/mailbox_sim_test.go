@@ -76,6 +76,7 @@ type sim struct {
 	failing map[string][]byte  // state files that can't be saved, each with what it held as last saved
 	denied  map[string]*device // the slots of phones whose registration was answered with an error
 	mode    string             // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
+	loses   int                // the times mode went to "lose", every other one answering unavailable
 	keep    string             // the app's Keep Warm
 	refused string             // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
@@ -756,11 +757,20 @@ func (m *sim) setRelay(mode string) {
 	if day := m.relayNow().UTC().Truncate(24 * time.Hour); was == "spent" && mode != "spent" && m.relay.wrote != nil {
 		m.relay.wrote[day] = max(m.relay.wrote[day], m.relay.writes)
 	}
-	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent = nil, m.gate(mode), false, 0, nil
+	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.storeThen, m.relay.room, m.relay.spent = nil, m.gate(mode), false, nil, 0, nil
 	switch mode {
 	case "down":
 		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
 	case "lose":
+		// The write lands and its answer is lost, or every other time is an unavailable, which
+		// leaves it as much in doubt. Counted rather than drawn, so a seed's draws stay as
+		// they were.
+		if m.loses++; m.loses%2 == 0 {
+			m.relay.storeThen = func(string) *push.Error {
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+			}
+			break
+		}
 		m.relay.lose = true
 	case "full":
 		m.relay.room = 1
@@ -1732,9 +1742,9 @@ func missingBodies(s *scene, p *phone) (out []string) {
 	return out
 }
 
-// keepsBodiesOf has the relay check each index it would apply: one that keeps p's slot
-// keeps every body its copy names (the index invariant).
-func keepsBodiesOf(s *scene, p *phone) {
+// keepsBodiesOf has the relay check each index it would apply: one that keeps a phone's
+// slot keeps every body its copy names (the index invariant).
+func keepsBodiesOf(s *scene, phones ...*phone) {
 	s.refuseFor(func(path string) *push.Error {
 		if path != "/v1/box/index" {
 			return nil
@@ -1748,12 +1758,14 @@ func keepsBodiesOf(s *scene, p *phone) {
 		for _, n := range c.Body["names"].([]any) {
 			listed[n.(string)] = true
 		}
-		var man mailbox.Manifest
-		slot := slotOf(s.t, p.device)
-		if plain, err := seal.OpenManifest(p.priv, s.relay.box[slot]); err == nil && listed[slot] && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindCopy {
-			for _, e := range man.Entries {
-				if name := push.BoxBody + "/" + e.Chunk; s.relay.box[name] != nil && !listed[name] {
-					s.t.Errorf("an index drops body %s, which %s's copy names (index invariant)", e.Chunk, p.app)
+		for _, p := range phones {
+			var man mailbox.Manifest
+			slot := slotOf(s.t, p.device)
+			if plain, err := seal.OpenManifest(p.priv, s.relay.box[slot]); err == nil && listed[slot] && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindCopy {
+				for _, e := range man.Entries {
+					if name := push.BoxBody + "/" + e.Chunk; s.relay.box[name] != nil && !listed[name] {
+						s.t.Errorf("an index drops body %s, which %s's copy for %s names (index invariant)", e.Chunk, p.app, p.name)
+					}
 				}
 			}
 		}
