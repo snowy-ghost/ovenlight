@@ -3243,6 +3243,16 @@ final class AppHostViewTests: XCTestCase {
 }
 
 final class AppLoadGateTests: XCTestCase {
+    /// A stuck node's screen covers the page, as sign-in's and approval's do, and no waiting
+    /// gets past it, so a look for the computer stops there.
+    func testALookForTheComputerStopsUnderTheNodesScreen() {
+        XCTAssertEqual(AppLoadGate.liveLook(.failed(ConnectionCopy.stuck), online: true), .stop)
+        XCTAssertEqual(AppLoadGate.liveLook(.failed(ConnectionCopy.stuck), online: false), .stop)
+        XCTAssertEqual(AppLoadGate.liveLook(.awaitingApproval, online: true), .stop)
+        XCTAssertEqual(AppLoadGate.liveLook(.failed("Couldn't connect"), online: true), .wait, "another failure starts again")
+        XCTAssertEqual(AppLoadGate.liveLook(.ready, online: true), .probe)
+    }
+
     /// Only busy time counts toward giving up: a slow sign-in or approval, which waits for the
     /// owner, or a late Try Again on a failed node, doesn't end on Can't Reach once the node
     /// starts again.
