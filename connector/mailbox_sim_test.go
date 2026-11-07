@@ -298,13 +298,18 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	// The copies of the people it leaves out go, refusals and all, and what they open while
 	// out isn't recorded, so the app keeps them none until a copy as them asks the app again,
 	// whose / goes like any path until they open it themselves (the redesign doc's copies
-	// store under What is durable, and rule 8).
+	// store under What is durable, and rule 8). That holds for everyone it left out, with or
+	// without a copy asked for as them yet.
 	out := func(keep, id string) bool {
 		return keep == keepWarmOff || keep == keepWarmOwner && strings.HasPrefix(id, "guest:")
 	}
+	var people []string
+	for _, p := range m.phones {
+		people = append(people, m.personOf(p))
+	}
 	a := m.apps["coach"]
 	a.mu.Lock()
-	for _, id := range slices.Concat(slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
+	for _, id := range slices.Concat(people, slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
 		if out(keepWarm, id) || out(was, id) {
 			a.noCopy[id], a.unopened[id] = true, true
 			delete(a.refusedAt, id)
@@ -1732,9 +1737,9 @@ func missingBodies(s *scene, p *phone) (out []string) {
 	return out
 }
 
-// keepsBodiesOf has the relay check each index it would apply: one that keeps p's slot
-// keeps every body its copy names (the index invariant).
-func keepsBodiesOf(s *scene, p *phone) {
+// keepsBodiesOf has the relay check each index it would apply: one that keeps a phone's
+// slot keeps every body its copy names (the index invariant).
+func keepsBodiesOf(s *scene, phones ...*phone) {
 	s.refuseFor(func(path string) *push.Error {
 		if path != "/v1/box/index" {
 			return nil
@@ -1748,12 +1753,14 @@ func keepsBodiesOf(s *scene, p *phone) {
 		for _, n := range c.Body["names"].([]any) {
 			listed[n.(string)] = true
 		}
-		var man mailbox.Manifest
-		slot := slotOf(s.t, p.device)
-		if plain, err := seal.OpenManifest(p.priv, s.relay.box[slot]); err == nil && listed[slot] && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindCopy {
-			for _, e := range man.Entries {
-				if name := push.BoxBody + "/" + e.Chunk; s.relay.box[name] != nil && !listed[name] {
-					s.t.Errorf("an index drops body %s, which %s's copy names (index invariant)", e.Chunk, p.app)
+		for _, p := range phones {
+			var man mailbox.Manifest
+			slot := slotOf(s.t, p.device)
+			if plain, err := seal.OpenManifest(p.priv, s.relay.box[slot]); err == nil && listed[slot] && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindCopy {
+				for _, e := range man.Entries {
+					if name := push.BoxBody + "/" + e.Chunk; s.relay.box[name] != nil && !listed[name] {
+						s.t.Errorf("an index drops body %s, which %s's copy for %s names (index invariant)", e.Chunk, p.app, p.name)
+					}
 				}
 			}
 		}

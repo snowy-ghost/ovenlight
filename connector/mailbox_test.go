@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -1218,8 +1219,9 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatalf("the next round is due in %v", due.Sub(s.clock.now()))
 			} else {
 				s.round(mailboxRetry)
-				if limit.on == "" && limit.err == errCut {
-					// The copy with no answer may have landed: its phone waits out the pace.
+				if limit.on == "" && !limit.err.WroteNothing() {
+					// The copy with no answer, or one in doubt, may have landed: its phone waits out
+					// the pace.
 					s.round(mailboxPace - mailboxRetry)
 				}
 			}
@@ -1953,17 +1955,31 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.manifest(tablet).Kind != mailbox.KindRemoved {
 				t.Fatalf("Sam's slot after the removal: %s", s.manifest(tablet).Kind)
 			}
+			reached := false
 			for range 3 {
 				s.write("zeta")
-				// The hung app's first build holds back the uploads, its others don't.
-				start := time.Now()
+				// The hung app's first build holds back the uploads, its others don't: no one
+				// else's build reaches coach in that round.
+				a.mu.Lock()
+				from := len(a.asked)
+				a.mu.Unlock()
 				s.round(mailboxPace)
-				if took := time.Since(start); took >= 2*buildWait {
-					t.Errorf("the round took %v with coach hung", took)
+				a.mu.Lock()
+				asked := map[string]bool{}
+				for _, req := range a.asked[from:] {
+					user, _, _ := strings.Cut(req, " ")
+					asked[user] = true
+				}
+				a.mu.Unlock()
+				if reached = reached || len(asked) > 0; len(asked) > 1 {
+					t.Errorf("one round with coach hung built for %v", slices.Sorted(maps.Keys(asked)))
 				}
 				if !s.current(zeta) || !s.starterCurrent(lee) || s.manifest(tablet).Kind != mailbox.KindRemoved || s.start(owner) != last {
 					t.Fatalf("with coach hung: zeta's copy %v, its starter %v, Sam's slot %s", s.current(zeta), s.starterCurrent(lee), s.manifest(tablet).Kind)
 				}
+			}
+			if !reached {
+				t.Error("no build reached coach while it hung")
 			}
 			a.mu.Lock()
 			a.hang = nil
@@ -5740,6 +5756,144 @@ func TestMailboxUnnamedWithoutIndexKeepsRelayBodies(t *testing.T) {
 	}
 }
 
+// The same with Sam's the only copy landed since the ledger started over: the index
+// names nothing then, which is no index the relay answered leaving his slot out.
+func TestMailboxUnnamedOnlyLandedWithoutIndexKeepsRelayBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.addApp("zeta")
+	s.keepWarm("zeta", keepWarmEveryone)
+	zeta := s.phone("zeta", ownerID, "Alex", "c3", true)
+	s.live(time.Hour)
+	slot, zslot := slotOf(t, sam.device), slotOf(t, zeta.device)
+	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+	refuse := map[string]bool{zslot: true}
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if refuse[name] {
+			return busy
+		}
+		return nil
+	})
+	s.loseLedger()
+	s.clock.add(time.Second)
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.write("coach")
+	s.write("zeta")
+	s.live(2 * mailboxPace)
+	if rb := s.d.pilot.box.ledger.Read().Rebuilding; rb == nil || !rb.Slots[slot] || rb.Slots[zslot] || indexes() != from {
+		t.Fatalf("setup: the rebuild %+v, indexes %d", rb, indexes()-from)
+	}
+	before := len(s.d.pilot.box.ledger.Read().Slots[slot].Bodies)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; indexes() != from || len(got.Bodies) != before {
+		t.Errorf("Sam's slot unnamed with no index answered: bodies %d of %d, indexes %d", len(got.Bodies), before, indexes()-from)
+	}
+	s.relay.mu.Lock()
+	refuse[zslot], refuse[slot] = false, true
+	s.relay.mu.Unlock()
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != 200 {
+		t.Fatalf("registering again: %d", rec.Code)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.write("coach")
+	s.live(time.Hour)
+	if s.d.pilot.box.ledger.Read().Rebuilding != nil {
+		t.Fatal("the rebuild didn't end once zeta landed")
+	}
+	if gone := missingBodies(s, sam); len(gone) > 0 {
+		t.Errorf("Sam's copy on the relay names bodies the relay deleted: %v", gone)
+	}
+}
+
+// After a restart whose first index a rate limit refuses, a paused round sends no index, so
+// a guest's slot unnamed in it keeps the bodies of the copy the relay still holds there,
+// though the round names nothing: Kim's phone registering on a new token brings the round,
+// and Kim's slot holds no copy.
+func TestMailboxUnnamedWhilePausedAfterARestartKeepsRelayBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.guest("coach", "Kim", kimDev)
+	kim := s.phone("coach", kimDev, "Kim", "e1", true)
+	s.live(time.Hour)
+	slot, kslot := slotOf(t, sam.device), slotOf(t, kim.device)
+	// The claimed invites' starters are past their holds, which the scene's clock can't
+	// reach (they're taken from the wall clock's).
+	if err := s.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+		maps.DeleteFunc(f.Slots, func(key string, _ mailbox.Slot) bool { return strings.HasPrefix(key, push.BoxStarter+"/") })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != kimDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(time.Hour)
+	for key, got := range s.d.pilot.box.ledger.Read().Slots {
+		if named := got.Kind != ""; named != (key == slot) || key == kslot && got.For == nil {
+			t.Fatalf("setup: slot %s holds %q for %+v", key, got.Kind, got.For)
+		}
+	}
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.clock.add(time.Second) // a restart takes at least that
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/box/index" {
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+		}
+		return nil
+	})
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.live(time.Minute)
+	if indexes() != from+1 {
+		t.Fatalf("setup: indexes after the restart %d", indexes()-from)
+	}
+	before := len(s.d.pilot.box.ledger.Read().Slots[slot].Bodies)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	kim.token = strings.Repeat("d4", 32)
+	if rec := s.send("coach", kimDev, http.MethodPost, pushPath, kim.device.body(true)); rec.Code != 200 {
+		t.Fatalf("Kim registering again: %d", rec.Code)
+	}
+	s.live(20 * time.Minute)
+	rec := s.d.pilot.box.ledger.Read()
+	if to := rec.Slots[kslot].For; to == nil || to.To == nil || to.To.APNs == nil || to.To.APNs.Token != kim.token {
+		t.Fatalf("setup: no paused round took Kim's new token: %+v", to)
+	}
+	if got := rec.Slots[slot]; indexes() != from+1 || len(got.Bodies) != before {
+		t.Errorf("Sam's slot unnamed in a paused round: bodies %d of %d, indexes %d", len(got.Bodies), before, indexes()-from)
+	}
+	// Sam's phone registers again with the same key, and its new copy can't land.
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != 200 {
+		t.Fatalf("Sam registering again: %d", rec.Code)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.refuseFor(nil)
+	s.write("coach")
+	s.live(11 * time.Hour)
+	if indexes() == from+1 {
+		t.Fatal("no index went once the pause ended")
+	}
+	if gone := missingBodies(s, sam); len(gone) > 0 {
+		t.Errorf("Sam's copy on the relay names bodies the relay deleted: %v", gone)
+	}
+}
+
 // An off that lands during a lost ledger's rebuild stays named by the index that ends it,
 // though a copy written ahead over it hasn't landed: the relay holds the record there, not
 // a copy from before.
@@ -6799,6 +6953,100 @@ func TestStarterWhenTheOwnersStartPageIsADeadEnd(t *testing.T) {
 	s.d.cancelInvite(sam.invite.ID)
 }
 
+// A starter's build of the owner's copy that finds none turns the owner's phones off in
+// that round, as the owner's own job would: whether that job waits out a failure, or has
+// no reason to build while the starter retries alone, and whether the owner's start page
+// is refused or leads to a page no copy keeps.
+func TestStarterThatFindsTheOwnerNoCopyTurnsTheOwnerOff(t *testing.T) {
+	for _, how := range []string{"owner waits out a failure", "starter retries alone", "starter retries alone past a dead end"} {
+		t.Run(how, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.live(time.Hour)
+			a, n := s.apps["coach"], s.d.nodes["coach"]
+			refuse := func() {
+				a.mu.Lock()
+				if how == "starter retries alone past a dead end" {
+					a.private = "Alex"
+				} else {
+					a.refuses = "Alex"
+				}
+				a.mu.Unlock()
+			}
+			if how == "owner waits out a failure" {
+				refuse()
+				s.write("coach")
+				s.live(6 * time.Minute)
+				s.invite("coach", "Sam")
+			} else {
+				st := s.invite("coach", "Sam")
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == st.object {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+					}
+					return nil
+				})
+				s.live(time.Hour)
+				refuse()
+			}
+			for end := s.clock.now().Add(13 * time.Hour); s.clock.now().Before(end); {
+				s.tick(time.Minute)
+				if !n.copies.Keeps(ownerID.Login, n.DNSName()) {
+					if got := s.manifest(owner).Kind; got != mailbox.KindOff {
+						t.Fatalf("the round that found no copy for Alex left Alex's slot holding %s", got)
+					}
+					return
+				}
+			}
+			t.Fatal("no build found no copy for Alex")
+		})
+	}
+}
+
+// A starter whose build of the owner's copy found none leaves the owner's phones alone when
+// the owner's own job builds a copy after it in the round, as when the app answers again
+// after a write between the two: a copy wins over rule 8's off, and only one goes to each
+// slot. A scene can't change the app's answers between two builds of one round, so the
+// round's builds are made here by hand.
+func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
+	s.write("coach")
+	r := s.d.mailboxPlan(s.clock.now())
+	if r == nil || r.owners["coach"] == nil {
+		t.Fatal("no round with the owner's job")
+	}
+	o := r.owners["coach"]
+	a.mu.Lock()
+	a.refuses = "Alex"
+	a.mu.Unlock()
+	r.build(t.Context(), o) // the start page's first refusal
+	s.clock.step(11 * time.Minute)
+	inv := Invite{ID: "i1", To: "Sam", App: "coach", Expires: s.clock.now().Add(time.Hour)}
+	st := &job{n: o.n, host: o.host, key: starterKey(inv, o.host), userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv}
+	r.build(t.Context(), st)
+	if !errors.Is(st.err, copies.ErrNoCopy) || n.copies.Keeps(ownerID.Login, n.DNSName()) {
+		t.Fatalf("the starter's build of Alex's copy: %v", st.err)
+	}
+	a.mu.Lock()
+	a.refuses = ""
+	a.mu.Unlock()
+	s.write("coach")
+	r.build(t.Context(), o)
+	if o.man == nil {
+		t.Fatalf("the owner's job built no copy: %v", o.err)
+	}
+	st.tried, o.tried = true, true
+	r.decide("coach", []*job{st, o})
+	key := slotOf(t, owner.device)
+	copied := slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.key == key && t.man.Kind == mailbox.KindCopy })
+	if r.owing[key] != "" || r.outcome[o.key] == jobNoCopy || !copied {
+		t.Errorf("the owner's slot owes %q, gets a copy %v, and the owner's job fared %d", r.owing[key], copied, r.outcome[o.key])
+	}
+}
+
 // Once an invite's starter landed, its name stays held, with an empty starter, until 30
 // days past the invite's end, whatever closes it: a phone whose claim waits still looks
 // there. The content leaves at once. A move's new person gets their starter after it.
@@ -7549,8 +7797,8 @@ func TestMailboxBudgetKeepsThePaceWhenTheRelaysClockStepsBack(t *testing.T) {
 }
 
 // A copy's body the relay admitted before its 00:00 UTC and answered after it, then a relay
-// clock that steps back into the day it charged: the last pace's budget divides its writes
-// over the one pace left, not over none.
+// clock that steps back into the day it charged: the budget holds the new day's first pace
+// for that one pace back (see nowLocked), and the new day's copies still go.
 func TestMailboxBudgetKeepsTheLastPaceWhenTheRelaysClockStepsBackOverMidnight(t *testing.T) {
 	s, owner, guests, _ := shortDay(t, 60, "Sam")
 	now := s.clock.now()
@@ -8664,36 +8912,51 @@ func (h *heldIndex) release(t *testing.T) {
 	res.Body.Close()
 }
 
-// While the relay doesn't answer, fails only the bodies, or its box is full, each round
-// builds the copies due again and writes them ahead, and the ledger keeps only one round's:
-// a slot names the bodies of its copy the relay holds, and mailbox.json stays the size it
-// was, however long it lasts. Once the relay answers again, every phone takes its copy.
+// While the relay doesn't answer, fails only the bodies or the manifests, or its box is
+// full, each round builds the copies due again and writes them ahead, and the ledger keeps
+// only one round's: a slot names the bodies of its copy the relay holds, and mailbox.json
+// stays the size it was, however long it lasts. A start page the relay took ahead of a
+// manifest it refused goes once the next build no longer names it. A manifest it stored and
+// then answered unavailable for is in doubt instead: no index drops a body the manifest it
+// holds names. Once the relay answers again, every phone takes its copy.
 func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
+	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 	for _, c := range []struct {
 		name   string
 		refuse *push.Error
-		bodies bool // only the bodies' PUTs fail, the index answers
+		only   string // when set, only the PUTs to these objects fail, the index answers
 		room   int
+		stored bool // the relay stores each PUT that fails, then answers the error
 	}{
-		{"down", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, false, 0},
-		{"cut", errCut, false, 0},
-		{"bodies failing", &push.Error{Status: http.StatusInternalServerError}, true, 0},
-		{"bodies busy", &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}, true, 0},
-		{"full", nil, false, 1},
+		{"down", busy, "", 0, false},
+		{"cut", errCut, "", 0, false},
+		{"bodies failing", &push.Error{Status: http.StatusInternalServerError}, push.BoxBody, 0, false},
+		{"bodies busy", busy, push.BoxBody, 0, false},
+		{"manifests busy", busy, push.BoxManifest, 0, false},
+		{"manifests stored, answered unavailable", &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}, push.BoxManifest, 0, true},
+		{"full", nil, "", 1, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
-			s.phone("coach", ownerID, "Alex", "a1", true)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.guest("coach", "Sam", samDev)
-			s.phone("coach", samDev, "Sam", "b2", true)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
 			s.converged()
 			s.apps["coach"].nonce.Store(true) // every build is a new copy
-			s.refuseFor(func(path string) *push.Error {
-				if c.bodies && !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+			fails := func(name string) *push.Error {
+				if c.only != "" && !strings.HasPrefix(name, c.only+"/") {
 					return nil
 				}
 				return c.refuse
-			})
+			}
+			if c.stored {
+				keepsBodiesOf(s, owner, tablet)
+				s.relay.mu.Lock()
+				s.relay.storeThen = fails
+				s.relay.mu.Unlock()
+			} else {
+				s.refuseFor(func(path string) *push.Error { return fails(strings.TrimPrefix(path, "/v1/box/")) })
+			}
 			s.relay.mu.Lock()
 			s.relay.room = c.room
 			s.relay.mu.Unlock()
@@ -8709,23 +8972,77 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 			s.live(time.Hour)
 			after := size()
 			s.live(11 * time.Hour)
+			// Doubt keeps each round's bodies until a manifest lands (an accepted residual).
 			for key, slot := range s.d.pilot.box.ledger.Read().Slots {
-				if len(slot.Bodies) > 2 {
+				if len(slot.Bodies) > 2 && !c.stored {
 					t.Errorf("slot %s names %d bodies after 12 hours, its copy 2", key, len(slot.Bodies))
 				}
 			}
-			if got := size(); got > after {
+			if got := size(); got > after && !c.stored {
 				t.Errorf("mailbox.json grew from %d bytes after an hour to %d after 12", after, got)
 			}
 			s.apps["coach"].nonce.Store(false)
 			s.refuseFor(nil)
 			s.relay.mu.Lock()
-			s.relay.room = 0
+			s.relay.room, s.relay.storeThen = 0, nil
 			s.relay.mu.Unlock()
 			s.live(10 * time.Minute)
 			s.converged()
+			// The next manifest that lands takes the slot back to its copy's bodies.
+			for key, slot := range s.d.pilot.box.ledger.Read().Slots {
+				if len(slot.Bodies) > 2 {
+					t.Errorf("slot %s names %d bodies once converged, its copy 2", key, len(slot.Bodies))
+				}
+			}
 		})
 	}
+}
+
+// A manifest the relay stored and then answered unavailable for may be the one it holds: it
+// counts against its pace, and the next copy written ahead keeps the bodies the stored one
+// names, so the index ahead of that copy drops none of them.
+func TestMailboxManifestInDoubtKeepsItsBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.converged()
+	s.apps["coach"].nonce.Store(true) // every build is a new start page
+	keepsBodiesOf(s, owner)
+	slot := slotOf(t, owner.device)
+	s.relay.mu.Lock()
+	s.relay.storeThen = func(name string) *push.Error {
+		if name != slot {
+			return nil
+		}
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	}
+	s.relay.mu.Unlock()
+	was := s.relay.object(slot)
+	s.write("coach")
+	s.round(mailboxPace)
+	if bytes.Equal(s.relay.object(slot), was) {
+		t.Fatal("the relay stored no manifest")
+	}
+	s.relay.mu.Lock()
+	s.relay.storeThen = nil
+	s.relay.mu.Unlock()
+	// It counts against the pace as one that landed: of two writes within the pace after it,
+	// only the first brings a copy.
+	puts := s.putsTo(slot)
+	for range 2 {
+		s.write("coach")
+		s.live(mailboxRetry + mailboxAfterWrite)
+	}
+	if got := s.putsTo(slot) - puts; got != 1 {
+		t.Errorf("%d copies went within the pace of one in doubt, not 1", got)
+	}
+	s.live(mailboxPace)
+	if gone := missingBodies(s, owner); len(gone) > 0 {
+		t.Errorf("the owner's copy names bodies the relay doesn't hold: %v", gone)
+	}
+	s.apps["coach"].nonce.Store(false)
+	s.refuseFor(nil)
+	s.write("coach")
+	s.converged()
 }
 
 // An index refused stale, as after one the relay applied whose seq the connector lost, then

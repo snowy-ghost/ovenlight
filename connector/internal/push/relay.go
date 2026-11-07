@@ -78,6 +78,10 @@ type Error struct {
 	RetryAfter time.Duration
 }
 
+// WroteNothing is whether the relay answered that it wrote nothing, so still holds what it
+// held: a 4xx, or busy. Any other answer may come after it wrote.
+func (e *Error) WroteNothing() bool { return e.Status/100 == 4 || e.Code == CodeBusy }
+
 func (e *Error) Error() string {
 	if e.Message != "" {
 		return e.Message

@@ -76,6 +76,9 @@ type fakeRelay struct {
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
 	// answer is lost on its way back.
 	lose bool
+	// storeThen, when set, has each box PUT it answers an error for land, then answers that
+	// error, as the relay's may after its store took the object.
+	storeThen func(name string) *push.Error
 	// spent, when set, is whether the daily pool a request's path spends is spent but for
 	// the room the relay keeps for revocations: whatever else would spend it is 429 (see
 	// keptFor), and a box PUT kept for one is past the day's writes.
@@ -306,6 +309,13 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				f.box[name], f.owners[name] = raw, conn
 				if f.lose {
 					panic(http.ErrAbortHandler)
+				}
+				if f.storeThen != nil {
+					if e := f.storeThen(name); e != nil {
+						w.WriteHeader(e.Status)
+						json.NewEncoder(w).Encode(map[string]string{"error": e.Message, "code": e.Code})
+						return
+					}
 				}
 				reply := map[string]any{}
 				if left >= 0 && f.answers != "writes" {
