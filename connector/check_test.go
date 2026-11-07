@@ -600,6 +600,39 @@ func TestCheckAppIconAndColor(t *testing.T) {
 	}
 }
 
+// An icon behind a redirect that stays on the app is read where it leads, as the phones
+// follow it, by a relative path or the app's own https URL. One that leaves the app isn't.
+func TestCheckIconBehindRedirect(t *testing.T) {
+	icon := pngIcon(t, 512)
+	for location, want := range map[string]string{
+		"/static/i.png":                         "icon /i.png, 512x512",
+		"https://" + testHost + "/static/i.png": "icon /i.png, 512x512",
+		"https://cdn.example.com/i.png":         "GET returned 302 Found",
+	} {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				fmt.Fprint(w, `<meta name="viewport" content="width=device-width, viewport-fit=cover"><link rel="manifest" href="m.json">`)
+			case "/m.json":
+				w.Write([]byte(`{"icons": [{"src": "i.png", "sizes": "512x512"}]}`))
+			case "/i.png":
+				http.Redirect(w, r, location, http.StatusFound)
+			case "/static/i.png":
+				if r.Host != testHost {
+					http.Error(w, "asked for "+r.Host, http.StatusMisdirectedRequest)
+					return
+				}
+				w.Write(icon)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		if c := findCheck(t, checkApp(app, testHost, plain), "icon"); !strings.Contains(c.Message, want) {
+			t.Errorf("%s: icon %+v", location, c)
+		}
+	}
+}
+
 // check_app runs through MCP. Without a connector nothing is served, so it fails, and
 // says it checked with a placeholder tailnet name.
 func TestMCPCheckApp(t *testing.T) {

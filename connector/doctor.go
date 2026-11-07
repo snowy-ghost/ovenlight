@@ -306,6 +306,21 @@ func wildcardFlag(run string) string {
 // appClient asks the app directly, following no redirects.
 var appClient = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// assetClient asks the app for what its page loads, an icon or a stylesheet, as the
+// phones do: it follows the redirects they follow (Go's client follows the statuses
+// copies.Followed does) while each Location stays on the app's origin, asking 127.0.0.1
+// with the first request's Host each time. A redirect that leaves the app is the answer.
+var assetClient = &http.Client{Timeout: appClient.Timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	first := via[0]
+	home := homeURL(0, cmp.Or(first.Host, first.URL.Host))
+	next, err := home.Parse(req.Response.Header.Get("Location"))
+	if err != nil || len(via) > maxRedirects || origin(next) != origin(home) {
+		return http.ErrUseLastResponse
+	}
+	req.URL.Scheme, req.URL.Host, req.Host = "http", first.URL.Host, first.Host
+	return nil
+}}
+
 // withOwner is app with the owner its checks' requests through the tailnet name come
 // from: the one the connector reports for the app's node (reply, nil when it isn't
 // running), else the one the config records, else none.

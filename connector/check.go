@@ -796,7 +796,7 @@ func readStylesheets(app App, host string, page *url.URL, hrefs []string) []styl
 		if err != nil {
 			continue
 		}
-		resp, err := appClient.Do(req)
+		resp, err := assetClient.Do(req)
 		if err != nil {
 			sheets = append(sheets, stylesheet{path: u.Path, failed: err.Error()})
 			continue
@@ -992,7 +992,7 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func
 		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+quote(clip(err.Error(), 200)), fix
 		return c
 	}
-	resp, err := appClient.Do(req)
+	resp, err := assetClient.Do(req)
 	if err != nil {
 		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+quote(clip(err.Error(), 200)), fix
 		return c
