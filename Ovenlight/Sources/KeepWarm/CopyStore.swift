@@ -299,9 +299,7 @@ struct CopyStore: Sendable {
     /// build, and replaces the one here; one from the mailbox mustn't be older than it
     /// (`holdsNewer`). With none yet, it names them unless `names` is false, as for a starter:
     /// its claim may settle to the person this iPhone already is, which the first whoami says.
-    /// Bodies it doesn't name then go, once no other fetch is under way: one may have written or
-    /// counted on a body for a copy it hasn't saved yet. Each caller commits from its own
-    /// `fetching`, and a later commit takes what this one leaves.
+    /// Bodies it doesn't name then go (`collect`). Each caller commits from its own `fetching`.
     func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true, names: Bool = true) throws {
         let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
@@ -318,9 +316,23 @@ struct CopyStore: Sendable {
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
         // Never over a whoami written meanwhile.
         if names, person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
-        let named = Set(manifest.entries.map(\.body))
+        collect(storeID, named: Set(manifest.entries.map(\.body)))
+    }
+
+    /// Before a fetch brings `manifest`'s bodies: deletes those neither it nor the copy here
+    /// names, as `Mailbox.stage` does its own, so failed fetches of a changing copy leave one
+    /// copy's worth at most. Never while the copy here can't be read.
+    func collect(_ storeID: UUID, keeping manifest: CopyManifest) {
+        let copy = copy(for: storeID)
+        guard copy != nil || !exists(storeID) else { return }
+        collect(storeID, named: Set((manifest.entries + (copy?.manifest.entries ?? [])).map(\.body)))
+    }
+
+    /// Deletes the bodies `named` leaves out, once no other fetch is under way: one may have
+    /// written or counted on a body for a copy it hasn't saved yet, and a later collection takes
+    /// what this one leaves. Under the lock, so no fetch starts partway through.
+    private func collect(_ storeID: UUID, named: Set<String>) {
         let folder = directory(for: storeID)
-        // Under the lock, so no fetch starts partway through.
         fetches.withLock { fetches in
             guard fetches[storeID] ?? 0 <= 1 else { return }
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []

@@ -465,6 +465,38 @@ final class CopyFetcherTests: XCTestCase {
         XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
     }
 
+    /// A fetch that fails leaves at most its own manifest's bodies beside the copy here, for its
+    /// retry: those of an earlier failed fetch, of a copy since changed, go, as Mailbox.stage
+    /// keeps only its own.
+    func testFailedFetchesLeaveOnlyTheLastOnesBodies() async throws {
+        let store = temporaryStore(self)
+        for committed in [true, false] {
+            let id = UUID()
+            if committed {
+                try serve(recipeBox)
+                let first = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+                XCTAssertEqual(first, .updated)
+            }
+            var tries: [[Answer]] = []
+            for n in 1...3 {
+                let changed = recipeBox.map { var a = $0; a.body += " (\(n))"; return a }
+                try serve(changed)
+                // The last body never comes, as over a connection that drops.
+                StubProtocol.answers.removeValue(forKey: "/__ovenlight/copy/" + sha(Data(changed[3].body.utf8)))
+                let failed = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+                XCTAssertEqual(failed, .failed)
+                tries.append(changed)
+            }
+            for earlier in tries.dropLast() {
+                for answer in earlier {
+                    XCTAssertFalse(store.hasBody(sha(Data(answer.body.utf8)), in: id), "an earlier failed fetch's body stayed (committed: \(committed))")
+                }
+            }
+            XCTAssertTrue(store.hasBody(sha(Data(tries[2][0].body.utf8)), in: id), "the last fetch's bodies stay for its retry")
+            if committed { XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count, "the copy here stays whole") }
+        }
+    }
+
     /// Only the connector's own 404 says there's no copy: any other 404 deletes nothing.
     func testOnlyTheConnectorsNotFoundDeletes() async throws {
         let store = temporaryStore(self)
