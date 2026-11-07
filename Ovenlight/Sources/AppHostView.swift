@@ -52,6 +52,7 @@ private struct AppPage: View {
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     private let webView: WKWebView
     @ObservedObject private var coordinator: WebCoordinator
     @ObservedObject private var sharing = OwnerSharing.shared
@@ -86,7 +87,7 @@ private struct AppPage: View {
             ?? Color(.systemBackground)
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
-        let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, label: label)
+        let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
         ZStack {
             (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
                 .ignoresSafeArea()
@@ -101,7 +102,8 @@ private struct AppPage: View {
                     // And the keys of a hardware keyboard, which scroll it, without a tap first.
                     // The page stays visible under the opaque placeholder, which fades out over
                     // it, and takes no touches until it has loaded.
-                    WebViewContainer(webView: webView, onWindow: {
+                    WebViewContainer(webView: webView, covered: NodeActionOverlay.covers(nodeAction: nodeAction?.action, pageShows: coordinator.pageShows,
+                                                                                          loadError: coordinator.loadError), onWindow: {
                         coordinator.appeared()
                         if nodeAction == nil { webView.becomeFirstResponder() }
                     })
@@ -111,8 +113,6 @@ private struct AppPage: View {
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
                         .allowsHitTesting(coordinator.pageShows && nodeAction == nil)
-                        // A page under the node's screen is out of reach, for VoiceOver too.
-                        .accessibilityHidden(nodeAction != nil)
                     // A zIndex keeps each of these over the page as it fades out: without one,
                     // SwiftUI draws a view leaving a ZStack behind its siblings.
                     if let nodeAction {
@@ -258,7 +258,9 @@ private struct AppPage: View {
         } action: { safeArea = $0 }
         .statusBarHidden(false)
         .background(StatusBarTone(over: band))
-        .announcing(coverStatus)
+        // One already up as the page opens too, unless the reopen's own try takes it down
+        // (`retriesOnReopen`): VoiceOver's first focus is the way home.
+        .announcing(coverStatus, initially: !coordinator.retriesOnReopen)
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .login(let url): TailscaleSheet(signIn: url, sheet: $sheet, over: app)
@@ -397,6 +399,9 @@ private struct StatusBarTone: UIViewControllerRepresentable {
 
 struct WebViewContainer: UIViewRepresentable {
     let webView: WKWebView
+    /// Something of Ovenlight's covers the page. SwiftUI's `accessibilityHidden` doesn't reach a
+    /// hosted view's content, so the page's own flag takes it out of VoiceOver's reach.
+    let covered: Bool
     /// Runs a turn after the page lands in a window, outside the view update.
     let onWindow: () -> Void
 
@@ -416,7 +421,9 @@ struct WebViewContainer: UIViewRepresentable {
         return container
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    func updateUIView(_ uiView: UIView, context: Context) {
+        webView.accessibilityElementsHidden = covered
+    }
 
     final class Container: UIView {
         var onWindow: () -> Void = {}
@@ -455,6 +462,12 @@ struct NodeActionOverlay: View {
     /// approval and a stuck node, which no looking for the computer gets past.
     static func cover(for state: NodeState, app: WebApp, ownerEnabled: Bool, loaded: Bool, loadError: String?) -> Action? {
         loadError == nil ? action(for: state, app: app, ownerEnabled: ownerEnabled, overPage: loaded) : nil
+    }
+
+    /// Whether the page is out of reach, for VoiceOver too: under the node's screen (`cover`),
+    /// the placeholder or Can't Reach before it shows, or a load error.
+    static func covers(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
+        nodeAction != nil || !pageShows || loadError != nil
     }
 
     /// Over a page, only sign-in, owner approval and a stuck node, which no Try Again restarts:

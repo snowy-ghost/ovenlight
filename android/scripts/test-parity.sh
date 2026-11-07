@@ -96,6 +96,10 @@ testTryAgainsLookGoesOnPastAnUnseenEnd         # iPhone only: on Android a page 
 testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp  # iPhone only: Ovenlight can't clear a browser's data on Android, so a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testPushKeysAreStoredUnderAHashOfTheHost       # iPhone only: the Keychain outlives Ovenlight; Android's push keys are a file in noBackupFilesDir, deleted with the app
 testAWaitingQuietWindowWithAProblemStaysOnScreen  # iPhone only: Android's picker keeps OK off while a window has a problem, so none leaves it (testTheSheetSaysWhyAQuietWindowWontSave)
+testACoverAnswerFromBeforeACrossingCantEndIt  # iPhone only: the iPhone's crossing flag read as the cover's answer lands. Android drops a look begun before the copy opened by comparing AppPage's unloads count, which onPageStarted's unload moves as the empty page starts, and no device test can time a busy renderer across the copy opening
+testABindingKeptAsOvenlightEndsAfterItsKeychainWrite  # iPhone only: the Keychain write and the folder's mark are two writes, which Ovenlight can end between. Android's push binding is one sealed file written whole (PushKeys.bind, CopyStore.write)
+testOpeningAndClosingACopyLeaveTheMainActorFreeWhileTheStoreIsLocked  # iPhone only: a test holds the store's lock through the iPhone's DEBUG holdingFetchCount. Android's lock is private to CopyStore: it counts fetches up under it inside Dispatchers.IO (KeepWarmSession.start) and down with no lock (CopyStore.fetching)
+testADownloadStartsUnderTheAskForMoreFiles     # iPhone only: its ask past a few sheets in a row, which lists the files waiting. Android has no such ask: its way out sits on the page's own dialogs in the run, and none is a cover (testADownloadStartsUnderThePagesOwnDialog)
 testAPageUnderThePrivacyCoverIsNotOnTop        # iPhone only: on Android an inactive Ovenlight is a paused activity, where a page can't act (testNothingOpensWhileOvenlightIsAway)
 testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload of a form's result never resends it, since WebViewClient.onFormResubmission, which Ovenlight leaves alone, answers dontResend
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver
@@ -138,6 +142,7 @@ testTheExtensionKeepsTheFirstTextItsGiven  # iPhone only: the share extension's 
 testTheExtensionsDoneWaitsForTheOutcome  # iPhone only: the share extension's Done waits for its NSItemProvider loads. Android's ShareActivity reads its Intent at once and has no button
 testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode  # iPhone only: SwiftUI's secondary style fades on the warm rows, so the picker's details take Color.secondaryText
 testTheExtensionsDoneWaitsForTheWayBack  # iPhone only, as testTheExtensionsDoneWaitsForTheOutcome: Android's ShareActivity opens Ovenlight itself, with no notification to queue
+testNoAnswerOnRecordOwesTheQuestionsAgain       # iPhone only: a flag carried over a restore or Reset All Settings, while iOS holds no authorization, owes the questions again. Android's per-app Notifications switch and live NOTIFICATIONS_OFF line ask Android or open Settings whatever its flags say
 testAStopDuringAStartLeavesTheFrontProxyStopped  # iPhone only: no front proxy. Android's one proxy routes each view by its key to its node (AppPage, Core.setRoute)
 testALogoutKeepsTheFrontProxyStopped  # iPhone only, as above. Android's logout drops its views at the start and again at the end (testLoggingOutDropsTheViewsMadeMeanwhile), and a view made between the two may load through the node on its way out on purpose, since its membership is still live
 testALogoutBetweenTheCheckAndTheStartKeepsTheFrontProxyStopped  # iPhone only, as above
@@ -147,13 +152,14 @@ testOvenlightAsksForNoBadge  # iPhone only: APNs's badge, which iOS shows only w
 testOnlyAnAncestorsRecognizersMayPull  # iPhone only: the pull back to the launcher, which holds off the cover's UIKit recognizers. Android's open app has no pull back, only the pill's way home
 testGoingBackFadesBeforeIOS26OrWithReduceMotion  # iPhone only, as above
 testTheGateSitsOnTheWindowOnlyWhileTheCoversPullsAreOn  # iPhone only, as above
+testThePageKeepsItsPullsAndTheChromeGoesHome  # iPhone only: the pull back to the launcher, as testOnlyAnAncestorsRecognizersMayPull
+testRemovalFromOneAppNamesTheApp  # Android's twin is its own SharingViewTests, which drive the app page's menu, confirmation and screen-lock reason (h2t-android 778c2a9f); the iPhone's alert and menus can't be driven from a unit test, so this pins the words they share
 EOF
 }
 
 # Swift test files with no Kotlin twins, each with its reason: every test in them is excluded.
 excluded_files() {
   sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
-OvenlightUITests/PullHomeTests.swift  # iPhone only: the pull back to the launcher, as testOnlyAnAncestorsRecognizersMayPull
 EOF
 }
 

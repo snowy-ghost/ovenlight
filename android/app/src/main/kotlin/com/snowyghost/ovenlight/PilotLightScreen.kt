@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.text.format.DateFormat
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,8 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,6 +69,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
@@ -221,7 +225,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                 state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
                 state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
                 state.plansProblem != null -> Column {
-                    Footer(BillingProblem.Offline.message)
+                    Footer(if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED)
                     TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
                 }
                 state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
@@ -317,6 +321,8 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                     for (counts in computer.status.apps) {
                         val name = state.name(counts.slug, host)
                         var copied by remember(host, counts.slug) { mutableStateOf(false) }
+                        // Back to Copy a line, so a second copy is announced again.
+                        LaunchedEffect(copied) { if (copied) { delay(2.seconds); copied = false } }
                         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(name, style = MaterialTheme.typography.titleSmall)
                             Text(PilotLightCopy.counts(counts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -334,8 +340,8 @@ private fun Computers(state: PilotLightScreenState, alertHost: MutableState<Stri
                                 ) {
                                     Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    // Announced as it turns to Copied, which Android 12 and earlier don't confirm.
-                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                                    // Announced as it turns to Copied (not as it turns back), which Android 12 and earlier don't confirm.
+                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { if (copied) liveRegion = LiveRegionMode.Polite })
                                 }
                             }
                         }
@@ -404,7 +410,10 @@ private fun SleepAlertSheet(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(PilotLightCopy.SLEEP_ALERT, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
-            if (away && problem != AlertProblem.Unanswered) Footer(PilotLightCopy.changeWhileOnline(computer))
+            if (away && problem != AlertProblem.Unanswered) {
+                // Announced as it appears: TalkBack's focus is on the switch.
+                Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) { Footer(PilotLightCopy.changeWhileOnline(computer)) }
+            }
         }
         blocked()
         when (problem) {
@@ -466,6 +475,8 @@ private fun SleepAlertSheet(
     // A window put back while its picker is open, refused say, takes the picker with it.
     LaunchedEffect(quiet == null) { if (quiet == null) picking = null }
     val from = picking
+    // Read out here: inside the dialog, the window is the dialog's own.
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     if (quiet != null && from != null) {
         val start = if (from) quiet.from else quiet.to
         val picker = rememberTimePickerState(start.hour, start.minute, is24Hour)
@@ -486,7 +497,7 @@ private fun SleepAlertSheet(
             hours.problem?.let { Warning(it, Modifier.padding(bottom = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
             // The dial needs the height: a window under 300 dp tall types the time. A phone on its side
             // keeps the dial, which still leaves OK and Cancel showing at twice the text size.
-            if (LocalConfiguration.current.screenHeightDp.dp < TimePickerDialogDefaults.MinHeightForTimePicker) TimeInput(picker) else TimePicker(picker)
+            if (windowHeight < TimePickerDialogDefaults.MinHeightForTimePicker) TimeInput(picker) else TimePicker(picker)
         }
     }
 }

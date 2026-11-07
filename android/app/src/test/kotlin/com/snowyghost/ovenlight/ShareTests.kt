@@ -359,6 +359,26 @@ class ShareTests {
         assertEquals(context.noBackupFilesDir, ShareHandoff(context).directory.parentFile)
     }
 
+    /** A write a kill cut short leaves its temporary file, which closing the picker and the sweep take with the item. */
+    @Test
+    fun testALeftoverTemporaryFileGoesWithTheShare() {
+        val handoff = handoff()
+        handoff.write(ShareItem(text = "Soup"))
+        val leftover = File(handoff.directory, ".item.json.tmp").apply { writeText("{\"text\":\"Bread\"}") }
+        handoff.delete()
+        assertFalse(leftover.exists())
+        assertEquals(emptyList<String>(), handoff.directory.list()?.toList())
+
+        handoff.write(ShareItem(text = "Soup"))
+        leftover.writeText("{}")
+        val written = handoff.file.lastModified()
+        leftover.setLastModified(written)
+        handoff.sweep(written + 24 * 60 * 60 * 1000 - 1)
+        assertTrue("not yet", leftover.exists())
+        handoff.sweep(written + 24 * 60 * 60 * 1000)
+        assertEquals(emptyList<String>(), handoff.directory.list()?.toList())
+    }
+
     @Test
     fun testAShareGoesAfter24Hours() {
         val handoff = handoff()
@@ -584,31 +604,35 @@ class ShareTests {
     @Test
     fun testAShareOfTextTakesItsTextSubjectAndLink() {
         val item = ShareActivity.intake(send("https://example.com/soup").putExtra(Intent.EXTRA_SUBJECT, "Soup"))
-        assertEquals(ShareItem("Soup", url = "https://example.com/soup"), item)
+        assertEquals(ShareActivity.Intake.Text(ShareItem("Soup", url = "https://example.com/soup")), item)
     }
 
     @Test
     fun testOnlyASendOfTextIsTaken() {
-        assertNull("another action", ShareActivity.intake(send().setAction(Intent.ACTION_SEND_MULTIPLE)))
-        assertNull("a view", ShareActivity.intake(send().setAction(Intent.ACTION_VIEW)))
-        assertNull("an image", ShareActivity.intake(send(type = "image/png")))
-        assertNull("no type", ShareActivity.intake(send(type = null)))
-        assertNull("nothing in it", ShareActivity.intake(send(null)))
-        assertNull("a title alone", ShareActivity.intake(send(null).putExtra(Intent.EXTRA_SUBJECT, "Soup")))
+        val nothing = ShareActivity.Intake.Nothing
+        assertEquals("another action", nothing, ShareActivity.intake(send().setAction(Intent.ACTION_SEND_MULTIPLE)))
+        assertEquals("a view", nothing, ShareActivity.intake(send().setAction(Intent.ACTION_VIEW)))
+        assertEquals("an image", nothing, ShareActivity.intake(send(type = "image/png")))
+        assertEquals("no type", nothing, ShareActivity.intake(send(type = null)))
+        assertEquals("nothing in it", nothing, ShareActivity.intake(send(null)))
+        assertEquals("only spaces", nothing, ShareActivity.intake(send("  ")))
+        assertEquals("a title alone", nothing, ShareActivity.intake(send(null).putExtra(Intent.EXTRA_SUBJECT, "Soup")))
     }
 
     @Test
     fun testAShareNamingAFileOrOurOwnFilesIsRefused() {
         val refused = listOf("file:///data/data/$ownPackage/files/Ovenlight/apps.json", "content://$ownPackage.downloads/x", "content://$ownPackage.captures/x")
+        val file = ShareActivity.Intake.File
         for (uri in refused.map(Uri::parse)) {
-            assertNull("stream $uri", ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, uri)))
-            assertNull("data $uri", ShareActivity.intake(send().setDataAndType(uri, "text/plain")))
+            assertEquals("stream $uri", file, ShareActivity.intake(send().putExtra(Intent.EXTRA_STREAM, uri)))
+            assertEquals("data $uri", file, ShareActivity.intake(send().setDataAndType(uri, "text/plain")))
         }
-        assertNull("another app's file", ShareActivity.intake(send().putExtra(Intent.EXTRA_SUBJECT, "March export").putExtra(Intent.EXTRA_STREAM, Uri.parse("content://elsewhere/x"))))
-        assertNull("another app's file as data", ShareActivity.intake(send().setDataAndType(Uri.parse("content://elsewhere/x"), "text/plain")))
-        assertNull("a csv", ShareActivity.intake(send(type = "text/csv")))
-        assertEquals("a text share's preview image", "Soup", ShareActivity.intake(send().apply { clipData = ClipData.newRawUri(null, Uri.parse("content://elsewhere/thumb")) })?.text)
-        assertEquals("plain text named another way", "Soup", ShareActivity.intake(send(type = "Text/Plain; charset=utf-8"))?.text)
+        assertEquals("another app's file", file, ShareActivity.intake(send().putExtra(Intent.EXTRA_SUBJECT, "March export").putExtra(Intent.EXTRA_STREAM, Uri.parse("content://elsewhere/x"))))
+        assertEquals("another app's file as data", file, ShareActivity.intake(send().setDataAndType(Uri.parse("content://elsewhere/x"), "text/plain")))
+        assertEquals("a csv", ShareActivity.Intake.Nothing, ShareActivity.intake(send(type = "text/csv")))
+        fun text(intent: Intent) = (ShareActivity.intake(intent) as? ShareActivity.Intake.Text)?.item?.text
+        assertEquals("a text share's preview image", "Soup", text(send().apply { clipData = ClipData.newRawUri(null, Uri.parse("content://elsewhere/thumb")) }))
+        assertEquals("plain text named another way", "Soup", text(send(type = "Text/Plain; charset=utf-8")))
     }
 
     /** A .txt from Files is typed as text is, so the row is there, and it's told what Ovenlight takes. */
@@ -619,6 +643,20 @@ class ShareTests {
         val intent = Intent(context, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, file)
         Robolectric.buildActivity(ShareActivity::class.java, intent).create()
         assertEquals(ShareCopy.notFiles, ShadowToast.getTextOfLatestToast())
+        assertNull(ShareHandoff(context).read())
+    }
+
+    /**
+     * Android only: a share of text with nothing in it isn't told it's a file, or to share it again, since
+     * the sending app put nothing in it: it's told Ovenlight found no link or text.
+     */
+    @Test
+    fun testAnEmptyTextShareIsNotCalledAFile() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val intent = Intent(context, ShareActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "  ").putExtra(Intent.EXTRA_SUBJECT, "Empty note")
+        Robolectric.buildActivity(ShareActivity::class.java, intent).create()
+        assertEquals(ShareCopy.noLinkOrText, ShadowToast.getTextOfLatestToast())
         assertNull(ShareHandoff(context).read())
     }
 

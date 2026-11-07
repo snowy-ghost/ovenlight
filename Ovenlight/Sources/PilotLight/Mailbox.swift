@@ -601,7 +601,7 @@ enum MailboxRefresh {
         guard PushRegistration.shared.hasPilotLight(app.host), let target = target(for: app) else { return nil }
         let unlocked = UIApplication.shared.isProtectedDataAvailable
         let outcome = await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.refresh(target, unlocked: unlocked) }
-        if let outcome { handle(outcome, for: app) }
+        if let outcome { handle(outcome, for: app, opened: target) }
         return outcome
     }
 
@@ -612,7 +612,7 @@ enum MailboxRefresh {
         for app in apps() where !Task.isCancelled {
             guard let target = target(for: app), mailbox.hasStaged(target),
                   case let outcome?? = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
-            handle(outcome, for: app)
+            handle(outcome, for: app, opened: target)
         }
     }
 
@@ -625,25 +625,56 @@ enum MailboxRefresh {
                        close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
                 .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
-        if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) { close(app) }
-        guard let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
-        handle(outcome, for: app)
+        // No copy opens until the record's fetch ends, which one showing would refuse.
+        let outcome: Mailbox.Outcome? = await KeepWarmSession.revoking(app.dataStoreID) {
+            if KeepWarmSession.showing[app.dataStoreID] != nil, mailbox.ends(record, for: target) {
+                close(app)
+                // A copy still opening counts until its open ends, and the fetch below would find it
+                // showing. The wake's limit ends the wait (`wake`).
+                await KeepWarmSession.untilClosed(app.dataStoreID)
+            }
+            return await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) })
+        }
+        guard let outcome else { return nil }
+        handle(outcome, for: app, opened: target)
         return outcome
     }
 
-    /// Background refresh and wakes: every app's manifest, mostly 304s. Ended after `limit`,
-    /// or when the caller is canceled, as the refresh task is when its time runs out.
+    /// Background refresh: every app's manifest, mostly 304s. Ended after `limit`, or when
+    /// the caller is canceled, as the refresh task is when its time runs out.
     static func backgroundWork(within limit: Duration = backgroundLimit) async -> [String: Mailbox.Outcome] {
-        let work = Task {
-            await finishStaged()
-            let apps = apps()
-            return await withTaskGroup(of: (String, Mailbox.Outcome?).self) { group in
-                for app in apps { group.addTask { @MainActor in (app.host, await fetch(app)) } }
-                var outcomes: [String: Mailbox.Outcome] = [:]
-                for await (host, outcome) in group { outcomes[host] = outcome }
-                return outcomes
-            }
+        await ending(after: limit, manifests)
+    }
+
+    /// The relay's wake: a revocation's record first, when it carries one (`revoke`), then
+    /// every app's manifest, all of it ended after `limit`, as `backgroundWork` is. The record
+    /// can wait on a copy still opening (`KeepWarmSession.untilClosed`), and iOS wakes an app
+    /// that overruns its 30 seconds less often. Says how it went, as iOS asks.
+    static func wake(_ record: Data?, within limit: Duration = backgroundLimit,
+                     revoke: @escaping @MainActor (Data) async -> Mailbox.Outcome? = { await MailboxRefresh.revoke($0) }) async -> UIBackgroundFetchResult {
+        let (revoked, outcomes) = await ending(after: limit) {
+            let revoked: Mailbox.Outcome? = if let record { await revoke(record) } else { nil }
+            return (revoked, await manifests())
         }
+        if revoked == .removed || revoked == .off
+            || outcomes.values.contains(where: { [.updated, .staged, .removed, .off].contains($0) }) { return .newData }
+        return outcomes.values.contains(.failed) ? .failed : .noData
+    }
+
+    private static func manifests() async -> [String: Mailbox.Outcome] {
+        await finishStaged()
+        let apps = apps()
+        return await withTaskGroup(of: (String, Mailbox.Outcome?).self) { group in
+            for app in apps { group.addTask { @MainActor in (app.host, await fetch(app)) } }
+            var outcomes: [String: Mailbox.Outcome] = [:]
+            for await (host, outcome) in group { outcomes[host] = outcome }
+            return outcomes
+        }
+    }
+
+    /// `body`, canceled after `limit` or when the caller is.
+    private static func ending<T: Sendable>(after limit: Duration, _ body: @escaping @MainActor () async -> T) async -> T {
+        let work = Task { await body() }
         let deadline = Task {
             if (try? await Task.sleep(for: limit)) != nil { work.cancel() }
         }
@@ -664,15 +695,18 @@ enum MailboxRefresh {
         }
     }
 
-    private static func handle(_ outcome: Mailbox.Outcome, for app: WebApp) {
+    /// `opened`: the target the outcome was opened with.
+    private static func handle(_ outcome: Mailbox.Outcome, for app: WebApp, opened: Mailbox.Target) {
         switch outcome {
         case .updated, .staged, .removed, .off, .refused:
             log.notice("mailbox: \(app.host, privacy: .private(mask: .hash)): \(String(describing: outcome), privacy: .public)")
         default:
             break
         }
-        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy.
-        if outcome == .removed, app.isShared { GuestManager.shared.accessEnded(for: [app]) }
+        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy. A
+        // `removed` opened with a key a claim of the app made anew since (`PushRegistration.renewKey`)
+        // came before that claim, and ends nothing.
+        if outcome == .removed, app.isShared, target(for: app)?.slot == opened.slot { GuestManager.shared.accessEnded(for: [app]) }
     }
 
     #if DEBUG

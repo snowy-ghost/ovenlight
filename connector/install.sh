@@ -51,6 +51,25 @@ EOF
 esac
 bin="$support/bin/ovenlight"
 
+# The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME
+# on Linux). If the loaded one runs a binary from another place, this install would stop that
+# connector and leave it unable to start, so it changes nothing.
+if [ "$os" = Darwin ]; then
+  running="$(launchctl print "$domain/$label" 2>/dev/null | sed -n 's/^[[:space:]]*program = //p' | head -n 1)"
+else
+  running="$(systemctl --user show -p ExecStart --value "$label" 2>/dev/null | sed -n 's/^{ path=\([^;]*[^; ]\) *;.*/\1/p' | head -n 1)"
+fi
+if [ -n "$running" ] && [ "$running" != "$bin" ]; then
+  cat >&2 <<EOF
+install.sh: the connector for this login already runs from $running, and this install
+would replace it with $bin, so it changed nothing. That happens when HOME
+(or XDG_STATE_HOME on Linux) isn't what it was for the install that's running. To move
+the connector, first run uninstall.sh with HOME (and XDG_STATE_HOME) set as they were for
+that install.
+EOF
+  exit 1
+fi
+
 # A release ships the binary next to this script; the source tree has go.mod instead.
 prebuilt="$here/ovenlight"
 # go itself enforces go.mod's version, fetching a newer toolchain when it needs one.

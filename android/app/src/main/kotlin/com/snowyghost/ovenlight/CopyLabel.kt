@@ -49,7 +49,10 @@ import kotlinx.coroutines.delay
 data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String = ConnectionCopy.aboutCopy) {
     companion object {
         /** [downApp] names the app when the computer answers and the app on it is what doesn't. */
-        fun of(made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(), hours24: Boolean) = when {
+        fun of(
+            made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(),
+            hours24: Boolean,
+        ) = when {
             looking -> CopyLabel(downApp?.let(ConnectionCopy::tryingAgain) ?: ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag)
             notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
             else -> CopyLabel(ConnectionCopy.copyFrom(made, now, hours24), ConnectionCopy.copyTag(made, now, hours24))

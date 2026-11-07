@@ -43,11 +43,20 @@ jobs:
       - name: go vet (darwin/arm64, cgo off)
         if: runner.os == 'Linux'
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+      # The release build's tags, read once from the script that builds it. A Windows checkout
+      # can end the line in CR, and go vet takes any tag string, so a misread must fail here.
+      - name: release tags
+        run: |
+          tags="$(sed -n 's/^BUILD_TAGS=//p' ../scripts/release-connector.sh | tr -d '\r')"
+          [[ $tags =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] || { echo "error: BUILD_TAGS not read from release-connector.sh" >&2; exit 1; }
+          echo "RELEASE_TAGS=$tags" >> "$GITHUB_ENV"
+      - name: go vet (release tags)
+        run: go vet -tags "$RELEASE_TAGS" ./...
       # Guards against licenses below a module's root, like xxhash's in klauspost/compress,
-      # going missing from the notices. Same tags as scripts/release-connector.sh.
+      # going missing from the notices.
       - name: third-party notices
         if: runner.os == 'Linux'
-        run: ../scripts/third-party-notices.sh . -tags ts_omit_webclient,ts_omit_cachenetmap | grep -F 'Copyright (c) 2016 Caleb Spare'
+        run: ../scripts/third-party-notices.sh . -tags "$RELEASE_TAGS" | grep -F 'Copyright (c) 2016 Caleb Spare'
       - name: go test -race
         if: runner.os == 'Linux'
         run: go test -race -count=1 ./...
@@ -229,19 +238,7 @@ jobs:
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(sed -n 's/^ovenlight.ndkVersion=//p' gradle.properties)" "platforms;android-37.0" "build-tools;36.0.0" > /dev/null
       - name: Go core
         working-directory: android/core
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "gofmt needed:"
-            echo "$unformatted"
-            exit 1
-          fi
-          go vet ./...
-          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go vet ./...
-          go test -race -count=1 ./...
-          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
-          "$(go env GOPATH)/bin/govulncheck" ./...
-          GOOS=android GOARCH=arm64 CGO_ENABLED=0 "$(go env GOPATH)/bin/govulncheck" ./...
+        run: ../scripts/check-core.sh
       - name: Lint, unit tests, and the debug build and release bundle
         run: ./gradlew --no-daemon :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
       - name: Release bundle

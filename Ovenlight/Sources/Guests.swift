@@ -106,6 +106,16 @@ enum JoinPhase: Equatable {
     /// Someone in the owner's network already has the name typed for a group invite: the join
     /// waits for another.
     case nameTaken(String)
+
+    /// Why a join stopped, in the join screen's title, for a line about it: the launcher's
+    /// banner and Settings' Shared with You. Nil while it's under way or done.
+    func stopReason(owner: String, app: String) -> String? {
+        switch self {
+        case .failed(let error): error.title(owner: owner, app: app)
+        case .nameTaken: ConnectionCopy.nameTakenTitle
+        case .joining, .claiming, .joined: nil
+        }
+    }
 }
 
 /// The connector's answer to `POST /__ovenlight/claim`.

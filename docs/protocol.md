@@ -6,8 +6,10 @@ through the phone's embedded node, to an app's node:
 - **Port 443**: the app, plus a few paths the connector answers itself.
 - **Port 8443**: the owner's admin API.
 
-Both ports check that `Host` is the node's own MagicDNS name and answer 421 otherwise
-(on 8443, only after the owner check).
+Both ports check that `Host` is the node's own MagicDNS name and answer 421 otherwise,
+and refuse cross-site requests with 403 `bad_request`
+([app-contract.md](app-contract.md#cross-site-requests)). On 8443 both come before the
+owner check.
 
 ## Compatibility
 
@@ -31,7 +33,8 @@ directions. So:
   `guest-removed-with-errors`, `guest-moved`, `guest-moved-with-errors`, `feedback`,
   `feedback-sent`, `claim`, `whoami-owner`, `whoami-guest`, `site-manifest`
   (`/.well-known/ovenlight.json`), `copy`, `pilot-light` and an `error-<code>` file for
-  each code the phone reads except `unavailable`.
+  each code the phone reads except `unavailable`, and `unknown_caller`, which comes only
+  as a plain-text refusal ([Other refusals](#other-refusals)).
   `go -C connector test -run TestWireFiles -update` rewrites them, but refuses to drop a
   key a file already has unless `-allow-drop` is added, which is only for a key no
   shipped build of Ovenlight needs.
@@ -343,13 +346,14 @@ Past them, an upgrade other than WebSocket gets 400 `bad_request`, also in plain
 ## Port 8443: the admin API
 
 JSON, for the owner's Ovenlight only: an untagged device of the computer's one owner (the
-recorded one, or else the one user every app's node names), by WhoIs. Anyone else, a
-second person's node included, gets 403 `owner_only`, and the tailnet policy closes the
-port to guests as well. With no owner recorded, it answers 503 `unavailable` only until the
-connector has read its config, and 403 `two_owners` to both people while the apps' nodes
-are signed in to two Tailscale accounts. Requests that change something need the
-header `X-Ovenlight-Request: 1`, which a web page can't add to a cross-site request without a
-CORS preflight the API never grants.
+recorded one, or else the one user every app's node names), by WhoIs. Anyone else, a second
+person's node included, gets 403 `owner_only`, and the tailnet policy closes the port to
+guests as well. A wrong `Host` gets 421 and a cross-site request 403, both `bad_request`
+and before the owner check. With no owner recorded, it answers 503 `unavailable` only until
+the connector has read its config, and 403 `two_owners` to both people while the apps'
+nodes are signed in to two Tailscale accounts. Requests that change something need the
+header `X-Ovenlight-Request: 1`, which a web page can't add to a cross-site request without
+a CORS preflight the API never grants.
 
 | Route | Does |
 | --- | --- |
@@ -655,7 +659,7 @@ one someone shared, when its host is a `ts.net` name:
   ends it there, since the relay sends nothing for a lapsed purchase's watch. A refusal
   settles only what was sent under its own purchase: a watch that a lost check-in under the
   stored purchase may have armed is still stopped.
-  For a Play purchase, every check-in and stop the relay takes answers `pass`, which the
+  For a Play purchase, every check-in the relay takes answers `pass`, which the
   connector keeps with the purchase (the newer proof's, when the answer carries one) and
   sends on each later check-in and stop under it, so the relay counts them in that
   purchase's own lane, apart from whatever else the computer's address sends.

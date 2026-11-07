@@ -35,6 +35,7 @@ const (
 
 // The docs, in the order the index lists them, each with its line there.
 var docs = []struct{ name, summary string }{
+	{"agent-setup", "Setting up Ovenlight with a coding agent: the steps it runs and the ones only the person can do."},
 	{"connector", "Installing and updating the connector, publishing apps, connecting a coding agent, sharing apps, moving to a new computer, uninstalling, troubleshooting and every command."},
 	{"always-on", "Your own server for your apps: at home (a Mac mini, a Raspberry Pi or a spare PC) or rented in the cloud."},
 	{"apps-you-run", "Apps you already self-host, such as Grafana or Home Assistant, behind Ovenlight, and when guests can sign in by header."},
@@ -324,6 +325,23 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 		return "", err
 	}
 	if u.Scheme != "" || u.Host != "" {
+		// A docs page's full address, as the building guide writes it for agents reading it
+		// off the site, is checked like a link to its file: the page, its Markdown copy, or
+		// the .html or trailing-slash form the site redirects to the page.
+		if name, ok := strings.CutPrefix(u.Path, "/docs/"); ok && u.Host == "ovenlight.app" {
+			for _, suffix := range []string{".md", ".html", "/"} {
+				if n, ok := strings.CutSuffix(name, suffix); ok {
+					name = n
+					break
+				}
+			}
+			if byName[name] == nil {
+				return "", errors.New("no such page")
+			}
+			if u.Fragment != "" && !byName[name].ids[u.Fragment] {
+				return "", errors.New("no such heading")
+			}
+		}
 		return dest, nil
 	}
 	if u.Path == "" {

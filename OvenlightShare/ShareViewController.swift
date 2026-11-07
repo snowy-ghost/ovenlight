@@ -47,15 +47,15 @@ final class ShareViewController: UIViewController {
     /// Saves what the share sheet gave for the picker, and shows the outcome.
     func take(_ items: [NSExtensionItem], handoff: ShareHandoff = ShareHandoff(),
               notify: () async -> Void = ShareViewController.notify) async {
-        let item = await ShareItem.from(items)
-        if !item.hasContent {
-            say("Ovenlight takes links and text, not files.")
-        } else if (try? handoff.write(item)) != nil {
+        let (item, unread) = await ShareItem.from(items)
+        if item.hasContent, (try? handoff.write(item)) != nil {
             // Before Done: once the extension ends, the system can end it before the way back is queued.
             await notify()
             say("Open Ovenlight to choose an app")
-        } else {
+        } else if item.hasContent || unread {
             say("Ovenlight couldn’t take this. Share it again.")
+        } else {
+            say(ShareItem.holdsAFile(items) ? "Ovenlight takes links and text, not files." : "Ovenlight found no link or text in this share.")
         }
     }
 

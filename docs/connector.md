@@ -96,6 +96,27 @@ Copy the command, paste it into the terminal (Command-V on a Mac, Ctrl-Shift-V o
 Ctrl-V on Windows) and press Return (Enter on a PC). The script says what it does as it
 goes. When it's done, open a new terminal window for the next steps it lists.
 
+### Let your coding agent do it
+
+Claude Code can set up Ovenlight for you and put a starter app on your phone. Open it on
+the computer that will run your apps and paste in this prompt:
+
+```text
+Set up Ovenlight on this computer and put its starter app on my phone, following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web apps that run on my own computer, full screen on my phone, through my own Tailscale network.
+
+You have my OK to:
+- install the Ovenlight connector with `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it running in the background and, if my PATH doesn't have ~/.local/bin yet, adds it in my shell profile
+- install Node without sudo if the starter app needs it, adding ~/.local/bin to my login shell's profile too
+- connect the connector's MCP server to you
+- create and publish the starter app in ~/src
+
+Some steps only I can do, so ask me for each one when it comes up: signing in to Tailscale at the link you're given, turning on MagicDNS and HTTPS certificates in Tailscale's admin console, installing Ovenlight on my phone and signing in there, and any other step the page leaves to me.
+```
+
+On Windows, it asks you to run [the Windows install](#install) in an administrator
+PowerShell instead, and to install Node if yours is missing or too old.
+[Set up Ovenlight with a coding agent](agent-setup.md) is the page it follows.
+
 ### Read the script first
 
 To read the script before it runs, save a copy, read it, and run that copy. On a Mac or
@@ -185,8 +206,9 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 - `off`: none.
 
 `status` shows any app that isn't on the default, and `share` says with each invite whose
-phones keep a copy. `check` warns when the app's start page is marked
-`Cache-Control: no-store`, which keeps every phone from keeping a copy. The connector
+phones keep a copy. `check` warns, and says why, when no phone can keep a copy of the
+app's start page ([app-contract.md](app-contract.md#keep-warm-copies) lists what a copy
+never keeps). The connector
 keeps each person's copy, and the paths they used, in the `copies` folder of its state
 directory. It deletes both when the person is removed, when the setting no longer covers
 them, when you unpublish the app, or when you uninstall the connector (see
@@ -222,8 +244,9 @@ or an npm script, and a Python virtual environment's tools by path (`.venv/bin/u
 or `.venv\Scripts\uvicorn` on Windows) or through `uv run`.
 
 On macOS and Linux, the command runs with `/bin/sh` in your login shell's environment,
-without what only a terminal's shell sets up. So a tool set up only in `~/.zshrc` or
-`~/.bashrc` (nvm, pyenv) isn't found, and `ovenlight logs <slug>` says command not found.
+without what only a terminal's shell sets up, plus `~/.local/bin` at the end of its `PATH`
+when that folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc` (nvm, pyenv)
+isn't found, and `ovenlight logs <slug>` says command not found.
 Put its directory first on `PATH` in the command, such as
 `--run 'PATH=/path/to/node/bin:$PATH npm start'`, with the directory from
 `command -v node`. A variable exported only in those files is missing too, and nothing
@@ -402,8 +425,9 @@ It prints a link, a QR code and a message to send. The other sharing commands:
   holds another of your apps joins as the person it belongs to. Anyone who sees the link
   can join until it's full, so cancel it once everyone's in. Removing someone who joined
   with it cancels it, and `revoke` says how to make a new one for whoever hasn't joined
-  yet. If more strangers' phones join your tailnet with it than it has places left, the
-  connector cancels it for you ([security.md](security.md#invites)).
+  yet. If more strangers' phones join your tailnet with it than there are places left on
+  it and on the app's open invites that aren't group links, the connector cancels it for
+  you ([security.md](security.md#invites)).
 - `ovenlight guests --move <device ID> --to "Annie"`: when an invite was opened on
   someone else's phone (a link for Eugene that Annie tapped first), puts that phone, with
   every app it holds, under someone new, or with `--existing` (or `--person <ID>`
@@ -738,9 +762,9 @@ For apps on your own server, [Your own server](always-on.md#troubleshooting) has
 
 `ovenlight help` lists these. To see a command's flags, add `-h` after it, as in
 `ovenlight share -h`. For `auth` and `update`, add it after both words:
-`ovenlight auth set -h`. Every command also takes `--config <file>` and `--state <dir>`,
-to use an app list and state directory other than the installed connector's
-([What it installs](#what-it-installs)).
+`ovenlight auth set -h`. Every command except `version` and `help` also takes
+`--config <file>` and `--state <dir>`, to use an app list and state directory other than
+the installed connector's ([What it installs](#what-it-installs)).
 
 ### Apps
 

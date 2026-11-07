@@ -244,12 +244,12 @@ data class InviteLink(
          * A name typed for the connector, for a person, a group link or a group invite's guest, as
          * the connector takes it: trimmed, and at most 64 code points, which is what it counts.
          * Null for one it refuses: with no character that shows, a control character, a bidi
-         * control that can make it read as another, a line or paragraph separator, or "=?", which
-         * apps would read as an encoded name.
+         * control that can make it read as another, a line or paragraph separator, "=?", which
+         * apps would read as an encoded name, or a leading "-", which commands would read as an option.
          */
         fun guestName(text: String): String? {
             val name = text.trimmingWhitespaceAndNewlines()
-            if (name.isEmpty() || name.codePointCount(0, name.length) > maxLabel || "=?" in name) return null
+            if (name.isEmpty() || name.codePointCount(0, name.length) > maxLabel || "=?" in name || name.startsWith("-")) return null
             return name.takeIf { name.codePoints().anyMatch(::shows) && name.codePoints().noneMatch(::isRefusedInName) }
         }
 

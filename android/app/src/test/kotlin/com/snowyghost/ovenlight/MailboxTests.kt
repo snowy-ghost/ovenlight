@@ -25,10 +25,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -503,6 +506,54 @@ class MailboxTests {
         assertEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:45:00Z")))
         assertEquals(listOf("Chores"), closed)
         assertNull("the copy is gone", store.copy(app.dataStoreID, now))
+    }
+
+    /**
+     * A wake ends though a second open of the copy begins while its revocation closes the first:
+     * no copy opens while its store's revocation is under way, so the second open gets none, the
+     * wait for the copy to close ends, and the revocation takes the copy. Once that page closed, the
+     * revoked copy could otherwise open again until the next ask of the mailbox.
+     */
+    @Test
+    fun testAWakeEndsInItsLimitWithItsRevocationApplied() = runTest {
+        val ledger = MailboxLedger(File(root, "reopen.json"))
+        val mailbox = Mailbox(relay, relayStub.send, store, ledger, File(root, "staged"), sealing)
+        val host = "reopen.tailabc123.ts.net"
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        CopyStore.shared = store
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
+        val first = KeepWarmSession(app, { null }, backgroundScope)
+        val second = KeepWarmSession(app, { null }, backgroundScope)
+        assertNotNull(first.open(app.name))
+        val reopening = CompletableDeferred<Deferred<Instant?>>()
+        val refresh = MailboxRefresh(
+            mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope, hasPilotLight = { true },
+            closePages = {
+                first.drop()
+                reopening.complete(backgroundScope.async { second.open(app.name) })
+            },
+        )
+        val key = keys.key(host, owner = false, create = true)!!
+        val record = sealing.seal(
+            JsonObject(
+                mapOf(
+                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(3),
+                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
+                ),
+            ).toString().toByteArray(),
+            key,
+        )
+        ledger.set(MailboxLedger.Record(2, null, app.dataStoreID.toString()), refresh.target(app)!!.slot)
+        try {
+            val waking = backgroundScope.async { refresh.wake(record) {} }
+            assertNull("the second open gets no copy", reopening.await().await())
+            val ended = withContext(Dispatchers.Default) { withTimeoutOrNull(10.seconds) { waking.await() } }
+            assertNotNull("the wake finished within its limit", ended)
+            assertNull("the revoked copy is gone from the mailbox's store", store.copy(app.dataStoreID, now))
+        } finally {
+            second.close()
+        }
     }
 
     /**

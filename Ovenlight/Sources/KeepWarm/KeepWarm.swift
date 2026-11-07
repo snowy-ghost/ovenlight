@@ -119,6 +119,8 @@ final class KeepWarmSession {
     private(set) static var showing: [UUID: Int] = [:]
     /// The stores whose copy `dropCopy` is dropping.
     private static var dropping: Set<UUID> = []
+    /// The stores whose revocation `revoking` applies, whose copy no page opens meanwhile.
+    private static var revocations: Set<UUID> = []
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -135,12 +137,11 @@ final class KeepWarmSession {
     /// runs for each change the copy turns down. Its one caller opens one copy at a time (see
     /// `WebCoordinator.showCopy`).
     func open(appName: String, refused: @escaping @Sendable () -> Void = {}) async -> Date? {
-        guard server == nil else { return nil }
+        guard server == nil, !Self.revocations.contains(app.dataStoreID) else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
         abandoned = false
         Self.showing[app.dataStoreID, default: 0] += 1
-        CopyStore.shared.fetching(app.dataStoreID, true)
         let task = Task { await start(appName: appName, refused: refused) }
         opening = task
         defer { opening = nil }
@@ -150,8 +151,13 @@ final class KeepWarmSession {
     private func start(appName: String, refused: @escaping @Sendable () -> Void) async -> Date? {
         let id = app.dataStoreID
         await Self.stopFetching(id)
-        // Read off the main thread: a manifest can run to megabytes.
-        guard node.front.isRunning, let copy = await Task.detached(operation: { CopyStore.shared.copy(for: id) }).value,
+        // Read off the main thread: a manifest can run to megabytes. The store's lock, which a
+        // delete elsewhere can hold, is taken here for the fetch count, and in `stopShowing`.
+        let read = await Task.detached { () -> CopyStore.Copy? in
+            CopyStore.shared.fetching(id, true)
+            return CopyStore.shared.copy(for: id)
+        }.value
+        guard node.front.isRunning, let copy = read,
               copy.manifest.entry(for: app.copyStartTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: appName, start: app.copyStartTarget, copy: copy,
                                                        refused: refused) else {
@@ -192,7 +198,30 @@ final class KeepWarmSession {
 
     private static func stopShowing(_ id: UUID) {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
-        CopyStore.shared.fetching(id, false)
+        // Off the main actor: the count's lock can wait on a delete. A count that falls late
+        // only delays a deletion.
+        Task.detached { CopyStore.shared.fetching(id, false) }
+        if showing[id] == nil { closed.removeValue(forKey: id)?.values.forEach { $0.resume() } }
+    }
+
+    /// Those waiting for a store's copy to stop being shown or opened (see `untilClosed`),
+    /// each by its own key.
+    private static var closed: [UUID: [UUID: CheckedContinuation<Void, Never>]] = [:]
+
+    /// Returns once no session shows or opens the store's copy, or once the caller is
+    /// canceled, as a wake is when its time runs out: another open can keep the count up for
+    /// as long as its page shows. A close during an open only marks it, and the open counts
+    /// until it ends, so a fetch that follows a close waits here.
+    static func untilClosed(_ id: UUID) async {
+        guard showing[id] != nil else { return }
+        let waiter = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { closed[id, default: [:]][waiter] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor in KeepWarmSession.closed[id]?.removeValue(forKey: waiter)?.resume() }
+        }
     }
 
     /// Whether this iPhone has a copy of the app to show. One Ovenlight hasn't read yet this
@@ -305,6 +334,16 @@ final class KeepWarmSession {
             asked[id] = nil
             refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
+    }
+
+    /// Runs `revocation` with no page opening the store's copy meanwhile: an open then comes to
+    /// nothing, so the live app or Can't Reach shows. One begun during a revocation's wait for
+    /// the copy to close would keep it showing, and its fetch from running, until the wake's
+    /// limit ended it, leaving the revoked copy to open again.
+    static func revoking<T>(_ id: UUID, _ revocation: () async -> T) async -> T {
+        let inserted = revocations.insert(id).inserted
+        defer { if inserted { revocations.remove(id) } }
+        return await revocation()
     }
 
     /// Runs another fetch of a store's copy (the mailbox's) as one of these: never while a

@@ -620,12 +620,14 @@ class PilotLightStore(
 
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
+        // A restore that finishes while the plans are out is this opening's answer.
+        val since = restoreAnswers
         openedAt = now()
         lookingChanged()
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
-        restore(asking = false)
+        restore(asking = false, since = since)
         look(apps)
     }
 
@@ -641,18 +643,34 @@ class PilotLightStore(
      * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
      * a restore the person started may raise Android's notification question ([asking]): one the
      * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
-     * Why Play couldn't say, or null once it did.
+     * Why Play couldn't say, or null once it did. A restore that arrives while another waits on
+     * Play shares its answer (the screen's and the return to the front overlap), so [take] hears
+     * each answer once; [since] is how many it had heard when the caller began.
      */
-    suspend fun restore(asking: Boolean): BillingProblem? {
-        lastRestore = now()
-        when (val purchases = billing().purchases()) {
-            is PlayPurchases.Failed -> return purchases.problem
-            is PlayPurchases.Found -> take(purchases.purchases)
+    suspend fun restore(asking: Boolean, since: Int = restoreAnswers): BillingProblem? {
+        return restoring.withLock {
+            if (restoreAnswers != since) {
+                if (asking && restoreProblem == null) testPurchase(asking)
+                return@withLock restoreProblem
+            }
+            lastRestore = now()
+            restoreProblem = when (val purchases = billing().purchases()) {
+                is PlayPurchases.Failed -> purchases.problem
+                is PlayPurchases.Found -> {
+                    take(purchases.purchases)
+                    forward()
+                    testPurchase(asking)
+                    null
+                }
+            }
+            restoreAnswers++
+            restoreProblem
         }
-        forward()
-        testPurchase(asking)
-        return null
     }
+
+    private val restoring = Mutex()
+    private var restoreAnswers = 0
+    private var restoreProblem: BillingProblem? = null
 
     /**
      * Restore purchases as the person started it: what Play found when nothing else on the
@@ -660,7 +678,13 @@ class PilotLightStore(
      */
     suspend fun restoreStarted(): String? {
         // A connection won't help where Play itself can't take payments, as the screen's own line says.
-        restore(asking = true)?.let { return if (it == BillingProblem.Unavailable) PilotLightCopy.RESTORE_UNAVAILABLE else BillingProblem.Offline.message }
+        restore(asking = true)?.let {
+            return when (it) {
+                BillingProblem.Unavailable -> PilotLightCopy.RESTORE_UNAVAILABLE
+                BillingProblem.Offline -> BillingProblem.Offline.message
+                else -> PilotLightCopy.RESTORE_FAILED
+            }
+        }
         return PilotLightCopy.RESTORE_NONE.takeIf { mutablePurchase.value == null && !mutablePending.value && !mutableOnHold.value }
     }
 
@@ -1266,6 +1290,10 @@ object PilotLightCopy {
     const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
     /** Restore purchases where Google Play can't take payments ([BillingProblem.Unavailable]). */
     const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored."
+    /** Restore purchases where Google Play failed for another reason ([BillingProblem.Failed]). */
+    const val RESTORE_FAILED = "Google Play couldn’t check your purchases. Try again in a moment."
+    /** The plans footer where Google Play failed for another reason ([BillingProblem.Failed]); Try again sits under it. */
+    const val PLANS_FAILED = "Google Play couldn’t load the plans. Try again in a moment."
     const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."

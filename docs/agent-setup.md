@@ -1,0 +1,106 @@
+# Set up Ovenlight with a coding agent
+
+These steps are for a coding agent (Claude Code, Codex or another) that a person has asked
+to set up Ovenlight. Ovenlight opens web apps that run on the person's own computer, full
+screen on their phone, through their own Tailscale network. Do only what the person's
+message agreed to, and ask before any step that goes past it.
+
+## 1. Install the connector
+
+On a Mac or a Linux computer:
+
+```sh
+curl -fsSL https://ovenlight.app/install.sh | sh
+```
+
+It checks the download, installs the `ovenlight` binary, keeps the connector running as a
+launchd agent on a Mac or a systemd user service on Linux, and links
+`~/.local/bin/ovenlight`. It keeps its own scripts, `uninstall.sh` among them, in
+`~/ovenlight-connector`, so leave that folder in place. On Linux, if it prints a
+`sudo loginctl enable-linger` command, give it to the person to run.
+
+The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wherever
+`ovenlight` or `node` isn't found below, start the command with
+`PATH="$HOME/.local/bin:$PATH"`.
+
+On a Mac without Apple's developer tools, running `python3` opens a dialog offering to
+install them, so use shell tools such as `grep`, `sed` and `shasum` instead.
+
+On Windows, the install needs an administrator PowerShell, which you can't open. Give the
+person [the Windows install](connector.md#install) to run, signed in as the account that
+will own the apps. Once they have, run the connector in place of `ovenlight` below as
+`& "$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in PowerShell, or
+`"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"` in Git Bash.
+
+## 2. Node, for the starter app
+
+The starter app needs Node 22.13 or later. If `node --version` is older or missing:
+
+- With Homebrew: `brew install node`.
+- Otherwise, without sudo: download Node 24's `.tar.gz` for this system (not the
+  `.tar.xz`, since a minimal Linux may have no `xz`) from
+  https://nodejs.org/dist/latest-v24.x/, check it against `SHASUMS256.txt` there, unpack
+  it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and
+  add `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (usually
+  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. The
+  connector puts `~/.local/bin` last on the apps' PATH, so without that line an older
+  Node elsewhere on it would come first.
+
+On Windows, ask the person to install Node's LTS from https://nodejs.org.
+
+## 3. Connect the MCP server
+
+If Ovenlight's Claude Code plugin is installed (`claude plugin list` shows it enabled),
+it already has the server: ask the person to reconnect `ovenlight` in `/mcp`, and skip
+the rest of this step.
+
+Otherwise, add the server with the binary's full path, written as here (with `$HOME`,
+never `~`):
+
+- Mac: `"$HOME/Library/Application Support/ovenlight/bin/ovenlight"`
+- Linux: `"${XDG_STATE_HOME:-$HOME/.local/state}/ovenlight/bin/ovenlight"`
+- Windows: `"$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"` in PowerShell, or
+  `"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"` in Git Bash
+
+In Claude Code, run `claude mcp add --scope user ovenlight -- <path> mcp`. In Codex, run
+`codex mcp add ovenlight -- <path> mcp`.
+
+The tools appear in a new session. Until then, use the `ovenlight` command.
+
+## 4. The starter app
+
+```sh
+ovenlight new "Family List" --dir ~/src
+```
+
+Run the `ovenlight publish` line it prints, and give the person the login link that
+`publish` prints (step 1 below). Then run `ovenlight doctor` and
+`ovenlight check family-list` and fix what they report, leaving each fix marked
+`(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
+
+## Steps only the person can do
+
+Ask for each in plain words when it comes up, one at a time, with its link, and don't
+work around them.
+
+1. **Sign in to Tailscale.** Publishing prints a login link, and `ovenlight status` shows
+   it again. The person opens it and signs in to Tailscale, or signs up there.
+2. **Turn on HTTPS certificates.** When doctor reports no HTTPS certificate, the person
+   turns on MagicDNS and HTTPS certificates at https://console.tailscale.com/admin/dns.
+   The certificate comes within a minute, so run doctor again then.
+3. **The phone.** The person installs Ovenlight from the App Store or Google Play
+   (https://ovenlight.app shows both), chooses Use My Own Computers, taps Connect and
+   signs in with the same Tailscale account. If their tailnet has device approval on,
+   they approve the phone and the app (listed as `family-list`) in the admin console
+   (Machines). Family List then appears.
+
+[Steps only the person can do](building-apps.md#steps-only-the-person-can-do) has the
+ones that come later, such as sharing.
+
+## When it's done
+
+Tell the person that Family List opens in Ovenlight on their phone, that the computer must
+stay on and awake for it to open
+([what the computer needs](connector.md#what-the-computer-needs)), and that they can ask
+you to build and publish their own apps the same way.
+[Uninstall](connector.md#uninstall) has how to remove the connector.

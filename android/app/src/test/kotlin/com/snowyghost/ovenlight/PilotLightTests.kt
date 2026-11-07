@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -63,13 +64,23 @@ internal class FakeBilling(
     var acknowledgeGate: CompletableDeferred<Unit>? = null
     var restores = 0
 
+    /** Holds each answer to the plans until it completes. */
+    var plansGate: CompletableDeferred<Unit>? = null
+
+    /** Holds each answer to the purchases until it completes. */
+    var purchasesGate: CompletableDeferred<Unit>? = null
+
     /** Why Play can't say what this account has, while [owned] gives null. */
     var purchasesProblem = BillingProblem.Offline
 
-    override suspend fun plans() = plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
+    override suspend fun plans(): PlayPlans {
+        plansGate?.await()
+        return plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
+    }
 
     override suspend fun purchases(): PlayPurchases {
         restores++
+        purchasesGate?.await()
         return owned()?.let(PlayPurchases::Found) ?: PlayPurchases.Failed(purchasesProblem)
     }
 
@@ -753,6 +764,54 @@ class PilotLightTests {
         assertFalse(store.unsettled)
     }
 
+    /** Restores that overlap share one answer from Play, so the one empty answer an unacknowledged purchase survives isn't counted twice. */
+    @Test
+    fun testOverlappingRestoresShareOnePlayAnswer() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.acknowledges = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        owned = emptyList()
+        val asked = billing!!.restores
+        val gate = CompletableDeferred<Unit>()
+        billing!!.purchasesGate = gate
+        val restores = List(3) { async { store.restore(asking = false) } }
+        runCurrent()
+        gate.complete(Unit)
+        restores.awaitAll()
+        runCurrent()
+        assertEquals("one answer for the three", asked + 1, billing!!.restores)
+        assertEquals("one empty answer doesn't end it", "play:t1", store.ownProof)
+        assertTrue(store.unsettled)
+        billing!!.purchasesGate = null
+        store.restore(asking = false)
+        assertEquals("the next one is a second empty answer", asked + 2, billing!!.restores)
+        assertNull(store.ownProof)
+    }
+
+    /** A restore that finished while the screen was still asking for its plans is the answer it opens with, not one more. */
+    @Test
+    fun testOpeningTheScreenSharesTheRestoreThatFinishedMeanwhile() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.acknowledges = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        owned = emptyList()
+        val asked = billing!!.restores
+        val gate = CompletableDeferred<Unit>()
+        billing!!.plansGate = gate
+        val opening = async { store.opened(emptyList()) }
+        runCurrent()
+        store.restore(asking = false)
+        gate.complete(Unit)
+        opening.await()
+        runCurrent()
+        assertEquals("one answer for both", asked + 1, billing!!.restores)
+        assertEquals("one empty answer doesn't end it", "play:t1", store.ownProof)
+    }
+
     /**
      * An acknowledgment Play didn't take is asked again each time Ovenlight comes to the front,
      * in the same process too, though every computer has the purchase: Play refunds one not
@@ -1416,6 +1475,11 @@ class PilotLightTests {
         // A connection won't help where Play can't take payments.
         billing!!.purchasesProblem = BillingProblem.Unavailable
         assertEquals(PilotLightCopy.RESTORE_UNAVAILABLE, store.restoreStarted())
+        // Any other failure says so, and doesn't blame the connection.
+        billing!!.purchasesProblem = BillingProblem.Failed
+        assertEquals("Google Play couldn’t check your purchases. Try again in a moment.", store.restoreStarted())
+        billing!!.purchasesProblem = BillingProblem.Offline
+        assertEquals("Couldn’t reach Google Play. Check your connection and try again.", store.restoreStarted())
         owned = emptyList()
         assertEquals(PilotLightCopy.RESTORE_NONE, store.restoreStarted())
         owned = listOf(purchase("t1"))
@@ -1557,6 +1621,20 @@ class PilotLightTests {
         relaunched.restore(asking = true)
         runCurrent()
         assertEquals("play:t1", relaunched.notificationQuestion.value)
+    }
+
+    /** The question counts as asked once it was answered, so one Ovenlight ended under comes again. */
+    @Test
+    fun testTheQuestionIsMarkedAskedOnlyOnceItReturns() = runTest {
+        allowed = false
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", store.notificationQuestion.value)
+        assertNull("asked, not yet marked", preferences.getString(PilotLightStore.ASKED_KEY))
+        store.notificationsAnswered(false)
+        assertEquals("play:t1", preferences.getString(PilotLightStore.ASKED_KEY))
     }
 
     /** Two things asking for the same owed test at once send it once: the second finds it sent. */

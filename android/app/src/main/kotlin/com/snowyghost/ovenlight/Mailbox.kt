@@ -533,7 +533,7 @@ class MailboxRefresh(
         val target = withContext(Dispatchers.IO) { target(app) } ?: return null
         val unlocked = !store.isLocked
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.refresh(target, unlocked) } ?: return null
-        handle(outcome, app)
+        handle(outcome, app, target)
         return outcome
     }
 
@@ -544,7 +544,7 @@ class MailboxRefresh(
             if (!currentCoroutineContext().isActive) return
             if (!mailbox.hasStaged(app.dataStoreID)) continue
             val target = withContext(Dispatchers.IO) { target(app) } ?: continue
-            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.finishStaged(target) }?.let { handle(it, app) }
+            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.finishStaged(target) }?.let { handle(it, app, target) }
         }
     }
 
@@ -561,14 +561,15 @@ class MailboxRefresh(
         val (app, target) = withContext(Dispatchers.IO) {
             apps.firstNotNullOfOrNull { app -> target(app)?.takeIf { runCatching { sealing.openManifest(it.key, record) }.isSuccess }?.let { app to it } }
         } ?: return null
-        if (KeepWarmSession.isShowing(app.dataStoreID) && withContext(Dispatchers.IO) { mailbox.ends(record, target) }) {
-            closePages(app)
-            // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
-            KeepWarmSession.untilClosed(app.dataStoreID)
+        // No copy opens meanwhile: a second open would keep the copy showing, and the fetch from starting.
+        return KeepWarmSession.revoking(app.dataStoreID) {
+            if (KeepWarmSession.isShowing(app.dataStoreID) && withContext(Dispatchers.IO) { mailbox.ends(record, target) }) {
+                closePages(app)
+                // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
+                KeepWarmSession.untilClosed(app.dataStoreID)
+            }
+            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) }?.also { handle(it, app, target) }
         }
-        val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) } ?: return null
-        handle(outcome, app)
-        return outcome
     }
 
     /**
@@ -603,11 +604,15 @@ class MailboxRefresh(
         mailbox.removeCopy(storeID)
     }
 
-    private fun handle(outcome: Mailbox.Outcome, app: WebApp) {
+    /** [opened]: the target the outcome was opened with. */
+    private suspend fun handle(outcome: Mailbox.Outcome, app: WebApp, opened: Mailbox.Target) {
         if (outcome in setOf(Mailbox.Outcome.Updated, Mailbox.Outcome.Staged, Mailbox.Outcome.Removed, Mailbox.Outcome.Off, Mailbox.Outcome.Refused)) {
             log("mailbox: ${app.host}: ${outcome.name.lowercase()}")
         }
-        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy.
-        if (outcome == Mailbox.Outcome.Removed && app.isShared) accessEnded(listOf(app))
+        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy. A
+        // `removed` opened with a key a claim of the app made anew since (PushRegistration.renew)
+        // came before that claim, and ends nothing.
+        if (outcome != Mailbox.Outcome.Removed || !app.isShared) return
+        if (withContext(Dispatchers.IO) { target(app) }?.slot == opened.slot) accessEnded(listOf(app))
     }
 }

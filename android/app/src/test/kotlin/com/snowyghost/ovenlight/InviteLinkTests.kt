@@ -310,6 +310,8 @@ class InviteLinkTests {
         assertNull(InviteLink.guestName(" \n "))
         assertNull("a control character", InviteLink.guestName("An\u0007nie"))
         assertNull("read by apps as an encoded name", InviteLink.guestName("Annie =?utf-8?b?Qm9i?="))
+        for (dashed in listOf("-Sam", " -Sam")) assertNull("read by commands as an option", InviteLink.guestName(dashed))
+        assertEquals("a dash past the start stays", "Sam-Lee", InviteLink.guestName("Sam-Lee"))
         for (invisible in listOf("\u3164", "\u200B", "\u2060\u2060", "\uFE0F\u00A0\u3000", "\u2800\u2800")) {
             assertNull("no visible character", InviteLink.guestName(invisible))
         }
@@ -333,6 +335,7 @@ class InviteLinkTests {
         for (refused in listOf("a".repeat(65), "An\u0007nie", "\u200B", "Annie =?utf-8?b?Qm9i?=")) {
             assertEquals(refused, ConnectionCopy.nameRefused, ConnectionCopy.nameProblem(refused))
         }
+        assertEquals(ConnectionCopy.nameDash, ConnectionCopy.nameProblem("-Sam"))
         for (taken in listOf("", " \n ", "Annie B", "a".repeat(64))) {
             assertNull(taken, ConnectionCopy.nameProblem(taken))
         }

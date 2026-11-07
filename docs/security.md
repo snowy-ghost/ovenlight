@@ -262,19 +262,19 @@ a node's key expires within 30 days.
   starter copy. Its key is deleted once the tenth device has claimed, when it's canceled,
   or by the sync once it expires. Revoking the invite's ID removes every device that
   joined with it.
-- A leaked group link is bounded twice. Its places cap who can join the app. And while
-  its key works, any number of devices can join your tailnet with it without claiming,
-  each a tagged device the connector refuses. So the sync cancels a group link, deleting
-  its key, once more of the app's guest devices that joined after the link was made have
-  stayed unclaimed than it and the app's other open invites have places left. A device
-  counts only after 5 minutes
-  unclaimed, timed while this computer is awake, since Ovenlight claims within seconds of
-  joining and keeps trying for 25. `guests` and Ovenlight's People & Sharing show why it
-  was canceled. The connector doesn't delete those devices: Tailscale doesn't say which
-  key a device joined with, so it can't tell a stranger's from a phone that joined with
-  another invite and hasn't claimed yet. They stay listed as unclaimed for you to remove
-  in the admin console, and reach nothing meanwhile. Each counts as a tagged device
-  toward your Tailscale plan's allowance, which charges for more, until you remove it.
+- A leaked group link is bounded twice. Its places cap who can join the app. And while its
+  key works, any number of devices can join your tailnet with it without claiming, each a
+  tagged device the connector refuses. So the sync cancels a group link, deleting its key,
+  once more of the app's guest devices that joined after the link was made have stayed
+  unclaimed than there are places left on it and on the app's open invites that aren't
+  group links. A device counts only after 5 minutes unclaimed, timed while this computer
+  is awake, since Ovenlight claims within seconds of joining and keeps trying for 25.
+  `guests` and Ovenlight's People & Sharing show why it was canceled. The connector
+  doesn't delete those devices: Tailscale doesn't say which key a device joined with, so
+  it can't tell a stranger's from a phone that joined with another invite and hasn't
+  claimed yet. They stay listed as unclaimed for you to remove in the admin console, and
+  reach nothing meanwhile. Each counts as a tagged device toward your Tailscale plan's
+  allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -354,8 +354,9 @@ tailnet's devices:
   about 6 minutes);
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
-- a group link that more unclaimed devices joined with than it has places left is
-  canceled ([Invites](#invites));
+- a group link is canceled once more unclaimed devices joined with it than there are
+  places left on it and on the app's open invites that aren't group links
+  ([Invites](#invites));
 - a guest device whose tags don't match the apps it holds is put right.
 
 A guest device that never claimed an invite is listed as unclaimed (`unclaimed` in
@@ -370,6 +371,13 @@ A guest who leaves in Ovenlight stays in your guest list until you remove them
 ([development.md](development.md#guests)). Their phone's device can stay logged in to your
 tailnet, holding no apps, data or keys, until your connector takes the phone's word that it
 left, 30 days at most.
+
+Connector 1.1.4 and earlier start an app's node on its last saved network map when your
+tailnet policy grants the `cache-network-maps` node attribute, which Tailscale enables only
+on request. Until Tailscale's servers answer (in moments, or for as long as they can't be
+reached), such a node still lets in a guest whose device you deleted in the admin console,
+or whose tag or access you took away there, while the computer was asleep or off. Removing
+a guest in Ovenlight isn't affected. Connector 1.2.0 never starts on a saved map.
 
 ## The proxy
 
@@ -391,8 +399,8 @@ left, 30 days at most.
   that answers without reading it can't take it for a request of its own, as long as the
   app honors that header ([app-contract.md](app-contract.md#read-each-request-body)).
 - `/__ovenlight/` never reaches the app.
-- **Admin API.** Owner only, and requests that change something need
-  `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
+- **Admin API.** Owner only, after the same `Host` and cross-site checks, and requests
+  that change something need `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
 
 ## Keep Warm
 

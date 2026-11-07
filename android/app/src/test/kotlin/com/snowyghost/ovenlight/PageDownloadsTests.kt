@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
@@ -28,6 +29,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Which blob and data downloads make a file: WebView's start and the page script's report must
@@ -354,6 +356,22 @@ class PageDownloadsTests {
         repeat(PageDownloads.CONCURRENT + 1) { start("https://$host/export-$it.csv") }
         held!!.countDown()
         assertEquals(PageDownloads.CONCURRENT, shelf(PageDownloads.CONCURRENT + 1).size)
+    }
+
+    /**
+     * Android only: a page's download failures show one toast at a time, the newest, as the
+     * iPhone's notice shows the newest failure. A page that keeps its downloads full leaves no
+     * stream of toasts to show on after the person leaves, and a real failure among its
+     * refusals is still told.
+     */
+    @Test
+    fun testDownloadFailuresShowTheNewestOneAtATime() {
+        val notice = DownloadNotice(ApplicationProvider.getApplicationContext())
+        val toasts = (0 until 20).map { "more-$it.csv" }.plus("later.csv").map { notice.say(it); ShadowToast.getLatestToast() }
+        assertEquals(21, ShadowToast.shownToastCount())
+        assertTrue("every toast but the newest is gone", toasts.dropLast(1).all { shadowOf(it).isCancelled })
+        assertFalse(shadowOf(toasts.last()).isCancelled)
+        assertEquals("Couldn’t download later.csv", ShadowToast.getTextOfLatestToast())
     }
 
     @Test

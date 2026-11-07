@@ -1282,8 +1282,8 @@ final class MediaCapturePolicyTests: XCTestCase {
 final class DownloadPolicyTests: XCTestCase {
     private let host = "coach.tailabc123.ts.net"
 
-    private func allows(_ text: String, from source: String? = "https://Coach.tailabc123.ts.net", locked: Bool = false) -> Bool {
-        DownloadPolicy.allows(url: URL(string: text)!, from: source.flatMap(URL.init(string:)), appURL: URL(string: "https://\(host)/")!, locked: locked)
+    private func allows(_ text: String, from source: String? = "https://Coach.tailabc123.ts.net") -> Bool {
+        DownloadPolicy.allows(url: URL(string: text)!, from: source.flatMap(URL.init(string:)), appURL: URL(string: "https://\(host)/")!)
     }
 
     func testOnlyTheAppsOwnFilesDownload() {
@@ -1296,7 +1296,6 @@ final class DownloadPolicyTests: XCTestCase {
         XCTAssertFalse(allows("blob:https://widget.example.com/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"))
         XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", from: "https://widget.example.com"),
                        "a frame of another site starts nothing")
-        XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", locked: true), "nothing under the lock screen")
         XCTAssertFalse(allows("javascript:void(0)"))
     }
 
@@ -1645,21 +1644,20 @@ final class StatusBarSideTests: XCTestCase {
     /// The band under the status bar: none under an island, the handle's height where the bar
     /// has no room for it, and the top the bar keeps as well beside a bar down one side.
     func testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom() {
-        let copy = CopyLabel(made: .now, owner: nil, looking: false, notSaved: false)
-        let calls = CopyLabel(cantReach: nil, looking: false)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, label: nil), 0)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, label: copy), 20, "a copy's tag")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, label: calls), 0, "a live page's calls tag moved the page")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), label: nil), 20,
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: false), 0, "a live page, whatever its calls' tag says")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: true, voiceOver: false), 20, "a copy's tag, from the moment the copy opens")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), isCopy: false, voiceOver: false), 20,
                        "a Home button's status bar")
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, label: nil), 20)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, label: nil), 40)
-        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, label: copy), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhoneOnItsSide, isCopy: false, voiceOver: false), 20)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: false), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: true, voiceOver: false), 40)
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: true), 20, "VoiceOver's pill is always out over the page's top")
+        XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: true), 40)
         // The handle reaches into the page only where the status bar takes touches over it.
-        for (insets, label, reaches) in [(iPhone, nil, true), (iPhone, copy, false), (iPhone, calls, true), (iPhoneOnItsSide, nil, true),
-                                          (duo, nil, true), (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), nil, false)] {
-            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, label: label)), reaches,
-                           "\(insets) \(label?.tag ?? "no label")")
+        for (insets, isCopy, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true),
+                                          (duo, false, true), (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), false, false)] {
+            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, isCopy: isCopy, voiceOver: false)), reaches,
+                           "\(insets) \(isCopy ? "copy" : "live")")
         }
     }
 }
@@ -3463,6 +3461,13 @@ final class NodeManagerTests: XCTestCase {
         await node.stop()
         let answer = try? await session.data(from: URL(string: "https://app.tail0000.ts.net/")!)
         XCTAssertNil(answer, "the node is gone")
+    }
+
+    /// An owner node at NeedsLogin with no sign-in page asks for one every ten polls, not only
+    /// at the tenth: one ask that fails would otherwise leave it with no page until a restart.
+    func testAnOwnerNodeWithNoSignInPageAsksAgainEveryTenPolls() {
+        let asks = (0...30).filter(MembershipNode.asksForSignInPage(atPoll:))
+        XCTAssertEqual(asks, [10, 20, 30])
     }
 
     /// The work ending first wins and cancels the wait, and a wait that ends first loses.

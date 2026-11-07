@@ -156,10 +156,11 @@ your own shell replaces it with nothing first:
 On macOS and Linux, it runs the command with `/bin/sh` in the environment of the person's
 login shell, which leaves out what only a terminal's shell loads: zsh, the macOS default,
 reads `~/.zprofile` but not `~/.zshrc`, and bash on Ubuntu and Debian skips what
-`~/.bashrc` sets up. So a tool set up only in `~/.zshrc` or `~/.bashrc` (nvm, pyenv)
-isn't found, nor one from a virtual environment activated in a terminal (run that from
-`.venv/bin`, above): for a simple command `publish` warns about it, and for any command
-`ovenlight logs <slug>` says command not found. Put the tool's directory first on `PATH`
+`~/.bashrc` sets up. The connector adds only `~/.local/bin`, at the end of that `PATH`,
+when the folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc`
+(nvm, pyenv) isn't found, nor one from a virtual environment activated in a terminal
+(run that from `.venv/bin`, above): for a simple command `publish` warns about it, and for
+any command `ovenlight logs <slug>` says command not found. Put the tool's directory first on `PATH`
 in the command, with the directory from `command -v node`, such as
 `ovenlight publish --slug recipes --run 'PATH=/path/to/node/bin:$PATH npm start'`.
 
@@ -451,7 +452,8 @@ While the computer is asleep or offline, Ovenlight shows each person a read-only
 the app, made by the connector from what that person opened. The owner gets one, and
 guests do once the owner allows it. The copy opens at the app's own address, so the page
 finds its storage as the person left it
-([app-contract.md](app-contract.md#keep-warm-copies)). For an app to work well in a copy:
+([the app contract](https://ovenlight.app/docs/app-contract#keep-warm-copies)). For an app
+to work well in a copy:
 
 - Decide what a page shows from the identity headers alone: the connector asks for a
   copy without the person's cookies, user agent or language. Tell Ovenlight's user agent
@@ -511,13 +513,13 @@ To let people share links and text from other apps on their phone into your app,
   on a link being in `url`: a phone's apps share as they like.
 - Use GET for text and links, and answer with a page that shows what arrived and lets the
   person save it, since a GET changes nothing
-  ([app-contract.md](app-contract.md#make-get-change-nothing)). The connector keeps no copy
-  of a GET to `action` with a query, or of the page that GET's own load is redirected to,
-  so it doesn't hold what was shared or ask for it again. The page a POST redirects to can
-  be kept, and so can a later load of any redirect's target, such as the phone coming back
-  to it. A phone's web view also caches pages as a browser does. So send
-  `Cache-Control: no-store` with any page that holds the words: the answer to `action`, the
-  redirect's target, and any other address your page puts them in.
+  ([the app contract](https://ovenlight.app/docs/app-contract#make-get-change-nothing)).
+  The connector keeps no copy of a GET to `action` with a query, or of the page that GET's
+  own load is redirected to, so it doesn't hold what was shared or ask for it again. The
+  page a POST redirects to can be kept, and so can a later load of any redirect's target,
+  such as the phone coming back to it. A phone's web view also caches pages as a browser
+  does. So send `Cache-Control: no-store` with any page that holds the words: the answer
+  to `action`, the redirect's target, and any other address your page puts them in.
 - A POST arrives with `Origin: null` and no `Referer`, so a same-origin or CSRF check has to
   let `action` through. Answer it with a 303 to a page that shows what arrived, so a reload
   or going back doesn't take it twice.

@@ -118,8 +118,8 @@ object NodeActionOverlay {
  * its connection needs, Can't Reach, or its launch placeholder. A page that asks for
  * `viewport-fit=cover` runs to the bottom and side edges; one that doesn't sits inside the cutout,
  * and runs under the gesture handle as on iOS, or above three-button navigation on its
- * background color. Back goes back in the page, then closes the app, shrinking toward [origin],
- * where its icon is (iOS's AppHostView).
+ * background color. Back goes back in the page while nothing covers it, then closes the app,
+ * shrinking toward [origin], where its icon is (iOS's AppHostView).
  */
 @Composable
 fun AppHostView(model: AppModel, app: WebApp, origin: TransformOrigin = TransformOrigin.Center, onClose: () -> Unit) {
@@ -165,7 +165,6 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
             page.detach()
         }
     }
-    val back = rememberAppBack(canGoBack = page.view::canGoBack, goBack = page.view::goBack, close = close)
     val tint = rememberStatusBarTint(app)
 
     val plain = LocalOvenColors.current.pageBackground
@@ -179,11 +178,11 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled) {
         ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected)
     }
+    val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
     // Behind three-button navigation: the page's background, or the covers' until it shows.
     val behindButtons = if (showing == Cover.None) color(look.background) ?: plain else plain
-    // The page takes nothing until it has loaded, or while the node's screen covers it:
-    // no touches, and TalkBack doesn't reach it either. The placeholder or overlay over it does.
-    val covered = !loaded || showing is Cover.Node
+    // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
+    val covered = showing.covers
     SystemBarIcons(band, behindButtons)
     Box(Modifier.backShrink(back, origin).fillMaxSize().background(color(look.background) ?: plain)) {
         // No page runs under the status bar or the handle, which lives in this band.
@@ -276,6 +275,18 @@ internal sealed interface Cover {
     data object Offline : Cover
     data class Error(val message: String) : Cover
     data class Node(val action: NodeActionOverlay.Action) : Cover
+
+    /**
+     * Whether Back goes back in the page: only while nothing covers it. Under a cover, Back closes
+     * the app, as the cover's Back to Apps does, and the page stays as the cover keeps it.
+     */
+    fun backInPage(canGoBack: () -> Boolean): Boolean = this == None && canGoBack()
+
+    /**
+     * Whether the page is out of reach, for TalkBack too: under the node's screen, a load error,
+     * or before it loads, the placeholder, You're offline or Can't reach.
+     */
+    val covers: Boolean get() = this != None
 
     companion object {
         /**

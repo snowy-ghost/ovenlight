@@ -244,7 +244,7 @@ object ConnectionCopy {
     const val aboutCantReach = "Show what this means"
     fun callsDetail(app: String, owner: String?, offline: Boolean): String {
         if (offline) return "This phone is offline, so $app can’t save or load anything until it’s back online. Ovenlight leaves the page as it is."
-        val whose = owner?.let { "$it’s computer" } ?: "Your computer"
+        val whose = if (owner == null) "Your computer" else computer(owner)
         return "$whose isn’t answering, so $app can’t save or load anything until it’s back. Ovenlight leaves the page as it is."
     }
 
@@ -280,9 +280,16 @@ object ConnectionCopy {
      * Why a name typed for a person, a group or a group's guest can't go: the connector
      * refuses it ([InviteLink.guestName]). Null for one it takes, or while nothing is typed.
      */
-    fun nameProblem(typed: String): String? =
-        if (typed.trimmingWhitespaceAndNewlines().isEmpty() || InviteLink.guestName(typed) != null) null else nameRefused
+    fun nameProblem(typed: String): String? {
+        val name = typed.trimmingWhitespaceAndNewlines()
+        return when {
+            name.isEmpty() || InviteLink.guestName(typed) != null -> null
+            name.startsWith("-") -> nameDash
+            else -> nameRefused
+        }
+    }
     const val nameRefused = "Try a shorter name, or one without hidden characters or “=?”."
+    const val nameDash = "Try a name that doesn’t start with “-”."
     const val nameTakenTitle = "Choose another name"
     fun nameTaken(name: String) = "Someone already joined as $name. Try another name, like adding a last initial."
     const val chooseName = "Choose a name"

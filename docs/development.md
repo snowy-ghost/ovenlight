@@ -31,11 +31,11 @@ in `connector/go.mod`.
   with state in `nodes/<slug>/` in the state directory (connector.md's
   [table](connector.md#what-it-installs) has it for each system). The commands the
   connector runs for apps are in `commands.json` beside the app list, and their Keep Warm
-  settings in `keep-warm.json`, each with the name and port of the app it was set for, so an
-  app published later under that slug with another name or port starts without it. A
-  rename or port change made by an older connector drops it too, but an off stays, since it
-  never keeps more. `publish` edits them all
-  and reloads the running connector over its control socket, as does `kill -HUP` on macOS and Linux.
+  settings in `keep-warm.json`, each with the name and port of the app it was set for. An
+  app published later under that slug with another name or port, or renamed or moved by an
+  older connector, starts without its setting unless that was off: an off stays, since it
+  never keeps more. `publish` edits them all and reloads the running connector over its
+  control socket, as does `kill -HUP` on macOS and Linux.
 - **Per-system code** sits in files named for it: `lock_*.go` (flock, or LockFileEx on
   Windows), `listen_*.go` (what listens on an app's port, for `doctor`),
   `internal/jsonfile/private_*.go` (files only you can read: mode 0600, or on Windows an
@@ -43,7 +43,8 @@ in `connector/go.mod`.
   while another process has the file open), `peer_*.go` (on Windows, refuses control
   connections from another user) and `supervise_*.go` (the process groups of the apps
   the connector runs).
-- **Global flags.** Commands take `--config <file>` and `--state <dir>`.
+- **Global flags.** Every command except `version` and `help` takes `--config <file>` and
+  `--state <dir>`.
 - **The service.** The launchd agent, systemd unit and scheduled task start
   `ovenlight run --service`, the only connector that updates itself, and only in a
   release build (`selfUpdating` in `connector/updater.go`,
@@ -77,7 +78,8 @@ OVENLIGHT_E2E_HEADSCALE="$(go env GOPATH)/bin/headscale" go -C connector test -t
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request, and weekly, on Linux
-and Windows: `go vet` (with and without the `e2e` tag), the tests (with `-race` on Linux)
+and Windows: `go vet` (with and without the `e2e` tag, and with the release build's tags
+from `scripts/release-connector.sh`), the tests (with `-race` on Linux)
 and `govulncheck`, then the install scripts as a user runs them: install, a killed
 connector restarting, reinstall and `uninstall --purge`. The install jobs then run the
 updater end to end, on macOS too, where the job also dry-runs the release scripts with
@@ -445,9 +447,11 @@ release on `android/core/go.mod`'s `go` line itself. On top of upstream it:
   `scripts/libtailscale`, which dials only the node's peers and the internet by the
   Android core's rules ([security.md](security.md#on-the-phone)), and runs its tests
   before each build;
-- builds against the `tailscale.com` that `android/core/go.mod` pins, in place of
-  libtailscale's own, and raises `golang.org/x` modules past what it requires when they
-  have security fixes;
+- builds every module it links, `tailscale.com` included, at the version
+  `android/core/go.mod` resolves, in place of libtailscale's own, so both phones link the
+  same versions, and ship-testflight's `govulncheck` of the framework covers what only the
+  iPhone reaches; it stops when the iPhone would link a module outside the core's module
+  graph, or needs one above the core's version;
 - adds a privacy manifest to the framework, which Apple requires of a framework that
   calls a required-reason API;
 - ends a node's waits for Up when it closes, and writes the stacks of every goroutine, with
@@ -816,8 +820,8 @@ node.
 From the repository's root:
 
 ```sh
-android/gradlew -p android :app:lintDebug :app:testDebugUnitTest
-go -C android/core test ./...
+android/gradlew -p android :app:lintDebug :app:lintRelease :app:testDebugUnitTest
+android/scripts/check-core.sh
 android/scripts/test-parity.sh
 ```
 
@@ -826,9 +830,10 @@ The JVM tests run the screens under Robolectric, and
 `connector/testdata/wire/`: a new file fails it until it has a case there.
 `test-parity.sh` fails when an iPhone test has no Android twin of the same name, outside
 a short list of exclusions, each with its reason. It reads the iPhone tests from
-this tree's HEAD, or the ref that `OVENLIGHT_SWIFT_SPEC` names. CI runs all three, with
-`go vet` and `govulncheck` for the core, a release bundle and `verify-bundle.sh` (see
-[Shipping on Google Play](#shipping-on-google-play)).
+this tree's HEAD, or the ref that `OVENLIGHT_SWIFT_SPEC` names. `check-core.sh` runs the
+core's Go checks as CI does: `gofmt`, the tests with `-race`, and `go vet` and
+`govulncheck` on the host and for android/arm64. CI runs all three, then a release bundle
+and `verify-bundle.sh` (see [Shipping on Google Play](#shipping-on-google-play)).
 
 The device tests need an emulator or phone with WebView 144 or later:
 `android/gradlew -p android :app:connectedDebugAndroidTest`. `android/e2e/e2e.sh` runs

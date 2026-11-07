@@ -176,11 +176,7 @@ class AppPage(
             pool.downloading.busy(this, busy)
             if (!busy && rendererGone) pool.replace(this, copyWhenGone)
         },
-        failed = { name ->
-            val app = this.context.applicationContext
-            val text = name?.let { app.getString(R.string.download_failed, it) } ?: app.getString(R.string.download_failed_file)
-            Toast.makeText(app, text, Toast.LENGTH_LONG).show()
-        },
+        failed = DownloadNotice(this.context.applicationContext)::say,
     )
 
     /** Its microphone and camera (PageCapture.kt). */
@@ -456,6 +452,17 @@ class AppPage(
     /** The address the share went to, which a reload must not send again. */
     private var sharedAddress: String? = null
 
+    /**
+     * Where in history the share's page, a redirect's included, landed (see [loadStart]): a later
+     * page at its address is an entry of its own, which Reload loads again. WebView's entries
+     * have no identity, so one that took its place after Back, at its address, counts as the
+     * share's: Reload loads the start page there, and never sends the share again.
+     */
+    private var sharedIndex: Int? = null
+
+    /** The share's page has started, and [sharedIndex] waits for it to finish. */
+    private var shareLanding = false
+
     /** A page has started since the share's load did, so what finishes now is no page it replaced. */
     private var shareCommitted = false
 
@@ -709,6 +716,7 @@ class AppPage(
         pendingShare?.let { request ->
             shareStarted = true
             sharedAddress = withoutFragment(request.url)
+            sharedIndex = null
             shareCommitted = false
             lostLoads = 0
             cameBack = null
@@ -716,14 +724,18 @@ class AppPage(
             return
         }
         val current = view.url?.takeIf { it != "about:blank" }
-        // The share's by the address it was asked at, which a redirect leaves behind.
-        val asked = view.copyBackForwardList().currentItem?.originalUrl?.let(::withoutFragment)
+        val history = view.copyBackForwardList()
+        // The share's by its address, or the one it was asked at, which a redirect leaves behind,
+        // and once it landed, by its place in history.
+        val asked = history.currentItem?.originalUrl?.let(::withoutFragment)
+        val onShare = sharedAddress != null && (current?.let(::withoutFragment) == sharedAddress || asked == sharedAddress) &&
+            sharedIndex.let { it == null || it == history.currentIndex }
         val page = returnTo
         when {
             page != null -> scope.launch { loadAnew(page) }
             // Never the share again: the start page instead. A page to open comes first, since
             // the page on screen can be a failed load's (see [failed]).
-            reload && firstPage == null && current != null && withoutFragment(current) != sharedAddress && asked != sharedAddress -> view.reload()
+            reload && firstPage == null && current != null && !onShare -> view.reload()
             else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
     }
@@ -1225,8 +1237,17 @@ class AppPage(
                     LiveLook.Probe -> {
                         val reach = if (nodeMayCarry) node.canReach(app) else Reach.Unreachable
                         if (mutableCalls.value.missedSince == null) return@launch
-                        if (reach != Reach.Unreachable) return@launch callsReached()
-                        mutableCalls.value = mutableCalls.value.lookMissed()
+                        when (reach) {
+                            Reach.Reached -> return@launch callsReached()
+                            // The owner stopped sharing it: Ovenlight takes the app away, as a look at the load does.
+                            // One still being claimed stays, and its calls go on failing until the claim.
+                            Reach.NotInvited -> {
+                                pool.guests.accessEnded(listOf(app))
+                                if (!pool.guests.isClaiming(app)) return@launch
+                                mutableCalls.value = mutableCalls.value.lookMissed()
+                            }
+                            Reach.Unreachable -> mutableCalls.value = mutableCalls.value.lookMissed()
+                        }
                     }
                     LiveLook.Wait -> if (start.elapsedNow() >= AppLoadGate.nodeTimeout) mutableCalls.value = mutableCalls.value.lookMissed()
                 }
@@ -1326,6 +1347,7 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            if (shareStarted && !shareCommitted) shareLanding = true
             shareCommitted = shareStarted
             val empty = url?.let(::withoutFragment) == clearingPage
             if (empty && (clearing != null || clearingLate)) {
@@ -1374,6 +1396,10 @@ class AppPage(
                 // The app-down page, or a lost load's error page, never counts, and Back never returns to it.
                 clearHistoryOnLoad = false
                 view.clearHistory()
+            }
+            if (shareLanding) {
+                shareLanding = false
+                sharedIndex = view.copyBackForwardList().currentIndex
             }
             val unloads = unloads
             // The history item's own, unless a next page has already taken its place.
@@ -1583,5 +1609,20 @@ class PageNavigations(private val clock: TimeSource = TimeSource.Monotonic) {
     companion object {
         const val LIMIT = 200
         val window = 10.seconds
+    }
+}
+
+/**
+ * A page's word that a download failed: the newest failure, one toast at a time, as the iPhone's
+ * notice shows. A page that keeps its downloads full raises no stream of toasts to show on after
+ * the person leaves, and a real failure among its refusals is still told.
+ */
+internal class DownloadNotice(private val context: Context) {
+    private var shown: Toast? = null
+
+    fun say(name: String?) {
+        val text = name?.let { context.getString(R.string.download_failed, it) } ?: context.getString(R.string.download_failed_file)
+        shown?.cancel()
+        shown = Toast.makeText(context, text, Toast.LENGTH_LONG).apply { show() }
     }
 }
