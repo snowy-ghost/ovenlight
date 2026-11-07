@@ -444,7 +444,7 @@ func TestRootWithAnotherHomeRefused(t *testing.T) {
 	// The folders the connector reads before HOME there, as su without - leaves them.
 	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
 		t.Setenv(name, other)
-		if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with "+name+" set to "+other+", which is another account's folder. That account's app commands would then run as root, so run this as yourself, without sudo." {
+		if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with "+name+" set to "+other+", which is another account's folder. That account's app commands would then run as root, so run this as yourself, not through sudo or su." {
 			t.Errorf("root with another %s: %v", name, err)
 		}
 		t.Setenv(name, "")

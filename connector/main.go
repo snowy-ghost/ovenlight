@@ -234,7 +234,7 @@ func rootWithAnotherHome(euid int) error {
 		if name == "HOME" {
 			return fmt.Errorf("this runs as root with HOME set to %s, which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo.", dir)
 		}
-		return fmt.Errorf("this runs as root with %s set to %s, which is another account's folder. That account's app commands would then run as root, so run this as yourself, without sudo.", name, dir)
+		return fmt.Errorf("this runs as root with %s set to %s, which is another account's folder. That account's app commands would then run as root, so run this as yourself, not through sudo or su.", name, dir)
 	}
 	return nil
 }
