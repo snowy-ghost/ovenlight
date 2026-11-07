@@ -55,9 +55,11 @@ WIN_PROFILE=snowyghost/ovenlight
 MACOS_MIN=13.0
 # ts_omit_webclient leaves out Tailscale's web client, which the connector doesn't use,
 # and the JavaScript bundle it embeds. ts_omit_cachenetmap keeps a node from starting on a
-# saved network map, which would hide a guest's removal from the tailnet. The notices are
-# listed with the same tags.
-BUILD_TAGS=ts_omit_webclient,ts_omit_cachenetmap
+# saved network map, which would hide a guest's removal from the tailnet. ts_omit_debug
+# drops the node's debug LocalAPI, pprof and debug HTTP handlers, and ts_omit_peerapiserver
+# the peer API, so an app's node serves guests nothing but the app. The notices are listed
+# with the same tags, and checkstamp refuses a build without the last three.
+BUILD_TAGS=ts_omit_webclient,ts_omit_cachenetmap,ts_omit_debug,ts_omit_peerapiserver
 
 unsigned=false
 while [[ "${1:-}" == --* ]]; do
@@ -210,10 +212,18 @@ pack() {
   fi
 }
 
-# checkstamp <binary>: refuses a binary that go didn't stamp as built from HEAD unchanged.
+# checkstamp <binary>: refuses a binary that go didn't stamp as built from HEAD unchanged,
+# or without the tags that keep guests to the app.
 checkstamp() {
-  local info
+  local info tags tag
   info="$(go version -m "$1")"
+  tags="$(awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }' <<< "$info")"
+  for tag in ts_omit_cachenetmap ts_omit_debug ts_omit_peerapiserver; do
+    case ",${tags#-tags=}," in
+      *,"$tag",*) ;;
+      *) refuse "$1 was built without $tag (tags: ${tags:-none})" ;;
+    esac
+  done
   if ! grep -qF "vcs.revision=$head" <<< "$info" || ! grep -qF vcs.modified=false <<< "$info"; then
     cat >&2 <<EOF
 go version -m doesn't show this build as $head with no changes.
