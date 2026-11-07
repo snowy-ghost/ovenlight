@@ -100,13 +100,13 @@ enum class AppLoadGate {
          * What a look for a live page's computer makes of the node, for the check as the page
          * comes back and the look after a call that missed ([AppPage.checkStillLive],
          * [AppPage.called]). Only a ready node on a phone that's online can tell whether the
-         * computer answers. Sign-in and approval end it: the node's own screen covers the page
-         * for them ([Cover.of]). Otherwise (the node starting, connecting, retrying with no
-         * computer answering yet, or failed, or the phone offline) the look waits, up to
-         * [nodeTimeout], before it counts.
+         * computer answers. Sign-in, approval and a stuck node end it: the node's own screen
+         * covers the page for them ([Cover.of]), and no waiting gets past it. Otherwise (the node
+         * starting, connecting, retrying with no computer answering yet, or failed another way,
+         * or the phone offline) the look waits, up to [nodeTimeout], before it counts.
          */
         fun liveLook(state: NodeState, online: Boolean): LiveLook = when {
-            state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval -> LiveLook.Stop
+            state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval || state.isStuck -> LiveLook.Stop
             state == NodeState.Ready && online -> LiveLook.Probe
             else -> LiveLook.Wait
         }

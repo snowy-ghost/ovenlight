@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks a release bundle against what Play and the plan require: the SDK level, the
 # Go core's three ABIs aligned to 16 KB pages and built without its debug handlers, peerAPI
-# server and saved netmap, the license notices, no advertising ID or media permissions, the
+# server and saved netmap, the license notices, no permission beyond those allowed here, the
 # camera and microphone not required, WebView metrics and Safe Browsing off, Firebase asleep
 # at launch and drawing no notification itself, and nothing backed up or transferred.
 # ship-play runs it as VERIFY_CMD, against the exact file it then uploads.
@@ -71,9 +71,20 @@ for notice in $notices; do
   [ -n "$(unzip -p "$aab" "base/assets/licenses/$notice")" ] || fail "no $notice in the bundle's notices"
 done
 
-if grep -E 'android:name="(com\.google\.android\.gms\.permission\.AD_ID|android\.permission\.READ_MEDIA_[A-Z_]*)"' "$manifest"; then
-  fail "the manifest asks for the permissions above"
-fi
+# AndroidManifest.xml's own, then those its libraries merge in: Firebase Messaging's, Play
+# Billing's and AndroidX's for its own broadcasts.
+allowed=(
+  android.permission.INTERNET android.permission.ACCESS_NETWORK_STATE android.permission.CAMERA
+  android.permission.RECORD_AUDIO android.permission.MODIFY_AUDIO_SETTINGS android.permission.USE_BIOMETRIC
+  android.permission.HIDE_OVERLAY_WINDOWS android.permission.POST_NOTIFICATIONS android.permission.RECEIVE_BOOT_COMPLETED
+  com.google.android.c2dm.permission.RECEIVE android.permission.WAKE_LOCK com.android.vending.BILLING
+  com.snowyghost.ovenlight.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+)
+asked="$(grep -oE '<uses-permission(-sdk-23)? [^>]*android:name="[^"]*"' "$manifest" | sed -E 's/.*android:name="([^"]*)"/\1/')" ||
+  fail "no permissions read from the manifest"
+for permission in $asked; do
+  [[ " ${allowed[*]} " == *" $permission "* ]] || fail "the manifest asks for $permission"
+done
 for feature in android.hardware.camera android.hardware.camera.autofocus android.hardware.microphone; do
   [ "$(attr "/manifest/uses-feature[@android:name='$feature']/@android:required")" = false ] || fail "$feature isn't declared optional"
 done

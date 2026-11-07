@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
         // Android 10's screen lock screen stops Ovenlight without the person leaving it: an
         // excursion. Asked for to unlock, it doesn't start the lock's clock; asked for again
         // before an invite or a removal, it does, as a picker does, until its answer (see onStart).
-        if (unlockPrompt.showingCredentialScreen) model.lifecycle.beginExcursion()
+        if (unlockPrompt.showingCredentialScreen) model.lifecycle.beginExcursion(forScreenLock = true)
         if (!unlockPrompt.showingCredentialScreen || unlockPrompt.confirming) lock.didEnterBackground()
         model.lifecycle.activityStopped()
     }

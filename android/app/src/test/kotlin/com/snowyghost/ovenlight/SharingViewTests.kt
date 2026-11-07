@@ -192,6 +192,16 @@ class SharingViewTests {
         assertEquals("Select", row.config[androidx.compose.ui.semantics.SemanticsActions.OnLongClick].label)
     }
 
+    /** Android only: People's menu offers Refresh, for keyboards and Switch Access, which can't pull. */
+    @Test
+    fun testPeoplesMenuRefreshes() {
+        show(state(), SharingPage.People)
+        composeRule.onNodeWithContentDescription("More").performClick()
+        composeRule.onNodeWithText("Refresh").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, refreshes)
+    }
+
     @Test
     fun testPeopleAndSharingListsEachComputersApps() {
         show(state())

@@ -108,34 +108,6 @@ func TestACloseInItsTimeLogsNothing(t *testing.T) {
 	}
 }
 
-// Ovenlight closes nodes together and again, so only a node's first close writes the stacks
-// from as it started, under the node's ID.
-func TestOnlyANodesFirstCloseLogsItsStartingStacks(t *testing.T) {
-	limit, sink := closeWatchAfter, closeSink
-	defer func() { closeWatchAfter, closeSink = limit, sink }()
-	closeWatchAfter = time.Millisecond
-	logged := make(chan string, 1000)
-	closeSink = func(line string) { logged <- line }
-	first, again := watchClose("first", false), watchClose("again", true)
-	defer first()
-	defer again()
-	seen := map[string]bool{}
-	for !seen["first: close is still waiting"] || !seen["again: close is still waiting"] {
-		select {
-		case line := <-logged:
-			seen[line] = true
-		case <-time.After(10 * time.Second):
-			t.Fatal("a hung close logged nothing under its node's ID")
-		}
-	}
-	if !seen["first: close is starting"] {
-		t.Error("the first close didn't log its starting stacks")
-	}
-	if seen["again: close is starting"] {
-		t.Error("the close of a closed node logged its starting stacks")
-	}
-}
-
 // Close hands the watch its node's ID and whether the node was already closed: a hung first
 // close logs the stacks from as it started, a second close of the same node doesn't.
 func TestNodeCloseWatchesItselfAndOnlyTheFirstLogsItsStartingStacks(t *testing.T) {

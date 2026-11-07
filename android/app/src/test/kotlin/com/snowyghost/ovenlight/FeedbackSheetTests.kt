@@ -4,10 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -57,18 +60,25 @@ class FeedbackSheetTests {
     /** Whether the sheet is composed: the lock takes it away, and its draft brings it back. */
     private var showing by mutableStateOf(true)
 
-    private fun show(app: WebApp, image: Bitmap? = null, draft: FeedbackDraft = FeedbackDraft(image, URI("https://recipe-box.tail1.ts.net/soup"))) {
+    private fun show(
+        app: WebApp,
+        image: Bitmap? = null,
+        draft: FeedbackDraft = FeedbackDraft(image, URI("https://recipe-box.tail1.ts.net/soup")),
+        accessibility: AccessibilityManager? = null,
+    ) {
         composeRule.setContent {
             // The app's scope, which outlives the sheet.
             val scope = rememberCoroutineScope()
-            Looked(look.value) {
-                if (showing) {
-                    FeedbackSheet(
-                        app, draft, density = 1f,
-                        send = { payload -> sent += payload; answer.await() },
-                        onDismiss = { dismissed += 1 },
-                        scope = scope,
-                    )
+            CompositionLocalProvider(LocalAccessibilityManager provides (accessibility ?: LocalAccessibilityManager.current)) {
+                Looked(look.value) {
+                    if (showing) {
+                        FeedbackSheet(
+                            app, draft, density = 1f,
+                            send = { payload -> sent += payload; answer.await() },
+                            onDismiss = { dismissed += 1 },
+                            scope = scope,
+                        )
+                    }
                 }
             }
         }
@@ -112,6 +122,27 @@ class FeedbackSheetTests {
         composeRule.mainClock.advanceTimeBy(1_500)
         composeRule.waitForIdle()
         assertEquals("closes 1.4 s after", 1, dismissed)
+    }
+
+    /** Sent stays up as long as the person's accessibility timeout asks, so TalkBack reads it before the sheet goes. */
+    @Test
+    fun testSentStaysForTheAccessibilityTimeout() {
+        show(
+            recipes,
+            accessibility = object : AccessibilityManager {
+                override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 10_000L
+            },
+        )
+        field.performTextInput("The soup page overlaps")
+        sendButton.performClick()
+        composeRule.waitUntil { sent.isNotEmpty() }
+        answer.complete(FeedbackResult.Sent)
+        composeRule.mainClock.advanceTimeBy(9_800)
+        composeRule.waitForIdle()
+        assertEquals("still showing it was sent", 0, dismissed)
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.waitForIdle()
+        assertEquals(1, dismissed)
     }
 
     /** Closing with a note asks before it's lost; with none, it closes at once. */

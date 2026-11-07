@@ -136,7 +136,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         title, onBack = if (selecting) stopSelecting else back, scroll = scroll, refresh = state.refresh,
         navigationIcon = if (selecting) R.drawable.ic_close else R.drawable.ic_arrow_back,
         navigationLabel = stringResource(if (selecting) R.string.people_done_selecting else R.string.back),
-        actions = {
+        actions = { refresh ->
             when {
                 working -> {
                     val label = stringResource(R.string.people_removing)
@@ -157,6 +157,10 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
                             DropdownMenuItem(text = { Text(stringResource(R.string.people_select)) }, onClick = {
                                 menu = false
                                 selecting = true
+                            })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.refresh)) }, onClick = {
+                                menu = false
+                                refresh()
                             })
                         }
                     }

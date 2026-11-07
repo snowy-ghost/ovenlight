@@ -475,9 +475,10 @@ private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () ->
  * A full-screen destination on the grouped background, which its top app bar shares, with a
  * back arrow (or [navigationIcon]) and [actions]. With [scroll] the content scrolls in a
  * centered column; without, it gets the bars' padding and scrolls itself. [refresh] adds a pull
- * to refresh, and Refresh on the title for TalkBack, which can't pull: the title is what it
- * reads first, and an action shows only on what it lands on. The title also names the pane for
- * TalkBack, since it replaces another screen in the same window.
+ * to refresh, and Refresh on the title for TalkBack, which can't pull, one swipe past Back: an
+ * action shows only on what it lands on. [actions] gets the same refresh, for an overflow menu
+ * that keyboards and Switch Access reach. The title also names the pane for TalkBack, since it
+ * replaces another screen in the same window.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -487,7 +488,7 @@ internal fun GroupedScreen(
     scroll: ScrollState? = null,
     @DrawableRes navigationIcon: Int = R.drawable.ic_arrow_back,
     navigationLabel: String = stringResource(R.string.back),
-    actions: @Composable RowScope.() -> Unit = {},
+    actions: @Composable RowScope.(refresh: () -> Unit) -> Unit = {},
     refresh: (suspend () -> Unit)? = null,
     paneTitle: String = title,
     content: @Composable (PaddingValues) -> Unit,
@@ -526,7 +527,7 @@ internal fun GroupedScreen(
                         Icon(painterResource(navigationIcon), contentDescription = navigationLabel)
                     }
                 },
-                actions = actions,
+                actions = { actions(onRefresh) },
                 colors = scrollingBarColors(background),
                 scrollBehavior = bar,
             )

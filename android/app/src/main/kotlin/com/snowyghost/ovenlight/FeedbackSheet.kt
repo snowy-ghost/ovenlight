@@ -58,6 +58,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -101,8 +102,9 @@ class FeedbackDraft(val screenshot: Bitmap?, val pageURL: URI?) {
 /**
  * Send feedback from the app menu, as a full-screen dialog: a note and, unless left out, what
  * the screen showed, [density] of its pixels to a dp. [send] posts the payload (FeedbackSender
- * in the app) in [scope], which outlives the dialog so a lock mid-send still records how it went;
- * once it's sent the dialog says so and closes after 1.4 s, and a failure shows under the note.
+ * in the app) in [scope], which outlives the dialog so a lock mid-send still records how it went.
+ * Once it's sent the dialog says so and closes after 1.4 s, or as long as the person's
+ * accessibility timeout asks, and a failure shows under the note.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,9 +149,11 @@ fun FeedbackSheet(
         haptics.performHapticFeedback(if (outcome == FeedbackResult.Sent) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
     }
     // Here rather than after the send, so a sheet the lock took away while it said so closes too.
+    // As long as the person's accessibility timeout asks, so TalkBack reads Sent before it goes.
+    val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(result) {
         if (result == FeedbackResult.Sent) {
-            delay(1_400)
+            delay(accessibility?.calculateRecommendedTimeoutMillis(1_400, containsText = true) ?: 1_400)
             onDismiss()
         }
     }
