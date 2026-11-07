@@ -12,7 +12,7 @@ import (
 // A folder its group may write into is its owner's alone when that group is their private
 // one, named after them, as Linux makes for each account, and not when it's shared, as a
 // Mac's staff is. One that others may write into never is.
-func TestCheckOwnFolderGroupWrite(t *testing.T) {
+func TestCheckFolderOfGroupWrite(t *testing.T) {
 	me, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +29,7 @@ func TestCheckOwnFolderGroupWrite(t *testing.T) {
 		if err := os.Chmod(dir, mode); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckOwnFolder(dir); (err == nil) != ok {
+		if err := CheckFolderOf(dir, os.Getuid()); (err == nil) != ok {
 			t.Errorf("mode %v, group %s, user %s: %v", mode, group.Name, me.Username, err)
 		}
 	}
