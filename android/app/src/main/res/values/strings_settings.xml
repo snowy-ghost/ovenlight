@@ -16,7 +16,7 @@
 
     <string name="settings_shared_with_you">Shared with you</string>
     <string name="settings_joining">Joining…</string>
-    <!-- An invite still joining: its app, then Joining… or why it failed. -->
+    <!-- An invite still joining: its app, then Joining… or why it stopped. -->
     <string name="settings_joining_app">%1$s · %2$s</string>
     <string name="settings_shared_footer">Leaving removes their apps and everything they stored on this phone.</string>
 

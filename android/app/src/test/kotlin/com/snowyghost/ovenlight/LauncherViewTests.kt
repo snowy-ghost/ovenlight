@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.app.Application
+import android.app.UiModeManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -28,6 +30,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -383,6 +386,18 @@ class LauncherViewTests {
         assertTrue(retried)
     }
 
+    /**
+     * As on the iPhone: the failed pill's Try again takes a tap 48 dp tall, though the pill draws
+     * smaller. Its touch bounds are the frame TalkBack gives it too.
+     */
+    @Test
+    fun testTheFailedPillsTryAgainTakesAWholeTap() {
+        show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Failed(ConnectionCopy.couldNotStart), retry = {}))
+        val retry = composeRule.onNode(hasText(ConnectionCopy.couldNotStart) and hasClickAction()).fetchSemanticsNode().touchBoundsInRoot
+        val tall = with(composeRule.density) { retry.height.toDp() }
+        assertTrue("Try again takes a tap $tall tall", tall >= 48.dp)
+    }
+
     /** Stuck, a retry does nothing, so the pill offers none, nor does the card over an app (below), and the message is whole even on a narrow phone. */
     @Test
     @Config(qualifiers = "w280dp-h915dp")
@@ -700,5 +715,23 @@ class LauncherViewTests {
         show(LauncherState(apps = apps, open = { opened += it }))
         tile("Garden Log").requestFocus().performKeyInput { pressKey(Key.Enter) }
         assertEquals(listOf(garden), opened)
+    }
+
+    /** Android only: the contrast setting reaches the theme, and the shared-by label, as it changes, not only as Ovenlight starts. */
+    @Test
+    fun testHighContrastFollowsTheSettingAsItChanges() {
+        lateinit var modes: UiModeManager
+        var high: Boolean? = null
+        composeRule.setContent {
+            modes = LocalContext.current.getSystemService(UiModeManager::class.java)
+            OvenlightTheme { high = LocalHighContrast.current }
+        }
+        assertEquals(false, high)
+        shadowOf(modes).setContrast(1f)
+        composeRule.waitForIdle()
+        assertEquals("the theme kept the contrast it started with", true, high)
+        shadowOf(modes).setContrast(0f)
+        composeRule.waitForIdle()
+        assertEquals("the theme kept higher contrast once it was turned down", false, high)
     }
 }

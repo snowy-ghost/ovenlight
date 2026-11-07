@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -209,11 +211,25 @@ fun ovenColors(dark: Boolean, highContrast: Boolean): OvenColors {
     return colors.copy(ember = if (dark) highContrastEmber.second else highContrastEmber.first)
 }
 
-/** Android 14's contrast setting at medium or above, iOS's increased contrast. */
-fun prefersHighContrast(context: Context): Boolean =
-    Build.VERSION.SDK_INT >= 34 && context.getSystemService(UiModeManager::class.java).contrast >= 0.5f
+/** Android 14's contrast setting at medium or above, iOS's increased contrast, kept current as the person changes it. */
+@Composable
+private fun rememberHighContrast(): Boolean {
+    if (Build.VERSION.SDK_INT < 34) return false
+    val context = LocalContext.current
+    val modes = remember(context) { context.getSystemService(UiModeManager::class.java) }
+    var contrast by remember(modes) { mutableFloatStateOf(modes.contrast) }
+    DisposableEffect(modes) {
+        val listener = UiModeManager.ContrastChangeListener { contrast = it }
+        modes.addContrastChangeListener(context.mainExecutor, listener)
+        onDispose { modes.removeContrastChangeListener(listener) }
+    }
+    return contrast >= 0.5f
+}
 
 val LocalOvenColors = staticCompositionLocalOf { lightOven }
+
+/** Whether the person asks for higher contrast, as OvenlightTheme reads it. */
+val LocalHighContrast = staticCompositionLocalOf { false }
 
 /** Web app icons take Apple's icon corner, since manifests draw their icons full bleed. */
 val AppIconShape = RoundedCornerShape(percent = 22)
@@ -260,8 +276,8 @@ object OvenType {
 @Composable
 fun OvenlightTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    val highContrast = prefersHighContrast(LocalContext.current)
-    androidx.compose.runtime.CompositionLocalProvider(LocalOvenColors provides ovenColors(dark, highContrast)) {
+    val highContrast = rememberHighContrast()
+    androidx.compose.runtime.CompositionLocalProvider(LocalOvenColors provides ovenColors(dark, highContrast), LocalHighContrast provides highContrast) {
         MaterialTheme(colorScheme = ovenColorScheme(dark, highContrast), typography = ovenTypography, shapes = ovenShapes, content = content)
     }
 }

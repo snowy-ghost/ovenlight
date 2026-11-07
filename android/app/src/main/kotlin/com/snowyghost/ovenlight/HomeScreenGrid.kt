@@ -79,7 +79,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -586,7 +585,7 @@ private fun AppTile(
             }
             app.sharedBy?.let { owner ->
                 // Over the light, secondary text stays faint, so higher contrast, and the dark, take the label's color.
-                val color = if (prefersHighContrast(LocalContext.current) || isSystemInDarkTheme()) label else colors.onSurfaceVariant
+                val color = if (LocalHighContrast.current || isSystemInDarkTheme()) label else colors.onSurfaceVariant
                 Text(ConnectionCopy.sharedBy(owner), style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

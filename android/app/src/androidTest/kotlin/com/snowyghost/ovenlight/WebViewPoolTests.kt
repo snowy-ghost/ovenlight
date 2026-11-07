@@ -23,6 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -136,6 +138,21 @@ class WebViewPoolTests {
         assertNotSame(stale, current)
         assertNull("made again, refused", current.node)
         pool.discard(funnel.id)
+    }
+
+    /**
+     * Android only: a view made on an app's old data store, as one asked for while Clear data
+     * carried the person over, gives way to one on its new store, rather than keeping the old
+     * store's sign-ins.
+     */
+    @Test
+    fun testANewDataStoreMakesTheViewAgain() = onMain {
+        val old = pool.page(direct)
+        val cleared = direct.copy(dataStoreID = UUID.randomUUID())
+        val current = pool.page(cleared)
+        assertNotSame("the view on the old data store was kept", old, current)
+        assertEquals(cleared.dataStoreID, current.app.dataStoreID)
+        pool.discard(direct.id)
     }
 
     @Test
@@ -2247,6 +2264,17 @@ class WebViewPoolTests {
         composeRule.runOnIdle { appOpen = true }
         composeRule.waitForIdle()
         assertFalse("a reopen from the launcher lifts it", onMain { replacement.edges.quiet })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /** Android only: an app opening is a pane, named for the app, so TalkBack says it as the launcher gives way. */
+    @Test
+    fun testAnOpenAppIsAPaneNamedForIt() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://pane.tail0000.ts.net/")) }
+        composeRule.setContent { OvenlightTheme { AppHostView(model, listed, onClose = {}) } }
+        composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, listed.name), useUnmergedTree = true).assertExists()
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }

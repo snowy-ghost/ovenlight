@@ -184,7 +184,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
     val covered = showing.covers
     SystemBarIcons(band, behindButtons)
-    Box(Modifier.backShrink(back, origin).fillMaxSize().background(color(look.background) ?: plain)) {
+    Box(Modifier.backShrink(back, origin).fillMaxSize().background(color(look.background) ?: plain).semantics { paneTitle = app.name }) {
         // No page runs under the status bar or the handle, which lives in this band.
         Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(ChromeHandleHeight))
         Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = ChromeHandleHeight)) {
@@ -192,15 +192,11 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 // The activity's context before the view joins its window, where WebView registers its
                 // component callbacks through it: they come off through the same context as it leaves,
                 // or the application would hold every page ever shown. Focused as it joins, so a
-                // keyboard reaches the page without a tap first, unless the node's screen covers it.
+                // keyboard reaches the page without a tap first, unless a cover is over it.
                 factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
                 // Above the soft keyboard, so the field being typed into stays in view on every Android.
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)),
-                update = {
-                    it.importantForAccessibility = if (covered) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                    // The page under the node's screen takes no keys, nor keeps its keyboard up.
-                    it.takeKeys(showing !is Cover.Node)
-                },
+                update = { it.coveredBy(showing) },
             )
             // Its background keeps an empty web view's white from showing as the covers fade.
             if (covered) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
@@ -255,15 +251,24 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     DownloadSheet(model, page)
 }
 
+/** The page under [showing]: under any cover, out of TalkBack's reach and taking no keys, as it takes no touches. */
+internal fun View.coveredBy(showing: Cover) {
+    importantForAccessibility = if (showing.covers) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    takeKeys(!showing.covers)
+}
+
 /**
- * Whether the page takes keys. One under the node's screen gives up its focus and its keyboard
- * (iOS's endEditing). It becomes focusable again once the screen goes, and a tap focuses it, as on iOS.
+ * Whether the page takes keys. One under a cover gives up its focus and its keyboard (iOS's
+ * endEditing), and has its focus back once the cover goes, so a keyboard reaches it again.
  */
 internal fun View.takeKeys(take: Boolean) {
     if (isFocusable == take) return
     isFocusable = take
     isFocusableInTouchMode = take
-    if (take) return
+    if (take) {
+        requestFocus()
+        return
+    }
     clearFocus()
     context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
 }

@@ -1,10 +1,10 @@
 package core
 
-// A close that hangs leaves nothing to go on but the log of the phone it happened on, so this
-// writes out where every goroutine is waiting as a node's first close starts, and again past
-// closeWatchAfter, as the iPhone's TailscaleKit does. Each line starts with the node's ID, as
-// nodes close together. The lines go to logcat in every build,
-// where a bug report keeps them. Nothing here goes over the network, and they carry function
+// A close that hangs leaves nothing to go on but the log of the phone it happened on, so past
+// closeWatchAfter this writes out where every goroutine was waiting as a node's first close
+// started, and where each is waiting now. Each line starts with the node's ID, as nodes close
+// together. A close that returns in its time writes nothing. The lines go to logcat in every
+// build, where a bug report keeps them. Nothing here goes over the network, and they carry function
 // names and source lines, nothing about the person.
 
 import (
@@ -22,21 +22,25 @@ var (
 	closeSink       = logClose
 )
 
-// watchClose starts the watch and returns what ends it. The first stacks are read here, before
-// the close moves them, which waits on nothing but the runtime, unless the node is already
-// closed. A close of a closed node is still watched, as it can wait behind a hung one. The
-// stacks are written on goroutines of their own, so a log that sticks can't hold a close up,
-// to the sink this close started with, which they never read again.
+// watchClose starts the watch and returns what ends it. The starting stacks are read here,
+// before the close moves them, which waits on nothing but the runtime, unless the node is
+// already closed. A close of a closed node is still watched, as it can wait behind a hung one.
+// The stacks are written on the watch's goroutine, so a log that sticks can't hold a close up,
+// to the sink this close started with, which it never reads again.
 func watchClose(id string, closed bool) (done func()) {
 	began := time.Now()
 	log := closeSink
 	sink := func(line string) { log(id + ": " + line) }
+	var starting string
 	if !closed {
-		go logStacks(sink, "close is starting", readStacks())
+		starting = readStacks()
 	}
 	var late atomic.Bool
 	watch := time.AfterFunc(closeWatchAfter, func() {
 		late.Store(true)
+		if starting != "" {
+			logStacks(sink, "close is starting", starting)
+		}
 		logStacks(sink, "close is still waiting", readStacks())
 	})
 	return func() {

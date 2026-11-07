@@ -311,15 +311,14 @@ android {
     }
 }
 
-// Internal testing uploads (decision 9), for ship-play: the service account's key file is
-// named by PLAY_CREDENTIALS, and the versionCode comes from Play, one past the
-// highest on any track. Without the variable the plugin's tasks stay off.
+// Only for the versionCode ship-play's bundleRelease takes from Play, one past the highest
+// on any track, with the service account's key file named by PLAY_CREDENTIALS. Without the
+// variable the plugin's tasks stay off. Uploads go through ship-play's own edit, never the
+// plugin's publish tasks, which would commit every change waiting in Play Console.
 play {
     val credentials = providers.environmentVariable("PLAY_CREDENTIALS").orNull
     enabled = credentials != null
     credentials?.let { serviceAccountCredentials = file(it) }
-    track = "internal"
-    defaultToAppBundles = true
     resolutionStrategy = ResolutionStrategy.AUTO
 }
 

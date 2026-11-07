@@ -20,6 +20,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -413,13 +414,16 @@ class MembershipNode(
      * Runs a start or stop after the one before. tsnet's close has no time limit, and only a new
      * process can safely replace a node that won't close: while it lingers it can still hold the
      * login's connection and write over the state, so nothing else opens that directory. Later
-     * steps keep their place behind it, running if it ever ends. Past [stuckAfterMillis] the state
-     * says to reopen Ovenlight until the step ends, and past [withinMillis] the caller goes on (null
-     * waits however long it takes). Both clocks stop while the phone sleeps, as delay does on Main,
-     * and count a stretch the cached-app freezer held Ovenlight for as one tick ([tick]).
-     * True if the step ended before its caller went on.
+     * steps keep their place behind it, running if it ever ends. Past [stuckAfterMillis] of the
+     * step's own, from when it starts, the state says to reopen Ovenlight until the step ends. Past
+     * [withinMillis] from the call the caller goes on (null waits however long it takes), and with
+     * [untilStuck] as soon as the state says it's stuck. Both clocks stop while the phone sleeps,
+     * as delay does on Main, and count a stretch the cached-app freezer held Ovenlight for as one
+     * tick ([tick]). True if the step ended before its caller went on.
      */
-    private suspend fun inOrder(withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, work: suspend () -> Unit): Boolean {
+    private suspend fun inOrder(
+        withinMillis: Long?, stuckAfterMillis: Long = STEP_LIMIT_MILLIS, untilStuck: Boolean = false, work: suspend () -> Unit,
+    ): Boolean {
         val step = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycle.withLock {
                 val watch = scope.launch {
@@ -434,8 +438,12 @@ class MembershipNode(
                 }
             }
         }
-        if (withinMillis != null) {
-            val limit = scope.launch { tick(withinMillis) }
+        val limit = when {
+            untilStuck -> scope.launch { state.first { it.isStuck } }
+            withinMillis != null -> scope.launch { tick(withinMillis) }
+            else -> null
+        }
+        if (limit != null) {
             try {
                 select {
                     step.onJoin {}
@@ -566,7 +574,7 @@ class MembershipNode(
         // own once the state is gone. However long a close before it takes: the state stays till then.
         // A start and a close, each given a step's time, and the logout its 5 seconds.
         val stuckAfter = STEP_LIMIT_MILLIS * 2 + 5_000
-        inOrder(withinMillis = stuckAfter.takeIf { untilStuck }, stuckAfterMillis = stuckAfter) {
+        inOrder(withinMillis = null, stuckAfterMillis = stuckAfter, untilStuck = untilStuck) {
             if (node == null) {
                 settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
                     generation += 1

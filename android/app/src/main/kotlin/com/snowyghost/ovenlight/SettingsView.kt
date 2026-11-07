@@ -78,6 +78,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -473,8 +475,9 @@ private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () ->
  * A full-screen destination on the grouped background, which its top app bar shares, with a
  * back arrow (or [navigationIcon]) and [actions]. With [scroll] the content scrolls in a
  * centered column; without, it gets the bars' padding and scrolls itself. [refresh] adds a pull
- * to refresh. Its title names the pane for TalkBack, since it replaces another screen in the
- * same window.
+ * to refresh, and Refresh on the title for TalkBack, which can't pull: the title is what it
+ * reads first, and an action shows only on what it lands on. The title also names the pane for
+ * TalkBack, since it replaces another screen in the same window.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -496,12 +499,28 @@ internal fun GroupedScreen(
     val bar = TopAppBarDefaults.pinnedScrollBehavior(
         rememberTopAppBarState(initialHeightOffsetLimit = -barHeight, initialContentOffset = -(scroll?.value ?: 0).toFloat()),
     )
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    val onRefresh = {
+        scope.launch {
+            refreshing = true
+            try {
+                refresh?.invoke()
+            } finally {
+                refreshing = false
+            }
+        }
+        Unit
+    }
+    val refreshLabel = stringResource(R.string.refresh)
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection).semantics { this.paneTitle = paneTitle },
         containerColor = background,
         topBar = {
             TopAppBar(
-                title = { Text(title) },
+                title = {
+                    Text(title, if (refresh == null) Modifier else Modifier.semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel) { onRefresh(); true }) })
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(painterResource(navigationIcon), contentDescription = navigationLabel)
@@ -521,7 +540,9 @@ internal fun GroupedScreen(
             val bottom = bars.calculateBottomPadding() + 16.dp
             if (refresh == null) return@Scaffold content(PaddingValues(start = start, top = top + 8.dp, end = end, bottom = bottom))
             // Below the bar, where the pull's indicator shows.
-            return@Scaffold Refreshable(refresh, Modifier.fillMaxSize().padding(top = top)) { content(PaddingValues(start = start, top = 8.dp, end = end, bottom = bottom)) }
+            return@Scaffold PullToRefreshBox(refreshing, onRefresh, Modifier.fillMaxSize().padding(top = top), contentAlignment = Alignment.TopCenter) {
+                content(PaddingValues(start = start, top = 8.dp, end = end, bottom = bottom))
+            }
         }
         // The keyboard shrinks the scrolling area, so the field being typed in scrolls into view above it.
         val modifier = Modifier.fillMaxSize().consumeWindowInsets(bars).imePadding().padding(start = start, top = top, end = end)
@@ -533,31 +554,8 @@ internal fun GroupedScreen(
             }
         }
         if (refresh == null) return@Scaffold Box(modifier, contentAlignment = Alignment.TopCenter) { column() }
-        Refreshable(refresh, modifier) { column() }
+        PullToRefreshBox(refreshing, onRefresh, modifier, contentAlignment = Alignment.TopCenter) { column() }
     }
-}
-
-/** Pull to refresh over [content], which scrolls. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Refreshable(refresh: suspend () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = {
-            scope.launch {
-                refreshing = true
-                try {
-                    refresh()
-                } finally {
-                    refreshing = false
-                }
-            }
-        },
-        modifier = modifier,
-        contentAlignment = Alignment.TopCenter,
-    ) { content() }
 }
 
 /**

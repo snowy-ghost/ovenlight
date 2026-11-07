@@ -72,8 +72,9 @@ class WebViewPool(
     fun page(app: WebApp): AppPage {
         pages[app.id]?.let { page ->
             // The app's route changed since its view was made (the owner's tailnet became
-            // known, or another one), or its renderer went: the view starts over through the right node.
-            if (Routing.mayLoad(page.node, nodes.node(app)) && !page.rendererGone) {
+            // known, or another one), its renderer went, or Clear data gave it a new data store
+            // while the person stayed: the view starts over through the right node, on its store.
+            if (Routing.mayLoad(page.node, nodes.node(app)) && !page.rendererGone && page.app.dataStoreID == app.dataStoreID) {
                 touch(app.id)
                 // Its name now, after a rename while it lived.
                 page.app = app

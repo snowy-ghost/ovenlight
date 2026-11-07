@@ -18,6 +18,8 @@
     <string name="ok">OK</string>
     <string name="cancel">Cancel</string>
     <string name="try_again">Try again</string>
+    <!-- TalkBack's action on a screen that refreshes with a pull. -->
+    <string name="refresh">Refresh</string>
     <string name="open">Open</string>
     <string name="close">Close</string>
     <string name="back">Back</string>

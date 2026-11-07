@@ -11,12 +11,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -453,6 +456,32 @@ class JoinViewsTests {
         state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
         inEveryLook(ConnectionCopy.joinedDetail("Riley", "Annie B"))
         composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    /** As on the iPhone: why a typed name waits is said to TalkBack as it shows, as the errors beside it are. */
+    @Test
+    fun testANameProblemIsSaidAsItShows() {
+        state = JoinState(knownName = { "Sam" })
+        show(JoinRequest(Result.success(invite.copy(to = "", group = true))))
+        composeRule.onNodeWithText(ConnectionCopy.nameDash).assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement(" -Sam")
+        val said = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasAnyDescendant(hasText(ConnectionCopy.nameDash))
+        composeRule.onNode(said, useUnmergedTree = true).assertExists()
+    }
+
+    /**
+     * As on the iPhone: the invite scanner's Cancel, its only way out, takes a tap 48 dp tall,
+     * not only one on its word. Its touch bounds are the frame TalkBack gives it too.
+     */
+    @Test
+    fun testTheScannersCancelTakesAWholeTap() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA)
+        state = JoinState(canScan = true)
+        show(JoinRequest())
+        tap("Scan invite code")
+        val cancel = composeRule.onNode(hasText("Cancel") and hasClickAction()).fetchSemanticsNode().touchBoundsInRoot
+        val tall = with(composeRule.density) { cancel.height.toDp() }
+        assertTrue("Cancel takes a tap $tall tall", tall >= 48.dp)
     }
 
     /** Android only: the name field starts with the one this phone has with the owner. */

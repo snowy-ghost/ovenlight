@@ -1283,12 +1283,13 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
 
   say "pilotlight: a fresh guest opens the invite with the connector stopped, and gets the starter copy"
   fresh_install $guest_token
+  before=$(asked $starter)
   a shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p $PKG -d '$link'" >/dev/null
   await_text 30 "Join Owen’s Recipes?" Join || { shot pilotlight-starter-failed; fail "the invite didn't ask to join: $(screen_text | tr '\n' '|')"; }
   tap_text Join
   start=$SECONDS
   await_text 120 "Open Recipes" || { shot pilotlight-starter-failed; fail "the invite didn't offer its starter copy: $(screen_text | tr '\n' '|')"; }
-  (( $(asked $starter) > 0 )) || fail "the starter copy didn't come from the relay"
+  (( $(asked $starter) > before )) || fail "the starter copy didn't come from the relay"
   note "Open Recipes $((SECONDS - start)) s after Join, the claim waiting: $(screen_text | grep -v '^Open Recipes$' | head -2 | tr '\n' '|')"
   shot pilotlight-starter-join
   tap_text "Open Recipes"
