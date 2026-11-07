@@ -23,15 +23,25 @@ import (
 // remembers the copy requests it was sent.
 type copyApp struct {
 	mu        sync.Mutex
-	copied    []http.Header     // the headers of each request marked as a copy's
-	asked     []string          // and "<user> <path>" of each
-	live      []http.Header     // and of every other
-	noStore   atomic.Bool       // / answers with no-store
-	rootMoved atomic.Bool       // / redirects to /home, which greets
-	relRef    atomic.Value      // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
-	down      atomic.Bool       // every path answers 503
-	refuses   string            // the user whose start page is 403
-	private   string            // the user whose / redirects to /private, which is no-store
+	copied    []http.Header // the headers of each request marked as a copy's
+	asked     []string      // and "<user> <path>" of each
+	live      []http.Header // and of every other
+	noStore   atomic.Bool   // / answers with no-store
+	rootMoved atomic.Bool   // / redirects to /home, which greets
+	relRef    atomic.Value  // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
+	down      atomic.Bool   // every path answers 503
+	refuses   string        // the user whose start page is 403
+	private   string        // the user whose / redirects to /private, which is no-store
+	// With now, the copies store's clock, noCopy is by Ovenlight-User-Id whether the user's
+	// copies end, as the store rules: / refused them refusalGrace apart, or led them to a
+	// no-store page. refusedAt is when / first refused them of late. unopened are the users
+	// whose copies went and who haven't opened / since, as the store records it answered, so
+	// their copy's / goes like any path, and a refusal neither ends it nor counts toward the
+	// grace.
+	now       func() time.Time
+	noCopy    map[string]bool
+	refusedAt map[string]time.Time
+	unopened  map[string]bool
 	fails     string            // the user every path answers 500
 	notesCSP  string            // when set, the Content-Security-Policy of every /notes/ page
 	hang      chan struct{}     // while set, every path waits for it to close
@@ -53,6 +63,25 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.live = append(a.live, r.Header.Clone())
 	}
 	refuses, fails, hang, after, csp, private := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP, a.private
+	if id, user := r.Header.Get("Ovenlight-User-Id"), r.Header.Get("Ovenlight-User"); a.now != nil && r.URL.Path == "/" && user != "" {
+		now, at := a.now(), a.refusedAt[id]
+		switch {
+		case r.Header.Get(copyHeader) == "":
+			if a.unopened[id] && user != refuses && user != private {
+				delete(a.unopened, id)
+				a.noCopy[id] = false
+			}
+		case user != refuses:
+			a.noCopy[id] = user == private
+			delete(a.refusedAt, id)
+		case a.unopened[id]:
+			a.noCopy[id] = false
+		case at.IsZero() || at.After(now): // a clock set back ages the refusal from now
+			a.refusedAt[id] = now
+		default:
+			a.noCopy[id] = now.Sub(at) >= 10*time.Minute
+		}
+	}
 	if a.hangFor != "" && r.Header.Get("Ovenlight-User") != a.hangFor {
 		hang = nil
 	}

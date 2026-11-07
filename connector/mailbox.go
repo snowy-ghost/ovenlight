@@ -462,8 +462,10 @@ func (d *daemon) mailboxRound() bool {
 		return false
 	}
 	defer r.finish()
-	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || len(r.drop) > 0 || len(r.unname) > 0 {
-		r.jobs = nil // a revocation's first try, and deletions, wait on no build: the builds go next round
+	// A revocation's first try, and deletions, wait on no build: the builds go next round.
+	// While the ledger rebuilds no index goes, so its deletions wait for the rebuild instead.
+	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || !r.rebuilding && (len(r.drop) > 0 || len(r.unname) > 0) {
+		r.jobs = nil
 	}
 	live, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -539,6 +541,12 @@ func (d *daemon) mailboxRound() bool {
 				r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !rb.Slots[t.key] })
 			}
 		}
+	}
+	if !slices.Equal(names, box.indexed) {
+		// No index the relay answered leaves them out yet, so the relay may still hold what
+		// they name: they leave the ledger once one does (the redesign doc's rebuild residual).
+		clear(r.drop)
+		clear(r.unname)
 	}
 	named()
 	lost := r.lost(set(missing))
@@ -1735,9 +1743,10 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 	if left >= 0 {
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
+		now = p.box.nowLocked(now)
 		newDay := day != p.box.writes.Day
 		pool := newDay || proofSum(r.proof) != p.box.writes.For
-		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !p.box.paceLocked(now).Equal(p.box.writes.PaceAt) {
+		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
 			p.box.writes.PaceAt, p.box.writes.PaceLeft = paceOf(now), left+1
 		}
 		save := pool || left <= 0 && p.box.writes.Left > 0 || computers != p.box.writes.Computers
@@ -1754,7 +1763,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		zero := false
-		if p.box.knowsLocked(now, r.proof) {
+		if p.box.knowsLocked(p.box.nowLocked(now), r.proof) {
 			zero = p.box.writes.Left == 1
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
@@ -1776,10 +1785,11 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, floors, known bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now = b.nowLocked(now)
 	if !b.knowsLocked(now, proof) {
 		return 0, 0, false, false
 	}
-	if at := b.paceLocked(now); !at.Equal(b.writes.PaceAt) {
+	if at := paceOf(now); !at.Equal(b.writes.PaceAt) {
 		// Taken at the pace's first copy, so revocations before it aren't charged to the pace
 		// while later ones are. A day's or proof's first answer starts the pace in store
 		// instead, with what was left before it, so the writes that heard it count in the
@@ -1788,7 +1798,7 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, fl
 		// left still bounds the day.
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
-	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace)
+	paces := max(int(dayEnd(now).Sub(b.writes.PaceAt)/mailboxPace), 1)
 	// The room for each other computer's owner and guest floors (see floor), two writes
 	// each a pace, a manifest and a start page, so that every computer of the purchase
 	// lasts to 00:00 as one would alone.
@@ -1797,16 +1807,17 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, fl
 	return share - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, room < b.writes.Left, true
 }
 
-// paceLocked is the pace the budget is in at now, in the relay's time: now's, but never
-// the one before the pace it last began, so a relay clock that steps back across a pace's
-// start begins neither that pace nor, once it comes forward, this one again, each with a
-// share and floors of its own. A step back further is the relay's clock set right, and
-// now's pace begins. b.mu is held.
-func (b *mailboxState) paceLocked(now time.Time) time.Time {
-	if at := paceOf(now); !at.Add(mailboxPace).Equal(b.writes.PaceAt) {
+// nowLocked is the relay's time at now as the ledger reads it, the one instant its day and
+// pace both come from: now, but never in the pace before the one the budget last began,
+// where it is that pace's start. So a relay clock that steps back across a pace's start
+// begins neither that pace nor, once it comes forward, this one again, each with a share
+// and floors of its own, and stays in that pace's day, the next day's first pace's too. A
+// step back further is the relay's clock set right, and now's pace begins. b.mu is held.
+func (b *mailboxState) nowLocked(now time.Time) time.Time {
+	if at := b.writes.PaceAt; now.Before(at) && !now.Before(at.Add(-mailboxPace)) {
 		return at
 	}
-	return b.writes.PaceAt
+	return now
 }
 
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
@@ -1845,12 +1856,12 @@ func proofSum(proof string) string {
 func (b *mailboxState) floor(now time.Time, guest bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return !b.wentAt(guest).Equal(b.paceLocked(now))
+	return !b.wentAt(guest).Equal(paceOf(b.nowLocked(now)))
 }
 
 func (b *mailboxState) went(now time.Time, guest bool) {
 	b.mu.Lock()
-	at, pace := b.wentAt(guest), b.paceLocked(now)
+	at, pace := b.wentAt(guest), paceOf(b.nowLocked(now))
 	floor := !at.Equal(pace)
 	*at = pace
 	b.mu.Unlock()
@@ -1895,7 +1906,7 @@ func (b *mailboxState) wentAt(guest bool) *time.Time {
 
 func (b *mailboxState) short(now time.Time) {
 	b.mu.Lock()
-	b.shortAt = now
+	b.shortAt = b.nowLocked(now)
 	b.mu.Unlock()
 }
 
@@ -1913,6 +1924,7 @@ func dayEnd(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add
 func (b *mailboxState) copies(now time.Time, proof string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now = b.nowLocked(now)
 	switch {
 	case !b.knowsLocked(now, proof):
 		return ""
