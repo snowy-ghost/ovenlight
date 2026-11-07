@@ -8,6 +8,13 @@
 # tailnet, offline, until you remove them in the admin console).
 set -euo pipefail
 
+# The connector runs as you, so under sudo this would look for root's. On a Mac it runs
+# in your login session, which root has none of.
+if [ "$(id -u)" = 0 ] && { [ -n "${SUDO_USER:-}" ] || [ "$(uname -s)" = Darwin ]; }; then
+  echo "uninstall.sh: run it as your own user, without sudo: the connector runs as you" >&2
+  exit 1
+fi
+
 # First the connector tells Pilot Light's relay to stop watching this computer, which a
 # stop alone leaves watching, so no sleep alert follows. With none running, the command
 # tells it itself. An older connector has nothing to say.

@@ -7,6 +7,13 @@
 # the updater's state are kept.
 set -euo pipefail
 
+# The connector runs as you, so sudo would install it for root. On a Mac it runs in your
+# login session, which root has none of.
+if [ "$(id -u)" = 0 ] && { [ -n "${SUDO_USER:-}" ] || [ "$(uname -s)" = Darwin ]; }; then
+  echo "install.sh: run it as your own user, without sudo: the connector runs as you" >&2
+  exit 1
+fi
+
 here="$(cd "$(dirname "$0")" && pwd)"
 link="$HOME/.local/bin/ovenlight"
 os="$(uname -s)"

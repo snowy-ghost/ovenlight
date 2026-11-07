@@ -183,6 +183,40 @@ exit 0
 	}
 }
 
+// Under sudo, install.sh and uninstall.sh refuse before they write anything, as the
+// connector runs as its owner, and on a Mac in their login session.
+func TestInstallScriptsRefuseSudo(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs bash, and a Mac or Linux")
+	}
+	for _, system := range []string{"Darwin", "Linux"} {
+		for _, script := range []string{"install.sh", "uninstall.sh"} {
+			dir := t.TempDir()
+			home, release, stubs := filepath.Join(dir, "home"), filepath.Join(dir, "release"), filepath.Join(dir, "stubs")
+			for _, d := range []string{home, release} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			copyFile(t, script, filepath.Join(release, script))
+			writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\necho "+system+"\n")
+			writeExec(t, filepath.Join(stubs, "id"), "#!/bin/sh\n[ \"$1\" = -u ] && echo 0 && exit 0\nexec /usr/bin/id \"$@\"\n")
+			for _, name := range []string{"launchctl", "systemctl", "loginctl", "plutil", "go"} {
+				writeExec(t, filepath.Join(stubs, name), "#!/bin/sh\nexit 0\n")
+			}
+			cmd := exec.Command("bash", filepath.Join(release, script))
+			cmd.Env = []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C", "SUDO_USER=sam"}
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "without sudo") {
+				t.Errorf("%s/%s under sudo: %v\n%s", system, script, err, out)
+			}
+			if entries, _ := os.ReadDir(home); len(entries) > 0 {
+				t.Errorf("%s/%s under sudo wrote %s", system, script, entries[0].Name())
+			}
+		}
+	}
+}
+
 func containsAny(s string, words []string) bool {
 	for _, w := range words {
 		if strings.Contains(s, " "+w) {
