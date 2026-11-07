@@ -212,7 +212,8 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		if e != nil {
 			if e.RetryAfter > 0 {
-				w.Header().Set("Retry-After", fmt.Sprint(int(e.RetryAfter/time.Second)))
+				// Whole seconds, rounded up as the relay does (relay src/purchase.ts)
+				w.Header().Set("Retry-After", fmt.Sprint(int((e.RetryAfter+time.Second-1)/time.Second)))
 			}
 			w.WriteHeader(e.Status)
 			json.NewEncoder(w).Encode(map[string]string{"error": e.Message, "code": e.Code})

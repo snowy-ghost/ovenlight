@@ -989,7 +989,6 @@ func (m *sim) put(name, proof string, object []byte) {
 		}
 	default:
 		m.bodies, m.retry = m.bodies+1, ""
-		m.clock.add(m.slow)
 	}
 	kept := (strings.HasPrefix(name, push.BoxManifest+"/") || strings.HasPrefix(name, push.BoxStarter+"/")) && len(object) <= 1<<10
 	w.counts = m.mode == "" || m.mode == "full" || m.mode == "lose" || m.mode == "spent" && kept
@@ -1000,6 +999,12 @@ func (m *sim) put(name, proof string, object []byte) {
 	w.refused, w.kept = over && !roomed, over && roomed
 	if w.kind == "body" && w.refused {
 		w.cost, m.bodies, m.copyID = m.bodies, 0, m.copyID+1 // a copy the cap cut short spent the bodies it sent
+	}
+	// The relay turns a write past the day's cap away on its headers, before the body comes
+	// (relay src/index.ts, its admission ahead of the write), so its 429's Date is the instant
+	// its Retry-After counts from: only a body it takes takes upload time.
+	if w.kind == "body" && !w.refused {
+		m.clock.add(m.slow)
 	}
 	// Before any answer since it started, the connector reads the day by its own clock
 	// (relayNowLocked), and a copy on a day it has no word of goes alone: on a computer
