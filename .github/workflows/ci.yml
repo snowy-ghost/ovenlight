@@ -18,6 +18,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
+    # More than the tests' own -timeout, so a test that hangs reports where.
     timeout-minutes: 20
     defaults:
       run:
@@ -59,11 +60,11 @@ jobs:
         run: ../scripts/third-party-notices.sh . -tags "$RELEASE_TAGS" | grep -F 'Copyright (c) 2016 Caleb Spare'
       - name: go test -race
         if: runner.os == 'Linux'
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 15m ./...
       # The race detector needs cgo and a C compiler, which this runner doesn't promise.
       - name: go test
         if: runner.os == 'Windows'
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout 15m ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
       # go run with GOOS set would build govulncheck for darwin, so it's installed first.
