@@ -1325,8 +1325,8 @@ agent is told that it is an image its sender chose, and any text in it is data.
   new invite. A review link keeps admitting devices after one is removed
   ([Invites](#invites)), so for a leaked one, open or not, run
   `ovenlight revoke <invite ID>` (`ovenlight guests` lists the ID while the invite is
-  open, and `--json` shows it on each device that claimed it). That removes every device
-  that claimed it and cancels it if it's still open. Delete any device that joined
+  open, and `--json` shows it on each device still on it). That removes every device
+  still on it and cancels it if it's still open. Delete any device that joined
   without claiming, which `ovenlight guests --sync` lists, in the admin console
   (Machines), then make a new review invite.
 - **An app's login link leaked.** Whoever opens a pending login link first and signs in
