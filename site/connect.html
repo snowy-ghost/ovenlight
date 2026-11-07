@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The box's address and its sign-in code are in this page's fragment (#...), which
+     browsers never send to a server. The same policy as the join page: only connect.js
+     runs (named by URL, since 'self' would also allow scripts Cloudflare injects from
+     /cdn-cgi/), and nothing may be fetched, beaconed or posted. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://ovenlight.app/connect.js; style-src 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Connect Claude to your box</title>
+<!-- Reached only from a box page in Ovenlight, not from search. -->
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#faf5ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#19110d" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<style>
+  /* The CSP allows inline styles only, so this page carries its own copy of the
+     site's tokens (style.css), as the join page does. */
+  :root {
+    color-scheme: light dark;
+    --bg: #faf5ee; --paper: #fffcf7; --ink: #231711; --ink-body: #3b2c23; --ink-soft: #6b5a4e;
+    --line: #e7dacb; --ember: #a8400c; --on-ember: #fffcf7; --link: #a8400c;
+    --shadow: 74, 34, 10;
+    --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #19110d; --paper: #241913; --ink: #f8eee4; --ink-body: #e8dbcf; --ink-soft: #b9a596;
+      --line: #3b2b21; --ember: #dc6c28; --on-ember: #19110d; --link: #ec9256;
+      --shadow: 0, 0, 0;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    background: var(--bg); color: var(--ink-body);
+    font-family: var(--sans); font-size: 1.0625rem; line-height: 1.55;
+    -webkit-font-smoothing: antialiased; overflow-x: hidden;
+  }
+  a { color: var(--link); text-underline-offset: 0.18em; }
+  :focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  .wrap { width: 100%; max-width: 30rem; margin: 0 auto; padding: 0 1rem; }
+  header.site .wrap { display: flex; align-items: center; min-height: 4rem; }
+  .brand { display: inline-flex; align-items: center; gap: 0.6rem; color: var(--ink); }
+  .brand img { width: 1.75rem; height: 1.75rem; }
+  .brand-name { font-family: var(--serif); font-weight: 600; font-size: 1.1875rem; letter-spacing: -0.01em; }
+  .brand-by { color: var(--ink-soft); font-size: 0.875rem; }
+  main { flex: 1; padding: 1rem 0 3rem; }
+  .card {
+    padding: 1.75rem 1.25rem; border-radius: 1.75rem;
+    background: var(--paper); border: 1px solid var(--line);
+    box-shadow: 0 1.5rem 3rem -1.5rem rgba(var(--shadow), 0.3);
+  }
+  h1, h2 { font-family: var(--serif); font-weight: 600; color: var(--ink); letter-spacing: -0.01em; text-wrap: balance; }
+  h1 { font-size: clamp(1.625rem, 1.3rem + 1.6vw, 2rem); line-height: 1.2; margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+  h2 { font-size: 1.25rem; line-height: 1.3; margin: 2rem 0 0.25rem; }
+  p { margin: 0.75rem 0 0; text-wrap: pretty; }
+  .note { font-size: 0.9375rem; color: var(--ink-soft); }
+  .btn {
+    display: block; width: 100%; margin: 1rem 0 0; padding: 0.95rem 1.25rem; border-radius: 999px;
+    font-weight: 600; font-size: 1.0625rem; text-decoration: none; text-align: center;
+  }
+  .primary { background: var(--ember); color: var(--on-ember); }
+  .secondary { background: var(--bg); color: var(--ink); border: 1px solid var(--line); margin-top: 0.6rem; }
+  .btn:active { transform: translateY(1px); }
+  /* The code shows as two groups of three by spacing alone, so a copy of it has no space
+     in it for the sign-in field to refuse. */
+  .code { color: var(--ink); font-size: 1.25rem; letter-spacing: 0.06em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .code span + span { margin-left: 0.45em; }
+  .ideas { list-style: none; margin: 1rem 0 0; padding: 0; }
+  footer.site { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 0.875rem; }
+  footer.site .wrap { padding-top: 1.5rem; padding-bottom: 2.5rem; }
+  footer.site a { color: var(--ink-soft); }
+</style>
+</head>
+<body>
+<header class="site">
+  <div class="wrap">
+    <div class="brand"><img src="/icon.svg" width="28" height="28" alt=""><span class="brand-name">Ovenlight</span><span class="brand-by">by Snowy Ghost</span></div>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <div class="card">
+      <h1 id="title">Connect Claude to your box</h1>
+
+      <div id="connect" hidden>
+        <h2>1. Add Ovenlight to Claude</h2>
+        <a class="btn primary" id="add" href="https://claude.ai/">Add to Claude</a>
+        <p>Claude's app opens with the Ovenlight connector filled in. Tap Add, then Connect, and if your phone asks, tap Continue. <span id="code-line">When the sign-in page asks for your code, type <strong class="code" id="code"></strong>. It works for 5 minutes.</span><span id="code-gone" hidden>That code ran out. If Claude's sign-in page didn't take it, go back to your box page in Ovenlight and tap Connect Claude for a new one.</span></p>
+        <p class="note">No Claude app yet? Get it and sign in, then go back to your box page in Ovenlight and tap Connect Claude for a new code.</p>
+        <p class="note">Claude asks before it uses each of the box's tools. For guide, read, status, logs and feedback_list, which only look, you can choose Always allow. For the rest, choose Allow once, so Claude asks before each change.</p>
+
+        <h2>2. Tell Claude what to make</h2>
+        <p>Tap one to open Claude with the message written, then send it.</p>
+        <ul class="ideas">
+          <li><a class="btn secondary" data-idea="daily" href="https://claude.ai/new">Daily question for two</a></li>
+          <li><a class="btn secondary" data-idea="pick" href="https://claude.ai/new">Pick for us</a></li>
+          <li><a class="btn secondary" data-idea="score" href="https://claude.ai/new">Head-to-head scoreboard</a></li>
+          <li><a class="btn secondary" data-idea="iou" href="https://claude.ai/new">Our IOU ledger</a></li>
+          <li><a class="btn secondary" data-idea="else" href="https://claude.ai/new">Something else</a></li>
+        </ul>
+        <p class="note">The box can't reach other online services, so pick an idea that doesn't need one.</p>
+        <p class="note">The first time, Claude shows a code to finish connecting. Type it on your box page in Ovenlight, then tell Claude it's done.</p>
+      </div>
+
+      <div id="fix" hidden>
+        <a class="btn primary" id="open-claude" href="https://claude.ai/new">Open Claude</a>
+        <p>Claude opens with the message written. Add what you see going wrong, then send it.</p>
+      </div>
+
+      <p id="broken" hidden>This link is missing your box. Go back to your box page in Ovenlight and tap the same button again.</p>
+    </div>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <p>To report abuse of a trial box, email <a href="mailto:abuse@snowyghost.com">abuse@snowyghost.com</a>.</p>
+  </div>
+</footer>
+<script src="/connect.js"></script>
+</body>
+</html>
