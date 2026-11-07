@@ -56,6 +56,51 @@ func TestPrivateDirKeepsOutLowIntegrity(t *testing.T) {
 	}
 }
 
+// A directory that has its label already isn't labeled again, since setting one walks
+// everything the directory holds: a file whose label was taken away keeps it off.
+func TestLabelPrivateSkipsWhenSet(t *testing.T) {
+	dir := t.TempDir()
+	if err := LabelPrivate(dir); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "copy.json")
+	if err := WriteFile(file, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	path, err := windows.UTF16PtrFromString(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(path, windows.READ_CONTROL|windows.WRITE_OWNER, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := windows.SecurityDescriptorFromString("S:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Set on the handle, which passes nothing on and takes nothing from the directory.
+	err = windows.SetKernelObjectSecurity(h, windows.LABEL_SECURITY_INFORMATION, none)
+	windows.CloseHandle(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelOf := func() string {
+		sd, err := windows.GetNamedSecurityInfo(file, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sd.String()
+	}
+	before := labelOf()
+	if err := LabelPrivate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if after := labelOf(); after != before {
+		t.Errorf("the file's label went from %q to %q: the directory was labeled again", before, after)
+	}
+}
+
 // lowerIntegrity drops this process's token to low integrity, as a sandbox runs it.
 func lowerIntegrity() error {
 	var token windows.Token

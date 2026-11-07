@@ -89,10 +89,11 @@ func TestProcessTree(t *testing.T) {
 	}
 }
 
-// An elevated connector, as Task Scheduler runs it, starts its apps with a standard token.
+// An elevated connector, as Task Scheduler runs it, starts its apps with a standard token,
+// which the connector doesn't take for a sandbox's.
 func TestStandardToken(t *testing.T) {
 	if os.Getenv("OVENLIGHT_TEST_TOKEN") == "1" {
-		fmt.Println(describeToken(windows.GetCurrentProcessToken()))
+		fmt.Printf("%s, sandbox %q\n", describeToken(windows.GetCurrentProcessToken()), ownSandbox())
 		return
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -105,7 +106,7 @@ func TestStandardToken(t *testing.T) {
 	cmd := shellCommand(`"` + exe + `" -test.run=TestStandardToken$`)
 	cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_TOKEN=1")
 	out, err := cmd.CombinedOutput()
-	if want := "elevated false, Administrators deny-only, integrity S-1-16-8192"; err != nil || !strings.Contains(string(out), want) {
+	if want := `elevated false, Administrators deny-only, integrity S-1-16-8192, sandbox ""`; err != nil || !strings.Contains(string(out), want) {
 		t.Errorf("the app's token: %s (%v), want %s", out, err, want)
 	}
 }

@@ -60,11 +60,15 @@ func checkPeer(conn net.Conn) error {
 	if err != nil {
 		return err
 	}
+	restricted, err := token.IsRestricted()
+	if err != nil {
+		return err
+	}
 	integrity, err := tokenIntegrity(token)
 	if err != nil {
 		return err
 	}
-	return peerRefusal(peer.User.Sid.Equals(me.User.Sid), appContainer, integrity)
+	return peerRefusal(peer.User.Sid.Equals(me.User.Sid), appContainer, restricted, integrity)
 }
 
 // ownSandbox names the sandbox this process runs in (sandboxKind), or returns "" for none
@@ -75,11 +79,15 @@ func ownSandbox() string {
 	if err != nil {
 		return ""
 	}
+	restricted, err := token.IsRestricted()
+	if err != nil {
+		return ""
+	}
 	integrity, err := tokenIntegrity(token)
 	if err != nil {
 		return ""
 	}
-	return sandboxKind(appContainer, integrity)
+	return sandboxKind(appContainer, restricted, integrity)
 }
 
 // tokenIntegrity returns the RID of the token's mandatory integrity level (for example

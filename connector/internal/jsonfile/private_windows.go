@@ -88,13 +88,19 @@ func LabelPrivate(dir string) error {
 // read only from medium integrity up. The label is protected, so the private parent's,
 // set again, doesn't pass over it, and what dir holds takes it.
 func LabelReadable(dir string) error {
-	return label(dir, "S:(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION|windows.PROTECTED_SACL_SECURITY_INFORMATION)
+	return label(dir, "S:P(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION|windows.PROTECTED_SACL_SECURITY_INFORMATION)
 }
 
+// label gives dir the label sddl, unless dir has it already: Windows passes a label set on
+// a directory on to everything it holds, a walk of the whole tree at every start.
 func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return err
+	}
+	// Windows reads back a label it set with the auto-inherited flag (AI), which it adds.
+	if had, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION); err == nil && strings.Replace(had.String(), "AI(", "(", 1) == sd.String() {
+		return nil
 	}
 	sacl, _, err := sd.SACL()
 	if err != nil {
