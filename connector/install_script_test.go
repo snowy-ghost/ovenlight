@@ -26,7 +26,7 @@ func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	}
 	for _, system := range []string{"Darwin", "Linux"} {
 		for _, script := range []string{"install.sh", "uninstall.sh"} {
-			for _, service := range []string{"foreign", "foreign-state", "elsewhere", "own", "none"} {
+			for _, service := range []string{"foreign", "foreign-state", "elsewhere", "own", "own-link", "none"} {
 				if service == "foreign-state" && system != "Linux" {
 					continue
 				}
@@ -63,6 +63,11 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	switch service {
 	case "own":
 		running = own
+	case "own-link": // this install's binary, named through a link to this home
+		running = installed(filepath.Join(dir, "home link"))
+		if err := os.Symlink(home, filepath.Join(dir, "home link")); err != nil {
+			t.Fatal(err)
+		}
 	case "foreign":
 		running = installed(filepath.Join(dir, "other home"))
 	case "foreign-state":
@@ -70,7 +75,7 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	case "elsewhere":
 		running = filepath.Join(dir, "opt/other/ovenlight")
 	}
-	foreign := service != "own" && service != "none"
+	foreign := service != "own" && service != "own-link" && service != "none"
 	// Each home's config, the config folder the Linux unit names, and the other home's link
 	// to its binary.
 	mine, theirs := filepath.Join(home, ".config/ovenlight"), filepath.Join(dir, "other home", ".config/ovenlight")
