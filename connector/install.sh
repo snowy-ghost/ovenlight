@@ -17,6 +17,20 @@ fi
 here="$(cd "$(dirname "$0")" && pwd)"
 link="$HOME/.local/bin/ovenlight"
 os="$(uname -s)"
+# The service's unit or plist names its paths as HOME (and on Linux the XDG folders) spell
+# them, so a character that sed, systemd or the plist's XML reads as its own is refused
+# before anything is written.
+bad='[|&\\%$"<>]'
+vars=HOME
+if [ "$os" = Linux ]; then vars="HOME XDG_STATE_HOME XDG_CONFIG_HOME"; fi
+for v in $vars; do
+  case "${!v:-}" in
+  *$bad* | *$'\n'*)
+    echo "install.sh: $v holds one of | & \\ % \$ \" < > or a line break, which the connector's service can't name in its paths. This install changed nothing. Set $v to a folder without them and run it again." >&2
+    exit 1
+    ;;
+  esac
+done
 # Printed for the reader, so ~ stays literal.
 # shellcheck disable=SC2088
 case "$os" in
