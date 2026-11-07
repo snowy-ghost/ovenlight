@@ -1031,6 +1031,12 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func
 // hexColor matches the theme colors Ovenlight reads: #rgb and #rrggbb.
 var hexColor = regexp.MustCompile(`^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
+// readsTheme is whether the phones read color as a theme color, as both parse it: at most
+// 16 bytes, trimmed of tabs and spaces (Unicode Zs) but not line breaks, then hexColor.
+func readsTheme(color string) bool {
+	return len(color) <= 16 && hexColor.MatchString(strings.TrimFunc(color, func(r rune) bool { return r == '\t' || unicode.Is(unicode.Zs, r) }))
+}
+
 func themeCheck(site SiteManifest, quote func(string) string) Check {
 	const fix = `Add "theme_color": "#rrggbb" to the web manifest, or <meta name="theme-color" content="#rrggbb"> to the home page.`
 	switch {
@@ -1038,7 +1044,7 @@ func themeCheck(site SiteManifest, quote func(string) string) Check {
 		return Check{ID: "theme-color", Status: statusWarn,
 			Message: `the app has no theme color, in the manifest's theme_color or a <meta name="theme-color">, so Ovenlight uses its own`,
 			Fix:     fix, Actor: actorAgent}
-	case !hexColor.MatchString(strings.TrimSpace(*site.ThemeColor)):
+	case !readsTheme(*site.ThemeColor):
 		return Check{ID: "theme-color", Status: statusWarn,
 			Message: fmt.Sprintf("the theme color %s isn't #rgb or #rrggbb, the forms Ovenlight reads, so it uses its own", quote(clip(*site.ThemeColor, 80))),
 			Fix:     fix, Actor: actorAgent}

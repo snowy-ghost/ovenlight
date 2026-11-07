@@ -25,6 +25,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -411,6 +412,32 @@ func TestSiteManifestThemeFallsBackToPage(t *testing.T) {
 		got := buildSiteManifest(App{Name: "T", Slug: "t"}, base, pageInfo{ThemeColor: c.page}, base, &webManifest{ThemeColor: c.manifest})
 		if got.ThemeColor == nil || *got.ThemeColor != c.want {
 			t.Errorf("manifest %q, page %q: %v, want %q", c.manifest, c.page, got.ThemeColor, c.want)
+		}
+	}
+}
+
+// The manifest's theme color wins only as the phones read it: at most 16 bytes, trimmed of
+// tabs and spaces but not line breaks. Check names the color it gives as the phones read it.
+func TestBuildSiteManifestThemeNewline(t *testing.T) {
+	base, _ := url.Parse("http://127.0.0.1:4317/")
+	for _, c := range []struct {
+		manifest string
+		reads    bool
+	}{
+		{"#1a2b3c\n", false},
+		{"\u00a0#1a2b3c\t", true},
+		{strings.Repeat(" ", 10) + "#1a2b3c", false},
+	} {
+		want := "#abc"
+		if c.reads {
+			want = c.manifest
+		}
+		got := buildSiteManifest(App{Name: "T", Slug: "t"}, base, pageInfo{ThemeColor: "#abc"}, base, &webManifest{ThemeColor: c.manifest})
+		if got.ThemeColor == nil || *got.ThemeColor != want {
+			t.Errorf("manifest %q: %v, want %q", c.manifest, got.ThemeColor, want)
+		}
+		if check := themeCheck(SiteManifest{ThemeColor: &c.manifest}, strconv.Quote); (check.Status == statusOK) != c.reads {
+			t.Errorf("check of %q: %s %s", c.manifest, check.Status, check.Message)
 		}
 	}
 }
