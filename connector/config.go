@@ -237,10 +237,10 @@ func readBeside(path string, v any) error {
 // Save writes the config, the commands file and the Keep Warm file atomically, readable
 // only by the owner. The loader reads the files beside the config only for the apps the
 // config lists, so writing the config commits the save: entries for apps it doesn't list
-// yet are set before it, and the others change after it. A save that fails partway loads as
-// the old config or the new one, except that one changing both an app's name or port and
-// its command or Keep Warm setting can load the new name or port with the old command or
-// setting.
+// yet are set before it, and the others change after it. A save that fails partway loads
+// as the old config or the new one, except that one changing both an app's name or port
+// and its command or Keep Warm setting can load the new name or port with the old command
+// or setting.
 func (c *Config) Save(path string) error {
 	if c.Apps == nil {
 		c.Apps = []App{}
