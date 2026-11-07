@@ -35,6 +35,9 @@ struct AppChrome: View {
     /// The handle's height, where the band at the top of the open app (`AppPage`) holds it
     /// below the top safe area.
     static let handleHeight: CGFloat = 20
+    /// How far the handle's touch target reaches into the page below the band, which makes it
+    /// at least 44 points tall wherever it shows (`ChromeHandle`).
+    static let handleReach: CGFloat = 28
     /// The classic status bar's height. iOS keeps this much of the screen's top for the status
     /// bar's taps, which scroll the page to the top, even where the bar runs down a side (the
     /// iPhone Duo's), so the handle can't sit there.
@@ -53,12 +56,6 @@ struct AppChrome: View {
         return insets.top > statusBarTaps && !isCopy && !voiceOver ? 0 : handleHeight
     }
 
-    /// Whether the handle reaches into the page: where the band isn't wholly below a status bar
-    /// at the top, which would take its taps or pulls (`ChromeHandle`).
-    static func reachesIntoPage(_ insets: EdgeInsets, band: CGFloat) -> Bool {
-        insets.top == 0 || band != handleHeight
-    }
-
     let app: WebApp
     let icon: UIImage?
     let webView: WKWebView
@@ -69,9 +66,8 @@ struct AppChrome: View {
     /// What the chrome says of a copy on screen, or of a live page's calls that can't reach
     /// its computer.
     var label: CopyLabel?
-    /// `bandBelowSafeArea` and `reachesIntoPage`, for the handle.
+    /// `bandBelowSafeArea`, for the handle.
     let band: CGFloat
-    let reachesIntoPage: Bool
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,7 +99,7 @@ struct AppChrome: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
             if !isShown && !voiceOver {
-                ChromeHandle(header: header, band: band, reachesIntoPage: reachesIntoPage, tag: label) { reveal() }
+                ChromeHandle(header: header, band: band, tag: label) { reveal() }
                     .transition(.opacity)
                     .modifier(PullsDown(back: actions.home))
             }
@@ -282,7 +278,6 @@ private struct ChromeHandle: View {
     /// the mark sits at the foot of the status bar's area, under the island or notch, and a
     /// tag hangs below it, in the strip that reaches into the page.
     let band: CGFloat
-    let reachesIntoPage: Bool
     let tag: CopyLabel?
     let reveal: () -> Void
 
@@ -308,14 +303,12 @@ private struct ChromeHandle: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: AppChrome.handleHeight)
                 .contentShape(Rectangle())
-                if reachesIntoPage {
-                    ZStack(alignment: .top) {
-                        Color.clear
-                        if let tag, band == 0 { CopyTag(tag: tag.tag, symbol: tag.symbol) }
-                    }
-                    .frame(width: 120, height: 28)
-                    .contentShape(Rectangle())
+                ZStack(alignment: .top) {
+                    Color.clear
+                    if let tag, band == 0 { CopyTag(tag: tag.tag, symbol: tag.symbol) }
                 }
+                .frame(width: 120, height: AppChrome.handleReach)
+                .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
