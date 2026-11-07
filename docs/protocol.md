@@ -147,7 +147,9 @@ device's person's, and the device gets the app under that person's name. Only th
 invite moves. The person invited keeps their other invites, each of which settles the
 same way when claimed, and drops out of the owner's lists once they have no invites
 left. Such an invite gives a device that already has its app nothing: the answer is 200
-with the device's own claim, and the invite stays open. A review invite never settles.
+with the device's own claim, and the invite stays open. A review invite never settles,
+but a newer one for the same person takes over a device that holds the older: the device
+moves to it and takes one of its places, with the same answer.
 If the owner took the device's person off that app, and they hold it on no device, the
 claim is 403 `not_invited`.
 
