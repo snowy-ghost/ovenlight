@@ -244,24 +244,24 @@ a node's key expires within 30 days.
   such as the Hangul fillers), with every run of spaces as one (U+2800, the blank Braille
   pattern, counts as a space) and trimmed, and never changes the name it keeps. Any name,
   yours included, is refused with a line or paragraph separator, with no visible
-  character, with any Unicode direction mark (U+200E, U+200F and U+061C included) or with
-  `=?`, which apps would read as an encoded name. A name that merely looks like another
-  isn't refused, so apps tell you apart from guests by role, never by name. The refusal
-  tells whoever holds the link that a name is taken here, so each phone learns that at
-  most 3 times per link, and is then refused it. The link as a whole tells that at most 30
-  times, 3 for each of its places, and then takes no one new, whatever name they type:
-  only a phone that already belongs to someone you share with still joins, as that person,
-  which tells no name. The counts live in the connector's memory, so a restart starts them
-  again. When you remove someone who joined with a group link, from any phone or your
-  computer, Ovenlight cancels the link: from a reset phone or any other, they could join
-  with it again as someone new, and nothing they bring tells them apart. Deleting their
-  device in the Tailscale admin console doesn't cancel it, since a device can leave the
-  tailnet for reasons other than a removal. Everyone else who joined keeps the app, and
-  the link stays listed as canceled, with the reason, until it would have expired. The
-  invite itself belongs to no one: it never tags a phone ahead of its claim and has no
-  starter copy. Its key is deleted once the tenth device has claimed, when it's canceled,
-  or by the sync once it expires. Revoking the invite's ID removes every device that
-  joined with it.
+  character, with any Unicode direction mark (U+200E, U+200F and U+061C included), with
+  `=?`, which apps would read as an encoded name, or with a leading `-`. A name that
+  merely looks like another isn't refused, so apps tell you apart from guests by role,
+  never by name. The refusal tells whoever holds the link that a name is taken here, so
+  each phone learns that at most 3 times per link, and is then refused it. The link as a
+  whole tells that at most 30 times, 3 for each of its places, and then takes no one new,
+  whatever name they type: only a phone that already belongs to someone you share with
+  still joins, as that person, which tells no name. The counts live in the connector's
+  memory, so a restart starts them again. When you remove someone who joined with a group
+  link, from any phone or your computer, Ovenlight cancels the link: from a reset phone or
+  any other, they could join with it again as someone new, and nothing they bring tells
+  them apart. Deleting their device in the Tailscale admin console doesn't cancel it,
+  since a device can leave the tailnet for reasons other than a removal. Everyone else who
+  joined keeps the app, and the link stays listed as canceled, with the reason, until it
+  would have expired. The invite itself belongs to no one: it never tags a phone ahead of
+  its claim and has no starter copy. Its key is deleted once the tenth device has claimed,
+  when it's canceled, or by the sync once it expires. Revoking the invite's ID removes
+  every device that joined with it.
 - A leaked group link is bounded twice. Its places cap who can join the app. And while its
   key works, any number of devices can join your tailnet with it without claiming, each a
   tagged device the connector refuses. So the sync cancels a group link, deleting its key,

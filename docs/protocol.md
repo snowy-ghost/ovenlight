@@ -159,18 +159,18 @@ as for any invite. A device of no one becomes a new person called `name`, the na
 user typed. It must be 1 to 64 characters with no control characters, no line or paragraph
 separator, no character that changes the direction of text (U+061C, U+200E, U+200F, U+202A
 to U+202E or U+2066 to U+2069) and at least one visible character. It also can't contain
-`=?`, which apps would read as an encoded name. A claim with a name that breaks any of these
-is 400 `bad_request`. Every name the owner types follows the same rules. A name that reads the
-same as one a current person goes by, the owner's Tailscale display name (or login,
-without one) or the name invites show for the owner, or a device, invite or person ID
-here is 409 `name_taken`, so the phone asks for another. A device gets 3 of those on a
-group invite; after that, its claims on it are 403 `not_invited`. The invite as a whole
-gives 30, 3 for each place; after that, every claim from a device of no one is 403
-`not_invited`, whatever its `name`, while a device that already belongs to a person still
-joins as them. So a link answers which names are taken at most 30 times (the counts are
-kept in memory, so a restart starts them again). Names are compared composed (Unicode
-NFC), without case, without invisible characters (Unicode Cf such as a zero-width space,
-variation selectors and the other default-ignorable code points, such as the Hangul
+`=?`, which apps would read as an encoded name, or start with `-`. A claim with a name
+that breaks any of these is 400 `bad_request`. Every name the owner types follows the same
+rules. A name that reads the same as one a current person goes by, the owner's Tailscale
+display name (or login, without one) or the name invites show for the owner, or a device,
+invite or person ID here is 409 `name_taken`, so the phone asks for another. A device gets
+3 of those on a group invite; after that, its claims on it are 403 `not_invited`. The
+invite as a whole gives 30, 3 for each place; after that, every claim from a device of no
+one is 403 `not_invited`, whatever its `name`, while a device that already belongs to a
+person still joins as them. So a link answers which names are taken at most 30 times (the
+counts are kept in memory, so a restart starts them again). Names are compared composed
+(Unicode NFC), without case, without invisible characters (Unicode Cf such as a zero-width
+space, variation selectors and the other default-ignorable code points, such as the Hangul
 fillers), with every run of spaces as one (U+2800, the blank Braille pattern, counts as a
 space) and trimmed; the name is kept as typed. Nothing checks names that only look alike,
 so apps tell the owner by `Ovenlight-Role`, never by name
@@ -359,7 +359,7 @@ a CORS preflight the API never grants.
 | Route | Does |
 | --- | --- |
 | `GET /v1/apps` | this connector's apps: `slug`, `name`, `url`, `state`, `online`, `shareable`, `guests`, `keepWarm` (`owner`, `everyone` or `off`) |
-| `POST /v1/invites` | `{"to": "Sam", "app": "<slug>"}` for someone new; for someone already shared with, `{"person": "<ID>", "app": "<slug>"}`, or `{"to": "Sam", "existing": true, "app": "<slug>"}` by name; `{"group": "Family chat", "app": "<slug>"}` for a group invite, labeled as the owner calls the group (1 to 64 characters, no control characters), with none of the others |
+| `POST /v1/invites` | `{"to": "Sam", "app": "<slug>"}` for someone new; for someone already shared with, `{"person": "<ID>", "app": "<slug>"}`, or `{"to": "Sam", "existing": true, "app": "<slug>"}` by name; `{"group": "Family chat", "app": "<slug>"}` for a group invite, labeled as the owner calls the group, under the [name rules](#post-__ovenlightclaim), with none of the others |
 | `DELETE /v1/invites/{id}` | cancel an open invite: an unused one, or a review or group invite with places left (devices that claimed it keep the app) |
 | `GET /v1/guests` | `can` (what this connector does beyond the first release's sharing, which the phone offers only when listed: `group` invites and `move`), `guests` (removed ones too, with `removedAt`; `lastOpened`, the day the device last opened the app, as `2026-10-13` on the computer's calendar, from `openedSince` on. `review` marks a device that joined through a review invite: it can't be moved), `invites` (open invites to one person each), `unclaimed`, `openedSince`, `taggedDevices` (`apps`, `guests` and every tagged device in the tailnet, `tailnet`, as of `lastSync`), `lastSync`, `syncError`, `policyWarning` (one sentence while the tailnet policy lets guest devices reach more than their apps), `groupInvites` (below); `ovenlight guests --json` prints the same view, but fences in `<untrusted-...>` tags each guest's `name` and `deviceName`, each unclaimed device's `name`, `hostname` and `os`, and the `to` of each invite in `invites`. This API sends them unfenced |
 | `POST /v1/guests/{deviceId}/move` | puts a guest device, with every app it holds, under another person: someone new, `{"to": "Annie"}`, whose name must be free, or someone already shared with, `{"to": "Annie", "existing": true}` or `{"person": "<ID>"}`. Answers `{"from", "to", "person", "guests"}`: the old and new names, the person ID the device now has and its records, with `errors` too when the move was made but something after it failed (saving it, or the device's tags in the tailnet), each a sentence to show. See [Moving a phone](#moving-a-phone). 404 `not_found` for a device with no current app, 400 `bad_request` for a move to the device's own person, a name taken or unknown, someone the owner took off an app the device holds (naming the apps), or a device that joined through a review invite |
