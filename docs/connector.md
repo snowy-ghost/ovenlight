@@ -98,8 +98,11 @@ goes. When it's done, open a new terminal window for the next steps it lists.
 
 ### Let your coding agent do it
 
-Claude Code can set up Ovenlight for you and put a starter app on your phone. Open it on
-the computer that will run your apps and paste in this prompt:
+Claude Code or Codex can set up Ovenlight for you and put a starter app on your phone.
+Open your agent on the computer that will run your apps. In Codex, first choose Ask for
+approval or Approve for me in `/permissions`, since it starts in a mode that can't reach
+the internet unless you open it in a project folder you've trusted. Then paste in this
+prompt:
 
 ```text
 Set up Ovenlight on this computer and put its starter app on my phone,
@@ -122,6 +125,10 @@ signing in to Tailscale at the link you're given, turning on MagicDNS
 and HTTPS certificates in Tailscale's admin console, installing
 Ovenlight on my phone and signing in there, and any other step the page
 leaves to me.
+
+If you can't reach the internet, ask me to change your permissions so
+you can (in Codex, that's Ask for approval in /permissions), then
+continue.
 ```
 
 On Windows, it asks you to run [the Windows install](#install) in an administrator
