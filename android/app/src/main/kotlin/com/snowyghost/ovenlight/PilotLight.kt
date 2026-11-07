@@ -255,8 +255,8 @@ interface PilotLightComputers {
     /** Every host of the owner's computers the tailnet lists now, asleep ones too, or null while that isn't known. */
     fun owned(): Set<String>? = null
 
-    /** The owner's hosts online now, which a purchase is handed to: null while that isn't known. */
-    fun online(): Set<String>? = null
+    /** The owner's hosts online now, which a purchase is handed to: none while the owner isn't connected. */
+    fun online(): Set<String>
 }
 
 /**
@@ -279,7 +279,7 @@ class OwnerComputers(private val nodes: NodeManager, private val sharing: OwnerS
     // An empty list says only that the tailnet status isn't in yet.
     override fun owned() = nodes.ownersHosts.takeIf { nodes.ownerIsConnected && it.isNotEmpty() }
 
-    override fun online() = nodes.ownersOnlineHosts.takeIf { nodes.ownerIsConnected && it.isNotEmpty() }
+    override fun online() = if (nodes.ownerIsConnected) nodes.ownersOnlineHosts else emptySet()
 }
 
 /** A plan Google Play offers for Pilot Light, as its ProductDetails say: nothing about it is written here. */
@@ -1014,7 +1014,7 @@ class PilotLightStore(
             for ((host, computer) in mutableComputers.value) {
                 val status = (computer as? PilotLightComputer.Status)?.status ?: continue
                 // One asleep isn't tried: the hand-off would wait out the session's timeout, again at every look.
-                if (computers.online()?.contains(host) == false) continue
+                if (host !in computers.online()) continue
                 if (status.active || sent[host]?.let { (handed, at) -> handed == proof && now() - at < HAND_AGAIN_EVERY } == true) continue
                 val asked = alertAnswers.toMap()
                 val answer = computers.pilotLight(host, proof)

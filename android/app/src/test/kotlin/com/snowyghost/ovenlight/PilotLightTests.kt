@@ -117,7 +117,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
-    /** The owner's computers online now: null while not known. */
+    /** The owner's computers online now: every one with a status unless set. */
     var onlineHosts: Set<String>? = null
 
     /** The owner is connected: else [hosts] has none to give. */
@@ -132,7 +132,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
 
     override fun owned() = owned
 
-    override fun online() = onlineHosts
+    override fun online() = onlineHosts ?: statuses.keys
 
     override suspend fun pilotLight(host: String, proof: String?): PilotLightAnswer {
         if (host in tooOld) return PilotLightAnswer.TooOld
@@ -284,6 +284,28 @@ class PilotLightTests {
         val store = store(computers)
         store.opened(emptyList())
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+    }
+
+    /** The owner's only computer asleep, or the owner not connected: no host is online, and the purchase goes to none. */
+    @Test
+    fun testNoHostIsOnlineWhileTheOnlyComputerSleeps() = runTest {
+        val suffix = "tailabc123.ts.net"
+        val clients = FakeClients().apply { respond = { FetchResponse(404) } }
+        clients.status[Membership.ownerID] = status(
+            "Running", suffix = suffix,
+            self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.$suffix.","OS":"android","Online":true,"UserID":1},""",
+            peers = """"a":{"HostName":"a","DNSName":"a.$suffix.","OS":"linux","Online":false,"Tags":["tag:ovenlight-app-a"]}""",
+        )
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val computers = OwnerComputers(nodes, OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {}))
+        assertEquals("not connected", emptySet<String>(), computers.online())
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertTrue(nodes.ownerIsConnected)
+        assertEquals("connected, the one computer asleep", emptySet<String>(), computers.online())
     }
 
     /** A computer read before Sharing's listing named it gets this phone's purchase as the listing arrives, not at a later look. */
