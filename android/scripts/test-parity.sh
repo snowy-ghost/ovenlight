@@ -154,6 +154,7 @@ testGoingBackFadesBeforeIOS26OrWithReduceMotion  # iPhone only, as above
 testTheGateSitsOnTheWindowOnlyWhileTheCoversPullsAreOn  # iPhone only, as above
 testThePageKeepsItsPullsAndTheChromeGoesHome  # iPhone only: the pull back to the launcher, as testOnlyAnAncestorsRecognizersMayPull
 testRemovalFromOneAppNamesTheApp  # Android's twin is its own SharingViewTests, which drive the app page's menu, confirmation and screen-lock reason (h2t-android 778c2a9f); the iPhone's alert and menus can't be driven from a unit test, so this pins the words they share
+testNoFraudulentWebsiteCheck  # Android's is the manifest's EnableSafeBrowsing false, which verify-bundle.sh checks in the built bundle
 EOF
 }
 
