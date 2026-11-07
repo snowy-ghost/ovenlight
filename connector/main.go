@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -182,15 +183,40 @@ func main() {
 	}
 }
 
-// runCommand runs a command, refusing a sandboxed caller before any but mcp (whose tools
-// each say why), guide and version, so it says why before reading the connector's files.
+// runCommand runs a command, refusing root with another account's HOME before any but
+// guide and version, and a sandboxed caller before any of those but mcp (whose tools each
+// say why), so it says why before reading the connector's files.
 func runCommand(cmd string, run func([]string) error, args []string) error {
-	if cmd != "mcp" && cmd != "guide" && cmd != "version" {
+	if cmd == "guide" || cmd == "version" {
+		return run(args)
+	}
+	if err := rootWithAnotherHome(os.Geteuid()); err != nil {
+		return err
+	}
+	if cmd != "mcp" {
 		if err := refuseSandboxed(); err != nil {
 			return err
 		}
 	}
 	return run(args)
+}
+
+// rootWithAnotherHome refuses a command run as root (euid 0) while HOME is another
+// account's home folder, as sudo leaves it on a Mac: it would run that account's app
+// commands and profile as root, so anything running as that account could take root.
+func rootWithAnotherHome(euid int) error {
+	home, err := os.UserHomeDir()
+	if euid != 0 || err != nil {
+		return nil // Windows has no euid, and a command without HOME finds no files
+	}
+	if root, err := user.LookupId("0"); err == nil {
+		mine, errMine := os.Stat(home)
+		roots, errRoots := os.Stat(root.HomeDir)
+		if errMine == nil && errRoots == nil && os.SameFile(mine, roots) {
+			return nil
+		}
+	}
+	return fmt.Errorf("this runs as root with HOME set to %s, another account's home folder, so it would run that account's app commands as root. Run it as yourself, without sudo.", home)
 }
 
 // versionHeader carries version() on the admin API's answers and whoami.

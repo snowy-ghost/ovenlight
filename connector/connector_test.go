@@ -20,6 +20,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -411,6 +412,27 @@ func TestSiteManifestThemeFallsBackToPage(t *testing.T) {
 		if got.ThemeColor == nil || *got.ThemeColor != c.want {
 			t.Errorf("manifest %q, page %q: %v, want %q", c.manifest, c.page, got.ThemeColor, c.want)
 		}
+	}
+}
+
+// A command run as root with another account's HOME is refused, as sudo leaves HOME on
+// a Mac. Root with its own home, and anyone else, go ahead.
+func TestRootWithAnotherHomeRefused(t *testing.T) {
+	root, err := user.LookupId("0")
+	if err != nil {
+		t.Skip("no root account: ", err)
+	}
+	other := t.TempDir()
+	t.Setenv("HOME", other)
+	if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with HOME set to "+other+", another account's home folder, so it would run that account's app commands as root. Run it as yourself, without sudo." {
+		t.Errorf("root with another HOME: %v", err)
+	}
+	if err := rootWithAnotherHome(501); err != nil {
+		t.Errorf("another account: %v", err)
+	}
+	t.Setenv("HOME", root.HomeDir)
+	if err := rootWithAnotherHome(0); err != nil {
+		t.Errorf("root with its own home: %v", err)
 	}
 }
 
