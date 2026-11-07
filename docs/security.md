@@ -763,18 +763,21 @@ policy backups and the control socket. Only you can read them:
   mandatory label that keeps programs below medium integrity from reading what it holds,
   not only from writing to it. Windows' default label stops only the writes, so without
   it a sandboxed program running as you could read the connector's credential and node
-  keys. Its `bin` folder keeps the default label, since it holds only the connector's
-  release binaries. A config file you name with `--config` keeps the label of the folder
-  you put it in.
+  keys. It keeps out only programs below medium integrity: a sandbox that runs commands
+  as you with a restricted token, as Codex's unelevated one does, can still read the
+  state folder, as it reads your other files. Its `bin` folder keeps the default label,
+  since it holds only the connector's release binaries. A config file you name with
+  `--config` keeps the label of the folder you put it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system,
   Windows included, and only you can use it. On macOS and Linux its mode is 600. Windows
   can't be relied on to check a socket file's access list when a client connects (in
   testing it didn't), so there the connector asks Windows which process is calling, and
-  refuses any that doesn't run as you, or that runs sandboxed: below medium integrity, or
-  in an AppContainer. Some coding agents' sandboxes on Windows run commands in an
-  AppContainer, so there the agent runs `ovenlight` commands outside its sandbox, with
-  your approval, as it does for other commands that reach outside your project.
+  refuses any that doesn't run as you, or that runs sandboxed: below medium integrity, in
+  an AppContainer or with a restricted token. Some coding agents' sandboxes on Windows run
+  commands in an AppContainer or with a restricted token, so there the agent runs
+  `ovenlight` commands outside its sandbox, with your approval, as it does for other
+  commands that reach outside your project.
   Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
   as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
   servers inside it too, so there Ovenlight's tools are refused. Either turn off
