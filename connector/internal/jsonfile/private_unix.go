@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // MkdirPrivate makes dir and any missing parents, enterable only by the owner.
@@ -25,6 +26,22 @@ func CheckPrivate(path string) error {
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("%s is readable by other users (mode %v)", path, info.Mode().Perm())
+	}
+	return nil
+}
+
+// CheckOwnFolder refuses a folder another user owns or other users can write into, either
+// of whom could change what's put in it.
+func CheckOwnFolder(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s is another user's folder", dir)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is a folder other users can write into (mode %v)", dir, info.Mode().Perm())
 	}
 	return nil
 }

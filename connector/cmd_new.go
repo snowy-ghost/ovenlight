@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // starterFiles is the app `ovenlight new` writes, with placeholders such as {{name}} that
@@ -242,14 +244,19 @@ func portFree(port int) bool {
 	return false
 }
 
-// writeStarter writes the starter app into dir, which must be missing or empty. When it
-// fails, it removes what it wrote, so the same command can run again.
+// writeStarter writes the starter app into dir, which must be missing, or empty and its
+// owner's alone. When it fails, it removes what it wrote, so the same command can run
+// again.
 func writeStarter(dir string, app starterApp) (err error) {
 	entries, err := os.ReadDir(dir)
 	switch {
 	case err == nil && len(entries) > 0:
 		return fmt.Errorf("%s already exists and isn't empty: choose another name, or another folder with --dir", dir)
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
+	case err == nil:
+		if err := jsonfile.CheckOwnFolder(dir); err != nil {
+			return fmt.Errorf("%v: choose another name, or another folder with --dir", err)
+		}
+	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
 	made := err != nil

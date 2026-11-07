@@ -110,6 +110,11 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
 }
 
+// CheckOwnFolder goes ahead: Windows grants through access lists, not modes, and the
+// folders under the user's profile grant the user alone, besides SYSTEM and the
+// Administrators group.
+func CheckOwnFolder(string) error { return nil }
+
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
 // Administrators group can read, the Windows counterparts of the owner and root.
 func CheckPrivate(path string) error {

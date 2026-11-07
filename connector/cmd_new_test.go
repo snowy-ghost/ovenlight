@@ -106,6 +106,28 @@ func TestWriteStarterRefusesANonEmptyFolder(t *testing.T) {
 	}
 }
 
+// An existing empty folder that other users can write into is refused, since they could
+// change the app's files before it runs.
+func TestNewRefusesFolderOthersCanWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no modes")
+	}
+	dir := filepath.Join(t.TempDir(), "list")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
+	if err == nil || !strings.Contains(err.Error(), "other users can write") {
+		t.Fatalf("err = %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) > 0 {
+		t.Errorf("wrote into it: %d entries", len(entries))
+	}
+}
+
 func TestWriteStarterCleansUpOnError(t *testing.T) {
 	app := starterApp{Name: "List", Slug: "list", Port: 20001}
 	for _, existed := range []bool{false, true} {
