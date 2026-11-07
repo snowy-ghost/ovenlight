@@ -196,7 +196,8 @@ func exists(path string) bool {
 
 // verifyIndex verifies the index that brought the release with this binary's own keys,
 // which proves its verifier and keys before it's kept, with no network involved. One it
-// can't rolls back, and it reports whether the connector should then exit.
+// can't rolls back, and it reports whether the connector should then exit. It never
+// returns while another rollback is under way, which ends the connector itself.
 func (t *trial) verifyIndex() bool {
 	var idx *updateIndex
 	err := errors.New("no index of the latest release or a canary")
@@ -206,8 +207,8 @@ func (t *trial) verifyIndex() bool {
 	if err == nil && idx.Latest != t.rec.To {
 		err = fmt.Errorf("it names %s", idx.Latest)
 	}
-	if err != nil {
-		t.rollback(fmt.Errorf("%s doesn't verify the index that brought it: %w", t.rec.To, err), nil)
+	if err != nil && !t.rollback(fmt.Errorf("%s doesn't verify the index that brought it: %w", t.rec.To, err), nil) {
+		select {}
 	}
 	return err != nil
 }

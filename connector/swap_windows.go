@@ -109,6 +109,7 @@ func moveIn(installed, from, aside string) error {
 	if err := cur.rename(aside); err != nil {
 		return err
 	}
+	betweenRenames()
 	if err := src.rename(installed); err != nil {
 		for cur.rename(installed) != nil && !exists(installed) {
 			time.Sleep(time.Second)
@@ -117,6 +118,10 @@ func moveIn(installed, from, aside string) error {
 	}
 	return nil
 }
+
+// betweenRenames runs between moveIn's renames, with nothing at the service's path, for
+// a test to hold a rollback there.
+var betweenRenames = func() {}
 
 // oldBinary is a new name for a binary moved aside on Windows, as install.ps1 names them.
 func oldBinary(bin string) string {
