@@ -7,7 +7,7 @@ message agreed to, and ask before any step that goes past it.
 
 ## 1. Install the connector
 
-On a Mac or Linux:
+On a Mac or a Linux computer:
 
 ```sh
 curl -fsSL https://ovenlight.app/install.sh | sh
@@ -22,8 +22,8 @@ The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wher
 `ovenlight` or `node` isn't found below, start the command with
 `PATH="$HOME/.local/bin:$PATH"`.
 
-A Mac without Apple's developer tools can't run `python3`: running it opens a dialog
-offering to install them, so use shell tools such as `grep`, `sed` and `shasum`.
+On a Mac without Apple's developer tools, running `python3` opens a dialog offering to
+install them, so use shell tools such as `grep`, `sed` and `shasum` instead.
 
 On Windows, the install needs an administrator PowerShell, which you can't open. Give the
 person [the Windows install](connector.md#install) to run, signed in as the account that
@@ -41,9 +41,9 @@ The starter app needs Node 22.13 or later. If `node --version` is older or missi
   https://nodejs.org/dist/latest-v24.x/, check it against `SHASUMS256.txt` there, unpack
   it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and
   add `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (usually
-  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. Your
-  own shell having `~/.local/bin` on its PATH doesn't count: the connector starts apps
-  with the login shell's PATH, which `~/.zshrc` and `~/.bashrc` don't set.
+  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. The
+  connector puts `~/.local/bin` last on the apps' PATH, so without that line an older
+  Node elsewhere on it would come first.
 
 On Windows, ask the person to install Node's LTS from https://nodejs.org.
 
@@ -72,10 +72,10 @@ The tools appear in a new session. Until then, use the `ovenlight` command.
 ovenlight new "Family List" --dir ~/src
 ```
 
-Publish it with the `ovenlight publish` line it prints, and give the person the login link
-it prints (below). Then run `ovenlight doctor` and `ovenlight check family-list` and fix
-what they report, leaving each fix marked `(you, not an agent)` to the person. Read
-`ovenlight guide` before you change the app.
+Run the `ovenlight publish` line it prints, and give the person the login link that
+`publish` prints (step 1 below). Then run `ovenlight doctor` and
+`ovenlight check family-list` and fix what they report, leaving each fix marked
+`(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
 
 ## Steps only the person can do
 
@@ -86,7 +86,7 @@ work around them.
    it again. The person opens it and signs in to Tailscale, or signs up there.
 2. **Turn on HTTPS certificates.** When doctor reports no HTTPS certificate, the person
    turns on MagicDNS and HTTPS certificates at https://console.tailscale.com/admin/dns.
-   The certificate comes within a minute, so check again.
+   The certificate comes within a minute, so run doctor again then.
 3. **The phone.** The person installs Ovenlight from the App Store or Google Play
    (https://ovenlight.app shows both), chooses Use My Own Computers, taps Connect and
    signs in with the same Tailscale account. If their tailnet has device approval on,

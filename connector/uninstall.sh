@@ -18,7 +18,7 @@ stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "
 # this would stop and leave unable to start, so it changes nothing.
 refuse_foreign() {
   if [ -n "$1" ] && [ "$1" != "$support/bin/ovenlight" ]; then
-    echo "uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. That happens when HOME (or XDG_STATE_HOME on Linux) differs from the install that's running: run the uninstall script of that install." >&2
+    echo "uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. That happens when HOME (or XDG_STATE_HOME on Linux) isn't what it was for the install that's running. Run this again with them set as they were for that install." >&2
     exit 1
   fi
 }

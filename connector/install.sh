@@ -63,8 +63,9 @@ if [ -n "$running" ] && [ "$running" != "$bin" ]; then
   cat >&2 <<EOF
 install.sh: the connector for this login already runs from $running, and this install
 would replace it with $bin, so it changed nothing. That happens when HOME
-(or XDG_STATE_HOME on Linux) differs from the install that's running. To move the
-connector, run the uninstall script of the install that's running first.
+(or XDG_STATE_HOME on Linux) isn't what it was for the install that's running. To move
+the connector, first run uninstall.sh with HOME (and XDG_STATE_HOME) set as they were for
+that install.
 EOF
   exit 1
 fi
