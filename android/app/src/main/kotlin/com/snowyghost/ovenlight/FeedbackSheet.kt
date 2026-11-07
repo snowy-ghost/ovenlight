@@ -58,6 +58,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -147,9 +148,11 @@ fun FeedbackSheet(
         haptics.performHapticFeedback(if (outcome == FeedbackResult.Sent) HapticFeedbackType.Confirm else HapticFeedbackType.Reject)
     }
     // Here rather than after the send, so a sheet the lock took away while it said so closes too.
+    // As long as the person's accessibility timeout asks, so TalkBack reads Sent before it goes.
+    val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(result) {
         if (result == FeedbackResult.Sent) {
-            delay(1_400)
+            delay(accessibility?.calculateRecommendedTimeoutMillis(1_400, containsText = true) ?: 1_400)
             onDismiss()
         }
     }
