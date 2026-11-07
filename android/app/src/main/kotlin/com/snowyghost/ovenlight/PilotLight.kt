@@ -425,7 +425,7 @@ class PilotLightStore(
     /** Has [settle] run in the background once there's a network, with Ovenlight closed too. */
     private val settleLater: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
-    /** The time of day, for a remembered computer's expiry. */
+    /** The time of day, for a remembered computer's expiry and the month after a lapse, which a reboot doesn't restart. */
     private val clock: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
 ) {
@@ -531,8 +531,8 @@ class PilotLightStore(
     private var token: String?
         get() = preferences.getString(TOKEN_KEY)
         set(value) {
-            // When a purchase this phone held went: for a month after, a return asks Play for a resubscribe (see [cameToFront]).
-            if (value == null && preferences.getString(TOKEN_KEY) != null) preferences.putString(LAPSED_KEY, now().toString())
+            // When a purchase this phone held went, by the calendar: for a month after, a return asks Play for a resubscribe (see [cameToFront]).
+            if (value == null && preferences.getString(TOKEN_KEY) != null) preferences.putString(LAPSED_KEY, clock().toString())
             if (value != null) preferences.remove(LAPSED_KEY)
             if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
         }
@@ -809,9 +809,9 @@ class PilotLightStore(
         if (unsettled) settleLater()
     }
 
-    /** This phone's purchase went less than a month ago. */
+    /** This phone's purchase went less than a month ago. A marker that isn't a time of day reads as long gone. */
     private fun lapsedRecently(): Boolean =
-        preferences.getString(LAPSED_KEY)?.toLongOrNull()?.let { now() - it < LAPSED_ASKS.toMillis() } == true
+        preferences.getString(LAPSED_KEY)?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { Duration.between(it, clock()) < LAPSED_ASKS } == true
 
     /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
     private fun testPurchase(asking: Boolean) {

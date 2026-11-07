@@ -1530,10 +1530,33 @@ class PilotLightTests {
         val launches = billingsMade
         store(FakeComputers()).cameToFront()
         assertEquals("a new launch in the month asks Play once", launches + 1, billingsMade)
-        clock += 31L * 86_400_000L
+        wall = wall.plusSeconds(31L * 86_400)
         val made = billingsMade
         store(FakeComputers()).cameToFront()
         assertEquals("billing started a month after it went", made, billingsMade)
+    }
+
+    /**
+     * The month a lapse is asked about runs on the calendar: a reboot, which starts the uptime
+     * clock again, doesn't reopen it, and a marker saved as an uptime reads as expired.
+     */
+    @Test
+    fun testARebootDoesntExtendTheMonthALapseIsAskedAbout() = runTest {
+        clock = 40L * 86_400_000L
+        val store = store(FakeComputers())
+        owned = listOf(purchase("t1"))
+        store.restore(asking = false)
+        owned = emptyList()
+        store.restore(asking = false)
+        assertNull("ended", store.ownProof)
+        clock = 1_000L
+        wall = wall.plusSeconds(31L * 86_400)
+        val made = billingsMade
+        store(FakeComputers()).cameToFront()
+        assertEquals("billing started after a reboot a month after it went", made, billingsMade)
+        preferences.putString(PilotLightStore.LAPSED_KEY, "500")
+        store(FakeComputers()).cameToFront()
+        assertEquals("billing started for a lapse saved as an uptime", made, billingsMade)
     }
 
     /**
