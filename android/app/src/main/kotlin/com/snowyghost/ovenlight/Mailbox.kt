@@ -354,6 +354,7 @@ class Mailbox(
     private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch): Boolean {
         val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
         if (!sizes.keys.all { it in sealed || store.hasBody(it, storeID) }) return false
+        store.collect(storeID, copy)
         return CopyFetcher.eachBody(sizes.filterKeys { !store.hasBody(it, storeID) }) { hash, size -> bringBody(hash, size, sealed.getValue(hash), storeID, fetch) }
     }
 

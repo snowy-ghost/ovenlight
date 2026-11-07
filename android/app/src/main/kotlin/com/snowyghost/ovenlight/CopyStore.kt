@@ -535,11 +535,25 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
                 people.mkdirs()
                 runCatching { Files.write(personFile(storeID).toPath(), id.toByteArray(), StandardOpenOption.CREATE_NEW) }.onSuccess { persons[storeID] = id }
             }
-            if ((fetches[storeID] ?: 0) <= 1) {
-                val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
-                directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
-            }
+            collectLocked(storeID, decoded.entries.map { it.body }.toSet())
         }
+    }
+
+    /**
+     * Before a fetch brings [manifest]'s bodies: deletes those neither it nor the copy here
+     * names, as Mailbox.stage does its own, so failed fetches of a changing copy leave one
+     * copy's worth at most. Never while the copy here can't be read.
+     */
+    fun collect(storeID: UUID, manifest: CopyManifest) {
+        val copy = copy(storeID)
+        if (copy == null && exists(storeID)) return
+        locked(storeID) { collectLocked(storeID, (manifest.entries + copy?.manifest?.entries.orEmpty()).map { it.body }.toSet()) }
+    }
+
+    /** Deletes the bodies [named] leaves out, once no other fetch is under way: one may have written or counted on them. */
+    private fun collectLocked(storeID: UUID, named: Set<String>) {
+        if ((fetches[storeID] ?: 0) > 1) return
+        directory(storeID).listFiles()?.filter { it.name !in named + COPY_FILE + MADE_FILE }?.forEach { it.delete() }
     }
 
     /**
