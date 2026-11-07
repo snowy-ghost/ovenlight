@@ -257,6 +257,7 @@ struct EmptyHomeSlot: View {
                         Image(systemName: "plus")
                             .font(.system(size: size * 0.36, weight: .medium))
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
                 // As a tile's label, legible over the light.
                 Text("Add App")
