@@ -1068,23 +1068,27 @@ func TestBackstopOvertakesRollbackStuckRecording(t *testing.T) {
 	}
 }
 
-// An index the release can't verify while another rollback is putting .prev back leaves
-// that rollback to end the connector: verifyIndex doesn't return, so main neither exits
-// mid-rollback nor starts the release's daemon.
+// An index the release verifies or can't, while another rollback is putting .prev back,
+// leaves that rollback to end the connector: verifyIndex doesn't return, so main neither
+// exits mid-rollback nor starts the release's daemon.
 func TestVerifyIndexLeavesRollbackUnderWay(t *testing.T) {
-	tr, dir, installed := startTrialing(t, "coach")
-	tr.rec.Namespace = "" // an index it can't verify
-	tr.mu.Lock()
-	tr.rollingBack = true // tick's rollback is putting .prev back
-	tr.mu.Unlock()
-	verified := make(chan bool, 1)
-	go func() { verified <- tr.verifyIndex() }() // parked for good once it's right
-	select {
-	case <-verified:
-		t.Error("verifyIndex returned while another rollback was under way")
-	case <-time.After(100 * time.Millisecond):
-	}
-	if readFile(t, installed) != "new" || !exists(filepath.Join(dir, updateTrialFile)) {
-		t.Error("touched the trial")
+	for _, ns := range []string{"", nsLatest} { // an index it can't verify, and one it does
+		t.Run("namespace "+ns, func(t *testing.T) {
+			tr, dir, installed := startTrialing(t, "coach")
+			tr.rec.Namespace = ns
+			tr.mu.Lock()
+			tr.rollingBack = true // tick's rollback is putting .prev back
+			tr.mu.Unlock()
+			verified := make(chan bool, 1)
+			go func() { verified <- tr.verifyIndex() }() // parked for good once it's right
+			select {
+			case <-verified:
+				t.Error("verifyIndex returned while another rollback was under way")
+			case <-time.After(100 * time.Millisecond):
+			}
+			if readFile(t, installed) != "new" || !exists(filepath.Join(dir, updateTrialFile)) {
+				t.Error("touched the trial")
+			}
+		})
 	}
 }

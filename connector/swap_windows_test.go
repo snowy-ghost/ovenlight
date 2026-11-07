@@ -210,15 +210,21 @@ func TestTrialWindowsSignIn(t *testing.T) {
 	rolledBack(t, dir, installed)
 }
 
-// An index the release can't verify, while tick's rollback is between moveIn's two
+// An index the release verifies or can't, while tick's rollback is between moveIn's two
 // renames with nothing at the service's path, leaves that rollback to finish: verifyIndex
 // doesn't return, and the binary put back lands.
 func TestVerifyIndexWaitsOutRollbackBetweenRenames(t *testing.T) {
 	if updateHour != time.Hour {
 		t.Skip("a compressed schedule")
 	}
+	for _, ns := range []string{"", nsLatest} { // an index it can't verify, and one it does
+		t.Run("namespace "+ns, func(t *testing.T) { waitsOutRollbackBetweenRenames(t, ns) })
+	}
+}
+
+func waitsOutRollbackBetweenRenames(t *testing.T, ns string) {
 	tr, dir, installed := startTrialing(t) // no daemon up: the tick rolls back
-	tr.rec.Namespace = ""                  // an index it can't verify
+	tr.rec.Namespace = ns
 	held, release := make(chan struct{}), make(chan struct{})
 	defer func(f func()) { betweenRenames = f }(betweenRenames)
 	betweenRenames = func() { close(held); <-release }
