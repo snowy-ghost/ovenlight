@@ -275,24 +275,25 @@ class PageDownloads(
         track(shownName, first = named) {
             val request = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
             val call = client.newCall(request)
+            // Listed until its body is read and closed, so a cancel ends a body that stalls too.
             calls += call
             try {
-                call.execute()
+                call.execute().use { response ->
+                    // WebView hands over the URL it was redirected to; another redirect now could lead
+                    // anywhere the owner's node reaches, so it isn't followed.
+                    if (response.code in 300..399) throw IOException("it redirected again")
+                    val sent = response.header("Content-Disposition") ?: disposition
+                    if (!DownloadPolicy.isFile(response.code, sent)) {
+                        throw IOException("it answered ${response.code}")
+                    }
+                    // From the headers on, 30 seconds with nothing arriving ends it.
+                    response.body.source().timeout().timeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    val sentType = response.header("Content-Type")?.substringBefore(';')?.trim() ?: type
+                    val expected = response.body.contentLength().takeIf { it >= 0 } ?: length
+                    write(name?.ifEmpty { null } ?: URLUtilCompat.guessFileName(url, DownloadPolicy.disposition(sent), sentType), expected, response.body.byteStream())
+                }
             } finally {
                 calls -= call
-            }.use { response ->
-                // WebView hands over the URL it was redirected to; another redirect now could lead
-                // anywhere the owner's node reaches, so it isn't followed.
-                if (response.code in 300..399) throw IOException("it redirected again")
-                val sent = response.header("Content-Disposition") ?: disposition
-                if (!DownloadPolicy.isFile(response.code, sent)) {
-                    throw IOException("it answered ${response.code}")
-                }
-                // From the headers on, 30 seconds with nothing arriving ends it.
-                response.body.source().timeout().timeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                val sentType = response.header("Content-Type")?.substringBefore(';')?.trim() ?: type
-                val expected = response.body.contentLength().takeIf { it >= 0 } ?: length
-                write(name?.ifEmpty { null } ?: URLUtilCompat.guessFileName(url, DownloadPolicy.disposition(sent), sentType), expected, response.body.byteStream())
             }
         }
     }
