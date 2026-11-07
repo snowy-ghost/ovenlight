@@ -110,6 +110,9 @@ type Guest struct {
 	RemovedAt  *time.Time `json:"removedAt,omitempty"`
 	RemovedWhy string     `json:"removedWhy,omitempty"`
 	DeviceGone bool       `json:"deviceGone,omitempty"` // no longer in the tailnet
+	// MovedFrom are the older review invites the device claimed before a newer one took it
+	// over (see claimInvite): it keeps its place on each, and may claim each again.
+	MovedFrom []string `json:"movedFrom,omitempty"`
 	// LastOpened is the day the device last used the app from Ovenlight, as 2006-01-02 on
 	// this computer's calendar: a page of it loaded, or one already open made a request
 	// (noteOpened). A date, not a time, so a phone in another time zone reads the same day.
@@ -382,7 +385,7 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 	app := inv.App
 	// A device that claimed this invite and still holds the app may claim again, however
 	// the invite ended since: a retry after an answer that never arrived.
-	if g := st.activeGuest(caller.DeviceID, app); g != nil && g.InviteID == inv.ID {
+	if g := st.activeGuest(caller.DeviceID, app); g != nil && (g.InviteID == inv.ID || slices.Contains(g.MovedFrom, inv.ID)) {
 		return inv, g, false, nil
 	}
 	switch inv.State {
@@ -430,7 +433,7 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 		if old := st.invite(g.InviteID); !inv.Review || old == nil || !old.Review || !inv.Created.After(old.Created) {
 			return inv, g, false, nil
 		}
-		g.InviteID = inv.ID
+		g.InviteID, g.MovedFrom = inv.ID, append(g.MovedFrom, g.InviteID)
 		st.useUp(inv, caller.DeviceID, now)
 		return inv, g, true, nil
 	}
@@ -489,12 +492,12 @@ func (inv Invite) places() int {
 	return 1
 }
 
-// claimants lists the devices that claimed the invite, removed ones too, so taking a
-// device off an app never frees its place on a review or group invite.
+// claimants lists the devices that claimed the invite, removed ones and those a newer
+// review invite took over too, so neither frees its place on a review or group invite.
 func (st *sharingState) claimants(inviteID string) []string {
 	var out []string
 	for _, g := range st.Guests {
-		if g.InviteID == inviteID && !slices.Contains(out, g.DeviceID) {
+		if (g.InviteID == inviteID || slices.Contains(g.MovedFrom, inviteID)) && !slices.Contains(out, g.DeviceID) {
 			out = append(out, g.DeviceID)
 		}
 	}
