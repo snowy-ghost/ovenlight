@@ -425,7 +425,8 @@ app's name.
 
 **Icon and color.** A web manifest gives the app its icon and color in Ovenlight:
 `theme_color`, and in `icons` a 512 by 512 PNG. Use relative URLs: the connector reads
-them from `127.0.0.1` and ignores absolute ones. It reads them when the app is published,
+them from `127.0.0.1` and ignores an absolute URL to any other host, the app's `ts.net`
+name included. It reads them when the app is published,
 so after changing them run `ovenlight publish --slug <slug>` again (for a command that
 builds, after `ovenlight restart <slug>` has served the new build); a phone that already
 shows an icon keeps it until the person touches and holds the app in Ovenlight and
