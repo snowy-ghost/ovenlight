@@ -721,7 +721,8 @@ computer has to stay on and the connector running until the review is done. Whil
 reviewer is still a guest or has an open invite, another review invite needs
 `--existing`.
 
-Revoke it after the review: `ovenlight revoke "App Review"`. `share --cancel <id>` only
+Revoke it after the review with the invite's ID, as `share` prints the line:
+`ovenlight revoke` and the ID. `share --cancel <id>` only
 stops more devices from claiming it: those that have keep the app until revoked.
 
 Google Play's review needs a review invite of its own, for another person such as
