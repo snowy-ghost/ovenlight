@@ -1148,7 +1148,11 @@ func (m *sim) answered() {
 		switch {
 		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved):
 			m.fail("after a round the relay answered, %s lost the app but its slot holds %q", p.dev.DeviceID, man.Kind)
-		case p.gone < 0 && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p):
+		// A phone moved to another person after the ledger was lost gets no off, and keeps the
+		// old person's copy until the new person's lands (the redesign doc's residual for a
+		// damaged mailbox.json), so only a phone whose slot held a copy since the ledger started
+		// over answers for it, as for invariant 2.
+		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
 		case p.gone < 0 && p.had && m.keepsNone(p):
 			if kind, off := m.holdsOff(p); !off {
