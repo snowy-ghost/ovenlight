@@ -5679,13 +5679,13 @@ func TestMailboxKeepsAnOffUnderACopyThatNeverLanded(t *testing.T) {
 	}
 }
 
-// A guest's slot unnamed while the rebuild holds the index back keeps the bodies of the
-// copy the relay still holds there, so when Sam's phone registers again and its new copy
-// doesn't land, the index that ends the rebuild still names the bodies Sam's copy on the
-// relay names.
+// A guest's slot unnamed while the rebuild holds the index back holds back no other copy,
+// and keeps the bodies of the copy the relay still holds there, so when Sam's phone
+// registers again and its new copy doesn't land, the index that ends the rebuild still
+// names the bodies Sam's copy on the relay names.
 func TestMailboxUnnamedWithoutIndexKeepsRelayBodies(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
-	s.phone("coach", ownerID, "Alex", "a1", true)
+	alex := s.phone("coach", ownerID, "Alex", "a1", true)
 	s.guest("coach", "Sam", samDev)
 	sam := s.phone("coach", samDev, "Sam", "b2", true)
 	s.addApp("zeta")
@@ -5716,6 +5716,12 @@ func TestMailboxUnnamedWithoutIndexKeepsRelayBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.live(20 * time.Minute)
+	// The unnaming waits for the rebuild, and the copies that can land don't wait with it.
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(alex) {
+		t.Errorf("Alex's copy while the rebuild holds Sam's slot: %q", s.start(alex))
+	}
 	// Sam's phone registers again with the same key: its new copy can't land, zeta's can.
 	s.relay.mu.Lock()
 	refuse[zslot], refuse[slot] = false, true
@@ -5725,7 +5731,7 @@ func TestMailboxUnnamedWithoutIndexKeepsRelayBodies(t *testing.T) {
 	}
 	s.send("coach", samDev, http.MethodGet, "/", "")
 	s.write("coach")
-	s.live(2 * mailboxPace)
+	s.live(time.Hour) // zeta's copy waits out its failures, and then the index goes
 	if s.d.pilot.box.ledger.Read().Rebuilding != nil {
 		t.Fatal("the rebuild didn't end once zeta landed")
 	}

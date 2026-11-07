@@ -462,8 +462,10 @@ func (d *daemon) mailboxRound() bool {
 		return false
 	}
 	defer r.finish()
-	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || len(r.drop) > 0 || len(r.unname) > 0 {
-		r.jobs = nil // a revocation's first try, and deletions, wait on no build: the builds go next round
+	// A revocation's first try, and deletions, wait on no build: the builds go next round.
+	// While the ledger rebuilds no index goes, so its deletions wait for the rebuild instead.
+	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || !r.rebuilding && (len(r.drop) > 0 || len(r.unname) > 0) {
+		r.jobs = nil
 	}
 	live, stop := context.WithCancel(context.Background())
 	defer stop()
