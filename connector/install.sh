@@ -26,7 +26,7 @@ if [ "$os" = Linux ]; then vars="HOME XDG_STATE_HOME XDG_CONFIG_HOME"; fi
 for v in $vars; do
   case "${!v:-}" in
   *$bad* | *$'\n'*)
-    echo "install.sh: $v holds one of | & \\ % \$ \" < > or a line break, which the connector's service can't name in its paths, so this install changed nothing. Set $v to a folder without them and run it again." >&2
+    echo "install.sh: $v holds one of | & \\ % \$ \" < > or a line break, which the connector's service can't name in its paths. This install changed nothing. Set $v to a folder without them and run it again." >&2
     exit 1
     ;;
   esac
