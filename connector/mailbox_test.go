@@ -6937,6 +6937,51 @@ func TestStarterWhenTheOwnersStartPageIsADeadEnd(t *testing.T) {
 	s.d.cancelInvite(sam.invite.ID)
 }
 
+// A starter's build of the owner's copy that finds none turns the owner's phones off in
+// that round, as the owner's own job would: whether that job waits out a failure, or has
+// no reason to build while the starter retries alone.
+func TestStarterThatFindsTheOwnerNoCopyTurnsTheOwnerOff(t *testing.T) {
+	for _, how := range []string{"owner waits out a failure", "starter retries alone"} {
+		t.Run(how, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.live(time.Hour)
+			a, n := s.apps["coach"], s.d.nodes["coach"]
+			refuse := func() {
+				a.mu.Lock()
+				a.refuses = "Alex"
+				a.mu.Unlock()
+			}
+			if how == "owner waits out a failure" {
+				refuse()
+				s.write("coach")
+				s.live(6 * time.Minute)
+				s.invite("coach", "Sam")
+			} else {
+				st := s.invite("coach", "Sam")
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == st.object {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+					}
+					return nil
+				})
+				s.live(time.Hour)
+				refuse()
+			}
+			for end := s.clock.now().Add(13 * time.Hour); s.clock.now().Before(end); {
+				s.tick(time.Minute)
+				if !n.copies.Keeps(ownerID.Login, n.DNSName()) {
+					if got := s.manifest(owner).Kind; got != mailbox.KindOff {
+						t.Fatalf("the round that found no copy for Alex left Alex's slot holding %s", got)
+					}
+					return
+				}
+			}
+			t.Fatal("no build found no copy for Alex")
+		})
+	}
+}
+
 // Once an invite's starter landed, its name stays held, with an empty starter, until 30
 // days past the invite's end, whatever closes it: a phone whose claim waits still looks
 // there. The content leaves at once. A move's new person gets their starter after it.

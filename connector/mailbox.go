@@ -413,6 +413,7 @@ type boxRound struct {
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
 	jobs    map[string][]*job     // the jobs that may build, by app
+	owners  map[string]*job       // the node owner's job, waiting or not, by app (see decide)
 	targets []*boxTarget
 	ahead   []*boxTarget // those written ahead (see unwrite)
 	// uploaded is each body tried this round, and how it went.
@@ -573,7 +574,7 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 	if held && !paused || refused || proof == "" || !loaded {
 		return nil
 	}
-	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
+	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{}, owners: map[string]*job{},
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if rb := r.rec.Rebuilding; rb != nil {
@@ -805,6 +806,9 @@ func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 func (r *boxRound) consider(j *job) {
 	box := r.d.pilot.box
 	app := j.n.App().Slug
+	if j.inv == nil && j.regs[0].Owner && sameUser(j.userID, j.n.ownerLogin()) {
+		r.owners[app] = j
+	}
 	owed := false
 	if box.waits[j.key].off {
 		for _, key := range j.slots() {
@@ -962,6 +966,17 @@ func (r *boxRound) finish() {
 	box.mu.Unlock()
 }
 
+// noCopy has a person's job wait for the app to change, a build having found no copy for
+// them, and each of their slots that holds a copy turn off meanwhile, once a round.
+func (r *boxRound) noCopy(j *job) {
+	r.fare(j, jobNoCopy)
+	for _, key := range j.slots() {
+		if slot, ok := r.rec.Slots[key]; ok && slot.Kind == mailbox.KindCopy && r.owing[key] != mailbox.KindOff {
+			r.revoke(key, slot, mailbox.KindOff)
+		}
+	}
+}
+
 // fare notes how a job fared, keeping the highest outcome.
 func (r *boxRound) fare(j *job, o int) {
 	if j != nil && o >= r.outcome[j.key] {
@@ -1079,6 +1094,11 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		case j.man == nil && !errors.Is(j.err, copies.ErrNoCopy):
 			r.fare(j, jobFailed)
 		case j.inv != nil:
+			if o := r.owners[app]; o != nil && j.owner == nil {
+				// With no owner's copy here, its build of the owner's found none: the owner's
+				// phones turn off as if the owner's own job had, whether or not it built.
+				r.noCopy(o)
+			}
 			if t := r.starter(j); t != nil {
 				objs = append(objs, t)
 			} else {
@@ -1086,12 +1106,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 				r.fare(j, jobLasting)
 			}
 		case j.man == nil:
-			r.fare(j, jobNoCopy)
-			for _, key := range j.slots() {
-				if slot, ok := r.rec.Slots[key]; ok && slot.Kind == mailbox.KindCopy {
-					r.revoke(key, slot, mailbox.KindOff)
-				}
-			}
+			r.noCopy(j)
 		case j.spent: // its copy waits for the relay's next day, and so does its wait
 		default:
 			for _, key := range j.to {
