@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.accessibility.disableAccessibilityChecks
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
@@ -218,8 +219,10 @@ class PageEdgesTests {
      * sees its window take focus, and this rule recomposes only when the test syncs, so the test
      * can't sleep from that moment.
      */
-    private fun tapOpenUntilItCounts() = waitFor("Open to take a tap") {
-        if (edges.dialog.value != null) composeRule.onNodeWithText("Open").performClick()
+    private fun tapOpenUntilItCounts() = waitFor("Open to take a tap", PROMPT_DELAY_MILLIS + 5_000) {
+        if (composeRule.onAllNodesWithText("Open").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithText("Open").performClick()
+        }
         started.intents.isNotEmpty()
     }
 
