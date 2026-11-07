@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -101,6 +103,37 @@ func TestWriteStarterRefusesANonEmptyFolder(t *testing.T) {
 	// An empty folder is fine.
 	if err := writeStarter(t.TempDir(), starterApp{Name: "List", Slug: "list", Port: 20001}); err != nil {
 		t.Errorf("empty folder: %v", err)
+	}
+}
+
+func TestWriteStarterCleansUpOnError(t *testing.T) {
+	app := starterApp{Name: "List", Slug: "list", Port: 20001}
+	for _, existed := range []bool{false, true} {
+		dir := filepath.Join(t.TempDir(), "list")
+		if existed {
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A starter with no public folder fails at the icons, after its README landed.
+		starterTree = fstest.MapFS{"starter/README.md": {Data: []byte("# {{name}}")}}
+		err := writeStarter(dir, app)
+		starterTree = starterFiles
+		if err == nil {
+			t.Fatalf("existed %v: no error", existed)
+		}
+		// The cleanup removes the folder it made, and keeps one that was there, empty, and
+		// what holds either.
+		entries, err := os.ReadDir(dir)
+		if existed && (err != nil || len(entries) > 0) || !existed && !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("existed %v: after the cleanup the folder holds %d, %v", existed, len(entries), err)
+		}
+		if _, err := os.Stat(filepath.Dir(dir)); err != nil {
+			t.Errorf("existed %v: the folder that holds it: %v", existed, err)
+		}
+		if err := writeStarter(dir, app); err != nil {
+			t.Errorf("existed %v: the retry: %v", existed, err)
+		}
 	}
 }
 

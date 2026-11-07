@@ -15,10 +15,25 @@ stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "
 
 # The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME on
 # Linux): a loaded service running a binary from another place is another install's, which
-# this would stop and leave unable to start, so it changes nothing.
+# this would stop and leave unable to start, so it changes nothing. It prints this run
+# again with what places that binary, worked out from its path: HOME when the path is
+# under a home's default folders, so --purge and the ~/.local/bin link follow that home
+# too (with any XDG folder this login sets emptied), and XDG_STATE_HOME otherwise.
+# refuse_foreign <running binary>
+again="$(printf %q "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")")${1:+ $(printf %q "$1")}"
 refuse_foreign() {
   if [ -n "$1" ] && [ "$1" != "$support/bin/ovenlight" ]; then
-    echo "uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. That happens when HOME (or XDG_STATE_HOME on Linux) isn't what it was for the install that's running. Run this again with them set as they were for that install." >&2
+  local place
+  case "$1" in
+  *"/Library/Application Support/ovenlight/bin/ovenlight") place="HOME=$(printf %q "${1%"/Library/Application Support/ovenlight/bin/ovenlight"}")" ;;
+  */.local/state/ovenlight/bin/ovenlight)
+    place="HOME=$(printf %q "${1%/.local/state/ovenlight/bin/ovenlight}")${XDG_STATE_HOME:+ XDG_STATE_HOME=}${XDG_CONFIG_HOME:+ XDG_CONFIG_HOME=}" ;;
+  *) place="XDG_STATE_HOME=$(printf %q "${1%/ovenlight/bin/ovenlight}")" ;;
+  esac
+    cat >&2 <<EOF
+uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. That happens when HOME (or XDG_STATE_HOME on Linux) isn't what it was for the install that's running. To uninstall that one, run:
+  $place $again
+EOF
     exit 1
   fi
 }

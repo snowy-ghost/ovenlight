@@ -272,6 +272,8 @@ func (n *appNode) rewrite(pr *httputil.ProxyRequest) {
 	}
 	c, _ := pr.In.Context().Value(callerKey{}).(caller)
 	applyIdentity(pr.Out.Header, c)
+	// A trailer the guest declares is a header the app may merge in, so reserved ones go too.
+	stripReservedHeaders(pr.Out.Trailer)
 	pr.SetXForwarded() // after applyIdentity, which drops every client-sent copy
 	pr.Out.Header.Set("X-Forwarded-Host", pr.Out.Host)
 }

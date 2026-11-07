@@ -55,9 +55,11 @@ WIN_PROFILE=snowyghost/ovenlight
 MACOS_MIN=13.0
 # ts_omit_webclient leaves out Tailscale's web client, which the connector doesn't use,
 # and the JavaScript bundle it embeds. ts_omit_cachenetmap keeps a node from starting on a
-# saved network map, which would hide a guest's removal from the tailnet. The notices are
-# listed with the same tags.
-BUILD_TAGS=ts_omit_webclient,ts_omit_cachenetmap
+# saved network map, which would hide a guest's removal from the tailnet. ts_omit_debug
+# drops the node's debug LocalAPI, pprof and debug HTTP handlers, and ts_omit_peerapiserver
+# the peer API, so an app's node serves guests nothing but the app. The notices are listed
+# with the same tags, and checkstamp refuses a build without the last three.
+BUILD_TAGS=ts_omit_webclient,ts_omit_cachenetmap,ts_omit_debug,ts_omit_peerapiserver
 
 unsigned=false
 while [[ "${1:-}" == --* ]]; do
@@ -108,13 +110,21 @@ elif $unsigned; then
 fi
 if $indexed; then
   if [ -z "$reinstall" ]; then
+    # from is the highest release below this one, whose reinstallBelow was named (or
+    # checked) for its own install files, so this one's are compared with those.
+    from=''
     for f in "$records"/*/canary.json; do
-      below "$(basename "$(dirname "$f")")" "$version" || continue
+      v="$(basename "$(dirname "$f")")"
+      below "$v" "$version" || continue
       r="$(field reinstallBelow "$f")"
       if [ -z "$reinstall" ] || below "$reinstall" "$r"; then reinstall="$r"; fi
+      if [ -z "$from" ] || below "$from" "$v"; then from="$v"; fi
     done
     [ -n "$reinstall" ] || refuse "$records has no release below $version, so name its reinstallBelow. If the mini lost its records, scripts/sign-connector.sh --check on the Air sends them back"
     echo "reinstallBelow $reinstall, the highest of the releases below $version in $records"
+    read -r c _ < "$records/$from/commit"
+    changed="$(git -C "$root" diff --name-only "$c" HEAD -- connector/install.sh connector/install.ps1 connector/launchd connector/systemd | paste -sd ' ' -)"
+    [ -z "$changed" ] || refuse "$changed changed since $from, whose reinstallBelow $reinstall this would carry forward. Name $version's reinstallBelow: $version if installed computers must run the install script again, or $reinstall if they needn't"
   fi
   # The index's own checks, before minutes of building.
   index "$version" "$secure" "$reinstall" 0 /dev/null > /dev/null
@@ -202,10 +212,18 @@ pack() {
   fi
 }
 
-# checkstamp <binary>: refuses a binary that go didn't stamp as built from HEAD unchanged.
+# checkstamp <binary>: refuses a binary that go didn't stamp as built from HEAD unchanged,
+# or without the tags that keep guests to the app.
 checkstamp() {
-  local info
+  local info tags tag
   info="$(go version -m "$1")"
+  tags="$(awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }' <<< "$info")"
+  for tag in ts_omit_cachenetmap ts_omit_debug ts_omit_peerapiserver; do
+    case ",${tags#-tags=}," in
+      *,"$tag",*) ;;
+      *) refuse "$1 was built without $tag (tags: ${tags:-none})" ;;
+    esac
+  done
   if ! grep -qF "vcs.revision=$head" <<< "$info" || ! grep -qF vcs.modified=false <<< "$info"; then
     cat >&2 <<EOF
 go version -m doesn't show this build as $head with no changes.

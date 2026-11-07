@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -176,10 +177,66 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
 	}
-	if err := run(args); err != nil {
+	if err := runCommand(cmd, run, args); err != nil {
 		fmt.Fprintln(os.Stderr, "ovenlight:", err)
 		os.Exit(1)
 	}
+}
+
+// runCommand runs a command, refusing root with another account's HOME before any but
+// guide and version, and a sandboxed caller before any of those but mcp (whose tools each
+// say why), so it says why before reading the connector's files.
+func runCommand(cmd string, run func([]string) error, args []string) error {
+	if cmd == "guide" || cmd == "version" {
+		return run(args)
+	}
+	if err := rootWithAnotherHome(os.Geteuid()); err != nil {
+		return err
+	}
+	if cmd != "mcp" {
+		if err := refuseSandboxed(); err != nil {
+			return err
+		}
+	}
+	return run(args)
+}
+
+// rootWithAnotherHome refuses a command run as root (euid 0) while HOME, or a folder the
+// connector reads before it (XDG_CONFIG_HOME and XDG_STATE_HOME off a Mac), is another
+// account's: as sudo leaves HOME on a Mac, or su without - the XDG folders. It would run
+// that account's app commands and profile as root, so anything running as that account
+// could take root. Each must be root's own, by path or by file. Without an account for
+// root, as in a scratch container, there's no home to tell its own by, and it goes ahead.
+func rootWithAnotherHome(euid int) error {
+	home, err := os.UserHomeDir()
+	if euid != 0 || err != nil {
+		return nil // Windows has no euid, and a command without HOME finds no files
+	}
+	root, err := user.LookupId("0")
+	if err != nil {
+		return nil
+	}
+	dirs := [][3]string{{"HOME", home, root.HomeDir}}
+	if runtime.GOOS != "darwin" {
+		dirs = append(dirs, [3]string{"XDG_CONFIG_HOME", os.Getenv("XDG_CONFIG_HOME"), filepath.Join(root.HomeDir, ".config")},
+			[3]string{"XDG_STATE_HOME", os.Getenv("XDG_STATE_HOME"), filepath.Join(root.HomeDir, ".local", "state")})
+	}
+	for _, d := range dirs {
+		name, dir, roots := d[0], d[1], d[2]
+		if dir == "" || filepath.Clean(dir) == filepath.Clean(roots) {
+			continue
+		}
+		mine, errMine := os.Stat(dir)
+		theirs, errRoots := os.Stat(roots)
+		if errMine == nil && errRoots == nil && os.SameFile(mine, theirs) {
+			continue
+		}
+		if name == "HOME" {
+			return fmt.Errorf("this runs as root with HOME set to %s, which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo.", dir)
+		}
+		return fmt.Errorf("this runs as root with %s set to %s, which is another account's folder. That account's app commands would then run as root, so run this as yourself, not through sudo or su.", name, dir)
+	}
+	return nil
 }
 
 // versionHeader carries version() on the admin API's answers and whoami.

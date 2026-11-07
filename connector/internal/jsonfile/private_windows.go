@@ -15,7 +15,14 @@ import (
 )
 
 // Windows ignores Unix modes. A private file or directory here has a protected access
-// list (none inherited from its parent) that grants the current user alone.
+// list (none inherited from its parent) that grants the current user alone, and a private
+// directory has the noReadUp label too.
+
+// noReadUp is the mandatory label of a private directory, passed on to what it holds:
+// medium integrity, neither read nor written from below it. Windows' default label stops
+// only writes up, so without it a sandboxed program running as the owner, at low
+// integrity, reads files that grant the owner alone.
+const noReadUp = "S:(ML;OICI;NRNW;;;ME)"
 
 // fileAllAccess is FILE_ALL_ACCESS.
 const fileAllAccess = 0x1f01ff
@@ -65,7 +72,42 @@ func MkdirPrivate(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return ownerOnly(dir, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	if err := ownerOnly(dir, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT); err != nil {
+		return err
+	}
+	return LabelPrivate(dir)
+}
+
+// LabelPrivate gives dir the noReadUp label, which Windows passes on to everything dir
+// holds already. It takes write-owner access, which the owner has, and no administrator.
+func LabelPrivate(dir string) error {
+	return label(dir, noReadUp, windows.LABEL_SECURITY_INFORMATION)
+}
+
+// LabelReadable gives dir, inside a private one, back Windows' default: written but not
+// read only from medium integrity up. The label is protected, so the private parent's,
+// set again, doesn't pass over it, and what dir holds takes it.
+func LabelReadable(dir string) error {
+	return label(dir, "S:P(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION|windows.PROTECTED_SACL_SECURITY_INFORMATION)
+}
+
+// label gives dir the label sddl, unless dir has it already: Windows passes a label set on
+// a directory on to everything it holds, so setting it again would walk the whole tree at
+// each start.
+func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return err
+	}
+	// Windows reads back a label it set with the auto-inherited flag (AI), which it adds.
+	if had, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION); err == nil && strings.Replace(had.String(), "AI(", "(", 1) == sd.String() {
+		return nil
+	}
+	sacl, _, err := sd.SACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
 }
 
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the

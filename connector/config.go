@@ -190,15 +190,20 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 		if err := app.Validate(); err != nil {
 			return nil, true, fmt.Errorf("%s: %w", commandsPath(path), err)
 		}
+		// A setting that doesn't apply leaves the default, as a hand edit gone wrong must
+		// not stop every app.
 		if kw, ok := keepWarm[app.Slug]; ok {
-			if kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff {
-				app.KeepWarm = kw.KeepWarm
-			} else {
+			set := app
+			set.KeepWarm = kw.KeepWarm
+			switch {
+			case set.Validate() != nil:
+				app.KeepWarm = keepWarmOff
+				log.Printf("%s: %s: ignoring the Keep Warm setting %q, which isn't %s, %s or %s, so Keep Warm is off for %s until publish --keep-warm sets it", keepWarmPath(path), app.Slug, kw.KeepWarm, keepWarmOwner, keepWarmEveryone, keepWarmOff, app.Slug)
+			case kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff:
+				app = set
+			default:
 				log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for an app with another name or port", keepWarmPath(path), app.Slug)
 			}
-		}
-		if err := app.Validate(); err != nil {
-			return nil, true, fmt.Errorf("%s: %s: %w", keepWarmPath(path), app.Slug, err)
 		}
 		// Only a hand edit lists a slug twice, since every write replaces an app by its
 		// slug. 1.1.2 served such a config with the last of them, so it still loads, and

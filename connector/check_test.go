@@ -153,6 +153,19 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 	plainHTTP := func(w http.ResponseWriter, r *http.Request) { // an app that ignores X-Forwarded-Proto
 		redirect(http.StatusFound, "http://"+r.Host+"/app")(w, r)
 	}
+	// docs redirects / to /docs/, which redirects relatively to .//app: from /docs/, a
+	// browser goes to /docs//app.
+	docs := func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			redirect(http.StatusFound, "/docs/")(w, r)
+		case "/docs/":
+			w.Header().Set("Location", ".//app")
+			w.WriteHeader(http.StatusFound)
+		default:
+			page(w, r)
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		h    http.HandlerFunc
@@ -181,6 +194,7 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"a full URL from the request's Host with a user", fromHost("%s://u@%s/app"), ""},
 		{"a full URL from the request's Host with a double slash", fromHost("%s://%s//app"), "redirects with a Location that isn't a path on the app"},
 		{"a dot before a double slash", redirect(http.StatusFound, "/.//app"), "redirects with a Location that isn't a path on the app"},
+		{"a relative redirect from a page past /", docs, ""},
 		{"a full URL from the request's Host with an empty fragment", fromHost("%s://%s/app#"), "redirects with a fragment"},
 		{"a full URL from the request's Host with a backslash", fromHost(`%s://%s/\app`), "redirects with a Location that isn't a path on the app"},
 		{"https only", forceSSL, ""},
@@ -199,7 +213,9 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 			t.Cleanup(s.Flush)
 			s.Opened(t.Context(), "alex")
 			s.Record(t.Context(), "alex", "/", "text/html")
-			s.Record(t.Context(), "alex", "/app", "text/html") // where the redirects that keep land
+			for _, path := range []string{"/app", "/docs/", "/docs//app"} { // where the redirects that keep lead
+				s.Record(t.Context(), "alex", path, "text/html")
+			}
 			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, path, accept string) (*http.Response, error) {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
@@ -438,6 +454,26 @@ func TestCheckAppRedirects(t *testing.T) {
 	if c := findCheck(t, checkApp(missing, testHost, plain), "home-page"); c.Status != statusFail || !strings.Contains(c.Message, "/login, returned 404") {
 		t.Errorf("redirect to a missing page: %+v", c)
 	}
+	// A browser follows only 301, 302, 303, 307 and 308, and shows any other 3xx itself.
+	for _, status := range []int{300, 304, 305, 306} {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				w.Header().Set("Location", "/app")
+				w.WriteHeader(status)
+				return
+			}
+			w.Write([]byte(`<meta name="viewport" content="width=device-width, viewport-fit=cover">`))
+		})
+		checks := checkApp(app, testHost, plain)
+		if c := findCheck(t, checks, "home-page"); c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("returned %d", status)) {
+			t.Errorf("%d: %+v", status, c)
+		}
+		for _, c := range checks {
+			if c.ID == "redirect" {
+				t.Errorf("%d: followed: %+v", status, c)
+			}
+		}
+	}
 }
 
 func TestCheckAppLayout(t *testing.T) {
@@ -559,6 +595,39 @@ func TestCheckAppIconAndColor(t *testing.T) {
 	})
 	if c := findCheck(t, checkApp(app, testHost, plain), "manifest"); c.Status != statusWarn || !strings.Contains(c.Message, "isn't a relative URL") {
 		t.Errorf("absolute manifest link: %+v", c)
+	}
+}
+
+// An icon behind a redirect that stays on the app is read where it leads, as the phones
+// follow it, by a relative path or the app's own https URL. One that leaves the app isn't.
+func TestCheckIconBehindRedirect(t *testing.T) {
+	icon := pngIcon(t, 512)
+	for location, want := range map[string]string{
+		"/static/i.png":                         "icon /i.png, 512x512",
+		"https://" + testHost + "/static/i.png": "icon /i.png, 512x512",
+		"https://cdn.example.com/i.png":         "GET returned 302 Found",
+	} {
+		app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				fmt.Fprint(w, `<meta name="viewport" content="width=device-width, viewport-fit=cover"><link rel="manifest" href="m.json">`)
+			case "/m.json":
+				w.Write([]byte(`{"icons": [{"src": "i.png", "sizes": "512x512"}]}`))
+			case "/i.png":
+				http.Redirect(w, r, location, http.StatusFound)
+			case "/static/i.png":
+				if r.Host != testHost {
+					http.Error(w, "asked for "+r.Host, http.StatusMisdirectedRequest)
+					return
+				}
+				w.Write(icon)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		if c := findCheck(t, checkApp(app, testHost, plain), "icon"); !strings.Contains(c.Message, want) {
+			t.Errorf("%s: icon %+v", location, c)
+		}
 	}
 }
 

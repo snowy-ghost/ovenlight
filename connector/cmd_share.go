@@ -162,7 +162,7 @@ func printReviewInvite(res *shareResult) {
 	inv := res.Invite
 	fmt.Printf("Review invite %s: %s can open %s on up to %d devices. Expires %s.\n",
 		inv.ID, inv.To, res.AppName, reviewInviteDevices, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
-	fmt.Printf("Revoke it once the review is done: ovenlight revoke %q (ovenlight share --cancel %s only stops more devices from joining).\n", inv.To, inv.ID)
+	fmt.Printf("Revoke it once the review is done: ovenlight revoke %s (ovenlight share --cancel %s only stops more devices from joining).\n", inv.ID, inv.ID)
 	for _, e := range res.TagErrors {
 		fmt.Printf("Warning: %s\n", e)
 	}

@@ -462,8 +462,10 @@ func (d *daemon) mailboxRound() bool {
 		return false
 	}
 	defer r.finish()
-	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || len(r.drop) > 0 || len(r.unname) > 0 {
-		r.jobs = nil // a revocation's first try, and deletions, wait on no build: the builds go next round
+	// A revocation's first try, and deletions, wait on no build: the builds go next round.
+	// While the ledger rebuilds no index goes, so its deletions wait for the rebuild instead.
+	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || !r.rebuilding && (len(r.drop) > 0 || len(r.unname) > 0) {
+		r.jobs = nil
 	}
 	live, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -540,6 +542,12 @@ func (d *daemon) mailboxRound() bool {
 			}
 		}
 	}
+	if !slices.Equal(names, box.indexed) {
+		// No index the relay answered leaves them out yet, so the relay may still hold what
+		// they name: they leave the ledger once one does (the redesign doc's rebuild residual).
+		clear(r.drop)
+		clear(r.unname)
+	}
 	named()
 	lost := r.lost(set(missing))
 	r.send(ctx, conn, set(missing), lost)
@@ -601,8 +609,8 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 // than whose content the relay may hold there holds off, and takes a copy only the round
 // after that lands: a copy is only ever written over its own person's content or
 // nobody's. One with a live registration takes its person's copy, or off where the app
-// keeps it none. A guest's slot with no registration keeps a revocation, takes off over a
-// copy the app keeps its person no more, and else holds no copy. Each is decided from what
+// keeps it none. A guest's slot with no registration keeps a revocation, takes off where
+// its phone may hold a copy the app keeps its person no more, and else holds no copy. Each is decided from what
 // holds now, never from what the slot owed before. One whose phone registered a new key
 // for the app goes. An owner's slot takes a
 // copy only as the computer's one owner's (see oneOwnerLocked): with two people's nodes it
@@ -658,9 +666,11 @@ func (r *boxRound) plan() {
 		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked):
 			// It holds an off, or may under a copy written ahead: the off stays for its month.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && slot.Kind == mailbox.KindCopy && (!app.keepsCopiesFor(RoleGuest) || r.d.pilot.box.waits[slot.App+" "+person].off):
-			// A guest's phone with no registration whose copy the app keeps no more, by Keep
-			// Warm or a build that found none for its person, still gets the off.
+		case !isLive && slot.As != "" && (slot.Kind != "" || r.now.Sub(slot.Sent) < mailbox.RevocationKept) &&
+			!(app.keepsCopiesFor(RoleGuest) && copies.Open(copiesDir(d.stateDir, slot.App)).Keeps(person, slot.Host)):
+			// A guest's phone with no registration may hold its person's copy, on the relay or
+			// unnamed, for the 30 days after it last landed. Once the app keeps that person no
+			// copy, by Keep Warm or the copies store, the phone still gets the off.
 			r.revoke(key, slot, mailbox.KindOff)
 		case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 			r.drop[key] = true
@@ -1733,6 +1743,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 	if left >= 0 {
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
+		now = p.box.nowLocked(now)
 		newDay := day != p.box.writes.Day
 		pool := newDay || proofSum(r.proof) != p.box.writes.For
 		if newDay || pool && left >= p.box.writes.PaceLeft || copying && !paceOf(now).Equal(p.box.writes.PaceAt) {
@@ -1752,7 +1763,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		zero := false
-		if p.box.knowsLocked(now, r.proof) {
+		if p.box.knowsLocked(p.box.nowLocked(now), r.proof) {
 			zero = p.box.writes.Left == 1
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
@@ -1774,6 +1785,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, floors, known bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now = b.nowLocked(now)
 	if !b.knowsLocked(now, proof) {
 		return 0, 0, false, false
 	}
@@ -1786,13 +1798,26 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, fl
 		// left still bounds the day.
 		b.writes.PaceAt, b.writes.PaceLeft = at, b.writes.Left
 	}
-	paces := int(dayEnd(now).Sub(b.writes.PaceAt) / mailboxPace)
+	paces := max(int(dayEnd(now).Sub(b.writes.PaceAt)/mailboxPace), 1)
 	// The room for each other computer's owner and guest floors (see floor), two writes
 	// each a pace, a manifest and a start page, so that every computer of the purchase
 	// lasts to 00:00 as one would alone.
 	room := 2 * 2 * max(b.writes.Computers-1, 0) * paces
 	share := (max(b.writes.PaceLeft-room, 0) + paces - 1) / paces
 	return share - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, room < b.writes.Left, true
+}
+
+// nowLocked is the relay's time at now as the ledger reads it, the one instant its day and
+// pace both come from: now, but never in the pace before the one the budget last began,
+// where it is that pace's start. So a relay clock that steps back across a pace's start
+// begins neither that pace nor, once it comes forward, this one again, each with a share
+// and floors of its own, and stays in that pace's day, the next day's first pace's too. A
+// step back further is the relay's clock set right, and now's pace begins. b.mu is held.
+func (b *mailboxState) nowLocked(now time.Time) time.Time {
+	if at := b.writes.PaceAt; now.Before(at) && !now.Before(at.Add(-mailboxPace)) {
+		return at
+	}
+	return now
 }
 
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
@@ -1831,14 +1856,14 @@ func proofSum(proof string) string {
 func (b *mailboxState) floor(now time.Time, guest bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return !b.wentAt(guest).Equal(paceOf(now))
+	return !b.wentAt(guest).Equal(paceOf(b.nowLocked(now)))
 }
 
 func (b *mailboxState) went(now time.Time, guest bool) {
 	b.mu.Lock()
-	at := b.wentAt(guest)
-	floor := !at.Equal(paceOf(now))
-	*at = paceOf(now)
+	at, pace := b.wentAt(guest), paceOf(b.nowLocked(now))
+	floor := !at.Equal(pace)
+	*at = pace
 	b.mu.Unlock()
 	if floor {
 		b.saveWrites()
@@ -1881,7 +1906,7 @@ func (b *mailboxState) wentAt(guest bool) *time.Time {
 
 func (b *mailboxState) short(now time.Time) {
 	b.mu.Lock()
-	b.shortAt = now
+	b.shortAt = b.nowLocked(now)
 	b.mu.Unlock()
 }
 
@@ -1899,6 +1924,7 @@ func dayEnd(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add
 func (b *mailboxState) copies(now time.Time, proof string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now = b.nowLocked(now)
 	switch {
 	case !b.knowsLocked(now, proof):
 		return ""

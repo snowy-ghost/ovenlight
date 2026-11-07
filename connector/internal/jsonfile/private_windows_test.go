@@ -2,13 +2,119 @@ package jsonfile
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// A program running as the owner at low integrity reads no file in a private directory:
+// one MkdirPrivate made, or one that held the file before LabelPrivate labeled it.
+func TestPrivateDirKeepsOutLowIntegrity(t *testing.T) {
+	if path := os.Getenv("OVENLIGHT_TEST_LOW_READ"); path != "" {
+		if err := lowerIntegrity(); err != nil {
+			fmt.Println("lowering the token:", err)
+			return
+		}
+		_, err := os.ReadFile(path)
+		fmt.Println("read:", err)
+		return
+	}
+	made := filepath.Join(t.TempDir(), "made")
+	if err := MkdirPrivate(made); err != nil {
+		t.Fatal(err)
+	}
+	existing := t.TempDir()
+	before := filepath.Join(existing, "before.json")
+	if err := WriteFile(before, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if err := LabelPrivate(existing); err != nil {
+		t.Fatal(err)
+	}
+	after := filepath.Join(made, "after.json")
+	if err := WriteFile(after, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{before, after} {
+		cmd := exec.Command(exe, "-test.run=^TestPrivateDirKeepsOutLowIntegrity$")
+		cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_LOW_READ="+path)
+		out, _ := cmd.CombinedOutput()
+		if !strings.Contains(string(out), "read: open "+path+": Access is denied.") {
+			t.Errorf("a low-integrity reader of %s: %s", path, out)
+		}
+	}
+}
+
+// A directory that has its label already isn't labeled again, since setting one walks
+// everything the directory holds: a file whose label was taken away keeps it off.
+func TestLabelPrivateSkipsWhenSet(t *testing.T) {
+	dir := t.TempDir()
+	if err := LabelPrivate(dir); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "copy.json")
+	if err := WriteFile(file, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	path, err := windows.UTF16PtrFromString(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(path, windows.READ_CONTROL|windows.WRITE_OWNER, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := windows.SecurityDescriptorFromString("S:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Set on the handle, which passes nothing on and takes nothing from the directory.
+	err = windows.SetKernelObjectSecurity(h, windows.LABEL_SECURITY_INFORMATION, none)
+	windows.CloseHandle(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelOf := func() string {
+		sd, err := windows.GetNamedSecurityInfo(file, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sd.String()
+	}
+	before := labelOf()
+	if err := LabelPrivate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if after := labelOf(); after != before {
+		t.Errorf("the file's label went from %q to %q: the directory was labeled again", before, after)
+	}
+}
+
+// lowerIntegrity drops this process's token to low integrity, as a sandbox runs it.
+func lowerIntegrity() error {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	sid, err := windows.StringToSid("S-1-16-4096")
+	if err != nil {
+		return err
+	}
+	tml := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: sid, Attributes: windows.SE_GROUP_INTEGRITY}}
+	return windows.SetTokenInformation(token, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&tml)), tml.Size())
+}
 
 // shareWithEveryone adds an entry that lets Everyone read path.
 func shareWithEveryone(t *testing.T, path string) {

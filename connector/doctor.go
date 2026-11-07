@@ -306,6 +306,21 @@ func wildcardFlag(run string) string {
 // appClient asks the app directly, following no redirects.
 var appClient = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// assetClient asks the app for what its page loads, an icon or a stylesheet, as the
+// phones do: it follows the redirects they follow (Go's client follows the statuses
+// copies.Followed does) while each Location stays on the app's origin, asking 127.0.0.1
+// with the first request's Host each time. A redirect that leaves the app is the answer.
+var assetClient = &http.Client{Timeout: appClient.Timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	first := via[0]
+	home := homeURL(0, cmp.Or(first.Host, first.URL.Host))
+	next, err := home.Parse(req.Response.Header.Get("Location"))
+	if err != nil || len(via) > maxRedirects || origin(next) != origin(home) {
+		return http.ErrUseLastResponse
+	}
+	req.URL.Scheme, req.URL.Host, req.Host = "http", first.URL.Host, first.Host
+	return nil
+}}
+
 // withOwner is app with the owner its checks' requests through the tailnet name come
 // from: the one the connector reports for the app's node (reply, nil when it isn't
 // running), else the one the config records, else none.
@@ -344,7 +359,7 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 
 func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
-	answer := func(host string) (*http.Response, string, error) {
+	answer := func(host string, limit int64) (*http.Response, string, error) {
 		req, err := appRequest(app, host, "/")
 		if err != nil {
 			return nil, "", err
@@ -354,10 +369,10 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 			return nil, "", err
 		}
 		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, copies.MaxBody+1)) // all a copy keeps, to tell one too long
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 		return resp, string(body), nil
 	}
-	resp, body, err := answer(host)
+	resp, body, err := answer(host, copies.MaxBody+1) // all a copy keeps, to tell one too long
 	if err != nil {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
@@ -367,7 +382,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	status := quote(clip(resp.Status, 80)) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
-		if c.unkept = copies.Unkept(resp.StatusCode, resp.Header, homeURL(app.Port, host).Host, len(body)); c.unkept != "" {
+		if c.unkept = copies.Unkept("/", resp.StatusCode, resp.Header, homeURL(app.Port, host).Host, len(body)); c.unkept != "" {
 			c.unkeptAt = "/"
 		} else if resp.StatusCode >= 300 {
 			_, _, c.unkeptAt, c.unkept, _ = fetchHome(app, host, quote) // a copy holds the page / leads to
@@ -382,7 +397,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	if server, fix := hostRejection(resp.StatusCode, body); fix != "" {
 		c.Message = fmt.Sprintf("%s refuses the app's tailnet name, %s, with %s, so Ovenlight shows that error", server, host, status)
 		c.Fix = fix
-	} else if local, _, err := answer(""); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
+	} else if local, _, err := answer("", 0); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
 		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, quote(clip(local.Status, 80)))
 		c.Fix = `Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS = [".ts.net", "127.0.0.1"] in Django or config.hosts in Rails, then restart it.`
 		if app.owner == "" {

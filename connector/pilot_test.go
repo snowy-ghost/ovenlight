@@ -212,7 +212,8 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		if e != nil {
 			if e.RetryAfter > 0 {
-				w.Header().Set("Retry-After", fmt.Sprint(int(e.RetryAfter/time.Second)))
+				// Whole seconds, rounded up as the relay does (relay src/purchase.ts)
+				w.Header().Set("Retry-After", fmt.Sprint(int((e.RetryAfter+time.Second-1)/time.Second)))
 			}
 			w.WriteHeader(e.Status)
 			json.NewEncoder(w).Encode(map[string]string{"error": e.Message, "code": e.Code})
@@ -4119,5 +4120,24 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	}
 	if sent, err := notify("notes"); err != nil || sent.Devices != 1 {
 		t.Errorf("notes to the one owner: %+v %v", sent, err)
+	}
+}
+
+// A notify the push service took for no phone, failing it for now, can't send now: 503
+// with a minute's Retry-After, not 200 with no phone, which says nobody has one.
+func TestNotifyFailedAtPushServiceIsUnavailable(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Reason: "ServiceUnavailable", Passing: true})
+	d.pilot.tokens["t0k"] = "coach"
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:1/v1/notify", strings.NewReader(`{"to": "everyone", "title": "Hi"}`))
+	req.Header.Set("Authorization", "Bearer t0k")
+	d.notifyHandler("127.0.0.1:1").ServeHTTP(rec, req)
+	want := `{"error":"the phones' push service couldn't take the notification just now (ServiceUnavailable), so try again in a minute","code":"unavailable"}`
+	if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != want || rec.Header().Get("Retry-After") != "60" {
+		t.Fatalf("POST /v1/notify with the push service failing it, passing: %d %s, Retry-After %q", rec.Code, strings.TrimSpace(rec.Body.String()), rec.Header().Get("Retry-After"))
 	}
 }

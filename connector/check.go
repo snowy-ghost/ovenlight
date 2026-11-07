@@ -657,7 +657,7 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 		}
 		judge := func(size int) {
 			if unkept == "" {
-				if unkept = copies.Unkept(resp.StatusCode, resp.Header, home.Host, size); unkept != "" {
+				if unkept = copies.Unkept(page.RequestURI(), resp.StatusCode, resp.Header, home.Host, size); unkept != "" {
 					unkeptAt = page.RequestURI()
 				}
 			}
@@ -673,7 +673,7 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 		judge(len(body))
 		body = body[:min(len(body), maxMetaBody)]
 		location := resp.Header.Get("Location")
-		if resp.StatusCode >= 300 && resp.StatusCode < 400 && location != "" {
+		if copies.Followed(resp.StatusCode) && location != "" {
 			next, err := page.Parse(location)
 			if err != nil {
 				return nil, nil, unkeptAt, unkept, []Check{{ID: "redirect", Status: statusFail, Message: fmt.Sprintf("GET %s redirects to %s, which isn't a URL", quote(clip(page.RequestURI(), 80)), quote(clip(location, 80))),
@@ -796,7 +796,7 @@ func readStylesheets(app App, host string, page *url.URL, hrefs []string) []styl
 		if err != nil {
 			continue
 		}
-		resp, err := appClient.Do(req)
+		resp, err := assetClient.Do(req)
 		if err != nil {
 			sheets = append(sheets, stylesheet{path: u.Path, failed: err.Error()})
 			continue
@@ -938,7 +938,7 @@ func discoveryChecks(app App, host string, quote func(string) string) []Check {
 	if err != nil {
 		return []Check{{ID: "discovery", Status: statusWarn,
 			Message: "the connector can't read the home page to find the app's icon and color (" + quote(clip(err.Error(), 200)) + "), so Ovenlight lists the app by name only",
-			Fix:     "The connector reads / from 127.0.0.1 without identity headers, following redirects only on 127.0.0.1: answer it with the page, or redirect to a relative path.", Actor: actorAgent}}
+			Fix:     "The connector reads / from 127.0.0.1 with X-Forwarded-Proto: https and no identity headers, and follows redirects only while they stay on 127.0.0.1:<port>: answer that request with the page.", Actor: actorAgent}}
 	}
 	site := buildSiteManifest(app, d.pageURL, d.page, d.manifestURL, d.manifest)
 
@@ -992,7 +992,7 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest, quote func
 		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+quote(clip(err.Error(), 200)), fix
 		return c
 	}
-	resp, err := appClient.Do(req)
+	resp, err := assetClient.Do(req)
 	if err != nil {
 		c.Status, c.Message, c.Fix = statusWarn, "the icon "+path+" can't be read: "+quote(clip(err.Error(), 200)), fix
 		return c

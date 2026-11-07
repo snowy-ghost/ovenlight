@@ -20,6 +20,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -397,6 +398,64 @@ func TestBestIcon(t *testing.T) {
 	}
 }
 
+// The manifest's theme color wins over the page's only when it's one Ovenlight reads,
+// so a page's meta tag, which check suggests, takes effect.
+func TestSiteManifestThemeFallsBackToPage(t *testing.T) {
+	base, _ := url.Parse("http://127.0.0.1:4317/")
+	for _, c := range []struct{ manifest, page, want string }{
+		{"rgb(1, 2, 3)", "#abc", "#abc"},
+		{"#123456", "#abc", "#123456"},
+		{"rgb(1, 2, 3)", "", "rgb(1, 2, 3)"}, // check names what the app gave
+		{"", "#abc", "#abc"},
+	} {
+		got := buildSiteManifest(App{Name: "T", Slug: "t"}, base, pageInfo{ThemeColor: c.page}, base, &webManifest{ThemeColor: c.manifest})
+		if got.ThemeColor == nil || *got.ThemeColor != c.want {
+			t.Errorf("manifest %q, page %q: %v, want %q", c.manifest, c.page, got.ThemeColor, c.want)
+		}
+	}
+}
+
+// A command run as root with another account's HOME is refused, as sudo leaves HOME on
+// a Mac. Root with its own home, and anyone else, go ahead.
+func TestRootWithAnotherHomeRefused(t *testing.T) {
+	other := t.TempDir()
+	t.Setenv("HOME", other)
+	root, err := user.LookupId("0")
+	if err != nil {
+		// No account for root, as in a scratch container: no home to tell its own by.
+		if err := rootWithAnotherHome(0); err != nil {
+			t.Errorf("root without an account: %v", err)
+		}
+		return
+	}
+	if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with HOME set to "+other+", which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo." {
+		t.Errorf("root with another HOME: %v", err)
+	}
+	if err := rootWithAnotherHome(501); err != nil {
+		t.Errorf("another account: %v", err)
+	}
+	t.Setenv("HOME", root.HomeDir)
+	if err := rootWithAnotherHome(0); err != nil {
+		t.Errorf("root with its own home: %v", err)
+	}
+	if runtime.GOOS == "darwin" {
+		return
+	}
+	// The folders the connector reads before HOME there, as su without - leaves them.
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		t.Setenv(name, other)
+		if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with "+name+" set to "+other+", which is another account's folder. That account's app commands would then run as root, so run this as yourself, not through sudo or su." {
+			t.Errorf("root with another %s: %v", name, err)
+		}
+		t.Setenv(name, "")
+	}
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root.HomeDir, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(root.HomeDir, ".local", "state"))
+	if err := rootWithAnotherHome(0); err != nil {
+		t.Errorf("root with its own XDG folders: %v", err)
+	}
+}
+
 func TestSiteManifestWithoutWebManifest(t *testing.T) {
 	base, _ := url.Parse("http://127.0.0.1:4317/")
 	got := buildSiteManifest(App{Name: "Plain", Slug: "plain"}, base, pageInfo{}, nil, nil)
@@ -541,6 +600,39 @@ func TestFetchSiteManifestFollowsTheRedirectedPage(t *testing.T) {
 	up, _ := url.Parse(srv.URL)
 	if got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"}); !errors.Is(err, errLeavesApp) || got.Icon != nil {
 		t.Errorf("to another port: %+v, %v", got, err)
+	}
+}
+
+// Discovery asks as the proxy does, with X-Forwarded-Proto: https, so an app that sends
+// plain http to https answers it, and a link the app builds from that scheme stays on it.
+func TestDiscoverAppThatRedirectsToHTTPS(t *testing.T) {
+	// The icon is relative, or built from the request with the scheme it was told, or with
+	// the plain one it came over: only the host and port count.
+	for _, scheme := range []string{"", "https://", "http://"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Forwarded-Proto") != "https" {
+				http.Redirect(w, r, "https://"+r.Host+r.URL.Path, http.StatusMovedPermanently)
+				return
+			}
+			icon := "i.png"
+			if scheme != "" {
+				icon = scheme + r.Host + "/i.png"
+			}
+			switch r.URL.Path {
+			case "/":
+				w.Write([]byte(`<link rel="manifest" href="/m.json">`))
+			case "/m.json":
+				fmt.Fprintf(w, `{"theme_color":"#123456","icons":[{"src":%q,"sizes":"512x512","type":"image/png"}]}`, icon)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		up, _ := url.Parse(srv.URL)
+		got, err := fetchSiteManifest(t.Context(), metaClient, up, App{Name: "T", Slug: "t"})
+		if err != nil || got.Icon == nil || *got.Icon != "/i.png" {
+			t.Errorf("%q: %+v, %v", scheme, got, err)
+		}
+		srv.Close()
 	}
 }
 
@@ -917,12 +1009,6 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	if err := (&Config{Apps: []App{coach, notes}}).Save(path); err != nil || exists(filepath.Join(dir, "keep-warm.json")) {
 		t.Errorf("keep-warm.json with no setting: %v", err)
 	}
-	// A bad setting in a file beside the config is reported as that file's.
-	os.WriteFile(keepWarmPath(path), []byte(`{"coach": {"keepWarm": "sometimes", "name": "Coach", "port": 4317}}`), 0o600)
-	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), keepWarmPath(path)+": coach: ") {
-		t.Errorf("a bad Keep Warm setting: %v", err)
-	}
-	os.Remove(keepWarmPath(path))
 	os.WriteFile(commandsPath(path), []byte(`{"coach": {"run": "npm start", "dir": "rel"}}`), 0o600)
 	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), commandsPath(path)+": ") {
 		t.Errorf("a relative directory: %v", err)
@@ -983,6 +1069,15 @@ func TestKeepWarmSettingStaysWithItsApp(t *testing.T) {
 	os.WriteFile(keepWarmPath(path), []byte(`{"coach": "everyone"}`), 0o600)
 	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != "" || !strings.Contains(logs.String(), "ignoring the Keep Warm setting") {
 		t.Errorf("the old shape: %+v, %v, %q", cfg, err, logs.String())
+	}
+	// A hand-edited value that isn't a setting doesn't stop every app, and keeps no copy,
+	// whatever app it was set for.
+	for _, entry := range []string{`{"keepWarm": "Off", "name": "Coach", "port": 4317}`, `{"keepWarm": "everyone!", "name": "Notes", "port": 1}`} {
+		logs.Reset()
+		os.WriteFile(keepWarmPath(path), []byte(`{"coach": `+entry+`}`), 0o600)
+		if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].KeepWarm != keepWarmOff || !strings.Contains(logs.String(), "so Keep Warm is off for coach until publish --keep-warm sets it") {
+			t.Errorf("%s: %+v, %v, %q", entry, cfg, err, logs.String())
+		}
 	}
 }
 
