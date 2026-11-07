@@ -45,6 +45,7 @@ func FuzzMailboxLedger(f *testing.F) {
 	f.Add([]byte(`{"bodies": {}, "slots": {}, "writes": {"left": 4800, "day": 20397, "computers": 10, "paceLeft": 4800}}`), uint16(0))
 	f.Add([]byte(`{"writes": {"left": 2147483647, "day": 20397, "computers": 2147483647, "paceLeft": 2147483648}}`), uint16(1439))
 	f.Add([]byte(`{"writes": {"left": 0, "day": 20397, "computers": 0, "paceAt": "0001-01-01T00:00:00Z"}}`), uint16(1))
+	f.Add([]byte(`{"writes": {"left": 100, "day": 20397, "computers": 1, "paceAt": "2025-11-06T00:00:00Z", "paceLeft": 100}}`), uint16(1430))
 	f.Add([]byte(`{"slots": {"m/x": {"sent": "9999-12-31T23:59:59-23:59", "seq": 9223372036854775807}}}`), uint16(5))
 	f.Add([]byte(`{"rebuilding": {"slots": null}}`), uint16(5))
 	f.Add([]byte(`not json`), uint16(5))
@@ -94,6 +95,9 @@ func FuzzMailboxLedger(f *testing.F) {
 		now := time.Unix(w.Day*86_400, 0).UTC().Add(time.Duration(minute%1440) * time.Minute)
 		box.writes.For = proofSum("proof")
 		budget, left, floors, known := box.budget(now, "proof")
+		if !known && box.writes.PaceAt.After(now) {
+			return // a relay clock back in the minutes before the next day's first pace: that pace's day (see nowLocked)
+		}
 		if !known || left != w.Left {
 			t.Fatalf("on its day, the ledger's writes weren't known: %v, %d", known, left)
 		}
