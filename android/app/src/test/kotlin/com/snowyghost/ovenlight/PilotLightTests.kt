@@ -117,6 +117,9 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
+    /** The owner's computers online now: null while not known. */
+    var onlineHosts: Set<String>? = null
+
     /** The owner is connected: else [hosts] has none to give. */
     var connected = true
 
@@ -128,6 +131,8 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     override fun admin(host: String) = listing.let { if (it == null) host else it[host] }
 
     override fun owned() = owned
+
+    override fun online() = onlineHosts
 
     override suspend fun pilotLight(host: String, proof: String?): PilotLightAnswer {
         if (host in tooOld) return PilotLightAnswer.TooOld
@@ -269,6 +274,16 @@ class PilotLightTests {
             mapOf("a.ts.net" to PilotLightComputer.Status(off), "b.ts.net" to PilotLightComputer.Status(on), "c.ts.net" to PilotLightComputer.Status(off)),
             store.computerStates.value,
         )
+    }
+
+    /** The purchase goes to the computers online: one asleep isn't tried, so a hand-off never waits on it. */
+    @Test
+    fun testAnAsleepComputerIsntHandedThePurchase() = runTest {
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to off, "b.ts.net" to off).apply { onlineHosts = setOf("a.ts.net") }
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
     }
 
     /** A computer read before Sharing's listing named it gets this phone's purchase as the listing arrives, not at a later look. */
