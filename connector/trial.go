@@ -73,16 +73,15 @@ type trial struct {
 	now  func() time.Time
 	exit func(why string) // ends the connector after a rollback
 
-	mu       sync.Mutex
-	d        *daemon // once it's up
-	served   map[string]bool
-	awake    time.Duration
-	last     time.Time
-	ended    bool
-	givingUp bool // backstop is rolling back, and tick leaves the trial to it
-	// restoring is set as a rollback puts .prev back: another one, the backstop's or a
-	// tick's, then leaves the trial to it, however long its stops take.
-	restoring bool
+	mu     sync.Mutex
+	d      *daemon // once it's up
+	served map[string]bool
+	awake  time.Duration
+	last   time.Time
+	ended  bool
+	// rollingBack is set once a rollback claims the trial: any other, and tick's pass,
+	// then leave the trial to it, however long its stops take.
+	rollingBack bool
 	// polls is the updater's count of polls tick saw last, and polled the time awake then.
 	polls  int64
 	polled time.Duration
@@ -320,12 +319,12 @@ func (t *trial) tick() bool {
 		}
 	}
 	t.mu.Lock()
-	givingUp := t.givingUp
-	if err == nil && !givingUp {
+	rollingBack := t.rollingBack
+	if err == nil && !rollingBack {
 		t.ended = true // at once, so the backstop can't begin rolling a pass back
 	}
 	t.mu.Unlock()
-	if givingUp {
+	if rollingBack {
 		return true
 	}
 	if err != nil {
@@ -380,14 +379,9 @@ func (t *trial) backstop(exit func()) {
 }
 
 // giveUp is backstop's rollback. It records the failure, and puts .prev back. It reports
-// whether it rolled back: not once the trial has ended, or another rollback is putting
-// .prev back.
+// whether it rolled back: not once the trial has ended, or another rollback claimed it.
 func (t *trial) giveUp() bool {
-	t.mu.Lock()
-	ended := t.ended || t.restoring
-	t.givingUp = !ended
-	t.mu.Unlock()
-	if ended {
+	if !t.claim() {
 		return false
 	}
 	why := fmt.Errorf("%s didn't end its trial within %s: it hung", t.rec.To, humanDuration(quietFor+backstopAfter))
@@ -403,7 +397,8 @@ func (t *trial) giveUp() bool {
 	} else if err := recordFile(t.dir, t.failed(why)); err != nil {
 		log.Printf("updates: recording the failure of %s: %v", t.rec.To, err)
 	}
-	return t.restore(nil)
+	t.restore(nil)
+	return true
 }
 
 // failure is why the trial fails at its deadline, or nil when it passes.
@@ -468,15 +463,22 @@ func (d *daemon) sleepWatchArmed(now time.Time) bool {
 func servesLoggedIn(s NodeStatus) bool { return s.State == "serving" && s.Backend == "Running" }
 
 // rollback records why the release failed in update.json, puts .prev back in place of
-// the binary on trial, and ends the trial (see restore for loop and what it reports). The
-// connector should then exit.
+// the binary on trial, and ends the trial (see restore for loop). The connector should
+// then exit. It reports false, doing nothing more, once the trial has ended or another
+// rollback claimed it, which ends the connector itself.
 func (t *trial) rollback(why error, loop *daemon) bool {
 	log.Printf("updates: rolling back from %s to %s: %v", t.rec.To, t.rec.From, why)
 	// The failure first, so the release waits for the next night.
 	if err := t.record(t.failed(why)); err != nil {
 		log.Printf("updates: recording the failure of %s: %v", t.rec.To, err)
 	}
-	return t.restore(loop)
+	// Claimed only once recorded: a record waiting on an updater that hangs holding its
+	// lock leaves the backstop free to roll back.
+	if !t.claim() {
+		return false
+	}
+	t.restore(loop)
+	return true
 }
 
 // failed records why the release failed. A crash after it's recorded starts the release
@@ -494,29 +496,20 @@ func (t *trial) failed(why error) func(*updateState) {
 // trusted to run, the loop's last request stops the watch first. With loop nil (none
 // runs, or one hung) none does. Then stopWatch stops what the saved state still holds,
 // with its retries, so a stop that failed is tried again. Either way a binary is at the
-// service's path once it returns, for the service to start once the connector exits. It
-// reports false, doing nothing, when another rollback is putting .prev back, which ends
-// the connector itself.
-func (t *trial) restore(loop *daemon) bool {
-	t.mu.Lock()
-	busy := t.restoring
-	t.restoring = true
-	t.mu.Unlock()
-	if busy {
-		return false
-	}
+// service's path once it returns, for the service to start once the connector exits.
+func (t *trial) restore(loop *daemon) {
 	installed := installedBinary(t.dir)
 	// A crash once .prev is back starts it, and it ends the trial, which isn't its own.
 	if err := restorePrev(installed); err != nil {
 		// The trial stays, so the next start tries again.
 		log.Printf("updates: can't put %s back: %v", prevBinary(installed), err)
-		return true
+		return
 	}
 	// The binary put back is on disk before the trial goes, so a power cut can't leave the
 	// release on trial in place with no trial to roll it back.
 	if err := syncDir(filepath.Dir(installed)); err != nil {
 		log.Printf("updates: syncing %s: %v", filepath.Dir(installed), err)
-		return true
+		return
 	}
 	if loop != nil {
 		loop.pilot.end()
@@ -524,7 +517,6 @@ func (t *trial) restore(loop *daemon) bool {
 	}
 	t.stopWatch()
 	t.end()
-	return true
 }
 
 // stopRetryAfter is the wait between a rollback's stops. While the relay gives no answer,
@@ -601,4 +593,14 @@ func recordFile(dir string, change func(*updateState)) error {
 	}
 	change(st)
 	return jsonfile.Save(filepath.Join(dir, updateStateFile), st)
+}
+
+// claim claims the trial for a rollback, and reports whether it may go ahead: no other
+// claimed it and the trial hasn't ended.
+func (t *trial) claim() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ok := !t.ended && !t.rollingBack
+	t.rollingBack = t.rollingBack || ok
+	return ok
 }
