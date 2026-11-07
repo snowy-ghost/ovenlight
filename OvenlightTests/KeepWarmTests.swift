@@ -3142,9 +3142,10 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// The node's own screen over a loaded live page ends the page's typing: its keyboard goes,
-    /// and keys reach nothing under the screen.
+    /// and keys reach nothing under the screen. Nor does the page raise anything under it
+    /// (`nodeCovered`, testThePageUnderTheNodesScreenRaisesNothing), until it goes.
     func testTheNodesScreenEndsTheTypingInThePageItCovers() async throws {
-        let (webView, _, _, node) = try await openScreen(body: "<input id='f'>")
+        let (webView, coordinator, _, node) = try await openScreen(body: "<input id='f'>")
         addTeardownBlock { @MainActor in node.pretend(.stop) }
         func focused() async throws -> String {
             try await webView.evaluateJavaScript("String(document.hasFocus() && document.activeElement.id)") as? String ?? ""
@@ -3154,10 +3155,15 @@ final class KeepWarmSessionTests: XCTestCase {
         for _ in 0..<30 where try await focused() != "f" { try await Task.sleep(for: .milliseconds(100)) }
         let typing = try await focused()
         XCTAssertEqual(typing, "f", "the field didn't take focus")
+        XCTAssertFalse(coordinator.nodeCovered, "covered before the node's screen")
         node.pretend(.error(ConnectionCopy.stuck))
         for _ in 0..<30 where try await focused() == "f" { try await Task.sleep(for: .milliseconds(100)) }
         let covered = try await focused()
         XCTAssertNotEqual(covered, "f", "the page under the node's screen kept its field")
+        XCTAssertTrue(coordinator.nodeCovered, "the page under the node's screen may raise its dialogs")
+        node.pretend(readyWith: StubProtocol.session())
+        for _ in 0..<30 where coordinator.nodeCovered { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(coordinator.nodeCovered, "still covered once the node's screen went")
     }
 
     /// The chrome's Can't reach alert closes once a call reaches the computer, rather than
