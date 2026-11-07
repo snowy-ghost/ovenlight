@@ -8987,6 +8987,12 @@ func TestMailboxUnansweredIndexBuildsNothingAhead(t *testing.T) {
 			s.relay.mu.Unlock()
 			s.live(10 * time.Minute)
 			s.converged()
+			// The next manifest that lands takes the slot back to its copy's bodies.
+			for key, slot := range s.d.pilot.box.ledger.Read().Slots {
+				if len(slot.Bodies) > 2 {
+					t.Errorf("slot %s names %d bodies once converged, its copy 2", key, len(slot.Bodies))
+				}
+			}
 		})
 	}
 }

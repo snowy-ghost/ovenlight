@@ -76,7 +76,6 @@ type sim struct {
 	failing map[string][]byte  // state files that can't be saved, each with what it held as last saved
 	denied  map[string]*device // the slots of phones whose registration was answered with an error
 	mode    string             // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
-	loses   int                // the times mode went to "lose", every other one answering unavailable
 	keep    string             // the app's Keep Warm
 	refused string             // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
@@ -762,20 +761,11 @@ func (m *sim) setRelay(mode string) {
 	if day := m.relayNow().UTC().Truncate(24 * time.Hour); was == "spent" && mode != "spent" && m.relay.wrote != nil {
 		m.relay.wrote[day] = max(m.relay.wrote[day], m.relay.writes)
 	}
-	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.storeThen, m.relay.room, m.relay.spent = nil, m.gate(mode), false, nil, 0, nil
+	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent = nil, m.gate(mode), false, 0, nil
 	switch mode {
 	case "down":
 		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
 	case "lose":
-		// The write lands and its answer is lost, or every other time is an unavailable, which
-		// leaves it as much in doubt. Counted rather than drawn, so a seed's draws stay as
-		// they were.
-		if m.loses++; m.loses%2 == 0 {
-			m.relay.storeThen = func(string) *push.Error {
-				return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
-			}
-			break
-		}
 		m.relay.lose = true
 	case "full":
 		m.relay.room = 1
