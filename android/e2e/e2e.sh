@@ -1669,7 +1669,8 @@ EOF
     answer=$(screen_text | grep -m1 '^Camera error' || echo "no answer")
     # Only a phone with no camera to give excuses this; Ovenlight refusing it fails.
     [[ $answer == "Camera error NotFoundError" || $answer == "Camera error NotReadableError" ]] || fail "the page didn't get the camera: $answer"
-    note "the emulator's camera didn't answer ($answer); capture on lock not checked"
+    # Said as SKIPPED, so a run that passes without the check shows it.
+    printf 'SKIPPED: %s\n' "capture on lock: the emulator's camera didn't answer ($answer)" | tee -a "$OUT/gates.txt"
   fi
   say "PASSED"
   exit 0
