@@ -544,10 +544,11 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
      * names, as Mailbox.stage does its own, so failed fetches of a changing copy leave one
      * copy's worth at most. Never while the copy here can't be read.
      */
-    fun collect(storeID: UUID, manifest: CopyManifest) {
+    fun collect(storeID: UUID, manifest: CopyManifest) = locked(storeID) {
+        // Read under the lock that deletes, so a copy another fetch commits meanwhile keeps its bodies.
         val copy = copy(storeID)
-        if (copy == null && exists(storeID)) return
-        locked(storeID) { collectLocked(storeID, (manifest.entries + copy?.manifest?.entries.orEmpty()).map { it.body }.toSet()) }
+        if (copy == null && exists(storeID)) return@locked
+        collectLocked(storeID, (manifest.entries + copy?.manifest?.entries.orEmpty()).map { it.body }.toSet())
     }
 
     /** Deletes the bodies [named] leaves out, once no other fetch is under way: one may have written or counted on them. */
