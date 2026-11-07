@@ -94,6 +94,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -501,8 +502,8 @@ fun FullScreenDialogBars(dark: Boolean = isSystemInDarkTheme()) {
  * names it and is announced as it appears.
  */
 @Composable
-fun LabeledProgress(label: String, modifier: Modifier = Modifier.size(48.dp)) {
-    Box(modifier.semantics { contentDescription = label; liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
+fun LabeledProgress(label: String, modifier: Modifier = Modifier) {
+    Box(modifier.defaultMinSize(48.dp, 48.dp).semantics { contentDescription = label; liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
     }
 }

@@ -211,7 +211,7 @@ private fun ShareAppRow(shape: Shape, row: ShareRow, icon: Bitmap?, isSending: B
         color = if (row.isUnreachable) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
         leading = { AppIconView(row.app, icon, 36.dp) },
         trailing = when {
-            isSending -> ({ LabeledProgress(stringResource(R.string.feedback_sending), Modifier) })
+            isSending -> ({ LabeledProgress(stringResource(R.string.feedback_sending)) })
             row.isUnreachable -> ({ Text(stringResource(R.string.share_cant_be_reached), style = MaterialTheme.typography.bodySmall) })
             else -> null
         },
