@@ -233,6 +233,11 @@ private struct LightCone: View, Animatable {
     }
 }
 
+/// Where `announcing` says its words; tests replace it.
+@MainActor enum Announcer {
+    static var post: (AttributedString) -> Void = { AccessibilityNotification.Announcement($0).post() }
+}
+
 extension View {
     /// At least 44 points tall, all of it taking the tap: for a plain text button's label.
     func minimumHitArea() -> some View {
@@ -247,7 +252,7 @@ extension View {
             guard let status else { return }
             var words = AttributedString(status)
             if initially, old == status { words.accessibilitySpeechAnnouncementPriority = .high }
-            AccessibilityNotification.Announcement(words).post()
+            Announcer.post(words)
         }
     }
 

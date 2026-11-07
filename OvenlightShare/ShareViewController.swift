@@ -10,6 +10,8 @@ import UserNotifications
 /// nothing to ask here. An extension may not open its app, so the person does.
 final class ShareViewController: UIViewController {
     let message = UILabel()
+    /// While the share sheet's items load, until the outcome takes its place.
+    let loading = UIActivityIndicatorView(style: .large)
     lazy var done: UIButton = {
         let done = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in
             self?.extensionContext?.completeRequest(returningItems: nil)
@@ -27,7 +29,8 @@ final class ShareViewController: UIViewController {
         message.adjustsFontForContentSizeCategory = true
         message.numberOfLines = 0
         message.textAlignment = .center
-        let stack = UIStackView(arrangedSubviews: [message, done])
+        loading.startAnimating()
+        let stack = UIStackView(arrangedSubviews: [loading, message, done])
         stack.axis = .vertical
         stack.spacing = 24
         stack.alignment = .center
@@ -48,19 +51,21 @@ final class ShareViewController: UIViewController {
     func take(_ items: [NSExtensionItem], handoff: ShareHandoff = ShareHandoff(),
               notify: () async -> Void = ShareViewController.notify) async {
         let (item, unread) = await ShareItem.from(items)
-        if item.hasContent, (try? handoff.write(item)) != nil {
-            // Before Done: once the extension ends, the system can end it before the way back is queued.
-            await notify()
-            say("Open Ovenlight to choose an app")
-        } else if item.hasContent || unread {
-            say("Ovenlight couldn’t take this. Share it again.")
-        } else {
-            say(ShareItem.holdsAFile(items) ? "Ovenlight takes links and text, not files." : "Ovenlight found no link or text in this share.")
+        let couldntTake = "Ovenlight couldn’t take this. Share it again."
+        // A part that didn't load may be what the share was for, so none of it is kept.
+        guard !unread, item.hasContent else {
+            return say(unread ? couldntTake
+                       : ShareItem.holdsAFile(items) ? "Ovenlight takes links and text, not files." : "Ovenlight found no link or text in this share.")
         }
+        guard (try? handoff.write(item)) != nil else { return say(couldntTake) }
+        // Before Done: once the extension ends, the system can end it before the way back is queued.
+        await notify()
+        say("Open Ovenlight to choose an app")
     }
 
     /// The outcome, where VoiceOver goes as it shows.
     private func say(_ words: String) {
+        loading.stopAnimating()
         message.text = words
         done.isEnabled = true
         UIAccessibility.post(notification: .screenChanged, argument: message)

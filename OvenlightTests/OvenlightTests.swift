@@ -1470,6 +1470,17 @@ final class UserAgentTests: XCTestCase {
     }
 }
 
+final class ViewConfigurationTests: XCTestCase {
+    /// An app's page isn't checked against WebKit's fraudulent-website list.
+    @MainActor
+    func testNoFraudulentWebsiteCheck() {
+        let config = WKWebViewConfiguration()
+        XCTAssertTrue(config.preferences.isFraudulentWebsiteWarningEnabled, "WebKit's default")
+        WebViewPool.configure(config)
+        XCTAssertFalse(config.preferences.isFraudulentWebsiteWarningEnabled)
+    }
+}
+
 final class NoDirectConnectionsTests: XCTestCase {
     /// As Ovenlight's views are configured: no WebRTC in the page, in a fresh about:blank
     /// frame (the usual way back to an interface a page took away), or in a srcdoc frame,
@@ -3535,6 +3546,29 @@ final class NodeManagerTests: XCTestCase {
         XCTAssertFalse(node.front.isRunning, "back on during the logout")
         released.offer(())
         await logout.value
+    }
+
+    /// A logout's wait for it to be stuck runs on its step's own clock, which starts once the
+    /// step ahead of it ends: one that ends within its limit, though past it from the call, isn't.
+    @MainActor
+    func testALogoutBehindASlowStepIsStuckOnlyByItsOwnClock() async throws {
+        let id = UUID().uuidString
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "logout-queue-test") }
+        defer { try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id)) }
+        await node.start()
+        // A step is stuck past 3 seconds, a logout past 11.
+        node.stepLimit = .seconds(3)
+        node.askLoopback = { _ in true }
+        node.sendLogout = { _ in try? await Task.sleep(for: .seconds(9)) }
+        node.front.stop()
+        let begun = FirstResult<Void>()
+        node.front.beforeStart = { begun.offer(()); try? await Task.sleep(for: .milliseconds(2_400)) }
+        let ahead = Task { await node.start() }
+        await begun.value
+        let ended = await node.logOutAndForget(untilStuck: true)
+        XCTAssertTrue(ended, "stuck by a clock that began before its step")
+        XCTAssertFalse(node.state.isStuck)
+        await ahead.value
     }
 
     /// A stop that overtakes a start under way leaves the front proxy stopped: the start

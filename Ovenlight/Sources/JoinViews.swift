@@ -333,7 +333,7 @@ private struct JoinInviteView: View {
                 .padding(.vertical, 12)
                 .background(Color.groupedRow, in: Capsule())
             // Why Join waits.
-            if let problem = ConnectionCopy.nameProblem(name) { ProblemLabel(problem).font(.footnote) }
+            NameProblemLabel(name: name).font(.footnote)
         }
         .padding(.top, 10)
     }
@@ -439,17 +439,19 @@ struct InviteScannerView: View {
                 ScannerRepresentable(found: found) { refused = true }
                     .ignoresSafeArea()
             }
+            // Each word keeps its inset from the capsule's curve as it grows, and Cancel takes
+            // a tap at least 44 points tall.
             HStack {
                 if !refused {
                     Text("Point at the invite code")
                         .font(.subheadline.weight(.semibold))
+                        .padding(.vertical, 12)
                 }
                 Spacer()
-                Button("Cancel", action: cancel)
+                Button(action: cancel) { Text("Cancel").padding(.vertical, 12).minimumHitArea() }
                     .font(.subheadline.weight(.semibold))
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 12)
             .ovenlightGlass(in: Capsule())
             .padding(.horizontal, 16)
             .padding(.top, 8)

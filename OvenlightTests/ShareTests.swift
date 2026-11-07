@@ -159,21 +159,27 @@ final class ShareTests: XCTestCase {
     }
 
     /// Done waits for the outcome, since ending the extension sooner could end it before the
-    /// share is saved.
+    /// share is saved. Until then a spinner shows it's at work.
     func testTheExtensionsDoneWaitsForTheOutcome() async throws {
         let controller = ShareViewController()
         controller.loadViewIfNeeded()
         let stack = try XCTUnwrap(controller.view.subviews.first as? UIStackView)
-        let message = try XCTUnwrap(stack.arrangedSubviews.first as? UILabel)
+        let message = try XCTUnwrap(stack.arrangedSubviews.first { $0 is UILabel } as? UILabel)
         let done = try XCTUnwrap(stack.arrangedSubviews.last as? UIButton)
+        let loading = try XCTUnwrap(stack.arrangedSubviews.first { $0 is UIActivityIndicatorView } as? UIActivityIndicatorView,
+                                    "nothing shows while the share loads")
         XCTAssertFalse(done.isEnabled)
+        XCTAssertTrue(loading.isAnimating)
         for _ in 0..<200 where message.text == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(message.text, "Ovenlight found no link or text in this share.", "with no extension context, nothing came")
         XCTAssertTrue(done.isEnabled)
+        XCTAssertFalse(loading.isAnimating)
+        XCTAssertTrue(loading.isHidden)
     }
 
     /// A share with no link or text in it isn't told it's a file: only a file is. One whose text
-    /// didn't load is told Ovenlight couldn't take it, as a failed hand-off is.
+    /// didn't load is told Ovenlight couldn't take it, as a failed hand-off is, and keeps nothing,
+    /// not even its caption.
     func testAnEmptyTextShareIsNotCalledAFile() async throws {
         let empty = NSExtensionItem()
         empty.attributedTitle = NSAttributedString(string: "Empty note")
@@ -181,17 +187,25 @@ final class ShareTests: XCTestCase {
         let file = NSExtensionItem(), image = NSExtensionItem()
         file.attachments = [NSItemProvider(object: URL(fileURLWithPath: "/tmp/March export.csv") as NSURL)]
         image.attachments = [NSItemProvider(item: Data([1, 2]) as NSData, typeIdentifier: UTType.png.identifier)]
-        let unreadable = NSExtensionItem(), failing = NSItemProvider()
-        failing.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
-            $0(nil, CocoaError(.fileReadUnknown))
-            return nil
+        func failing() -> NSItemProvider {
+            let failing = NSItemProvider()
+            failing.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+                $0(nil, CocoaError(.fileReadUnknown))
+                return nil
+            }
+            return failing
         }
-        unreadable.attachments = [failing]
+        let unreadable = NSExtensionItem(), captioned = NSExtensionItem()
+        unreadable.attachments = [failing()]
+        // The caption alone isn't the share.
+        captioned.attributedContentText = NSAttributedString(string: "Look at this")
+        captioned.attachments = [failing()]
         let handoff = handoff()
         defer { handoff.delete() }
         let files = "Ovenlight takes links and text, not files."
         for (items, words) in [([empty], "Ovenlight found no link or text in this share."), ([file], files), ([image], files),
-                               ([unreadable], "Ovenlight couldn’t take this. Share it again.")] {
+                               ([unreadable], "Ovenlight couldn’t take this. Share it again."),
+                               ([captioned], "Ovenlight couldn’t take this. Share it again.")] {
             let controller = ShareViewController()
             await controller.take(items, handoff: handoff) {}
             XCTAssertEqual(controller.message.text, words)
