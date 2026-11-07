@@ -424,7 +424,7 @@ func TestRootWithAnotherHomeRefused(t *testing.T) {
 	}
 	other := t.TempDir()
 	t.Setenv("HOME", other)
-	if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with HOME set to "+other+", another account's home folder, so it would run that account's app commands as root. Run it as yourself, without sudo." {
+	if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with HOME set to "+other+", which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo." {
 		t.Errorf("root with another HOME: %v", err)
 	}
 	if err := rootWithAnotherHome(501); err != nil {

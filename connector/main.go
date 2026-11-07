@@ -216,7 +216,7 @@ func rootWithAnotherHome(euid int) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("this runs as root with HOME set to %s, another account's home folder, so it would run that account's app commands as root. Run it as yourself, without sudo.", home)
+	return fmt.Errorf("this runs as root with HOME set to %s, which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo.", home)
 }
 
 // versionHeader carries version() on the admin API's answers and whoami.

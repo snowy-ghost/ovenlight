@@ -68,7 +68,7 @@ if [ -n "$running" ] && [ "$running" != "$bin" ]; then
 install.sh: the connector for this login already runs from $running, and this install
 would replace it with $bin, so it changed nothing. That happens when HOME
 (or XDG_STATE_HOME on Linux) isn't what it was for the install that's running. To move
-the connector, uninstall that one first, then run this again:
+the connector, uninstall that one with this command, then run this install again:
   $place $(printf %q "$here/uninstall.sh")
 EOF
   exit 1

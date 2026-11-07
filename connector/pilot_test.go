@@ -4135,7 +4135,7 @@ func TestNotifyFailedAtPushServiceIsUnavailable(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:1/v1/notify", strings.NewReader(`{"to": "everyone", "title": "Hi"}`))
 	req.Header.Set("Authorization", "Bearer t0k")
 	d.notifyHandler("127.0.0.1:1").ServeHTTP(rec, req)
-	want := `{"error":"the phones' push service couldn't take it just now (ServiceUnavailable), so try again in a minute","code":"unavailable"}`
+	want := `{"error":"the phones' push service couldn't take the notification just now (ServiceUnavailable), so try again in a minute","code":"unavailable"}`
 	if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != want || rec.Header().Get("Retry-After") != "60" {
 		t.Fatalf("POST /v1/notify with the push service failing it, passing: %d %s, Retry-After %q", rec.Code, strings.TrimSpace(rec.Body.String()), rec.Header().Get("Retry-After"))
 	}

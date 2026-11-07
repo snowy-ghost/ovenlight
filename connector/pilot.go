@@ -1068,7 +1068,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		reasons := strings.Join(slices.Compact(slices.Sorted(slices.Values(failed))), ", ")
 		log.Printf("[%s] notifications: the phones' push service failed all %d: %s", slug, len(failed), reasons)
 		return sent, &notifyError{http.StatusServiceUnavailable, codeUnavailable,
-			fmt.Sprintf("the phones' push service couldn't take it just now (%s), so try again in a minute", reasons), time.Minute}
+			fmt.Sprintf("the phones' push service couldn't take the notification just now (%s), so try again in a minute", reasons), time.Minute}
 	}
 	return sent, nil
 }
