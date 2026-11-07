@@ -354,11 +354,11 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   room by removing guests who no longer use the app. 400 `bad_request`, 401 for another
   token, 402 `not_subscribed` without the owner's Pilot Light, 404 `not_found` for an app
   no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal` when the
-  connector couldn't send it, and 503 `unavailable` when it can't send now: while Pilot
-  Light's relay can't be reached or turns the request down for another reason, the
-  owner's purchase is in use on its 10 computers, the app's node or the computer's apps
-  are still starting, or, with `Retry-After`, when the phones' push service failed every
-  send just now.
+  connector couldn't send it, and 503 `unavailable` when it can't send now. That's while
+  Pilot Light's relay can't be reached or turns the request down for another reason,
+  while the owner's purchase is already in use on its 10 computers, or while the app's
+  node or the computer's apps are still starting. A 503 with `Retry-After` means the
+  phones' push service failed every send just now.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
   messages an hour to one person and 600 an hour in all.
