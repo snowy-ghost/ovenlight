@@ -41,8 +41,8 @@ func TestPeerRefusal(t *testing.T) {
 // A sandboxed CLI says why, in the words App Review approved.
 func TestSandboxedError(t *testing.T) {
 	for which, want := range map[string]string{
-		"an AppContainer":        "This command runs in a Windows sandbox (an AppContainer), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.",
-		"below medium integrity": "This command runs in a Windows sandbox (below medium integrity), and the connector takes no commands from sandboxed programs, so they can't share your apps. Let your agent run it outside its sandbox, or run it in your own terminal.",
+		"an AppContainer":        "This command runs in a Windows sandbox (an AppContainer), and the connector takes no commands from sandboxed programs. Let your agent run it outside its sandbox, or run it in your own terminal.",
+		"below medium integrity": "This command runs in a Windows sandbox (below medium integrity), and the connector takes no commands from sandboxed programs. Let your agent run it outside its sandbox, or run it in your own terminal.",
 	} {
 		if got := (sandboxedError{which}).Error(); got != want {
 			t.Errorf("%s:\n got %q\nwant %q", which, got, want)
@@ -60,8 +60,8 @@ func TestMCPSandboxedError(t *testing.T) {
 	}
 	defer func(was func() string) { inSandbox = was }(inSandbox)
 	for which, want := range map[string]string{
-		"an AppContainer":        "Ovenlight's MCP server runs in a Windows sandbox (an AppContainer), and the connector takes no commands from sandboxed programs, so they can't share your apps. In VS Code, turn off chat.agent.sandbox.mcpServers so it starts outside the sandbox, or run ovenlight in your own terminal.",
-		"below medium integrity": "Ovenlight's MCP server runs in a Windows sandbox (below medium integrity), and the connector takes no commands from sandboxed programs, so they can't share your apps. In VS Code, turn off chat.agent.sandbox.mcpServers so it starts outside the sandbox, or run ovenlight in your own terminal.",
+		"an AppContainer":        "Ovenlight's MCP server runs in a Windows sandbox (an AppContainer), and the connector takes no commands from sandboxed programs. In VS Code, turn off chat.agent.sandbox.mcpServers so it starts outside the sandbox, or run ovenlight in your own terminal.",
+		"below medium integrity": "Ovenlight's MCP server runs in a Windows sandbox (below medium integrity), and the connector takes no commands from sandboxed programs. In VS Code, turn off chat.agent.sandbox.mcpServers so it starts outside the sandbox, or run ovenlight in your own terminal.",
 	} {
 		inSandbox = func() string { return which }
 		wantJSON, _ := json.Marshal(map[string]any{"content": []map[string]any{{"type": "text", "text": want}}, "isError": true})
