@@ -35,20 +35,20 @@ Ovenlight is built so that:
 
 Out of scope: anything running as you on the computer, a coding agent with a shell
 included, can do what you can. On Windows, that includes administrator rights
-([On the computer](#on-the-computer)). Run the connector as root only from root's own
-login, such as `su -`, `sudo -i` or a service: a shell reached by `sudo`, or by `su`
-without `-`, keeps another account's environment, so that account already controls what
-runs there. An app a sandboxed agent writes is no exception: the connector runs an app's
-code as you, outside any sandbox. A tailnet admin can change the policy (the connector
-warns: [Later changes](#later-changes)), and an app that listens on a LAN address can be
-reached around the connector. The computer's other accounts can reach an app on
-`127.0.0.1` directly too, and one that can change an app's folder, or a tool it runs,
-changes the code the connector runs as you (on Windows, a folder made at a drive root,
-such as `C:\dev`, is one every account can change). So they must belong to people you
-trust. And every device signed in to Tailscale as you, such as a server you keep on or a
-NAS, reaches your apps as you, along with everything on it: its other accounts and its
-containers included. Their other accounts must belong to people you trust too, and run
-only containers you trust on those devices.
+([On the computer](#on-the-computer)). An app a sandboxed agent writes is no exception:
+the connector runs an app's code as you, outside any sandbox. Run the connector as root
+only from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by
+`sudo`, or by `su` without `-`, can keep another account's environment (a Mac's `sudo`
+keeps its HOME), so that account may already control what runs there. A tailnet admin can
+change the policy (the connector warns: [Later changes](#later-changes)), and an app that
+listens on a LAN address can be reached around the connector. The computer's other
+accounts can reach an app on `127.0.0.1` directly too, and one that can change an app's
+folder, or a tool it runs, can change the code the connector runs as you (on Windows, a
+folder made at a drive root, such as `C:\dev`, is one every account can change). So they
+must belong to people you trust. And every device signed in to Tailscale as you, such as a
+server you keep on or a NAS, reaches your apps as you, along with everything on it: its
+other accounts and its containers included. Their other accounts must belong to people you
+trust too, and run only containers you trust on those devices.
 
 The connector's nodes send logs to Tailscale and may open a port mapping on your router:
 [What goes to Tailscale](#what-goes-to-tailscale) has the details.
