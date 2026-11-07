@@ -733,9 +733,10 @@ working and reviews any change to them, so make the next one with `--review --ex
 well before the invite expires or its 10 places are used up (a device that leaves or is
 removed keeps its place). Once the new details are live and no review still uses the old
 link, run `ovenlight revoke` with the old invite's ID (`share` printed it, and
-`ovenlight guests --json` shows it as `inviteId` on each device that claimed it). That
-removes the devices that claimed it and cancels it if it's still open. Revoking by the
-person's name would end the new invite too.
+`ovenlight guests --json` shows it as `inviteId` on each device still on it). That
+removes those devices and cancels it if it's still open. A device that opened the new
+link is on the new invite, so it keeps the app. Revoking by the person's name would end
+the new invite too.
 
 ## Shipping
 
