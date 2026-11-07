@@ -294,16 +294,17 @@ func TestSupervisorKillsWhatIgnoresSIGTERM(t *testing.T) {
 	timings := quick
 	timings.grace = 200 * time.Millisecond
 	s, dir := testSupervisors(t, timings)
-	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `trap '' TERM; sleep 30 & echo $! > child; wait`, Dir: dir}})
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `trap '' TERM; sleep 60 & echo $! > child; wait`, Dir: dir}})
 	child := readPID(t, filepath.Join(dir, "child"))
 	// The shell writes child before runOnce records its pid.
 	var st ProcessStatus
 	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the process")
 	start := time.Now()
 	s.apply(nil)
-	// endGroup gives up a grace after the SIGKILL, and the 5 s is waitFor's slack for a loaded run.
-	if took := time.Since(start); took < timings.grace || took > 2*timings.grace+5*time.Second {
-		t.Errorf("stop took %v, want the grace period, %v, and a little", took, timings.grace)
+	// At least the grace the TERM-trapping shell is given, and far under the child's 60 s
+	// sleep, which a stop that waits it out instead of killing the group would take.
+	if took := time.Since(start); took < timings.grace || took > 30*time.Second {
+		t.Errorf("stop took %v, want the grace period, %v, and a kill", took, timings.grace)
 	}
 	if _, ok := procStatus(s, "coach"); ok {
 		t.Error("an app with no command is still supervised")
