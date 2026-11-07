@@ -135,3 +135,54 @@ func TestOnlyANodesFirstCloseLogsItsStartingStacks(t *testing.T) {
 		t.Error("the close of a closed node logged its starting stacks")
 	}
 }
+
+// Close hands the watch its node's ID and whether the node was already closed: a hung first
+// close logs the stacks from as it started, a second close of the same node doesn't.
+func TestNodeCloseWatchesItselfAndOnlyTheFirstLogsItsStartingStacks(t *testing.T) {
+	limit, sink := closeWatchAfter, closeSink
+	defer func() { closeWatchAfter, closeSink = limit, sink }()
+	closeWatchAfter = time.Millisecond
+	logged := make(chan string, 1000)
+	closeSink = func(line string) { logged <- line }
+	n, err := NewNode("wired", filepath.Join(t.TempDir(), "wired"), "test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Holding the node's lock stands in for a close that hangs.
+	hang := func() (starting int) {
+		n.mu.Lock()
+		closed := make(chan struct{})
+		go func() {
+			n.Close()
+			close(closed)
+		}()
+		for done := false; !done; {
+			select {
+			case line := <-logged:
+				if line == "wired: close is starting" {
+					starting++
+				}
+				done = line == "wired: close is still waiting"
+			case <-time.After(10 * time.Second):
+				t.Fatal("a hung Close logged nothing under its node's ID")
+			}
+		}
+		n.mu.Unlock()
+		<-closed
+		for done := false; !done; {
+			select {
+			case line := <-logged:
+				done = strings.HasPrefix(line, "wired: close returned after ")
+			case <-time.After(10 * time.Second):
+				t.Fatal("a hung Close never logged its return")
+			}
+		}
+		return starting
+	}
+	if got := hang(); got != 1 {
+		t.Errorf("the first Close logged its starting stacks %d times", got)
+	}
+	if got := hang(); got != 0 {
+		t.Errorf("the Close of a closed node logged its starting stacks %d times", got)
+	}
+}
