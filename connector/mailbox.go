@@ -1898,7 +1898,7 @@ func (b *mailboxState) wentAt(guest bool) *time.Time {
 
 func (b *mailboxState) short(now time.Time) {
 	b.mu.Lock()
-	b.shortAt = now
+	b.shortAt = b.nowLocked(now)
 	b.mu.Unlock()
 }
 

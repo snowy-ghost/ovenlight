@@ -7554,6 +7554,13 @@ func TestMailboxBudgetHoldsItsPaceOnlyForTheOneBefore(t *testing.T) {
 			t.Errorf("%s: budget %d, known %v, in the pace from %v; want %d, %v, %v", c.name, budget, known, box.writes.PaceAt, c.budget, c.known, c.pace)
 		}
 	}
+	// A copy held back in the minutes the relay's clock repeats is held back in the pace it
+	// had reached, so copies stay thinned through the pace after that one.
+	box.writes = mailbox.Writes{Left: 4_750, Day: noon.Unix() / 86_400, For: proofSum("proof"), Computers: 1, PaceAt: noon, PaceLeft: 4_800}
+	box.short(noon.Add(-time.Minute))
+	if got := box.copies(noon.Add(mailboxPace+time.Minute), "proof"); got != copiesThinned {
+		t.Errorf("held back in the pace before, copies in the next pace: %q, want %q", got, copiesThinned)
+	}
 }
 
 // A copy that needs more than half the writes left, but no more than are left, still goes.
