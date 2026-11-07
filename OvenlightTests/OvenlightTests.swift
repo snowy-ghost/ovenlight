@@ -3237,6 +3237,13 @@ final class AppHostViewTests: XCTestCase {
         render(removed, registry: registry)
         XCTAssertNil(owner.stores[removed.id], "no view, no store, nothing attached to a node")
     }
+
+    /// VoiceOver hears the node's screen as it comes up, before a first load as over a page.
+    func testTheNodesScreenIsAnnouncedBeforeTheFirstLoad() {
+        XCTAssertEqual(NodeActionOverlay.coverStatus(app: "Coach", loadError: nil, nodeAction: .signIn,
+                                                     gateFailure: nil, pageShows: false),
+                       ConnectionCopy.signIn(toOpen: "Coach"))
+    }
 }
 
 final class FrontReturnTests: XCTestCase {

@@ -311,19 +311,9 @@ private struct AppPage: View {
     /// One of the owner's apps on a tailnet the phone doesn't know: Try Again can't help.
     private var isRefused: Bool { !app.isShared && node.route(for: app.startURL) == .refused }
 
-    /// What the cover over the page says, for VoiceOver as it appears.
     private var coverStatus: String? {
-        if let error = coordinator.loadError { return "\(ConnectionCopy.cantOpen(app.name)). \(error)" }
-        // The node's screen coming up over a page that loaded, where VoiceOver was on the page.
-        if coordinator.hasLoadedOnce, let nodeAction {
-            switch nodeAction.action {
-            case .signIn: return ConnectionCopy.signIn(toOpen: app.name)
-            case .ownerApproval: return ConnectionCopy.approveDevice
-            case .failed(let message): return message
-            }
-        }
-        guard !coordinator.pageShows, let failure = gateFailure else { return nil }
-        return "\(failure.title). \(failure.message)"
+        NodeActionOverlay.coverStatus(app: app.name, loadError: coordinator.loadError, nodeAction: nodeAction?.action,
+                                      gateFailure: gateFailure, pageShows: coordinator.pageShows)
     }
 
     /// Whether the computer is what a note can't reach: from a copy, under failing calls or a failed
@@ -467,6 +457,22 @@ struct NodeActionOverlay: View {
     /// the placeholder or Can't Reach before it shows, or a load error.
     static func covers(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
         nodeAction != nil || !pageShows || loadError != nil
+    }
+
+    /// What the cover over the page says, for VoiceOver as it appears: the node's screen, in
+    /// place of the launch placeholder or over a page, before Can't Reach or Offline.
+    static func coverStatus(app: String, loadError: String?, nodeAction: Action?,
+                            gateFailure: (title: String, message: String)?, pageShows: Bool) -> String? {
+        if let loadError { return "\(ConnectionCopy.cantOpen(app)). \(loadError)" }
+        if let nodeAction {
+            switch nodeAction {
+            case .signIn: return ConnectionCopy.signIn(toOpen: app)
+            case .ownerApproval: return ConnectionCopy.approveDevice
+            case .failed(let message): return message
+            }
+        }
+        guard !pageShows, let gateFailure else { return nil }
+        return "\(gateFailure.title). \(gateFailure.message)"
     }
 
     /// Over a page, only sign-in, owner approval and a stuck node, which no Try Again restarts:
