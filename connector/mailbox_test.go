@@ -7687,8 +7687,8 @@ func TestMailboxBudgetKeepsThePaceWhenTheRelaysClockStepsBack(t *testing.T) {
 }
 
 // A copy's body the relay admitted before its 00:00 UTC and answered after it, then a relay
-// clock that steps back into the day it charged: the last pace's budget divides its writes
-// over the one pace left, not over none.
+// clock that steps back into the day it charged: the budget holds the new day's first pace
+// for that one pace back (see nowLocked), and the new day's copies still go.
 func TestMailboxBudgetKeepsTheLastPaceWhenTheRelaysClockStepsBackOverMidnight(t *testing.T) {
 	s, owner, guests, _ := shortDay(t, 60, "Sam")
 	now := s.clock.now()
