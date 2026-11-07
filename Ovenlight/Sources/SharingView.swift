@@ -1079,6 +1079,8 @@ private struct FeedbackDetail: View {
     let machine: OwnerSharing.Machine
     let item: AdminFeedback
     @ObservedObject var shots: ScreenshotCache
+    /// Each Try Again, so the page's own load runs again and goes with the page.
+    @State private var attempt = 0
 
     var body: some View {
         ScrollView {
@@ -1102,7 +1104,7 @@ private struct FeedbackDetail: View {
                             Text("Couldn’t load the screenshot.")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondaryText)
-                            Button("Try Again") { Task { await shots.load(item.id, .screen, from: machine) } }
+                            Button("Try Again") { attempt += 1 }
                         }
                     } else if let image = shots.image(item.id, .screen) ?? shots.image(item.id, .thumbnail) {
                         // The list's thumbnail, the same shape, until the sharp one arrives.
@@ -1123,7 +1125,7 @@ private struct FeedbackDetail: View {
         .ovenlightGroupedBackground()
         .navigationTitle(machine.apps.first { $0.slug == item.app }?.name ?? item.app)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await shots.load(item.id, .screen, from: machine) }
+        .task(id: attempt) { await shots.load(item.id, .screen, from: machine) }
         // Screen-sized images are big: only the open one is kept.
         .onDisappear { shots.drop(item.id, .screen) }
     }
