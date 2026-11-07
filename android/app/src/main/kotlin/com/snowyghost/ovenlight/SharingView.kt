@@ -105,6 +105,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -551,7 +552,7 @@ private fun TaggedDevicesFooter(text: String, openLink: (URI) -> Unit) {
         buildAnnotatedString {
             append("$text ")
             val url = AppLinks.tailscalePricing
-            withLink(LinkAnnotation.Url(url.toString(), TextLinkStyles(SpanStyle(color = primary))) { openLink(url) }) { append(link) }
+            withLink(LinkAnnotation.Url(url.toString(), TextLinkStyles(SpanStyle(color = primary, textDecoration = TextDecoration.Underline))) { openLink(url) }) { append(link) }
         }
     }
     Text(annotated, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
@@ -619,22 +620,42 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     var removing by remember { mutableStateOf<GuestPerson?>(null) }
     var cancelingReview by remember { mutableStateOf<AdminInvite?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // The change under way, said in the bar while the rows' menus wait for it.
+    var working by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
 
     /** The group links still open that [person] joined this app through. */
     fun openGroups(person: GuestPerson) = machine?.guests?.openGroups(person.guests.filter { it.app == page.slug }).orEmpty()
 
+    fun change(label: Int, work: suspend () -> String?) {
+        scope.launch {
+            working = resources.getString(label)
+            try {
+                error = work()
+            } finally {
+                working = null
+            }
+        }
+    }
+
     fun cancel(invite: AdminInvite) {
         val on = machine ?: return
-        scope.launch {
-            error = state.change(on) {
+        change(R.string.sharing_canceling) {
+            state.change(on) {
                 it.cancelInvite(invite.id)
                 null
             }
         }
     }
     LaunchedEffect(Unit) { state.refreshIfStale() }
-    GroupedScreen(app?.name ?: stringResource(R.string.sharing_app), onBack = back, scroll = scroll, refresh = state.refresh) {
+    GroupedScreen(
+        app?.name ?: stringResource(R.string.sharing_app), onBack = back, scroll = scroll,
+        actions = { working?.let { LabeledProgress(it) } },
+        refresh = {
+            error = null
+            state.refresh()
+        },
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             if (machine == null || app == null) {
                 return@Column state.problem?.let { Unavailable(stringResource(R.string.sharing_no_computers), it) } ?: Unavailable(stringResource(R.string.sharing_app_not_found))
@@ -679,13 +700,13 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                         row(person.id) { shape ->
                             SettingsRow(
                                 shape, person.name, supporting = person.summary(machine.guests.openedSince),
-                                trailing = {
+                                trailing = if (working != null) null else ({
                                     RowMenu(person.name) { close ->
                                         AppMenuItem(close, stringResource(R.string.sharing_add_device_for, person.name), R.drawable.ic_add) { state.compose(machine, app, person) }
                                         // As the person's own page words it: "Remove Sam" alone takes Sam off every app.
                                         AppMenuItem(close, stringResource(R.string.person_reason_from, person.name, app.name), R.drawable.ic_person_remove, destructive = true) { removing = person }
                                     }
-                                },
+                                }),
                                 onClick = { open(SharingPage.Person(machine.id, person.id)) },
                             )
                         }
@@ -699,7 +720,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                 SettingsRow(
                                     shape, title, supporting = SharingCopy.inviteDetail(invite),
                                     // A link the connector canceled lists only to say why.
-                                    trailing = if (invite.state != AdminInvite.sent) null else ({
+                                    trailing = if (invite.state != AdminInvite.sent || working != null) null else ({
                                         RowMenu(title) { close ->
                                             AppMenuItem(close, stringResource(R.string.sharing_cancel_invite), R.drawable.ic_close, destructive = true) {
                                                 // Canceling a store review's invite would stall it: never in passing.
@@ -735,7 +756,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
         ) {
             scope.launch {
                 if (!state.confirm(resources.getString(R.string.person_reason_from, person.name, appName))) return@launch
-                error = state.change(machine) { client -> client.removeGuest(person, page.slug).errors }
+                change(R.string.people_removing) { state.change(machine) { client -> client.removeGuest(person, page.slug).errors } }
             }
         }
     }
@@ -901,10 +922,7 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
         navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close),
         actions = {
             if (composer.working) {
-                val label = stringResource(R.string.sharing_creating)
-                Box(Modifier.size(48.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                }
+                LabeledProgress(stringResource(R.string.sharing_creating))
             } else {
                 TextButton(onClick = { create(target) }, enabled = target != null || composer.canCreate) { Text(stringResource(R.string.sharing_create)) }
             }
@@ -965,10 +983,7 @@ private fun GroupInviteForm(composer: InviteComposer, create: () -> Unit) {
         SharingCopy.inviteGroup, onBack = { if (!composer.working) composer.grouping = false }, scroll = rememberScrollState(),
         actions = {
             if (composer.working) {
-                val label = stringResource(R.string.sharing_creating)
-                Box(Modifier.size(48.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                }
+                LabeledProgress(stringResource(R.string.sharing_creating))
             } else {
                 TextButton(onClick = create, enabled = composer.canCreateGroup) { Text(stringResource(R.string.sharing_create)) }
             }
@@ -1019,8 +1034,8 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
             inputTransformation = composer.clearsError,
             lineLimits = TextFieldLineLimits.SingleLine,
             isError = error != null || namesake != null,
-            // A failed Create is announced; the rest is guidance that changes as they type.
-            supportingText = { if (error != null) FieldWarning(error) else Text(supporting) },
+            // A failed Create is announced, and so is a name someone has. The rest is guidance that changes as they type.
+            supportingText = { if (error != null || namesake != null) FieldWarning(error ?: supporting) else Text(supporting) },
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
             onKeyboardAction = { onDone() },
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -1261,9 +1276,13 @@ private fun FeedbackDetail(state: SharingState, page: SharingPage.FeedbackItem, 
     val client = remember(machine) { machine?.let { state.client(it) } }
     LaunchedEffect(item?.id, client != null) { if (item != null) shots.load(item.id, ScreenshotCache.Size.Screen, client) }
     DisposableEffect(page.id) { onDispose { shots.release(page.id) } }
-    val title = item?.let { found -> machine.apps.firstOrNull { it.slug == found.app }?.name ?: found.app }.orEmpty()
+    val title = item?.let { found -> machine.apps.firstOrNull { it.slug == found.app }?.name ?: found.app } ?: stringResource(R.string.sharing_feedback)
+    val scope = rememberCoroutineScope()
     GroupedScreen(title, onBack = back, scroll = scroll) {
-        if (item == null) return@GroupedScreen
+        if (item == null) {
+            state.problem?.let { Unavailable(stringResource(R.string.sharing_no_computers), it) } ?: Unavailable(stringResource(R.string.feedback_inbox_not_found))
+            return@GroupedScreen
+        }
         Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (item.note.isNotEmpty()) SelectionContainer { Text(item.note, style = MaterialTheme.typography.bodyLarge) }
             SelectionContainer {
@@ -1292,7 +1311,10 @@ private fun FeedbackDetail(state: SharingState, page: SharingPage.FeedbackItem, 
                 } else {
                     Box(Modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
                         if (shots.failed(item.id, screen)) {
-                            Text(stringResource(R.string.feedback_inbox_screenshot_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(stringResource(R.string.feedback_inbox_screenshot_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { scope.launch { shots.load(item.id, screen, client) } }) { Text(stringResource(R.string.try_again)) }
+                            }
                         } else {
                             CircularProgressIndicator()
                         }

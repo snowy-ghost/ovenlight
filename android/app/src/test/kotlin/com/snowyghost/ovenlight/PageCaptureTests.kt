@@ -85,7 +85,7 @@ class PageCaptureTests {
         assertEquals("Android's own permission first", listOf(listOf(Manifest.permission.RECORD_AUDIO)), asked)
     }
 
-    /** Android refused for good, without asking: Ovenlight says which, and where to allow it. The camera counts first. */
+    /** Android refused for good, without asking: Ovenlight says which, both when both, and where to allow it. */
     @Test
     fun testARefusedCameraOrMicrophoneSaysWhereToAllowIt() = runTest {
         val capture = capture()
@@ -102,7 +102,7 @@ class PageCaptureTests {
         assertNull("the camera isn't asked for", refused(video))
         refusedForGood = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         assertEquals(MediaCaptureType.Camera, refused(video))
-        assertEquals(MediaCaptureType.Camera, refused(video, audio))
+        assertEquals(MediaCaptureType.CameraAndMicrophone, refused(video, audio))
         refusedForGood = emptyList()
         assertNull("Android still asks", refused(video, audio))
         capture.refused.value = MediaCaptureType.Camera

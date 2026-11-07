@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
 import com.snowyghost.ovenlight.MediaCapturePolicy.PermissionDecision
@@ -123,7 +124,11 @@ class PageCapture(
         pending = request
         val refusedForGood = { denied: List<String> ->
             offInSettings += denied
-            refused.value = if (Manifest.permission.CAMERA in denied) MediaCaptureType.Camera else MediaCaptureType.Microphone
+            refused.value = when {
+                Manifest.permission.CAMERA in denied && Manifest.permission.RECORD_AUDIO in denied -> MediaCaptureType.CameraAndMicrophone
+                Manifest.permission.CAMERA in denied -> MediaCaptureType.Camera
+                else -> MediaCaptureType.Microphone
+            }
         }
         permissions(androidPermissions(resources), refusedForGood) { held ->
             if (pending !== request) return@permissions
@@ -351,7 +356,17 @@ fun CapturePrompt(capture: PageCapture, edges: PageEdges, appName: String) {
         val done = { capture.refused.value = null }
         AlertDialog(
             onDismissRequest = done,
-            title = { Text(stringResource(if (type == MediaCaptureType.Camera) R.string.capture_refused_camera else R.string.capture_refused_microphone)) },
+            title = {
+                Text(
+                    stringResource(
+                        when (type) {
+                            MediaCaptureType.Camera -> R.string.capture_refused_camera
+                            MediaCaptureType.Microphone -> R.string.capture_refused_microphone
+                            MediaCaptureType.CameraAndMicrophone -> R.string.capture_refused_both
+                        },
+                    ),
+                )
+            },
             text = { DialogText(stringResource(R.string.capture_refused_body, appName)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -398,5 +413,7 @@ internal fun CapturePromptDialog(title: String, quiet: (@Composable () -> Unit)?
         text = quiet,
         confirmButton = { GoAheadButton(answer, stringResource(R.string.capture_allow)) { answer(true) } },
         dismissButton = { TextButton(onClick = { answer(false) }) { Text(stringResource(R.string.capture_dont_allow)) } },
+        // Back still answers no, but a tap outside, where a page's double tap can land its second, does nothing.
+        properties = DialogProperties(dismissOnClickOutside = false),
     )
 }

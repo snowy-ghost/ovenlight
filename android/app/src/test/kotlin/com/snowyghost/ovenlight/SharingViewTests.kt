@@ -163,6 +163,12 @@ class SharingViewTests {
 
     private fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
+    /** [text] in a dialog, in a polite live region: TalkBack announces it as it appears. */
+    private fun announcedInDialog(text: String) = composeRule.onNode(
+        hasText(text) and hasAnyAncestor(isDialog()) and hasParent(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)),
+        useUnmergedTree = true,
+    )
+
     private fun Request.line() = "$method ${url.encodedPath}${url.encodedQuery?.let { "?$it" }.orEmpty()}"
 
     /** The words are English only, so counts follow English's rules whatever the phone's language: 21 isn't "one". */
@@ -372,6 +378,57 @@ class SharingViewTests {
         text("That invite was already used").assertIsDisplayed()
     }
 
+    /** A cancel or a removal under way on an app's page says so, and the rows' menus wait for it. */
+    @Test
+    fun testAnAppsChangeUnderWaySaysSo() {
+        val gate = CompletableDeferred<Unit>()
+        val sharing = SharingState(MutableStateFlow(listOf(machine)), client = {
+            AdminClient(it.adminHost) { request -> requests += request; gate.await(); FetchResponse(200, """{"removed":[]}""".toByteArray()) }
+        })
+        show(sharing, SharingPage.App(machine.id, "book-club"))
+        composeRule.onNodeWithContentDescription("For Lee options").performScrollTo().performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("DELETE /v1/invites/i3"), requests.map { it.line() })
+        composeRule.onNodeWithContentDescription("Canceling").assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule.onNodeWithContentDescription("Sam options").assertDoesNotExist()
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Canceling").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Sam options").assertExists()
+    }
+
+    /** A refresh, from TalkBack's Refresh as from a pull, puts away a failed change's error: what it lists is current. */
+    @Test
+    fun testARefreshPutsAwayAFailedChangesError() {
+        answer = { FetchResponse(404, """{"error":"that invite was already used","code":"not_found"}""".toByteArray()) }
+        show(state(), SharingPage.App(machine.id, "book-club"))
+        composeRule.onNodeWithContentDescription("For Lee options").performScrollTo().performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        composeRule.waitForIdle()
+        text("That invite was already used").assertIsDisplayed()
+        val refresh = SemanticsMatcher("offers Refresh") { node -> node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.CustomActions) { null }?.any { it.label == "Refresh" } == true }
+        val title = composeRule.onNode(hasText("Book Club") and refresh).fetchSemanticsNode()
+        composeRule.runOnIdle { title.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].first { it.label == "Refresh" }.action() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("That invite was already used").assertDoesNotExist()
+    }
+
+    /** A page whose feedback or person went names itself all the same and says so, never blank. */
+    @Test
+    fun testAPageWhoseItemWentSaysSo() {
+        show(state(), SharingPage.FeedbackItem(machine.id, "gone"))
+        composeRule.onNodeWithText("Feedback").assertIsDisplayed()
+        text("Feedback not found").assertIsDisplayed()
+    }
+
+    @Test
+    fun testAPageWhosePersonWentSaysSo() {
+        show(state(), SharingPage.Person(machine.id, "gone"))
+        composeRule.onNodeWithText("Person").assertIsDisplayed()
+        text("Not shared anymore").assertIsDisplayed()
+    }
+
     @Test
     fun testAnAppThatIsntShareableSaysHowToShareIt() {
         show(state(), SharingPage.App(machine.id, "budget"))
@@ -556,7 +613,7 @@ class SharingViewTests {
         inDialog("They see this name on the invite, and Book Club knows them by it. You send the invite yourself next, by message or QR code. It works once, on one phone, for 7 days.")
             .assertIsDisplayed()
         composeRule.onNodeWithText("Their name, like Sam").performTextInput("sam")
-        inDialog("Sam is already in the list below. Choose them there, or use a name that tells them apart, like Sam L.").assertIsDisplayed()
+        announcedInDialog("Sam is already in the list below. Choose them there, or use a name that tells them apart, like Sam L.").assertIsDisplayed()
         inDialog("Create").assertIsNotEnabled()
         composeRule.onNodeWithText("sam").performTextReplacement("App Review")
         inDialog("App Review already has an invite. Use a name that tells them apart, like App Review L.").assertIsDisplayed()
@@ -807,11 +864,11 @@ class SharingViewTests {
         inDialog("Kim’s device moves with all its apps. Apps see Sam from now on. What was done in an app on this device stays behind.").assertIsDisplayed()
         composeRule.onNodeWithText("Their name, like Sam").performTextInput("Lee")
         // Lee is someone shared with already, so Move waits rather than being refused after the screen lock.
-        inDialog("Lee is already in the list above. Choose them there, or use a name that tells them apart, like Lee L.").assertIsDisplayed()
+        announcedInDialog("Lee is already in the list above. Choose them there, or use a name that tells them apart, like Lee L.").assertIsDisplayed()
         inDialog("Move").assertIsNotEnabled()
         // Kim's own name: Kim has no invite here, but already has this device.
         composeRule.onNode(hasSetTextAction()).performTextReplacement("Kim")
-        inDialog("Kim already has this device. To move it to another Kim, use a name that tells them apart, like Kim L.").assertIsDisplayed()
+        announcedInDialog("Kim already has this device. To move it to another Kim, use a name that tells them apart, like Kim L.").assertIsDisplayed()
         inDialog("Move").assertIsNotEnabled()
         composeRule.onNode(hasSetTextAction()).performTextReplacement("Lea")
         inDialog("Move").performClick()
@@ -1170,6 +1227,12 @@ class SharingViewTests {
         show(state(), SharingPage.FeedbackItem(machine.id, "f1"))
         text("Couldn’t load the screenshot.").assertIsDisplayed()
         assertEquals(listOf("GET /v1/feedback/f1/screenshot"), requests.map { it.line() })
+        val image = Bitmap.createBitmap(30, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 165, 0)) }
+        answer = { FetchResponse(200, ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()) }
+        text("Try again").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, requests.size)
+        composeRule.onNodeWithContentDescription("Screenshot").assertIsDisplayed()
     }
 
     /** A crafted screenshot far taller than wide (3 by 3000) asks the scrolling column for a height Compose can't represent. */

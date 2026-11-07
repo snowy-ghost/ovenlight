@@ -520,7 +520,7 @@ internal fun GroupedScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(title, if (refresh == null) Modifier else Modifier.semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel) { onRefresh(); true }) })
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (refresh == null) Modifier else Modifier.semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel) { onRefresh(); true }) })
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {

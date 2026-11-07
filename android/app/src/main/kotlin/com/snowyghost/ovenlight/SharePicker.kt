@@ -6,10 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -213,7 +211,7 @@ private fun ShareAppRow(shape: Shape, row: ShareRow, icon: Bitmap?, isSending: B
         color = if (row.isUnreachable) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
         leading = { AppIconView(row.app, icon, 36.dp) },
         trailing = when {
-            isSending -> ({ CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) })
+            isSending -> ({ LabeledProgress(stringResource(R.string.feedback_sending), Modifier) })
             row.isUnreachable -> ({ Text(stringResource(R.string.share_cant_be_reached), style = MaterialTheme.typography.bodySmall) })
             else -> null
         },
