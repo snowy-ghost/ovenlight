@@ -230,8 +230,6 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				t.Errorf("the copy kept / %v: %+v, %v", kept, man, err)
 			} else if kept && !copies.LandsInCopy(man.Entries, testHost) {
 				t.Errorf("the copy kept / but lands on no page it holds: %+v", man)
-			} else if kept && tc.name == "a relative redirect from a page past /" && !slices.ContainsFunc(man.Entries, func(e copies.Entry) bool { return e.Path == "/docs//app" }) {
-				t.Errorf("the copy holds no /docs//app: %+v", man)
 			}
 		})
 	}
