@@ -377,6 +377,8 @@ func TestMain(m *testing.M) {
 // without what describes the shell itself or would log the connector's nodes in.
 func TestLoginEnv(t *testing.T) {
 	home := t.TempDir()
+	localBin := filepath.Join(home, ".local", "bin")
+	os.MkdirAll(localBin, 0o755)
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TS_AUTHKEY=connector"}
 	profiles := map[string]struct{ file, line string }{
 		"/bin/sh":   {".profile", "echo welcome; PATH=/profile/bin:$PATH; FOO='a b'; TS_CONTROL_URL=x; export PATH FOO TS_CONTROL_URL\n"},
@@ -400,7 +402,7 @@ func TestLoginEnv(t *testing.T) {
 			name, value, _ := strings.Cut(v, "=")
 			vars[name] = value
 		}
-		if err != nil || !strings.HasPrefix(vars["PATH"], "/profile/bin:") || !strings.Contains(vars["PATH"], "/usr/bin") || vars["FOO"] != "a b" || vars["HOME"] != home {
+		if err != nil || !strings.HasPrefix(vars["PATH"], "/profile/bin:") || !strings.Contains(vars["PATH"], "/usr/bin") || !strings.HasSuffix(vars["PATH"], ":"+localBin) || vars["FOO"] != "a b" || vars["HOME"] != home {
 			t.Errorf("%s: %q, %v", shell, got, err)
 		}
 		for _, name := range []string{"PWD", "OLDPWD", "SHLVL", "_", exeVar, "TS_AUTHKEY", "TS_CONTROL_URL"} {
@@ -431,6 +433,29 @@ func TestLoginEnv(t *testing.T) {
 }
 
 // A profile that hangs leaves nothing running once the read times out.
+// ~/.local/bin, where install.sh and coding agents link tools, comes after the profile's
+// PATH when it exists, once.
+func TestWithLocalBin(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".local", "bin")
+	if got := withLocalBin("/usr/bin:/bin", home); got != "/usr/bin:/bin" {
+		t.Errorf("without the folder: %q", got)
+	}
+	os.MkdirAll(dir, 0o755)
+	for path, want := range map[string]string{
+		"/usr/bin:/bin":             "/usr/bin:/bin:" + dir,
+		dir + ":/usr/bin:/bin":      dir + ":/usr/bin:/bin",
+		"/usr/bin:" + dir + ":/bin": "/usr/bin:" + dir + ":/bin",
+	} {
+		if got := withLocalBin(path, home); got != want {
+			t.Errorf("withLocalBin(%q) = %q, want %q", path, got, want)
+		}
+	}
+	if got := withLocalBin("/usr/bin", ""); got != "/usr/bin" {
+		t.Errorf("without HOME: %q", got)
+	}
+}
+
 func TestLoginEnvEndsAProfileThatHangs(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SHELL", "/bin/sh")
