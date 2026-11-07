@@ -2030,8 +2030,9 @@ if [[ $SCENARIO == sharing ]]; then
       guests | python3 -c 'import json, sys; sys.exit(0 if not any(i["to"].startswith("Bo") for i in json.load(sys.stdin)["invites"]) else 1)' || fail "an invite for Bo without the screen lock"
       note "Home from the screen lock's screen, back through the $way: Ovenlight is locked, and no invite was made"
       unlock_now
-      a shell input keyevent KEYCODE_BACK; sleep 2
-      await_text 10 Recipes || fail "the launcher didn't come back: $(screen_text | tr '\n' '|')"
+      # The unlock brings back the field and its keyboard: Back closes the keyboard, then the invite.
+      for i in 1 2 3; do a shell input keyevent KEYCODE_BACK; sleep 2; await_text 3 Recipes && break; done
+      await_text 2 Recipes || fail "the launcher didn't come back after three Backs: $(screen_text | tr '\n' '|')"
     done
   fi
 
