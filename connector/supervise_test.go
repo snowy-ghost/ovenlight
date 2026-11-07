@@ -53,8 +53,15 @@ func appLog(s *supervisors, slug string) string {
 	return string(b)
 }
 
-// gone reports whether no process has this pid any more.
-func gone(pid int) bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
+// gone reports whether no process has this pid any more. A pid of 0 or less names a
+// process group, the test's own for 0, so asking about one fails the test.
+func gone(t *testing.T, pid int) bool {
+	t.Helper()
+	if pid <= 0 {
+		t.Fatalf("gone(%d) asks about a process group, not a process", pid)
+	}
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
 
 // readPID waits for the command to write a pid to the file.
 func readPID(t *testing.T, path string) int {
@@ -92,7 +99,7 @@ func TestSupervisorRunsTheCommandWithPortHostAndDir(t *testing.T) {
 	if time.Since(start) > 3*time.Second { // a loaded -race run is slow
 		t.Errorf("stopping a process that takes SIGTERM took %v", time.Since(start))
 	}
-	if !gone(st.PID) {
+	if !gone(t, st.PID) {
 		t.Error("the process outlived the stop")
 	}
 	if !strings.Contains(appLog(s, "coach"), "stopped (signal: terminated)") {
@@ -289,16 +296,19 @@ func TestSupervisorKillsWhatIgnoresSIGTERM(t *testing.T) {
 	s, dir := testSupervisors(t, timings)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `trap '' TERM; sleep 30 & echo $! > child; wait`, Dir: dir}})
 	child := readPID(t, filepath.Join(dir, "child"))
-	st, _ := procStatus(s, "coach")
+	// The shell writes child before runOnce records its pid.
+	var st ProcessStatus
+	waitFor(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the process")
 	start := time.Now()
 	s.apply(nil)
-	if took := time.Since(start); took < timings.grace || took > timings.grace+3*time.Second {
+	// endGroup gives up a grace after the SIGKILL, and the 5 s is waitFor's slack for a loaded run.
+	if took := time.Since(start); took < timings.grace || took > 2*timings.grace+5*time.Second {
 		t.Errorf("stop took %v, want the grace period, %v, and a little", took, timings.grace)
 	}
 	if _, ok := procStatus(s, "coach"); ok {
 		t.Error("an app with no command is still supervised")
 	}
-	waitFor(t, func() bool { return gone(st.PID) && gone(child) }, "the group to be gone")
+	waitFor(t, func() bool { return gone(t, st.PID) && gone(t, child) }, "the group to be gone")
 	if out := appLog(s, "coach"); !strings.Contains(out, "stopped (signal: killed)") {
 		t.Errorf("log:\n%s", out)
 	}
@@ -310,7 +320,7 @@ func TestSupervisorEndsWhatTheAppLeftBehind(t *testing.T) {
 	s, dir := testSupervisors(t, quick)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `[ -e child ] && sleep 30; sleep 30 & echo $! > child; exit 1`, Dir: dir}})
 	child := readPID(t, filepath.Join(dir, "child"))
-	waitFor(t, func() bool { return gone(child) }, "the left-behind child to be ended")
+	waitFor(t, func() bool { return gone(t, child) }, "the left-behind child to be ended")
 	waitFor(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts == 1 && st.Running }, "the restart")
 }
 
@@ -336,7 +346,7 @@ func TestSupervisorsApplyRestartsOnlyOnChange(t *testing.T) {
 	}
 	app.Port = 4318
 	s.apply([]App{app})
-	if got := pid(); got == first || !gone(first) {
+	if got := pid(); got == first || !gone(t, first) {
 		t.Errorf("a new port kept pid %d (now %d)", first, got)
 	}
 	waitFor(t, func() bool { return strings.Contains(appLog(s, "coach"), "port 4318") }, "the new PORT")
@@ -502,7 +512,7 @@ func TestLoginEnvEndsAProfileThatHangs(t *testing.T) {
 		t.Errorf("%q, %v", got, err)
 	}
 	pid := readPID(t, child)
-	waitFor(t, func() bool { return gone(pid) }, "the profile's sleep to be ended")
+	waitFor(t, func() bool { return gone(t, pid) }, "the profile's sleep to be ended")
 }
 
 // What the profile starts in the background is ended once the read is done.
@@ -515,7 +525,7 @@ func TestLoginEnvEndsWhatTheProfileStarts(t *testing.T) {
 		t.Errorf("%q, %v", got, err)
 	}
 	pid := readPID(t, child)
-	waitFor(t, func() bool { return gone(pid) }, "the profile's sleep to be ended")
+	waitFor(t, func() bool { return gone(t, pid) }, "the profile's sleep to be ended")
 }
 
 // While no read of the login shell's environment has worked, apps that keep exiting read
@@ -1479,7 +1489,7 @@ func TestStopDoesNotWaitForAStartThatHangs(t *testing.T) {
 	if n := starts.Load(); n != 1 {
 		t.Errorf("%d copies started, want only the second", n)
 	}
-	if gone(st.PID) {
+	if gone(t, st.PID) {
 		t.Error("the second copy was ended")
 	}
 	var rec groupRecord
