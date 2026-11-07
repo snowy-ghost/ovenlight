@@ -1062,13 +1062,17 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		}
 		return sent, err
 	}
-	if sent.Devices == 0 && len(failed) > 0 {
-		// The push service failed every phone it took: it can't send now, which isn't nobody
-		// having a phone.
-		reasons := strings.Join(slices.Compact(slices.Sorted(slices.Values(failed))), ", ")
-		log.Printf("[%s] notifications: the phones' push service failed every send (%d): %s", slug, len(failed), reasons)
+	if sent.Devices == 0 && slices.ContainsFunc(failed, func(res push.Result) bool { return res.Passing }) {
+		// The push service failed every phone it took, one for a reason that may pass: it
+		// can't send now, which isn't nobody having a phone. Its reasons are its own text,
+		// so only the log has them.
+		reasons := make([]string, len(failed))
+		for i, res := range failed {
+			reasons[i] = push.Cut(res.Reason, 60)
+		}
+		log.Printf("[%s] notifications: the phones' push service failed every send (%d): %q", slug, len(failed), slices.Compact(slices.Sorted(slices.Values(reasons))))
 		return sent, &notifyError{http.StatusServiceUnavailable, codeUnavailable,
-			fmt.Sprintf("the phones' push service couldn't take the notification just now (%s), so try again in a minute", reasons), time.Minute}
+			"the phones' push service couldn't take the notification just now, so try again in a minute", time.Minute}
 	}
 	return sent, nil
 }
@@ -1093,9 +1097,9 @@ func sealable(regs []push.Registration) []keyed {
 
 // settle drops the registrations whose address their push service no longer takes, or
 // whose grant the phone no longer allows, counts the alerts the relay's line of
-// push.LinePhones didn't deliver, and says where the message went, and the push service's
-// reasons for those it failed.
-func (p *pilot) settle(slug string, sent []push.Outgoing, results []push.Result) (out notified, failed []string) {
+// push.LinePhones didn't deliver, and says where the message went, and the results of
+// those the push service failed.
+func (p *pilot) settle(slug string, sent []push.Outgoing, results []push.Result) (out notified, failed []push.Result) {
 	for _, res := range results {
 		switch res.Status {
 		case push.StatusSent:
@@ -1103,7 +1107,7 @@ func (p *pilot) settle(slug string, sent []push.Outgoing, results []push.Result)
 		case push.StatusPhoneLimit:
 			out.PhoneLimit++
 		case push.StatusFailed:
-			failed = append(failed, res.Reason)
+			failed = append(failed, res)
 		}
 	}
 	p.counts.phoneLimit(slug, out.PhoneLimit)
