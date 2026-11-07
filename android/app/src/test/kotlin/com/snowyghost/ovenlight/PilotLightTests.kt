@@ -286,6 +286,45 @@ class PilotLightTests {
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
     }
 
+    /** With no computer online, the purchase goes to none: an empty online set never stands for every computer. */
+    @Test
+    fun testNoComputerOnlineIsHandedNothing() = runTest {
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to off).apply { onlineHosts = emptySet() }
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals(emptyList<Pair<String, String>>(), computers.puts)
+    }
+
+    /** The owner's awake computers are online once the owner is connected, and none are before. */
+    @Test
+    fun testTheAwakeComputersAreOnlineOnlyWhileTheOwnerIsConnected() = runTest {
+        val suffix = "tailabc123.ts.net"
+        val clients = FakeClients().apply { respond = { FetchResponse(404) } }
+        fun peers(backend: String) = status(
+            backend, suffix = suffix,
+            self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.$suffix.","OS":"android","Online":true,"UserID":1},""",
+            peers = listOf("a" to true, "b" to false).joinToString(",") { (name, online) ->
+                """"$name":{"HostName":"$name","DNSName":"$name.$suffix.","OS":"linux","Online":$online,"Tags":["tag:ovenlight-app-$name"]}"""
+            },
+        )
+        clients.status[Membership.ownerID] = peers("Starting")
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val computers = OwnerComputers(nodes, OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {}))
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertFalse(nodes.ownerIsConnected)
+        assertEquals("the node lists the peers", setOf("a.$suffix"), nodes.ownersOnlineHosts)
+        assertEquals("not connected", emptySet<String>(), computers.online())
+        clients.status[Membership.ownerID] = peers("Running")
+        advanceTimeBy(2_500)
+        assertTrue(nodes.ownerIsConnected)
+        assertEquals("connected, the asleep one left out", setOf("a.$suffix"), computers.online())
+    }
+
     /** The owner's only computer asleep, or the owner not connected: no host is online, and the purchase goes to none. */
     @Test
     fun testNoHostIsOnlineWhileTheOnlyComputerSleeps() = runTest {
