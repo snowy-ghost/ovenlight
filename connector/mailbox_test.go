@@ -7474,6 +7474,75 @@ func TestMailboxBudgetKeepsThePaceWhenTheRelaysClockStepsBack(t *testing.T) {
 	}
 }
 
+// A copy's body the relay admitted before its 00:00 UTC and answered after it, then a relay
+// clock that steps back into the day it charged: the last pace's budget divides its writes
+// over the one pace left, not over none.
+func TestMailboxBudgetKeepsTheLastPaceWhenTheRelaysClockStepsBackOverMidnight(t *testing.T) {
+	s, owner, guests, _ := shortDay(t, 60, "Sam")
+	now := s.clock.now()
+	before := now.UTC().Truncate(24 * time.Hour)
+	s.clock.add(before.Add(24*time.Hour - 100*time.Second).Sub(now))
+	s.write("coach")
+	slow, stepped := true, 0
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if slow && strings.HasPrefix(name, push.BoxBody+"/") {
+			slow = false
+			s.clock.add(2 * time.Minute) // past 00:00 by the time it's in
+			s.relay.mu.Lock()
+			s.relay.date = func() time.Time { // this answer dated after 00:00, then the relay's clock back before it
+				if stepped++; stepped == 1 {
+					return s.clock.now()
+				}
+				return s.clock.now().Add(-2 * time.Minute)
+			}
+			s.relay.mu.Unlock()
+		}
+	}
+	s.relay.mu.Unlock()
+	s.round(70 * time.Second)
+	if slow {
+		t.Fatal("no body went before 00:00")
+	}
+	s.relay.mu.Lock()
+	s.relay.date = s.clock.now
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace)
+	if !s.current(owner) || !s.current(guests[0]) {
+		t.Errorf("the new day's copies: the owner's went %v, Sam's %v", s.current(owner), s.current(guests[0]))
+	}
+}
+
+// The pace the budget began holds while the relay's clock is back in the pace before it,
+// and its day with it, also when that pace is the next day's first. Back further, or
+// forward past it, now's pace begins with a whole share of the writes left.
+func TestMailboxBudgetHoldsItsPaceOnlyForTheOneBefore(t *testing.T) {
+	box, err := openMailbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	noon := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC) // 48 paces to 00:00
+	midnight := noon.Add(12 * time.Hour)
+	for _, c := range []struct {
+		name       string
+		began, now time.Time
+		budget     int
+		known      bool
+		pace       time.Time // the pace the budget is in after
+	}{
+		{"back into the pace before", noon, noon.Add(-time.Minute), 50, true, noon},                          // 4,800 over 48 paces, 50 spent
+		{"back two paces", noon, noon.Add(-mailboxPace - time.Minute), 95, true, noon.Add(-2 * mailboxPace)}, // 4,750 over 50
+		{"forward a pace", noon, noon.Add(mailboxPace + time.Minute), 102, true, noon.Add(mailboxPace)},      // 4,750 over 47, rounded up
+		{"back from the next day's first pace", midnight, midnight.Add(-time.Minute), 0, false, midnight},    // that pace's day, which the writes left aren't for
+	} {
+		box.writes = mailbox.Writes{Left: 4_750, Day: noon.Unix() / 86_400, For: proofSum("proof"), Computers: 1, PaceAt: c.began, PaceLeft: 4_800}
+		if budget, _, _, known := box.budget(c.now, "proof"); budget != c.budget || known != c.known || !box.writes.PaceAt.Equal(c.pace) {
+			t.Errorf("%s: budget %d, known %v, in the pace from %v; want %d, %v, %v", c.name, budget, known, box.writes.PaceAt, c.budget, c.known, c.pace)
+		}
+	}
+}
+
 // A copy that needs more than half the writes left, but no more than are left, still goes.
 func TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft(t *testing.T) {
 	s, owner, _, _ := shortDay(t, 5)
