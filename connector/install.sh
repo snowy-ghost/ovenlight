@@ -21,7 +21,7 @@ Darwin)
   # launchd's standard output and error: what bypasses the log, such as a panic.
   stderr_log="$HOME/Library/Logs/ovenlight.stderr.log"
   domain="gui/$(id -u)"
-  profile="~/.zshrc"
+  profile="~/.zprofile"
   ;;
 Linux)
   label=ovenlight
