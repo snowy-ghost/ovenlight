@@ -5679,6 +5679,61 @@ func TestMailboxKeepsAnOffUnderACopyThatNeverLanded(t *testing.T) {
 	}
 }
 
+// A guest's slot unnamed while the rebuild holds the index back keeps the bodies of the
+// copy the relay still holds there, so when Sam's phone registers again and its new copy
+// doesn't land, the index that ends the rebuild still names the bodies Sam's copy on the
+// relay names.
+func TestMailboxUnnamedWithoutIndexKeepsRelayBodies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.addApp("zeta")
+	s.keepWarm("zeta", keepWarmEveryone)
+	zeta := s.phone("zeta", ownerID, "Alex", "c3", true)
+	s.live(time.Hour)
+	slot, zslot := slotOf(t, sam.device), slotOf(t, zeta.device)
+	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+	refuse := map[string]bool{zslot: true}
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if refuse[name] {
+			return busy
+		}
+		return nil
+	})
+	s.loseLedger()
+	s.clock.add(time.Second)
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	from := indexes()
+	s.write("coach")
+	s.write("zeta")
+	s.live(2 * mailboxPace)
+	if rb := s.d.pilot.box.ledger.Read().Rebuilding; rb == nil || !rb.Slots[slot] || rb.Slots[zslot] || indexes() != from {
+		t.Fatalf("setup: the rebuild %+v, indexes %d", rb, indexes()-from)
+	}
+	// Sam's registration goes (push.json lost), while zeta's slot holds the rebuild open.
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	// Sam's phone registers again with the same key: its new copy can't land, zeta's can.
+	s.relay.mu.Lock()
+	refuse[zslot], refuse[slot] = false, true
+	s.relay.mu.Unlock()
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != 200 {
+		t.Fatalf("registering again: %d", rec.Code)
+	}
+	s.send("coach", samDev, http.MethodGet, "/", "")
+	s.write("coach")
+	s.live(2 * mailboxPace)
+	if s.d.pilot.box.ledger.Read().Rebuilding != nil {
+		t.Fatal("the rebuild didn't end once zeta landed")
+	}
+	if gone := missingBodies(s, sam); len(gone) > 0 {
+		t.Errorf("Sam's copy on the relay names bodies the relay deleted: %v", gone)
+	}
+}
+
 // An off that lands during a lost ledger's rebuild stays named by the index that ends it,
 // though a copy written ahead over it hasn't landed: the relay holds the record there, not
 // a copy from before.

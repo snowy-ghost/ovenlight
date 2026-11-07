@@ -540,6 +540,12 @@ func (d *daemon) mailboxRound() bool {
 			}
 		}
 	}
+	if !slices.Equal(names, box.indexed) {
+		// No index the relay answered leaves them out yet, so the relay may still hold what
+		// they name: they leave the ledger once one does.
+		clear(r.drop)
+		clear(r.unname)
+	}
 	named()
 	lost := r.lost(set(missing))
 	r.send(ctx, conn, set(missing), lost)
