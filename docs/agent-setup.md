@@ -22,6 +22,9 @@ The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wher
 `ovenlight` or `node` isn't found below, start the command with
 `PATH="$HOME/.local/bin:$PATH"`.
 
+A Mac without Apple's developer tools has no `python3`, and running it opens a dialog
+offering to install them, so use shell tools such as `grep`, `sed` and `shasum`.
+
 On Windows, the install needs an administrator PowerShell, which you can't open. Give the
 person [the Windows install](connector.md#install) to run, signed in as the account that
 will own the apps. Once they have, run the connector in place of `ovenlight` below as

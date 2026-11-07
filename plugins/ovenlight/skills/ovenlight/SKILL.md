@@ -30,10 +30,11 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    `~/.local/state/ovenlight/bin/ovenlight` on Linux, with `$XDG_STATE_HOME` in place of
    `~/.local/state` when that's set), tell the person what Ovenlight needs, in plain
    words: a computer that stays on and awake (a laptop needs one setting to stay awake
-   with its lid closed), a Tailscale account and the Ovenlight app on their phone. The
-   people they share with only install Ovenlight on their phone. With their OK, set it up
-   by following https://ovenlight.app/docs/agent-setup.md, which says what you run and
-   which steps are only theirs. If it is installed but not running, the person starts it
+   with its lid closed), a Tailscale account (the computer doesn't need the Tailscale
+   app) and the Ovenlight app on their phone. The people they share with only install
+   Ovenlight on their phone. With their OK, set it up by following
+   https://ovenlight.app/docs/agent-setup.md, which says what you run and which steps are
+   only theirs. If it is installed but not running, the person starts it
    with the command `ovenlight status` gives. Don't run `ovenlight run` yourself.
 4. **Use the tools for the loop**: publish, restart the app after changing the server,
    check it, read its logs, and read the feedback the person sends from their phone. The
