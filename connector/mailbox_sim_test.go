@@ -287,15 +287,16 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	m.note("Keep Warm %s", keepWarm)
 	m.keep = keepWarm
 	m.keepWarm("coach", keepWarm)
-	// The copies of the people it leaves out go, and with them what the app's answers to
-	// those copies said.
+	// The copies of the people it leaves out go, refusals and all, so the app keeps them none
+	// until they open it again and a copy's / is answered (copies.Store's Build and Keeps).
 	a := m.apps["coach"]
 	a.mu.Lock()
-	out := func(id string) bool {
-		return keepWarm == keepWarmOff || keepWarm == keepWarmOwner && strings.HasPrefix(id, "guest:")
+	for _, id := range slices.Concat(slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
+		if keepWarm == keepWarmOff || keepWarm == keepWarmOwner && strings.HasPrefix(id, "guest:") {
+			a.noCopy[id] = true
+			delete(a.refusedAt, id)
+		}
 	}
-	maps.DeleteFunc(a.noCopy, func(id string, _ bool) bool { return out(id) })
-	maps.DeleteFunc(a.refusedAt, func(id string, _ time.Time) bool { return out(id) })
 	a.mu.Unlock()
 	m.d.sweepCopies()
 	m.d.pilot.pokeMailbox()
