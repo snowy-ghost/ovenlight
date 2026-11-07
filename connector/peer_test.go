@@ -9,26 +9,29 @@ import (
 )
 
 // The connector takes commands only from a client running as its own user, at medium
-// integrity or above, outside any AppContainer.
+// integrity or above, outside any AppContainer, with no restricting SIDs.
 func TestPeerRefusal(t *testing.T) {
 	for _, c := range []struct {
 		name         string
 		sameUser     bool
 		appContainer bool
+		restricted   bool
 		integrity    uint32
 		refusal      string // a part of the refusal, or "" when the client is admitted
 	}{
-		{"same user at medium", true, false, 0x2000, ""},
-		{"same user at high", true, false, 0x3000, ""},
-		{"same user at low", true, false, 0x1000, "below medium integrity"},
-		{"same user at untrusted", true, false, 0, "below medium integrity"},
-		{"AppContainer at low", true, true, 0x1000, "an AppContainer"},
-		{"AppContainer at medium", true, true, 0x2000, "an AppContainer"},
-		{"same user just above medium", true, false, 0x2100, ""},
-		{"same user just below medium", true, false, 0x1fff, "below medium integrity"},
-		{"another user", false, false, 0x2000, "the client runs as another user"},
+		{"same user at medium", true, false, false, 0x2000, ""},
+		{"same user at high", true, false, false, 0x3000, ""},
+		{"restricted token at medium", true, false, true, 0x2000, "a restricted token"},
+		{"restricted token at high", true, false, true, 0x3000, "a restricted token"},
+		{"same user at low", true, false, false, 0x1000, "below medium integrity"},
+		{"same user at untrusted", true, false, false, 0, "below medium integrity"},
+		{"AppContainer at low", true, true, false, 0x1000, "an AppContainer"},
+		{"AppContainer at medium", true, true, false, 0x2000, "an AppContainer"},
+		{"same user just above medium", true, false, false, 0x2100, ""},
+		{"same user just below medium", true, false, false, 0x1fff, "below medium integrity"},
+		{"another user", false, false, false, 0x2000, "the client runs as another user"},
 	} {
-		err := peerRefusal(c.sameUser, c.appContainer, c.integrity)
+		err := peerRefusal(c.sameUser, c.appContainer, c.restricted, c.integrity)
 		switch {
 		case c.refusal == "" && err != nil:
 			t.Errorf("%s: refused: %v", c.name, err)

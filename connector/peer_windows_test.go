@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"unsafe"
 
@@ -37,10 +38,10 @@ func TestCheckPeerAcceptsSameUser(t *testing.T) {
 	}
 }
 
-// A client at low integrity, running as the daemon's user, is refused at the socket, and
-// the CLI and the MCP server say why.
-func TestLowIntegrityClient(t *testing.T) {
-	if sock := os.Getenv("OVENLIGHT_TEST_LOW_DIAL"); sock != "" {
+// A client running as the daemon's user in a sandbox, at low integrity or with a
+// write-restricted token, is refused at the socket, and the CLI and the MCP server say why.
+func TestSandboxedClient(t *testing.T) {
+	if sock := os.Getenv("OVENLIGHT_TEST_SANDBOXED_DIAL"); sock != "" {
 		conn, dialErr := net.Dial("unix", sock)
 		if dialErr == nil {
 			io.Copy(io.Discard, conn) // until the daemon side has checked it and closed
@@ -51,34 +52,131 @@ func TestLowIntegrityClient(t *testing.T) {
 		fmt.Printf("%v\n%s\ndial: %v\n", refuseSandboxed(), mcp, dialErr)
 		return
 	}
-	ln, err := listenControl(filepath.Join(t.TempDir(), "t.sock"))
+	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	refused := make(chan error, 1)
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			refused <- err
-			return
+	for which, sandbox := range map[string]func(t *testing.T, cmd *exec.Cmd, sock string){
+		"below medium integrity": func(t *testing.T, cmd *exec.Cmd, _ string) { cmd.Path = lowCopy(t) },
+		"a restricted token": func(t *testing.T, cmd *exec.Cmd, sock string) {
+			cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(writeRestricted(t))}
+			// Windows lets a write-restricted client connect only through a socket file whose
+			// access list grants one of its restricting SIDs too, as a folder the sandbox may
+			// write to does. checkPeer refuses it whatever the access list.
+			me, err := windows.GetCurrentProcessToken().GetTokenUser()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sd, err := windows.SecurityDescriptorFromString("D:P(A;;GA;;;" + me.User.Sid.String() + ")(A;;GA;;;" + logonSID(t).String() + ")")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dacl, _, err := sd.DACL()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := windows.SetNamedSecurityInfo(sock, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(which, func(t *testing.T) {
+			ln, err := listenControl(filepath.Join(t.TempDir(), "t.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			refused := make(chan error, 1)
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					refused <- err
+					return
+				}
+				refused <- checkPeer(conn)
+				conn.Close()
+			}()
+			cmd := exec.Command(exe, "-test.run=^TestSandboxedClient$")
+			sandbox(t, cmd, ln.Addr().String())
+			cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_SANDBOXED_DIAL="+ln.Addr().String())
+			out, _ := cmd.CombinedOutput()
+			ln.Close() // a child that never dialed fails here instead of hanging
+			if err := <-refused; err == nil || !strings.Contains(err.Error(), which) {
+				t.Errorf("checkPeer: %v, want a refusal naming %s; the client said:\n%s", err, which, out)
+			}
+			sandboxed := sandboxedError{which}
+			mcp, _ := json.Marshal(map[string]any{"content": []map[string]any{{"type": "text", "text": sandboxed.mcp()}}, "isError": true})
+			if lines := strings.Split(string(out), "\n"); len(lines) < 2 || lines[0] != sandboxed.Error() || lines[1] != string(mcp) {
+				t.Errorf("the client said:\n%s\nwant:\n%s\n%s", out, sandboxed.Error(), mcp)
+			}
+		})
+	}
+}
+
+// writeRestricted is a copy of this process's token made as Codex's unelevated Windows
+// sandbox makes one (codex-rs/windows-sandbox-rs/src/token.rs): no privileges, the LUA
+// flag, and writes checked against restricting SIDs too, here a made-up capability, the
+// logon session and Everyone. It has medium integrity, as from the owner's own terminal,
+// and its default access list grants the logon session, so its process can open itself.
+func writeRestricted(t *testing.T) windows.Token {
+	t.Helper()
+	var own windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ASSIGN_PRIMARY|windows.TOKEN_ADJUST_DEFAULT, &own); err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	capability, err := windows.StringToSid("S-1-5-21-1-2-3-4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	everyone, err := windows.CreateWellKnownSid(windows.WinWorldSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logon := logonSID(t)
+	sids := []windows.SIDAndAttributes{{Sid: capability}, {Sid: logon}, {Sid: everyone}}
+	const disableMaxPrivilege, luaToken, writeRestricted = 0x1, 0x4, 0x8
+	var token windows.Token
+	if r, _, err := procCreateRestrictedToken.Call(uintptr(own), disableMaxPrivilege|luaToken|writeRestricted, 0, 0, 0, 0, uintptr(len(sids)), uintptr(unsafe.Pointer(&sids[0])), uintptr(unsafe.Pointer(&token))); r == 0 {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { token.Close() })
+	if err := setStandard(token, own); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:(A;;GA;;;" + logon.String() + ")(A;;RC;;;OW)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl := struct{ DefaultDacl *windows.ACL }{acl}
+	if err := windows.SetTokenInformation(token, windows.TokenDefaultDacl, (*byte)(unsafe.Pointer(&dacl)), uint32(unsafe.Sizeof(dacl))); err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// logonSID is the SID of this process's logon session.
+func logonSID(t *testing.T) *windows.SID {
+	t.Helper()
+	groups, err := windows.GetCurrentProcessToken().GetTokenGroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups.AllGroups() {
+		if g.Attributes&windows.SE_GROUP_LOGON_ID == windows.SE_GROUP_LOGON_ID {
+			sid, err := g.Sid.Copy()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sid
 		}
-		refused <- checkPeer(conn)
-		conn.Close()
-	}()
-	low := lowCopy(t)
-	cmd := exec.Command(low, "-test.run=^TestLowIntegrityClient$")
-	cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_LOW_DIAL="+ln.Addr().String())
-	out, _ := cmd.CombinedOutput()
-	ln.Close() // a child that never dialed fails here instead of hanging
-	if err := <-refused; err == nil || !strings.Contains(err.Error(), "below medium integrity") {
-		t.Errorf("checkPeer: %v, want a refusal below medium integrity; the client said:\n%s", err, out)
 	}
-	sandboxed := sandboxedError{"below medium integrity"}
-	mcp, _ := json.Marshal(map[string]any{"content": []map[string]any{{"type": "text", "text": sandboxed.mcp()}}, "isError": true})
-	if lines := strings.Split(string(out), "\n"); len(lines) < 2 || lines[0] != sandboxed.Error() || lines[1] != string(mcp) {
-		t.Errorf("the client said:\n%s\nwant:\n%s\n%s", out, sandboxed.Error(), mcp)
-	}
+	t.Fatal("the token has no logon SID")
+	return nil
 }
 
 // lowCopy copies the test binary to a file labeled low. Windows runs a program from it at
