@@ -168,8 +168,8 @@ exit 0
 	}
 	if service == "elsewhere" {
 		definition := map[string]string{"Darwin": "/x.plist", "Linux": "/x/ovenlight.service"}[system]
-		if !strings.Contains(string(out), "definition, "+definition+",") || strings.Contains(string(out), "uninstall.sh --purge\n") {
-			t.Errorf("%s's refusal doesn't name the definition %s to remove, or advises an uninstall:\n%s", script, definition, out)
+		if !strings.Contains(strings.Join(strings.Fields(string(out)), " "), "delete the file that starts it, "+definition+", then run this") || strings.Contains(string(out), "uninstall.sh --purge\n") {
+			t.Errorf("%s's refusal doesn't name the file %s that starts the service, or advises an uninstall:\n%s", script, definition, out)
 		}
 		return
 	}

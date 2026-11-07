@@ -84,8 +84,8 @@ if [ -n "$running" ] && [ "$running" != "$bin" ]; then
     cat >&2 <<EOF
 install.sh: the connector for this login already runs from $running, and this install
 would replace it with $bin, so it changed nothing. No Ovenlight install puts the
-connector there, so uninstall.sh can't remove that one. Stop it and remove its
-definition${definition:+, $definition,} yourself, then run this install again.
+connector there, so uninstall.sh can't remove that one. Stop that service and delete
+the file that starts it${definition:+, $definition}, then run this install again.
 EOF
     exit 1
     ;;

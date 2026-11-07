@@ -26,8 +26,8 @@ stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "
 # again with what places that binary, worked out from its path: HOME when the path is
 # under a home's default folders, so --purge and the ~/.local/bin link follow that home
 # too (with any XDG folder this login sets emptied), and XDG_STATE_HOME otherwise. For a
-# binary where no install puts it, it names the service's definition to remove instead.
-# refuse_foreign <running binary> <its definition>
+# binary where no install puts it, it names the file that starts the service instead.
+# refuse_foreign <running binary> <the file that starts it>
 again="$(printf %q "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")")${1:+ $(printf %q "$1")}"
 refuse_foreign() {
   if [ -n "$1" ] && [ "$1" != "$support/bin/ovenlight" ]; then
@@ -39,7 +39,7 @@ refuse_foreign() {
   Linux:*/ovenlight/bin/ovenlight) place="XDG_STATE_HOME=$(printf %q "${1%/ovenlight/bin/ovenlight}")" ;;
   *)
     cat >&2 <<EOF
-uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. No Ovenlight install puts the connector there, so this can't remove that one. Stop it and remove its definition${2:+, $2,} yourself, then run this again.
+uninstall.sh: the connector for this login runs from $1, not $support/bin/ovenlight, so this changed nothing. No Ovenlight install puts the connector there, so this can't remove that one. Stop that service and delete the file that starts it${2:+, $2}, then run this again.
 EOF
     exit 1
     ;;
