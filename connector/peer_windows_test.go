@@ -250,7 +250,7 @@ func TestInstalledBinaryFoundFromLow(t *testing.T) {
 	if err := os.WriteFile(installed, bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Twice, as at each start: the state folder's label, set again, passes bin by.
+	// Twice, as at each start: the second finds both labels set and leaves them.
 	for range 2 {
 		if err := labelStateDir(state); err != nil {
 			t.Fatal(err)

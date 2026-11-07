@@ -92,7 +92,8 @@ func LabelReadable(dir string) error {
 }
 
 // label gives dir the label sddl, unless dir has it already: Windows passes a label set on
-// a directory on to everything it holds, a walk of the whole tree at every start.
+// a directory on to everything it holds, so setting it again would walk the whole tree at
+// each start.
 func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
