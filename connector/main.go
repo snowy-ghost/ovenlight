@@ -744,15 +744,8 @@ func cmdPublish(args []string) error {
 	// Without a credential the connector can't turn off a new node's key expiry, and
 	// only doctor warns, a month before it runs out.
 	if _, err := tsapi.LoadCredentials(credentialsPath(p.config)); err != nil && !res.Replaced && res.node != nil {
-		switch {
-		case res.node.KeyExpiry != nil:
-			fmt.Println()
-			printChecks([]Check{keyExpiryCheck(app.Slug, res.node.DNSName, *res.node.KeyExpiry)}, true)
-		case res.LoginURL != "":
-			fmt.Println()
-			printChecks([]Check{{ID: "key-expiry", App: app.Slug, Status: statusWarn,
-				Message: "once signed in, the node's key expires as your tailnet's key expiry says (180 days by default), and then it needs a browser sign-in",
-				Fix:     keyExpiryFix(app.Slug)}}, true)
+		if note := keyExpiryNote(app.Slug, res.node.DNSName, res.node.KeyExpiry, res.LoginURL != ""); note != "" {
+			fmt.Printf("\n%s\n", note)
 		}
 	}
 	if !checksOK(res.Problems) {

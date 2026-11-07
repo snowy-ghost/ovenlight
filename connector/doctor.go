@@ -918,6 +918,21 @@ func keyExpiryCheck(slug, name string, expiry time.Time) Check {
 		Fix:     keyExpiryFix(name), Actor: actorPerson, URL: consoleMachines}
 }
 
+// keyExpiryNote is what publish says about a new node's key expiry, for a node signed in
+// with expiry set, or one waiting for its sign-in, else "". It's a note, not a check:
+// nothing needs doing yet, and doctor's keyExpiryCheck is the warning.
+func keyExpiryNote(slug, name string, expiry *time.Time, awaitingLogin bool) string {
+	const keep = "To keep it signed in for good, choose Disable key expiry for %s in the Tailscale admin console's Machines page, or store an API credential with `ovenlight auth set` and the connector does it."
+	switch {
+	case expiry != nil:
+		return slug + "'s node stays signed in until " + expiry.Local().Format("2 Jan 2006") +
+			", then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. " + fmt.Sprintf(keep, orDash(name))
+	case awaitingLogin:
+		return "Once " + slug + "'s node signs in, it stays signed in for as long as your tailnet's key expiry allows (180 days by default), then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before it runs out. " + fmt.Sprintf(keep, slug)
+	}
+	return ""
+}
+
 // keyExpiryFix keeps the node called name signed in for good.
 func keyExpiryFix(name string) string {
 	return "In the Tailscale admin console, Machines, choose Disable key expiry for " + orDash(name) + ", or store an API credential (ovenlight auth set) and the connector does it"
