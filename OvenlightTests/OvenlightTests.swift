@@ -1470,6 +1470,17 @@ final class UserAgentTests: XCTestCase {
     }
 }
 
+final class ViewConfigurationTests: XCTestCase {
+    /// An app's page isn't checked against WebKit's fraudulent-website list.
+    @MainActor
+    func testNoFraudulentWebsiteCheck() {
+        let config = WKWebViewConfiguration()
+        XCTAssertTrue(config.preferences.isFraudulentWebsiteWarningEnabled, "WebKit's default")
+        WebViewPool.configure(config)
+        XCTAssertFalse(config.preferences.isFraudulentWebsiteWarningEnabled)
+    }
+}
+
 final class NoDirectConnectionsTests: XCTestCase {
     /// As Ovenlight's views are configured: no WebRTC in the page, in a fresh about:blank
     /// frame (the usual way back to an interface a page took away), or in a srcdoc frame,

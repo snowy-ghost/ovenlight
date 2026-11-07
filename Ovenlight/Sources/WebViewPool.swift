@@ -149,6 +149,8 @@ final class WebViewPool: ObservableObject {
     static func configure(_ config: WKWebViewConfiguration) {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        // No fraudulent-website check: an app's page is its owner's own, not one to warn about.
+        config.preferences.isFraudulentWebsiteWarningEnabled = false
         config.applicationNameForUserAgent = userAgentName(after: config.applicationNameForUserAgent)
         // In every frame. WebKit also runs it in a frame's first about:blank document, but only
         // for a frame made without an address to load (see docs/security.md).
