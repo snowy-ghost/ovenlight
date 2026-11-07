@@ -6939,9 +6939,10 @@ func TestStarterWhenTheOwnersStartPageIsADeadEnd(t *testing.T) {
 
 // A starter's build of the owner's copy that finds none turns the owner's phones off in
 // that round, as the owner's own job would: whether that job waits out a failure, or has
-// no reason to build while the starter retries alone.
+// no reason to build while the starter retries alone, and whether the owner's start page
+// is refused or leads to a page no copy keeps.
 func TestStarterThatFindsTheOwnerNoCopyTurnsTheOwnerOff(t *testing.T) {
-	for _, how := range []string{"owner waits out a failure", "starter retries alone"} {
+	for _, how := range []string{"owner waits out a failure", "starter retries alone", "starter retries alone past a dead end"} {
 		t.Run(how, func(t *testing.T) {
 			s := newScene(t, keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -6949,7 +6950,11 @@ func TestStarterThatFindsTheOwnerNoCopyTurnsTheOwnerOff(t *testing.T) {
 			a, n := s.apps["coach"], s.d.nodes["coach"]
 			refuse := func() {
 				a.mu.Lock()
-				a.refuses = "Alex"
+				if how == "starter retries alone past a dead end" {
+					a.private = "Alex"
+				} else {
+					a.refuses = "Alex"
+				}
 				a.mu.Unlock()
 			}
 			if how == "owner waits out a failure" {
@@ -6979,6 +6984,32 @@ func TestStarterThatFindsTheOwnerNoCopyTurnsTheOwnerOff(t *testing.T) {
 			}
 			t.Fatal("no build found no copy for Alex")
 		})
+	}
+}
+
+// A starter whose build of the owner's found no copy leaves the owner's phones alone when
+// the owner's own job built one in that round, as the app's answer changed between the
+// two. A scene can't order the two builds' answers, so the round is decided by hand.
+func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltLeavesTheOwner(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	s.write("coach")
+	r := s.d.mailboxPlan(s.clock.now())
+	if r == nil || r.owners["coach"] == nil {
+		t.Fatal("no round with the owner's job")
+	}
+	o := r.owners["coach"]
+	r.build(t.Context(), o)
+	if o.man == nil {
+		t.Fatalf("the owner's job built no copy: %v", o.err)
+	}
+	o.tried = true
+	inv := Invite{ID: "i1", To: "Sam", App: "coach", Expires: s.clock.now().Add(time.Hour)}
+	st := &job{n: o.n, host: o.host, key: starterKey(inv, o.host), inv: &inv, tried: true, err: copies.ErrNoCopy}
+	r.decide("coach", []*job{st, o})
+	if key := slotOf(t, owner.device); r.owing[key] == mailbox.KindOff || r.outcome[o.key] == jobNoCopy {
+		t.Errorf("the owner's slot owes %q and the owner's job fared %d, with its copy built", r.owing[key], r.outcome[o.key])
 	}
 }
 

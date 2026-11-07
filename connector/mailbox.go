@@ -1094,9 +1094,9 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		case j.man == nil && !errors.Is(j.err, copies.ErrNoCopy):
 			r.fare(j, jobFailed)
 		case j.inv != nil:
-			if o := r.owners[app]; o != nil && j.owner == nil {
-				// With no owner's copy here, its build of the owner's found none: the owner's
-				// phones turn off as if the owner's own job had, whether or not it built.
+			if o := r.owners[app]; o != nil && o.man == nil && !foundCopy(j.owner, j.host) {
+				// Its build of the owner's found none, and the owner's own job built none this
+				// round: the owner's phones turn off as that job's would.
 				r.noCopy(o)
 			}
 			if t := r.starter(j); t != nil {
@@ -2202,7 +2202,7 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 	}
 	if j.inv == nil {
 		j.man, j.err = once(j.userID)
-		if j.err == nil && !copies.LandsInCopy(j.man.Entries, j.host) {
+		if j.err == nil && !foundCopy(j.man, j.host) {
 			j.man, j.err = nil, copies.ErrNoCopy // the phone's last copy goes
 		}
 		return
@@ -2256,6 +2256,12 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 			return
 		}
 	}
+}
+
+// foundCopy is whether a build found a copy: a start page whose redirects don't end on a page
+// on the host that a copy keeps is a dead end, which no phone is sent.
+func foundCopy(man *copies.Manifest, host string) bool {
+	return man != nil && copies.LandsInCopy(man.Entries, host)
 }
 
 // entries are a copy's entries, each with its body's object and key: the ledger's, or new.
