@@ -486,9 +486,10 @@ func (t *trial) failed(why error) func(*updateState) {
 }
 
 // restore puts .prev back in place of the binary on trial, ends the relay's watch and
-// ends the trial: every rollback goes through it. The watch ends once: through the last
-// request of loop's heartbeat loop, a stop as the connector exits, or with no loop to
-// trust (none running, or one that hung), from here. Either way a binary is at the
+// ends the trial: every rollback goes through it. With loop, whose heartbeat loop is
+// trusted to run, the loop's last request stops the watch first. With loop nil (none
+// runs, or one hung) none does. Then stopWatch stops what the saved state still holds,
+// with its retries, so a stop that failed is tried again. Either way a binary is at the
 // service's path once it returns, for the service to start once the connector exits.
 func (t *trial) restore(loop *daemon) {
 	installed := installedBinary(t.dir)
@@ -506,9 +507,9 @@ func (t *trial) restore(loop *daemon) {
 	}
 	if loop != nil {
 		loop.pilot.end()
-	} else {
-		t.stopWatch()
+		loop.awaitHeartbeatEnd()
 	}
+	t.stopWatch()
 	t.end()
 }
 
@@ -521,7 +522,7 @@ var stopRetries, stopRetryAfter = 2, 10 * time.Second
 // stopWatch stops the relay's watches for the sleep alert that the state names, since the
 // release put back may have no Pilot Light to check in again or end it, and its alert
 // would go while the computer serves. It reads the state without its lock, which a daemon
-// that hung may hold, and is for a rollback with no heartbeat loop to send the stop.
+// that hung may hold, and is for a rollback, after any heartbeat loop's own stop.
 func (t *trial) stopWatch() {
 	proofs, connector, relay, err := savedWatch(t.dir)
 	if err != nil {
