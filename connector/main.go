@@ -512,7 +512,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 	if _, err := callDaemon(p.state, "reload", 2*time.Minute); err != nil {
 		if errors.Is(err, errDaemonDown) {
 			if app.Run != "" {
-				add(portHeldCheck(app, nil, p.state)) // the connector starts it once it runs
+				add(portHeldCheck(app, nil, p.state, quote)) // the connector starts it once it runs
 				add(portChoiceCheck(app))
 			} else if hadRun {
 				check()
@@ -529,7 +529,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		if err != nil {
 			status = nil
 		} else {
-			add(portHeldCheck(app, status, p.state))
+			add(portHeldCheck(app, status, p.state, quote))
 		}
 		check()
 		stillStarting(res.Problems, app, status, began)

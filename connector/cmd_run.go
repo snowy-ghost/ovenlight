@@ -303,7 +303,7 @@ func heldBy(all []listener, ours func(pid int) bool) (held *listener, beside boo
 // (see besideCopyCheck). status is the connector's status reply, nil when it isn't running:
 // then the connector's copy is any the last connector left running, which the next ends
 // as it starts.
-func portHeldCheck(app App, status *controlReply, stateDir string) *Check {
+func portHeldCheck(app App, status *controlReply, stateDir string, quote func(string) string) *Check {
 	group := 0 // the process group of the connector's copy, which its leader's pid names
 	switch {
 	case status == nil:
@@ -317,11 +317,11 @@ func portHeldCheck(app App, status *controlReply, stateDir string) *Check {
 		return pid > 0 && (processGroup(pid) == -1 || inCopy(pid, group)) // -1: it has just exited
 	})
 	if beside {
-		return besideCopyCheck(app, *l)
+		return besideCopyCheck(app, *l, quote)
 	} else if l != nil && l.pid == 0 {
 		what, where = "another user's process", l.addr // Linux names no pid it can't look into
 	} else if l != nil {
-		what, where = fmt.Sprintf("%s (pid %d)", cmp.Or(clip(l.name, 40), "a process"), l.pid), l.addr
+		what, where = fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid), l.addr
 	} else if len(all) == 0 && group == 0 && accepts("127.0.0.1", app.Port) {
 		// lsof can't see it, such as a process of another user: only the connector's copy
 		// can be ours.
@@ -352,8 +352,8 @@ func portHeldCheck(app App, status *controlReply, stateDir string) *Check {
 // 127.0.0.1, most likely the person's own copy started in a terminal, which binds
 // localhost: both copies run, sharing the app's data, and a browser on the computer
 // reaches that one.
-func besideCopyCheck(app App, l listener) *Check {
-	what := fmt.Sprintf("%s (pid %d)", cmp.Or(clip(l.name, 40), "a process"), l.pid)
+func besideCopyCheck(app App, l listener, quote func(string) string) *Check {
+	what := fmt.Sprintf("%s (pid %d)", cmp.Or(quote(clip(l.name, 40)), "a process"), l.pid)
 	fix := "If it's the person's own copy, ask them to stop it (Ctrl-C in its terminal), since two copies share the data file; " +
 		"if it's a copy you started, stop it by that pid (never pkill by name)."
 	if l.pid == 0 { // Linux names no pid it can't look into
@@ -489,7 +489,7 @@ func restartProcess(p *paths, slug string, quote func(string) string) (*restartR
 	status, err := callDaemon(p.state, "status", 10*time.Second)
 	if err != nil {
 		status = nil
-	} else if c := portHeldCheck(app, status, p.state); c != nil {
+	} else if c := portHeldCheck(app, status, p.state, quote); c != nil {
 		res.Problems = append(res.Problems, *c)
 	}
 	for _, c := range restartChecks(app, quote) {
