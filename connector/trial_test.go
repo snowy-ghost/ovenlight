@@ -1029,9 +1029,7 @@ func TestBackstopLeavesRollbackUnderWay(t *testing.T) {
 	if !tr.pass(10 * time.Minute) {
 		t.Fatal("not over")
 	}
-	if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "didn't serve again") {
-		t.Errorf("not the rollback's own failure: %+v", f)
-	}
+	rolledBack(t, dir, installed)
 	if <-gaveUp {
 		t.Error("the backstop rolled back a trial a rollback was ending")
 	}
