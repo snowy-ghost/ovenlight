@@ -128,7 +128,7 @@ struct SharingPeopleList: View {
             if editMode.isEditing {
                 ToolbarItem(placement: .bottomBar) {
                     if working {
-                        ProgressView()
+                        WorkingIndicator("Removing")
                     } else {
                         Button("Remove", role: .destructive) { removing = Array(selection) }
                             .tint(.red)
@@ -326,7 +326,7 @@ struct SharingPersonView: View {
                 }
                 Section {
                     if working {
-                        HStack { Spacer(); ProgressView(); Spacer() }
+                        HStack { Spacer(); WorkingIndicator("Removing"); Spacer() }
                     } else {
                         if devices.count == 1, let device = devices.first?.first?.deviceId, machine.guests.canMove(devices[0]) {
                             Button(SharingCopy.thisIsSomeoneElse) { moving = Moving(machine: machine, person: person, deviceID: device) }
@@ -541,7 +541,7 @@ struct MoveDeviceSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button(done ? "Done" : "Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if working {
-                        ProgressView()
+                        WorkingIndicator("Moving")
                     } else {
                         Button(SharingCopy.move) { Task { await move() } }
                             .disabled(target == nil || done)

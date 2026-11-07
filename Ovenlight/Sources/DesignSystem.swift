@@ -238,6 +238,19 @@ private struct LightCone: View, Animatable {
     static var post: (AttributedString) -> Void = { AccessibilityNotification.Announcement($0).post() }
 }
 
+/// A change under way, in place of the control that started it, which had VoiceOver's focus:
+/// `label` names the spinner and is said as the change starts.
+struct WorkingIndicator: View {
+    let label: String
+    init(_ label: String) { self.label = label }
+
+    var body: some View {
+        ProgressView()
+            .accessibilityLabel(label)
+            .announcing(label, initially: true)
+    }
+}
+
 extension View {
     /// At least 44 points tall, all of it taking the tap: for a plain text button's label.
     func minimumHitArea() -> some View {

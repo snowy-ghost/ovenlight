@@ -343,4 +343,15 @@ final class TapAndVoiceOverTests: XCTestCase {
         settle()
         XCTAssertEqual(said, [ConnectionCopy.nameStartsWithDash])
     }
+
+    /// A change under way is said as it starts and named on its spinner, since the control
+    /// that had VoiceOver's focus went with it.
+    func testAChangeUnderWayIsSaidAndNamed() throws {
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        XCTAssertNoThrow(try frame(of: "Removing", in: WorkingIndicator("Removing")))
+        XCTAssertEqual(said, ["Removing"])
+    }
 }

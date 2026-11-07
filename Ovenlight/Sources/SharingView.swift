@@ -378,8 +378,8 @@ struct SharingAppView: View {
     /// A review invite, which a stray swipe would cancel with the review under way.
     @State private var cancelingReview: AdminInvite?
     @State private var error: String?
-    /// A Remove or Cancel Invite under way, shown in the bar while the rows' actions wait for it.
-    @State private var working = false
+    /// The Remove or Cancel Invite under way, said in the bar while the rows' actions wait for it.
+    @State private var working: String?
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
@@ -471,7 +471,7 @@ struct SharingAppView: View {
                                 GuestPersonRow(name: person.name, detail: person.summary(since: machine.guests.openedSince))
                             }
                             .swipeActions {
-                                if !working {
+                                if working == nil {
                                     // Not destructive, so the row stays while the confirmation asks.
                                     Button("Remove") { removing = person }
                                         .tint(.red)
@@ -479,7 +479,7 @@ struct SharingAppView: View {
                                 }
                             }
                             .contextMenu {
-                                if !working {
+                                if working == nil {
                                     Button("Add a Device for \(person.name)", systemImage: "plus.rectangle.on.rectangle") { compose(.person(person)) }
                                     Button(SharingCopy.remove(person.name, from: app.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
                                 }
@@ -494,11 +494,11 @@ struct SharingAppView: View {
                             ForEach(invites) { invite in
                                 GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
                                     .swipeActions {
-                                        if !working, invite.state == AdminInvite.sent, invite.review == true {
+                                        if working == nil, invite.state == AdminInvite.sent, invite.review == true {
                                             // Not destructive, so the row stays while the owner answers.
                                             Button("Cancel Invite") { cancelingReview = invite }
                                                 .tint(.red)
-                                        } else if !working, invite.state == AdminInvite.sent {
+                                        } else if working == nil, invite.state == AdminInvite.sent {
                                             Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
                                         }
                                     }
@@ -537,7 +537,7 @@ struct SharingAppView: View {
         .announcing(error)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if working { ToolbarItem(placement: .topBarTrailing) { ProgressView() } }
+            if let working { ToolbarItem(placement: .topBarTrailing) { WorkingIndicator(working) } }
         }
         // A failed change's words go as the refresh starts: a refresh that fails says so itself.
         .refreshable {
@@ -563,27 +563,27 @@ struct SharingAppView: View {
     }
 
     private func remove(_ person: GuestPerson) async {
-        guard !working, await OwnerAuth.confirm(SharingCopy.remove(person.name, from: app?.name)) else { return }
-        await change { try await $0.removeGuest(person, app: slug).errors?.first }
+        guard working == nil, await OwnerAuth.confirm(SharingCopy.remove(person.name, from: app?.name)) else { return }
+        await change("Removing") { try await $0.removeGuest(person, app: slug).errors?.first }
     }
 
     private func cancel(_ invite: AdminInvite) async {
-        await change { client in
+        await change("Canceling") { client in
             _ = try await client.cancelInvite(invite.id)
             return nil
         }
     }
 
     /// One change at a time: its error, or none, then the page as it is now.
-    private func change(_ work: (AdminClient) async throws -> String?) async {
-        guard let machine, !working else { return }
+    private func change(_ label: String, _ work: (AdminClient) async throws -> String?) async {
+        guard let machine, working == nil else { return }
         guard let client = sharing.client(for: machine) else {
             error = AdminError.unreachable.message
             return
         }
-        working = true
+        working = label
         defer {
-            working = false
+            working = nil
             client.session.finishTasksAndInvalidate()
         }
         do {
@@ -700,7 +700,7 @@ struct InviteComposer: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(working) }
                     ToolbarItem(placement: .confirmationAction) {
                         if working {
-                            ProgressView()
+                            WorkingIndicator("Creating the invite")
                         } else if case .person(let person) = target {
                             Button("Create") { Task { await create(person) } }
                         } else {
@@ -764,7 +764,7 @@ struct InviteComposer: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if working {
-                    ProgressView()
+                    WorkingIndicator("Creating the invite")
                 } else {
                     Button("Create") { Task { await create(group: true) } }
                         .disabled(InviteLink.guestName(groupName) == nil)
