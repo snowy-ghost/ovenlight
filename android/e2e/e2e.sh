@@ -1020,9 +1020,13 @@ EOF
     hand_over --es ovenlight-claim "'$c'"
   }
   # Ovenlight's notifications in the shade: channel, title and text, one per line.
+  # Fails when dumpsys answers without the service's state, so an empty shade is a read one.
   shade() { a shell dumpsys notification --noredact | python3 -c '
 import re, sys
-for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
+dump = sys.stdin.read()
+if "Current Notification Manager state" not in dump:
+    sys.exit("no notification state in dumpsys")
+for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     if " pkg=" + sys.argv[1] + " " not in block.split("\n", 1)[0]:
         continue
     field = lambda pattern: (re.search(pattern, block) or [None, "?"])[1]
@@ -1337,10 +1341,12 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   a shell input keyevent KEYCODE_BACK; sleep 2
 
   say "pilotlight: the owner's message, which no key on Sam's phone opens, shows nothing"
-  [[ -z $(shade) ]] || fail "notifications before the message: $(shade)"
+  shown=$(shade) || fail "dumpsys listed no notification state"
+  [[ -z $shown ]] || fail "notifications before the message: $shown"
   hand_over --es s "'$owner_sealed'"
   sleep 3
-  [[ -z $(shade) ]] || fail "a message no key opens showed: $(shade)"
+  shown=$(shade) || fail "dumpsys listed no notification state"
+  [[ -z $shown ]] || fail "a message no key opens showed: $shown"
   note "handed over and done, with nothing in the shade"
 
   say "pilotlight: Sam is removed with Ovenlight in the background and the network off, and the wake ends access"
@@ -2161,7 +2167,17 @@ assert q["v"] == ["2"] and q["group"] == ["1"] and "to" not in q and "sign" not 
   note "Owen was refused as taken $((SECONDS - start)) s after Join"
   shot groups-name-taken
   json=$(guests_json) || fail "couldn't read the connector's guests"
-  ! python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Owen" for g in json.load(sys.stdin)["guests"]) else 1)' <<< "$json" || fail "the connector made a guest named Owen"
+  # Only 1 says no Owen: a list that can't be read exits 2.
+  owen=0
+  python3 -c '
+import json, sys
+try:
+    found = any(g["name"] == "Owen" for g in json.load(sys.stdin)["guests"])
+except Exception:
+    sys.exit(2)
+sys.exit(0 if found else 1)
+' <<< "$json" || owen=$?
+  (( owen == 1 )) || fail "the connector made a guest named Owen, or listed none (exit $owen): $json"
 
   say "groups: a free name joins"
   tap_class android.widget.EditText
