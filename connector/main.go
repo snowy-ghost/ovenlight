@@ -201,22 +201,42 @@ func runCommand(cmd string, run func([]string) error, args []string) error {
 	return run(args)
 }
 
-// rootWithAnotherHome refuses a command run as root (euid 0) while HOME is another
-// account's home folder, as sudo leaves it on a Mac: it would run that account's app
-// commands and profile as root, so anything running as that account could take root.
+// rootWithAnotherHome refuses a command run as root (euid 0) while HOME, or a folder the
+// connector reads before it (XDG_CONFIG_HOME and XDG_STATE_HOME off a Mac), is another
+// account's: as sudo leaves HOME on a Mac, or su without - the XDG folders. It would run
+// that account's app commands and profile as root, so anything running as that account
+// could take root. Each must be root's own, by path or by file. Without an account for
+// root, as in a scratch container, there's no home to tell its own by, and it goes ahead.
 func rootWithAnotherHome(euid int) error {
 	home, err := os.UserHomeDir()
 	if euid != 0 || err != nil {
 		return nil // Windows has no euid, and a command without HOME finds no files
 	}
-	if root, err := user.LookupId("0"); err == nil {
-		mine, errMine := os.Stat(home)
-		roots, errRoots := os.Stat(root.HomeDir)
-		if errMine == nil && errRoots == nil && os.SameFile(mine, roots) {
-			return nil
-		}
+	root, err := user.LookupId("0")
+	if err != nil {
+		return nil
 	}
-	return fmt.Errorf("this runs as root with HOME set to %s, which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo.", home)
+	dirs := [][3]string{{"HOME", home, root.HomeDir}}
+	if runtime.GOOS != "darwin" {
+		dirs = append(dirs, [3]string{"XDG_CONFIG_HOME", os.Getenv("XDG_CONFIG_HOME"), filepath.Join(root.HomeDir, ".config")},
+			[3]string{"XDG_STATE_HOME", os.Getenv("XDG_STATE_HOME"), filepath.Join(root.HomeDir, ".local", "state")})
+	}
+	for _, d := range dirs {
+		name, dir, roots := d[0], d[1], d[2]
+		if dir == "" || filepath.Clean(dir) == filepath.Clean(roots) {
+			continue
+		}
+		mine, errMine := os.Stat(dir)
+		theirs, errRoots := os.Stat(roots)
+		if errMine == nil && errRoots == nil && os.SameFile(mine, theirs) {
+			continue
+		}
+		if name == "HOME" {
+			return fmt.Errorf("this runs as root with HOME set to %s, which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo.", dir)
+		}
+		return fmt.Errorf("this runs as root with %s set to %s, which is another account's folder. That account's app commands would then run as root, so run this as yourself, without sudo.", name, dir)
+	}
+	return nil
 }
 
 // versionHeader carries version() on the admin API's answers and whoami.

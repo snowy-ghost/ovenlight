@@ -418,12 +418,16 @@ func TestSiteManifestThemeFallsBackToPage(t *testing.T) {
 // A command run as root with another account's HOME is refused, as sudo leaves HOME on
 // a Mac. Root with its own home, and anyone else, go ahead.
 func TestRootWithAnotherHomeRefused(t *testing.T) {
-	root, err := user.LookupId("0")
-	if err != nil {
-		t.Skip("no root account: ", err)
-	}
 	other := t.TempDir()
 	t.Setenv("HOME", other)
+	root, err := user.LookupId("0")
+	if err != nil {
+		// No account for root, as in a scratch container: no home to tell its own by.
+		if err := rootWithAnotherHome(0); err != nil {
+			t.Errorf("root without an account: %v", err)
+		}
+		return
+	}
 	if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with HOME set to "+other+", which is another account's home folder. That account's app commands would then run as root, so run this as yourself, without sudo." {
 		t.Errorf("root with another HOME: %v", err)
 	}
@@ -433,6 +437,22 @@ func TestRootWithAnotherHomeRefused(t *testing.T) {
 	t.Setenv("HOME", root.HomeDir)
 	if err := rootWithAnotherHome(0); err != nil {
 		t.Errorf("root with its own home: %v", err)
+	}
+	if runtime.GOOS == "darwin" {
+		return
+	}
+	// The folders the connector reads before HOME there, as su without - leaves them.
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		t.Setenv(name, other)
+		if err := rootWithAnotherHome(0); err == nil || err.Error() != "this runs as root with "+name+" set to "+other+", which is another account's folder. That account's app commands would then run as root, so run this as yourself, without sudo." {
+			t.Errorf("root with another %s: %v", name, err)
+		}
+		t.Setenv(name, "")
+	}
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root.HomeDir, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(root.HomeDir, ".local", "state"))
+	if err := rootWithAnotherHome(0); err != nil {
+		t.Errorf("root with its own XDG folders: %v", err)
 	}
 }
 
