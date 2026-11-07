@@ -201,20 +201,28 @@ func runCommand(cmd string, run func([]string) error, args []string) error {
 	return run(args)
 }
 
+// noHomeAsRoot is why root without HOME is refused.
+const noHomeAsRoot = "this runs as root without HOME, so the connector would look for its files in the current folder, which can be another account's. Run this as yourself, or as root with HOME set to root's home folder."
+
 // rootWithAnotherHome refuses a command run as root (euid 0) while HOME, or a folder the
 // connector reads before it (XDG_CONFIG_HOME and XDG_STATE_HOME off a Mac), is another
 // account's: as sudo leaves HOME on a Mac, or su without - the XDG folders. It would run
 // that account's app commands and profile as root, so anything running as that account
-// could take root. Each must be root's own, by path or by file. Without an account for
-// root, as in a scratch container, there's no home to tell its own by, and it goes ahead.
+// could take root. Each must be root's own, by path or by file. Without HOME, a folder
+// that falls back to it would be found from the current folder, which can be anyone's, so
+// root goes ahead only off a Mac with both XDG folders set. Without an account for root,
+// as in a scratch container, there's no home to tell its own by, and it goes ahead.
 func rootWithAnotherHome(euid int) error {
-	home, err := os.UserHomeDir()
-	if euid != 0 || err != nil {
-		return nil // Windows has no euid, and a command without HOME finds no files
+	if euid != 0 {
+		return nil // Windows has no euid
 	}
 	root, err := user.LookupId("0")
 	if err != nil {
 		return nil
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" && (runtime.GOOS == "darwin" || os.Getenv("XDG_CONFIG_HOME") == "" || os.Getenv("XDG_STATE_HOME") == "") {
+		return errors.New(noHomeAsRoot)
 	}
 	dirs := [][3]string{{"HOME", home, root.HomeDir}}
 	if runtime.GOOS != "darwin" {
