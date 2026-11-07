@@ -1138,9 +1138,16 @@ internal fun goAheadCounts(focused: Boolean, sinceMillis: Long, nowMillis: Long)
  */
 @Composable
 internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
+    val counts = rememberGoAhead(prompt)
+    UnobscuredButton(label) { if (counts()) onClick() }
+}
+
+/** Whether a go-ahead for [prompt] counts as it's tapped ([goAheadCounts]), the wait starting as [prompt] shows or its window takes focus. */
+@Composable
+internal fun rememberGoAhead(prompt: Any): () -> Boolean {
     val focused = LocalWindowInfo.current.isWindowFocused
     val since = remember(prompt, focused) { SystemClock.uptimeMillis() }
-    UnobscuredButton(label) { if (goAheadCounts(focused, since, SystemClock.uptimeMillis())) onClick() }
+    return { goAheadCounts(focused, since, SystemClock.uptimeMillis()) }
 }
 
 /**
