@@ -156,10 +156,11 @@ your own shell replaces it with nothing first:
 On macOS and Linux, it runs the command with `/bin/sh` in the environment of the person's
 login shell, which leaves out what only a terminal's shell loads: zsh, the macOS default,
 reads `~/.zprofile` but not `~/.zshrc`, and bash on Ubuntu and Debian skips what
-`~/.bashrc` sets up. So a tool set up only in `~/.zshrc` or `~/.bashrc` (nvm, pyenv)
-isn't found, nor one from a virtual environment activated in a terminal (run that from
-`.venv/bin`, above): for a simple command `publish` warns about it, and for any command
-`ovenlight logs <slug>` says command not found. Put the tool's directory first on `PATH`
+`~/.bashrc` sets up. With any shell, `~/.local/bin` is on its `PATH`, after the
+profile's, when that folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc`
+(nvm, pyenv) isn't found, nor one from a virtual environment activated in a terminal
+(run that from `.venv/bin`, above): for a simple command `publish` warns about it, and for
+any command `ovenlight logs <slug>` says command not found. Put the tool's directory first on `PATH`
 in the command, with the directory from `command -v node`, such as
 `ovenlight publish --slug recipes --run 'PATH=/path/to/node/bin:$PATH npm start'`.
 

@@ -421,6 +421,19 @@ func hostRejection(status int, body string) (server, fix string) {
 	return "", ""
 }
 
+// lingerCheck reads `loginctl show-user <user> -p Linger --value`. Without linger, systemd
+// stops the user's services when their last login ends, such as the SSH session that ran
+// the install, and starts them again only at the next login: the apps are offline in between
+// and after a restart.
+func lingerCheck(lingerOutput, user string) Check {
+	if strings.TrimSpace(lingerOutput) == "yes" {
+		return Check{ID: "linger", Status: statusOK, Message: "the connector keeps running with nobody logged in, and starts after a restart"}
+	}
+	return Check{ID: "linger", Status: statusWarn, Actor: actorPerson,
+		Message: "the connector runs only while " + user + " is logged in: it stops when the last login ends (an SSH session too), and your apps are offline until the next one",
+		Fix:     "Run `sudo loginctl enable-linger " + user + "` in a terminal"}
+}
+
 // sleepCheck reads `pmset -g` output and warns when the Mac sleeps on its own, which
 // takes every app offline. Something holding sleep off now (caffeinate, a Screen Sharing
 // session) still warns: the Mac sleeps once it lets go. With sleep disabled outright
@@ -573,6 +586,15 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		} else {
 			batt, _ := exec.Command("/usr/bin/pmset", "-g", "batt").Output()
 			checks = append(checks, sleepCheck(string(out), string(batt)))
+		}
+	case "linux":
+		// Only for the user service install.sh sets up: a connector run another way stops
+		// with whatever started it, linger or not.
+		if exec.Command("systemctl", "--user", "is-enabled", "--quiet", "ovenlight").Run() == nil {
+			u := cmp.Or(os.Getenv("USER"), os.Getenv("LOGNAME"))
+			if out, err := exec.Command("loginctl", "show-user", u, "-p", "Linger", "--value").Output(); err == nil && u != "" {
+				checks = append(checks, lingerCheck(string(out), u))
+			}
 		}
 	case "windows":
 		out, err := exec.Command(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE").Output()
@@ -894,6 +916,21 @@ func keyExpiryCheck(slug, name string, expiry time.Time) Check {
 	return Check{ID: "key-expiry", App: slug, Status: statusWarn,
 		Message: "the node's key expires on " + expiry.Local().Format("2 Jan 2006") + ", and then it needs a browser sign-in",
 		Fix:     keyExpiryFix(name), Actor: actorPerson, URL: consoleMachines}
+}
+
+// keyExpiryNote is what publish says about a new node's key expiry, for a node signed in
+// with expiry set, or one waiting for its sign-in, else "". It's a note, not a check:
+// nothing needs doing yet, and doctor's keyExpiryCheck is the warning.
+func keyExpiryNote(slug, name string, expiry *time.Time, awaitingLogin bool) string {
+	const keep = "To keep it signed in for good, choose Disable key expiry for %s in the Tailscale admin console's Machines page, or store an API credential with `ovenlight auth set` and the connector does it."
+	switch {
+	case expiry != nil:
+		return slug + "'s node stays signed in until " + expiry.Local().Format("2 Jan 2006") +
+			", then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. " + fmt.Sprintf(keep, orDash(name))
+	case awaitingLogin:
+		return "Once " + slug + "'s node signs in, it stays signed in for as long as your tailnet's key expiry allows (180 days by default), then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before it runs out. " + fmt.Sprintf(keep, slug)
+	}
+	return ""
 }
 
 // keyExpiryFix keeps the node called name signed in for good.

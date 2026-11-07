@@ -377,6 +377,10 @@ func TestMain(m *testing.M) {
 // without what describes the shell itself or would log the connector's nodes in.
 func TestLoginEnv(t *testing.T) {
 	home := t.TempDir()
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TS_AUTHKEY=connector"}
 	profiles := map[string]struct{ file, line string }{
 		"/bin/sh":   {".profile", "echo welcome; PATH=/profile/bin:$PATH; FOO='a b'; TS_CONTROL_URL=x; export PATH FOO TS_CONTROL_URL\n"},
@@ -400,7 +404,7 @@ func TestLoginEnv(t *testing.T) {
 			name, value, _ := strings.Cut(v, "=")
 			vars[name] = value
 		}
-		if err != nil || !strings.HasPrefix(vars["PATH"], "/profile/bin:") || !strings.Contains(vars["PATH"], "/usr/bin") || vars["FOO"] != "a b" || vars["HOME"] != home {
+		if err != nil || !strings.HasPrefix(vars["PATH"], "/profile/bin:") || !strings.Contains(vars["PATH"], "/usr/bin") || !strings.HasSuffix(vars["PATH"], ":"+localBin) || vars["FOO"] != "a b" || vars["HOME"] != home {
 			t.Errorf("%s: %q, %v", shell, got, err)
 		}
 		for _, name := range []string{"PWD", "OLDPWD", "SHLVL", "_", exeVar, "TS_AUTHKEY", "TS_CONTROL_URL"} {
@@ -427,6 +431,33 @@ func TestLoginEnv(t *testing.T) {
 	}
 	if fix := envFix([]string{"coach"}); fix != "The login shell, nu, isn't supported for reading the environment, so put what the command needs in the command itself: ovenlight publish --slug coach --run 'PATH=<dir>:$PATH <command>'." {
 		t.Errorf("nu: %s", fix)
+	}
+}
+
+// ~/.local/bin, where install.sh and coding agents link tools, comes after the profile's
+// PATH when it exists, once.
+func TestWithLocalBin(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".local", "bin")
+	if got := withLocalBin("/usr/bin:/bin", home); got != "/usr/bin:/bin" {
+		t.Errorf("without the folder: %q", got)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"/usr/bin:/bin":             "/usr/bin:/bin:" + dir,
+		dir + ":/usr/bin:/bin":      dir + ":/usr/bin:/bin",
+		"/usr/bin:" + dir + ":/bin": "/usr/bin:" + dir + ":/bin",
+	} {
+		if got := withLocalBin(path, home); got != want {
+			t.Errorf("withLocalBin(%q) = %q, want %q", path, got, want)
+		}
+	}
+	for _, h := range []string{"", "rel"} {
+		if got := withLocalBin("/usr/bin", h); got != "/usr/bin" {
+			t.Errorf("with HOME %q: %q", h, got)
+		}
 	}
 }
 
@@ -1201,13 +1232,14 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		}
 	}()
 	for _, tc := range []struct {
-		port                  int
-		run, id, status, want string
+		port                       int
+		run, id, status, want, fix string
 	}{
 		// Compound, so publish doesn't read the login environment, which takes a -race test binary a second to start.
-		{held, "true; exec sleep 30", "port-in-use", statusFail, "can't start while it does"},
-		{port, "exec sleep 30", "port-listening", statusWarn, "still starting"},
-		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)"},
+		{held, "true; exec sleep 30", "port-in-use", statusFail, "can't start while it does", ""},
+		{port, "exec sleep 30", "port-listening", statusWarn, "still starting", ""},
+		{port, "sleep 0.05; exit 127", "port-listening", statusFail, "its command ended (exit status 127)", "didn't find the command's program"},
+		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)", "a port hard-coded"},
 	} {
 		began := time.Now()
 		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false, plain)
@@ -1217,7 +1249,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		if took := time.Since(began); tc.status == statusFail && took > startWait-500*time.Millisecond {
 			t.Errorf("publish %q waited %v for a copy that ended", tc.run, took)
 		}
-		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) ||
+		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) || !strings.Contains(c.Fix, tc.fix) ||
 			(c.Status == statusWarn && !strings.Contains(c.Fix, "ovenlight check coach")) {
 			t.Errorf("publish %q: %+v", tc.run, c)
 		}
@@ -1543,8 +1575,8 @@ func TestCommandWord(t *testing.T) {
 		!strings.Contains(c.Fix, "uv run uvicorn-not-here") {
 		t.Errorf("missing: %+v", c)
 	}
-	// Node and Python themselves are no project's tools.
-	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c != nil && strings.Contains(c.Fix, "uv run") {
+	// Node and Python themselves are no project's tools, and a computer may have no Node at all.
+	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c != nil && (strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed: install Node 22.13 or later")) {
 		t.Errorf("npm: %+v", c)
 	}
 	if c := commandFoundCheck(App{Slug: "coach", Run: "true && uvicorn-not-here app:app", Dir: dir}); c != nil {

@@ -223,8 +223,9 @@ or an npm script, and a Python virtual environment's tools by path (`.venv/bin/u
 or `.venv\Scripts\uvicorn` on Windows) or through `uv run`.
 
 On macOS and Linux, the command runs with `/bin/sh` in your login shell's environment,
-without what only a terminal's shell sets up. So a tool set up only in `~/.zshrc` or
-`~/.bashrc` (nvm, pyenv) isn't found, and `ovenlight logs <slug>` says command not found.
+without what only a terminal's shell sets up, and with `~/.local/bin` on its `PATH` when
+that folder exists. So a tool set up only in `~/.zshrc` or `~/.bashrc` (nvm, pyenv) isn't
+found, and `ovenlight logs <slug>` says command not found.
 Put its directory first on `PATH` in the command, such as
 `--run 'PATH=/path/to/node/bin:$PATH npm start'`, with the directory from
 `command -v node`. A variable exported only in those files is missing too, and nothing
