@@ -48,10 +48,12 @@ done
 # core is in one only. Then govulncheck on android/core as each ABI was built: the Go release,
 # GOARCH and tags its build info names. Not -mode=binary: the library's symbols are stripped
 # (-s), so govulncheck would read only its module list and flag every advisory in any module it
-# links.
+# links. govulncheck itself is built with the Go on android/core's go line: one built with an
+# older Go refuses packages that need a newer one.
 core_tags="$(cat "$android/core/build-tags")"
 [ -n "$core_tags" ] || fail "no tags in android/core/build-tags"
-GOBIN="$work/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+GOTOOLCHAIN="go$(awk '$1 == "go" { print $2 }' "$android/core/go.mod")" GOBIN="$work/bin" \
+  go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 for abi in arm64-v8a armeabi-v7a x86_64; do
   so="$work/libs/base/lib/$abi/libgojni.so"
   [ -f "$so" ] || fail "no Go core for $abi"
