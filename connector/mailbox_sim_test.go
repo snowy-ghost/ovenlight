@@ -1287,6 +1287,9 @@ func (m *sim) put(name, proof string, object []byte) {
 	m.probeCopy = m.probeCopy && w.slot == ""
 	m.overstated = m.overstated && (w.slot == "" || revoking(w.kind))
 	m.puts = append(m.puts, w)
+	m.relay.mu.Lock()
+	m.relay.pacing = !revoking(w.kind)
+	m.relay.mu.Unlock()
 }
 
 // scan checks what the relay was sent since the last scan, and what it holds now.
@@ -1760,10 +1763,9 @@ func (m *sim) watch() {
 	back := now.Before(m.seen1)
 	m.seen1 = now
 	day := now.UTC().Truncate(24 * time.Hour)
-	// The connector reaches a pace by its reading of the relay's clock, between watches too:
-	// an answer's Date, or the last one moved on to a later answer, past a step back no
-	// answer had told it of. So a clock now back within a pace of one that reading reached is
-	// in the pace the connector reached there.
+	// The connector reaches a pace by its reading of the relay's clock where it can begin
+	// one, between watches too (see fakeRelay.dated). So a clock now back within a pace of
+	// one that reading reached is in the pace the connector reached there.
 	m.relay.mu.Lock()
 	dated := m.relay.dated.Truncate(mailboxPace)
 	m.relay.mu.Unlock()
@@ -2509,5 +2511,38 @@ func TestMailboxSimulatorComputers(t *testing.T) {
 	}
 	if !out.IsZero() && out.Before(day.Add(24*time.Hour-mailboxPace)) {
 		t.Errorf("the day's writes ran out at %s, %v before 00:00", out.UTC().Format("15:04"), day.Add(24*time.Hour).Sub(out))
+	}
+}
+
+// A removal's round, between watches, is answered just after a pace begins, and then the
+// relay's clock steps back 3 minutes, which the next round's index answer tells the
+// connector before any copy's turn. A revocation's answer begins no pace (see
+// fakeRelay.dated), so the pace the clock comes forward into is judged for holds
+// (invariant 1), and a copy a write makes stale in the minutes repeated goes at once.
+func TestMailboxSimulatorRelayStepBackAfterARevocationAnswer(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g, h := m.guest(), m.guest()
+	m.write("coach")
+	m.live(5 * time.Minute)
+	now := m.relayNow()
+	next := now.Truncate(mailboxPace).Add(2 * mailboxPace) // the guest's last copy a pace old by then
+	m.live(next.Add(-time.Minute).Sub(now))
+	m.drop(h)
+	m.clock.add(next.Add(5 * time.Second).Sub(m.relayNow()))
+	if !m.d.mailboxRound() {
+		t.Fatalf("setup: no round for the removal: %v", m.did)
+	}
+	m.scan()
+	m.note("the relay's clock steps back 3 minutes")
+	m.skew -= 3 * time.Minute
+	m.drifted = m.relayNow()
+	m.write("coach")
+	m.live(2 * mailboxPace)
+	if !m.current(g) {
+		t.Errorf("%s's slot doesn't hold the written copy two paces on: %v", g.dev.DeviceID, m.did)
 	}
 }
