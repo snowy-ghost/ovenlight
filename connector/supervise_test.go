@@ -1907,8 +1907,8 @@ func TestDoctorWithoutApps(t *testing.T) {
 // Doctor checks what the computer itself does to the connector before any app is
 // published: sleep on a Mac or PC, and linger for the user service on Linux.
 func TestDoctorChecksTheComputerWithoutApps(t *testing.T) {
-	goos, output := doctorGOOS, doctorOutput
-	t.Cleanup(func() { doctorGOOS, doctorOutput = goos, output })
+	wasGOOS, wasOutput := doctorGOOS, doctorOutput
+	t.Cleanup(func() { doctorGOOS, doctorOutput = wasGOOS, wasOutput })
 	t.Setenv("USER", "pi")
 	powercfg := powercfgPath() + " /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE"
 	outputs := map[string]string{
