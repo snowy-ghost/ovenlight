@@ -40,24 +40,7 @@ func TestMailboxSimulator(t *testing.T) {
 	}
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			// The seed replays the run: the phones' keys, and so their slots' names and order,
-			// come from it too.
-			cryptotest.SetGlobalRandom(t, uint64(seed))
-			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
-				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
-			// The relay's clock is the computer's, set back by back, and off by a skew of up to
-			// 40 minutes either way. The day's writes run short enough that pacing decides.
-			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
-			m.relay.mu.Lock()
-			m.relay.putHook, m.relay.date, m.relay.writes = m.put, m.relayNow, 30+m.rng.IntN(300)
-			m.relay.refuseFor = m.gate("")
-			m.relay.mu.Unlock()
-			m.proof = m.proofNow()
-			a := m.apps["coach"]
-			a.mu.Lock()
-			a.now, a.noCopy, a.refusedAt, a.unopened = m.clock.now, map[string]bool{}, map[string]time.Time{}, map[string]bool{}
-			a.mu.Unlock()
+			m := newSim(t, seed)
 			for range 40 {
 				m.step()
 			}
@@ -65,6 +48,29 @@ func TestMailboxSimulator(t *testing.T) {
 			m.paced()
 		})
 	}
+}
+
+// newSim is the simulator's sequence for seed, before its first step.
+func newSim(t *testing.T, seed int64) *sim {
+	// The seed replays the run: the phones' keys, and so their slots' names and order, come
+	// from it too.
+	cryptotest.SetGlobalRandom(t, uint64(seed))
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
+		holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
+	// The relay's clock is the computer's, set back by back, and off by a skew of up to
+	// 40 minutes either way. The day's writes run short enough that pacing decides.
+	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
+	m.relay.mu.Lock()
+	m.relay.putHook, m.relay.date, m.relay.writes = m.put, m.relayNow, 30+m.rng.IntN(300)
+	m.relay.refuseFor = m.gate("")
+	m.relay.mu.Unlock()
+	m.proof = m.proofNow()
+	a := m.apps["coach"]
+	a.mu.Lock()
+	a.now, a.noCopy, a.refusedAt, a.unopened = m.clock.now, map[string]bool{}, map[string]time.Time{}, map[string]bool{}
+	a.mu.Unlock()
+	return m
 }
 
 // sim is one sequence: the scene, what it did, and what it expects of each phone.
@@ -1367,10 +1373,14 @@ func (m *sim) scan() {
 // answered checks the relay after a round it answered: every phone that lost the app and
 // had a copy holds its removed record, every copy is its phone's person's, and every phone
 // whose person the app keeps no copy holds off. A removal or off the relay answered busy
-// within mailboxRetry is exempt: it goes again once that wait is over.
+// within mailboxRetry is exempt: it goes again once that wait is over. So is a revocation a
+// clearing index dropped (the rebuild residual), which the record invariant bounds (see watch).
 func (m *sim) answered() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
+		if _, dropped := m.dropped[slotOf(m.t, p.device)]; dropped {
+			continue
+		}
 		switch {
 		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && w.kind == mailbox.KindRemoved && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
@@ -2125,6 +2135,81 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		}
 		return nil
 	}
+}
+
+// A revocation whose answer is lost while the ledger rebuilds, with no settle lost. The
+// guest's copy, which the app refuses, holds the rebuild open. The owner's second phone
+// takes its first copy on bodies that landed since the ledger started over, with its answer
+// lost, and then leaves the tailnet, and its removed record lands unanswered too. Once the
+// guest is removed, ahead of that record's retry, the index that ends the rebuild leaves
+// the second phone's slot out and drops its removed record, which the retry lands within
+// mailboxRetry (the redesign doc's rebuild residual). The record invariant exempts that
+// drop by unlearned alone.
+func TestMailboxSimulatorRevocationAnswerLostWhileRebuilding(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	owner := func() *simPhone {
+		m.made++
+		return m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	}
+	w1 := owner()
+	g := m.guest()
+	m.write("coach")
+	m.live(30 * time.Minute)
+	a := m.apps["coach"]
+	refuse := func(name string) {
+		m.note("the app refuses %q's start page", name)
+		a.mu.Lock()
+		a.refuses = name
+		a.mu.Unlock()
+		m.refused = name
+	}
+	refuse(g.name)
+	m.restart(true)
+	m.live(5 * time.Minute)
+	if rb := m.d.pilot.box.ledger.Read().Rebuilding; rb == nil || !rb.Slots[slotOf(t, w1.device)] || rb.Slots[slotOf(t, g.device)] {
+		t.Fatalf("setup: the rebuild %+v: %v", rb, m.did)
+	}
+	m.setRelay("lose")
+	w2 := owner()
+	slot := slotOf(t, w2.device)
+	m.live(3 * time.Minute)
+	if !w2.had {
+		t.Fatalf("setup: no copy landed in the second phone's slot: %v", m.did)
+	}
+	m.note("lose %s", w2.dev.DeviceID)
+	w2.gone, w2.want = m.requests(), mailbox.KindRemoved
+	m.lost[w2.dev.DeviceID] = true
+	m.sync()
+	m.live(time.Minute)
+	if man, ok := m.open(w2); !ok || man.Kind != mailbox.KindRemoved || !m.unlearned[slot] || m.unsettled[slot] {
+		t.Fatalf("setup: the second phone's slot holds %q, unlearned %v, unsettled %v: %v", man.Kind, m.unlearned[slot], m.unsettled[slot], m.did)
+	}
+	m.setRelay("")
+	dropped := false
+	m.relay.mu.Lock()
+	gate := m.relay.refuseFor
+	m.relay.refuseFor = func(path string) *push.Error {
+		e := gate(path)
+		_, ok := m.dropped[slot]
+		dropped = dropped || ok
+		return e
+	}
+	m.relay.mu.Unlock()
+	// The guest is removed before that record's retry, so the next round has no slot left
+	// to wait for: its index ends the rebuild ahead of the retry.
+	m.remove()
+	m.live(mailboxPace)
+	if !dropped {
+		t.Fatalf("setup: no index dropped the second phone's removed record while the ledger rebuilt: %v", m.did)
+	}
+	if man, ok := m.open(w2); !ok || man.Kind != mailbox.KindRemoved {
+		t.Errorf("the second phone's slot holds %q after the retry, want removed", man.Kind)
+	}
+	m.settle()
 }
 
 // A ledger lost while an app's node is down: the connector's rebuild finishes without
