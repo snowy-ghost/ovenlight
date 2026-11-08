@@ -592,7 +592,9 @@ struct RootView: View {
         }
         .onReceive(PilotLightStore.shared.$owesAlertsQuestion) { alertsOwed = $0 }
         // On the launcher, in front and unlocked, once nothing is over it.
-        .onChange(of: alertsOwed && !lock.isLocked && scenePhase == .active, initial: true) { _, due in
+        // Not in the test host: the system's question over it leaves the scene inactive, and
+        // UIKit then keeps every alert a test raises.
+        .onChange(of: alertsOwed && !lock.isLocked && scenePhase == .active && !NodeManager.isRunningTests, initial: true) { _, due in
             guard due else { return }
             router.afterClear {
                 guard !lock.isLocked else { return }
