@@ -55,6 +55,10 @@ fun evaluate(view: WebView, script: String): String? {
  * and only the test using it fails.
  */
 open class TestWebViewClient : WebViewClient() {
+    init {
+        keepTheSharedRenderer()
+    }
+
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         Log.w("OvenlightTest", "a test view's renderer went (crashed: ${detail.didCrash()})")
         view.destroy()
@@ -73,3 +77,25 @@ fun tap(at: Pair<Float, Float>) {
 
 /** The Accessibility Test Framework's checks on every root showing, dialogs, menus and sheets included. */
 fun ComposeTestRule.checkEveryRoot() = onAllNodes(isRoot()).fetchSemanticsNodes().indices.forEach { onAllNodes(isRoot())[it].tryPerformAccessibilityChecks() }
+
+/**
+ * One view without a profile that lives for the whole run, so the renderer the test views share
+ * is never left without a view between one test's close and the next one's open, where Android
+ * 10 ends it as an empty process just as the next test's view takes it. It loads nothing: a
+ * second document in that renderer keeps a refused full screen request from ever settling on
+ * WebView 154.
+ */
+private var rendererKeeper: WebView? = null
+
+private fun keepTheSharedRenderer() {
+    if (rendererKeeper != null) return
+    rendererKeeper = WebView(InstrumentationRegistry.getInstrumentation().targetContext).apply {
+        webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                rendererKeeper = null
+                view.destroy()
+                return true
+            }
+        }
+    }
+}
