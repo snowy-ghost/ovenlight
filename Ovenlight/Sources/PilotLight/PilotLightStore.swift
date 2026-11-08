@@ -38,15 +38,26 @@ final class PilotLightStore: ObservableObject {
     }
     /// Each computer whose Pilot Light was on when it last answered, by admin host, with the
     /// expiry the relay gave it, or the time it answered when the relay gave none. Kept across
-    /// launches, never with its purchase: one that doesn't answer still covers the owner, until
-    /// that time and the relay's grace pass. Read again at each refresh while empty, since a
-    /// launch prewarmed before the first unlock reads no defaults.
-    @Published private(set) var remembered: [String: Date] = PilotLightStore.saved() {
+    /// launches, never with its purchase, only the original transaction of an App Store one:
+    /// one that doesn't answer still covers the owner, until that time and the relay's grace
+    /// pass. Read again at each refresh while empty, since a launch prewarmed before the first
+    /// unlock reads no defaults.
+    @Published private(set) var remembered: [String: Remembered] = PilotLightStore.saved() {
         didSet { coverageChanged() }
     }
+    struct Remembered: Codable, Equatable {
+        var until: Date
+        /// The purchase's original transaction (see `purchase(of:)`).
+        var purchase: String?
+    }
     private static let rememberedKey = "pilotLightOn"
-    private static func saved() -> [String: Date] {
-        (UserDefaults.standard.dictionary(forKey: rememberedKey) as? [String: Double] ?? [:]).mapValues(Date.init(timeIntervalSince1970:))
+    private static func saved() -> [String: Remembered] {
+        UserDefaults.standard.data(forKey: rememberedKey).flatMap { try? JSONDecoder().decode([String: Remembered].self, from: $0) } ?? [:]
+    }
+    /// This iPhone's own original transactions that StoreKit shows refunded (see `ended(_:live:)`),
+    /// as the last refresh read them.
+    @Published private(set) var ended: Set<String> = [] {
+        didSet { coverageChanged() }
     }
     /// How long the relay counts a purchase past its expiry while the store catches up.
     static let grace: TimeInterval = 3 * 24 * 3600
@@ -94,7 +105,7 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, now: .now) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: ended, now: .now) }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
@@ -135,8 +146,15 @@ final class PilotLightStore: ObservableObject {
         guard let own, willAutoRenew else { return false }
         return computers.values.contains {
             guard case .status(let status) = $0, status.active, let expires = status.expires, expires > now, let proof = status.proof else { return false }
-            return proof.hasPrefix("play:") || proof.hasPrefix("apple:") && originalTransaction(of: String(proof.dropFirst(6))) != originalTransaction(of: own)
+            return proof.hasPrefix("play:") || proof.hasPrefix("apple:") && purchase(of: proof) != originalTransaction(of: own)
         }
+    }
+
+    /// The original transaction of an App Store purchase a computer holds, nil for another
+    /// store's.
+    static func purchase(of proof: String?) -> String? {
+        guard let proof, proof.hasPrefix("apple:") else { return nil }
+        return originalTransaction(of: String(proof.dropFirst(6)))
     }
 
     /// A signed transaction's `originalTransactionId`, from its payload.
@@ -152,12 +170,18 @@ final class PilotLightStore: ObservableObject {
     /// expiry, included: the relay still takes it, and Apple's sheet is where to fix the payment.
     /// A computer that hasn't answered this launch counts as it last said, until its time in
     /// `remembered` and the relay's grace pass. An answer of one asleep since lapses the same way.
-    static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Date], now: Date) -> Coverage {
+    /// One holding a purchase of this iPhone's own that StoreKit shows `ended` doesn't count,
+    /// asleep or not.
+    static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Remembered], ended: Set<String>, now: Date) -> Coverage {
         if entitled { return .own }
         let answered = computers.values.contains {
-            if case .status(let status) = $0 { status.active && now <= (status.expires ?? status.answered) + grace } else { false }
+            if case .status(let status) = $0 {
+                status.active && now <= (status.expires ?? status.answered) + grace && purchase(of: status.proof).map(ended.contains) != true
+            } else { false }
         }
-        let unanswered = remembered.contains { host, until in computers[host] == nil && now <= until + grace }
+        let unanswered = remembered.contains { host, entry in
+            computers[host] == nil && now <= entry.until + grace && entry.purchase.map(ended.contains) != true
+        }
         return answered || unanswered ? .elsewhere : .none
     }
 
@@ -165,14 +189,18 @@ final class PilotLightStore: ObservableObject {
     /// time it answered, and dropped when off or too old for Pilot Light. One past its time and
     /// the relay's grace, one no longer among the owner's (`owners`, when the owner's network
     /// is known), and one whose computer has answered on another host (`superseded`) drop out.
-    static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>,
-                            superseded: Set<String> = [], now: Date) -> [String: Date] {
-        var kept = remembered.filter { host, until in
+    static func remembering(_ remembered: [String: Remembered], computers: [String: Computer], owners: Set<String>,
+                            superseded: Set<String> = [], now: Date) -> [String: Remembered] {
+        var kept = remembered.filter { host, entry in
             let host = Discovery.normalizedHost(host)
-            return now <= until + grace && (owners.isEmpty || owners.contains(host)) && !superseded.contains(host)
+            return now <= entry.until + grace && (owners.isEmpty || owners.contains(host)) && !superseded.contains(host)
         }
         for (host, computer) in computers {
-            if case .status(let status) = computer, status.active { kept[host] = status.expires ?? status.answered } else { kept[host] = nil }
+            if case .status(let status) = computer, status.active {
+                kept[host] = Remembered(until: status.expires ?? status.answered, purchase: purchase(of: status.proof))
+            } else {
+                kept[host] = nil
+            }
         }
         return kept
     }
@@ -191,7 +219,7 @@ final class PilotLightStore: ObservableObject {
         let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts,
                                     superseded: Self.superseded(OwnerSharing.shared.machines, computers: computers), now: .now)
         if kept != remembered { remembered = kept }
-        if kept != saved { UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey) }
+        if kept != saved { UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: Self.rememberedKey) }
     }
 
     /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
@@ -309,11 +337,19 @@ final class PilotLightStore: ObservableObject {
     func refresh(handingOff: Bool = true) async {
         if remembered.isEmpty { remembered = Self.saved() }
         var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
+        var live: Set<String> = [], bought: [Bought] = []
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
                   transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
+            live.insert(String(transaction.originalID))
             if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
         }
+        for await result in Transaction.all {
+            guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID) else { continue }
+            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate, revoked: transaction.revocationDate != nil))
+        }
+        let ended = Self.ended(bought, live: live)
+        if ended != self.ended { self.ended = ended }
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
@@ -326,6 +362,22 @@ final class PilotLightStore: ObservableObject {
         // Owed until the relay says it reached this phone: tried at each refresh, which every
         // return to the front brings, once the question has been asked (else after it).
         if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+    }
+
+    /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
+    struct Bought {
+        var original: String
+        var purchased: Date
+        var revoked: Bool
+    }
+
+    /// This iPhone's own original transactions that StoreKit shows refunded: the latest
+    /// transaction of each, by when it was bought, revoked, and none live. One expired, or
+    /// missing, is no sign of a refund: billing retry and a renewal StoreKit hasn't heard of yet
+    /// look the same. An earlier period refunded doesn't end the renewals after it.
+    static func ended(_ bought: [Bought], live: Set<String>) -> Set<String> {
+        let latest = Dictionary(bought.map { ($0.original, $0) }) { $0.purchased >= $1.purchased ? $0 : $1 }
+        return Set(latest.values.filter(\.revoked).map(\.original)).subtracting(live)
     }
 
     /// What the subscription's renewal info says, true when it can't say.

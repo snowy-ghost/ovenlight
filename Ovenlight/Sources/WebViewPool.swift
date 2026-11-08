@@ -932,8 +932,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Shows the app's Keep Warm copy in place of the live page, when it has one, and reports
     /// whether it does. A copy already open whose page is gone shows again where the person
     /// was in it. A copy that opens looks for its computer (see `retryQuietly`), unless told
-    /// not to, which the caller starts.
-    private func showCopy(lookingForLive: Bool = true, landing: URL? = nil) async -> Bool {
+    /// not to, which the caller starts. One that opens doesn't clear the page once
+    /// `stillWanted` says no.
+    private func showCopy(lookingForLive: Bool = true, landing: URL? = nil, stillWanted: @escaping () async -> Bool = { true }) async -> Bool {
         // Whether or not there's a copy: a share goes to the live app or nowhere.
         failShare()
         guard let keepWarm, !stopped, !rendererEnds.stopped else { return false }
@@ -941,7 +942,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // One open for every call meanwhile, such as a Reload that cancels the gate
             // opening it: each goes on once the copy shows. A call cancelled meanwhile
             // doesn't close it, since another may be showing it.
-            let opening = copyOpening ?? Task { await openCopy(lookingForLive: lookingForLive, landing: landing) }
+            let opening = copyOpening ?? Task { await openCopy(lookingForLive: lookingForLive, landing: landing, stillWanted: stillWanted) }
             copyOpening = opening
             return await opening.value
         }
@@ -950,7 +951,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return true
     }
 
-    private func openCopy(lookingForLive: Bool, landing: URL?) async -> Bool {
+    private func openCopy(lookingForLive: Bool, landing: URL?, stillWanted: () async -> Bool) async -> Bool {
         defer { copyOpening = nil }
         guard let keepWarm else { return false }
         let hasCopy = await keepWarm.hasCopy
@@ -969,6 +970,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // so it never runs there (see `clearPage`). Until then it's live, and what it does goes
         // to its computer. One that doesn't give way, as when a navigation of its own takes
         // the empty page's place, stays live, and the copy doesn't open this time.
+        guard await stillWanted(), !stopped else {
+            keepWarm.close()
+            return false
+        }
         let current = webView?.backForwardList.currentItem?.url
         crossing = true
         // A cover answer from before this point is older than the crossing, and can't end it.
@@ -1290,9 +1295,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }
             }
-            guard let self, copyMade == nil, gate == .ready, !stopped, lastTouch < cameBack, await !isTyping(), !Task.isCancelled,
-                  isOnScreen else { return }
-            if await showCopy() { watchForLive() }
+            // Asked again as the copy would clear the page, since getting it ready takes a while.
+            // The touch is read last, so one that comes while the page answers counts.
+            let untouched: () async -> Bool = { [weak self] in
+                guard let self else { return false }
+                return await !Self.isTyping(in: webView) && lastTouch < cameBack
+            }
+            guard let self, copyMade == nil, gate == .ready, !stopped, await untouched(), !Task.isCancelled, isOnScreen else { return }
+            if await showCopy(stillWanted: untouched) { watchForLive() }
         }
     }
 
@@ -1300,13 +1310,32 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// few seconds of their touch on the page, or while they type in it. The page's own
     /// requests pass without a word, such as a read an app sends as a POST.
     private func refused() async {
-        if Date.now.timeIntervalSince(lastTouch) >= 10, !(await isTyping()) { return }
+        if Date.now.timeIntervalSince(lastTouch) >= 10, !(await Self.isTyping(in: webView)) { return }
         refusedWrites += 1
     }
 
-    /// Whether the person is typing in the page (see `typingScript`).
-    private func isTyping() async -> Bool {
-        (try? await webView?.callAsyncJavaScript(Self.typingScript, contentWorld: .defaultClient)) as? Bool ?? false
+    /// Whether the person is typing in the page (see `typingScript`). A page that doesn't answer
+    /// within 2 seconds, held by a long task or a dialog, counts as not typing.
+    static func isTyping(in webView: WKWebView?) async -> Bool {
+        guard let webView else { return false }
+        return await withCheckedContinuation { continuation in
+            let reply = Reply(continuation)
+            Task { reply.give((try? await webView.callAsyncJavaScript(typingScript, contentWorld: .defaultClient)) as? Bool ?? false) }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                reply.give(false)
+            }
+        }
+    }
+
+    /// The first of two answers.
+    @MainActor private final class Reply {
+        private var waiting: CheckedContinuation<Bool, Never>?
+        init(_ waiting: CheckedContinuation<Bool, Never>) { self.waiting = waiting }
+        func give(_ answer: Bool) {
+            waiting?.resume(returning: answer)
+            waiting = nil
+        }
     }
 
     /// Whether a field that takes text has focus, in the page, a web component or a frame
