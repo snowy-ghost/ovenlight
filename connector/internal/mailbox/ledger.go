@@ -116,6 +116,13 @@ type Slot struct {
 	Hold time.Time `json:"hold,omitzero"`
 }
 
+// MayHold is whether the slot's phone may hold the copy of the person in As: one the relay
+// holds or may hold there, or one that went unnamed, until its Sent is RevocationKept old,
+// when the phone has dropped it.
+func (s Slot) MayHold(now time.Time) bool {
+	return s.As != "" && (s.Kind != "" || now.Sub(s.Sent) < RevocationKept)
+}
+
 // Recipient is the phone a manifest slot is for, recorded before its first copy goes, so
 // its revocation can be sealed and woken once its access ends, with or without its
 // registration.
