@@ -125,8 +125,11 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1337,7 +1340,10 @@ private fun sentAt(context: Context, at: Instant): String {
  * what the connector stores.
  */
 @Stable
-class ScreenshotCache {
+class ScreenshotCache(
+    /** A screenshot's bitmap from its bytes, at most [Size.pixels] on its long side, null when they don't decode. */
+    private val decode: (ByteArray, Size) -> Bitmap? = { data, size -> IconDecoder.decode(data, size.pixels, maxSide = MAX_SIDE) },
+) {
     /** The most pixels on the long side: a row's thumbnail, and the largest screen, rounded up. */
     enum class Size(val pixels: Int) {
         Thumbnail(240),
@@ -1354,6 +1360,8 @@ class ScreenshotCache {
     /** The one screen-sized image, for the detail page showing it. */
     private var screen by mutableStateOf<Pair<String, Bitmap>?>(null)
     private val loading = mutableSetOf<Pair<String, Size>>()
+    /** Loads under way that a page asked for again after the one that started them went. */
+    private val wanted = mutableSetOf<Pair<String, Size>>()
     private val failures = mutableStateListOf<Pair<String, Size>>()
 
     fun image(id: String, size: Size): Bitmap? = when (size) {
@@ -1367,11 +1375,16 @@ class ScreenshotCache {
     /** Its detail page closed: its screen-sized image goes. */
     fun release(id: String) {
         if (screen?.first == id) screen = null
+        wanted -= id to Size.Screen
     }
 
     suspend fun load(id: String, size: Size, client: AdminClient?) {
         val key = id to size
-        if (image(id, size) != null || key in loading) return
+        if (image(id, size) != null) return
+        if (key in loading) {
+            wanted += key
+            return
+        }
         // No route to the computer for now: it fails, and the screen tries again once there is one.
         if (client == null) {
             if (key !in failures) failures += key
@@ -1384,8 +1397,17 @@ class ScreenshotCache {
                 client.screenshot(id)
             } catch (_: AdminError) {
                 null
+            } catch (cancelled: CancellationException) {
+                // The page that started it went, but one asked for it again: it shows as failed, with Try again.
+                if (key !in wanted) throw cancelled
+                null
             }
-            val image = data?.let { withContext(Dispatchers.Default) { IconDecoder.decode(it, size.pixels, maxSide = MAX_SIDE) } }
+            // Kept for a page that asked again: a withContext that changes dispatcher throws away its
+            // result in a cancelled coroutine, and one that stays on it doesn't.
+            val image = data?.let { withContext(NonCancellable) { withContext(Dispatchers.Default) { decode(it, size) } } }
+            // A page that went cancels its load: nothing kept, and nothing failed to show when it's
+            // back, unless a page asked for it again meanwhile.
+            if (!currentCoroutineContext().isActive && key !in wanted) return
             when {
                 image == null -> failures += key
                 size == Size.Screen -> screen = id to image
@@ -1396,6 +1418,7 @@ class ScreenshotCache {
             }
         } finally {
             loading -= key
+            wanted -= key
         }
     }
 

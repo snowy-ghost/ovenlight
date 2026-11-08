@@ -4,20 +4,23 @@
 #
 #   avds.sh list                 the set, and which of it exists
 #   avds.sh create               creates whatever of the set is missing, never deletes
-#   avds.sh boot <avd> <port>    boots headless from "ready" on that console port, waits for
-#                                it, unlocks it, and prints its serial and pid
+#   avds.sh boot <avd> <port>    boots headless from "ready" on that console port, read-only,
+#                                so nothing it does reaches the AVD's disk, waits for it,
+#                                unlocks it, and prints its serial and pid
 #   avds.sh stop <port>          stops the emulator this script started on that port
 #   avds.sh webview <port>       prints the running emulator's WebView version
 #   avds.sh snapshot <avd>       boots with fresh data, brings WebView to M144 or later, sets
-#                                the PIN 1111, enrolls fingerprint 1, turns animations off and
-#                                saves the snapshot "ready"; OVENLIGHT_KEEP_DATA=1 keeps the
-#                                data, after a step by hand in a window, and a Play image
-#                                always keeps it
+#                                the PIN 1111, enrolls fingerprint 1, turns animations off,
+#                                puts the font scale, light mode and radios back to their
+#                                defaults and saves the snapshot "ready"; OVENLIGHT_KEEP_DATA=1
+#                                keeps the data, after a step by hand in a window, and a Play
+#                                image always keeps it
 #   avds.sh window <avd> <port>  cold boots with a window, keeping the data, for a step by
 #                                hand over Screen Sharing
 #
-# Ports are even, 5554 to 5582, in the range adb looks in; snapshot and window use 5584. Set OVENLIGHT_AVD_FLAGS=-read-only
-# to boot an AVD another session already has open.
+# Ports are even, 5554 to 5582, in the range adb looks in; snapshot and window use 5584.
+# OVENLIGHT_AVD_FLAGS adds emulator flags. Only snapshot and window write the AVD's disk, so a
+# boot can share an AVD another session already has open.
 #
 # Ovenlight needs WebView M144 or later, and the API 36 images ship M133. snapshot installs
 # Google's own WebView from webview/ beside the SDK (pulled from the API 37 image, which
@@ -249,6 +252,14 @@ snapshot() { # avd
 	echo "fingerprint 1 enrolled"
 	sh_ input keyevent 3
 
+	# A kept disk may hold what a run or a step by hand left changed.
+	sh_ settings put system font_scale 1.0
+	sh_ cmd uimode night no > /dev/null
+	sh_ cmd connectivity airplane-mode disable
+	sh_ svc wifi enable
+	sh_ svc data enable
+	sleep 3
+
 	out=$("$adb" -s "$serial" emu avd snapshot save ready 2>&1 || true)
 	case $out in *OK*) ;; *) die "saving the snapshot failed: $out" ;; esac
 	echo "saved ready for $avd"
@@ -280,7 +291,7 @@ boot)
 	[ $# -eq 3 ] || die "usage: avds.sh boot <avd> <port>"
 	known "$2"
 	[ "$3" != "$snapshot_port" ] || die "port $snapshot_port is for snapshot and window; boot on 5554 to 5582"
-	start "$2" "$3" -snapshot ready -no-snapshot-save
+	start "$2" "$3" -snapshot ready -no-snapshot-save -read-only
 	grep -q "Successfully loaded snapshot 'ready'" "$run/$serial.log" ||
 		die "$2 has no usable ready snapshot (see $run/$serial.log); run avds.sh snapshot $2"
 	unlock

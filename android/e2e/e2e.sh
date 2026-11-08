@@ -93,7 +93,7 @@
 # the background and the network off, the guest's wake reaches the fake at normal priority with
 # the removed record, which wipes the copy, ends access and deletes the registration. Last, the
 # owner's pass again with Play services disabled, with no address and no question about
-# notifications. It boots -read-only, since it disables Play services.
+# notifications.
 # Each writes what it saw to
 # android/e2e/out/: gates.txt, logs and screenshots.
 #
@@ -369,12 +369,12 @@ for p in ${OVENLIGHT_E2E_PORTS:-$(seq 5554 2 5582)}; do
   if ! adb devices | grep "^emulator-${p}[[:space:]]" >/dev/null; then emulator_port=$p; break; fi
 done
 [[ -n $emulator_port ]] || fail "no free emulator port"
-avd_flags="${OVENLIGHT_AVD_FLAGS:-} -tcpdump $D/emulator.pcap"
-# pilotlight disables Play services, which only a boot that saves nothing may.
-if [[ $SCENARIO == pilotlight && $avd_flags != *-read-only* ]]; then avd_flags="$avd_flags -read-only"; fi
-OVENLIGHT_AVD_FLAGS=$avd_flags $ROOT/android/scripts/avds.sh boot $AVD $emulator_port >/dev/null || { emulator_port=; fail "the emulator didn't boot"; }
+# The boot saves nothing to the AVD, so pilotlight may disable Play services and the conditions
+# may change settings.
+OVENLIGHT_AVD_FLAGS="${OVENLIGHT_AVD_FLAGS:-} -tcpdump $D/emulator.pcap" $ROOT/android/scripts/avds.sh boot $AVD $emulator_port >/dev/null || { emulator_port=; fail "the emulator didn't boot"; }
 S=emulator-$emulator_port
-[[ -z $(a shell pm path $PKG 2>/dev/null) ]] || fail "Ovenlight is already on $AVD; this run would replace it"
+listed=$(a shell "pm path $PKG 2>/dev/null; echo end" | tr -d '\r') && [[ $listed == *end ]] || fail "couldn't ask $AVD whether Ovenlight is on it"
+[[ $listed == end ]] || fail "Ovenlight is already on $AVD; this run would replace it"
 a reverse tcp:$HSPORT tcp:$HSPORT >/dev/null
 [[ -z ${RELAYPORT:-} ]] || a reverse tcp:$RELAYPORT tcp:$RELAYPORT >/dev/null
 a install $APK >/dev/null
@@ -390,7 +390,8 @@ lab() {
 }
 # Logcat can carry bytes that aren't UTF-8, so grep and sed read it as bytes.
 lablog() { a logcat -d -T "${1:-$since}" -s OvenlightLab 2>/dev/null | LC_ALL=C grep 'OvenlightLab:' | LC_ALL=C sed 's/.*OvenlightLab: //' || true; }
-corelog() { a logcat -d -T "${1:-$since}" -s OvenlightCore 2>/dev/null | LC_ALL=C grep 'OvenlightCore:' | LC_ALL=C sed 's/.*OvenlightCore: //' || true; }
+# Fails when logcat does, so nothing logged is a read.
+corelog() { local log; log=$(a logcat -d -T "${1:-$since}" -s OvenlightCore 2>/dev/null) || return 1; LC_ALL=C grep 'OvenlightCore:' <<< "$log" | LC_ALL=C sed 's/.*OvenlightCore: //' || true; }
 # Waits up to $1 seconds for a lab line matching $2, and prints it.
 await() {
   local seconds=$1 pattern=$2 line
@@ -526,15 +527,22 @@ unlock_now() {
   fail "Ovenlight didn't unlock: $(screen_text | tr '\n' '|')"
 }
 
-# The activity in front, as the activity manager names it.
-front() { a shell dumpsys activity activities | LC_ALL=C grep -m1 -E 'topResumedActivity|mResumedActivity' || true; }
+# The activity in front, as the activity manager names it, or the first line matching $1. Fails
+# when the dump can't be read or names nothing.
+front() { local out; out=$(a shell dumpsys activity activities) || return 1; LC_ALL=C grep -m1 -E "${1:-topResumedActivity|mResumedActivity}" <<< "$out"; }
+# Whether an activity other than $1, Ovenlight by default, is in front: a front that can't be read
+# isn't one.
+outside() { local f; f=$(front) && [[ $f != *${1:-$PKG}* ]]; }
+# The files in folder $1 of Ovenlight's data. Fails when the listing didn't run to its end, so
+# none listed is a read one.
+listing() { local out; out=$(a shell run-as $PKG sh -c "'ls $1 2>/dev/null; echo end'" | tr -d '\r') && [[ $out == *end ]] || return 1; printf '%s' "${out%end}"; }
 # Whether service $1 (a component) has a binding from app $2's process.
 bound() { a shell dumpsys activity services "$1" | LC_ALL=C grep -E "ProcessRecord\{[^}]* [0-9]+:$2/" >/dev/null; }
 # Waits up to $1 seconds for an activity other than Ovenlight in front, with the address $2 in its intent.
 await_outside() {
   for i in $(seq 1 $1); do
     # Read whole: a grep that stops at its first match would break adb's pipe under pipefail.
-    if [[ $(front) != *$PKG* && $(a shell dumpsys activity activities) == *"dat=$2"* ]]; then return 0; fi
+    if outside && [[ $(a shell dumpsys activity activities) == *"dat=$2"* ]]; then return 0; fi
     sleep 1
   done
   return 1
@@ -692,7 +700,7 @@ if [[ $SCENARIO == guests ]]; then
   tap_text OK
   await_text 20 "Welcome to Ovenlight" || fail "not back to the welcome: $(screen_text | tr '\n' '|')"
   absent "the notice showed again" -xF "No longer shared with you" -- screen_text
-  [[ -z $(a shell run-as $PKG sh -c "'ls no_backup/tailscale 2>/dev/null'" | tr -d '\r') ]] || fail "the guest node's state is still on the phone"
+  absent "the guest node's state is still on the phone" . -- listing no_backup/tailscale
   note "the notice showed once; the welcome is back, and the guest node's state is gone"
 
   say "guests: Kim's invite, pasted under Join with invite"
@@ -701,17 +709,20 @@ if [[ $SCENARIO == guests ]]; then
   keys+=("$(key_of "$link")")
   tap_text "Join with invite"
   await_text 10 "Paste" "Invite link" || fail "no Join with invite: $(screen_text | tr '\n' '|')"
-  # The text of the field, and whether it holds the whole link or none of it.
+  # The text of the field, and whether it holds the whole link or none of it. Fails when the
+  # screen shows no field, so a dump that can't be read isn't an empty field.
   field_text() {
     a exec-out uiautomator dump /dev/tty 2>/dev/null | python3 -c '
 import html, re, sys
 node = re.search(r"<node[^>]*class=\"android.widget.EditText\"[^>]*>", sys.stdin.read())
-text = node and re.search(r"(?<![\w-])text=\"([^\"]*)\"", node.group(0))
+if not node:
+    sys.exit("no text field on screen")
+text = re.search(r"(?<![\w-])text=\"([^\"]*)\"", node.group(0))
 print(html.unescape(text.group(1)) if text else "")
 '
   }
   typed() { [[ $(field_text) == "$link" ]]; }
-  emptied() { [[ $(field_text) != *"${link: -12}"* ]]; }
+  emptied() { local text; text=$(field_text) && [[ $text != *"${link: -12}"* ]]; }
   type_link() {
     tap_class android.widget.EditText
     # input text drops what comes after its first 150 or so characters, so the link goes in parts.
@@ -762,7 +773,7 @@ print(html.unescape(text.group(1)) if text else "")
   await_text 10 "Leave Owen’s apps?" || fail "Leave didn't ask first"
   tap_text Leave
   await_text 30 "Welcome to Ovenlight" || { shot guests-failed; fail "Leave didn't remove Recipes: $(screen_text | tr '\n' '|')"; }
-  [[ -z $(a shell run-as $PKG sh -c "'ls no_backup/tailscale 2>/dev/null'" | tr -d '\r') ]] || fail "the guest node's state is still on the phone"
+  absent "the guest node's state is still on the phone" . -- listing no_backup/tailscale
   # Headscale marks a node that logged out expired, and it goes offline.
   guest_out() {
     $HS -c $D/headscale.yaml nodes list -o json | python3 -c '
@@ -1068,7 +1079,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
   # Whether Ovenlight logged a line holding $2 since $1, under its own tag or $3.
   logged() { a logcat -d -T "$1" -s ${3:-Ovenlight} 2>/dev/null | LC_ALL=C grep -F -- "$2" >/dev/null; }
   # The store folders Ovenlight keeps copies in.
-  copies() { a shell run-as $PKG sh -c "'ls no_backup/Ovenlight/copies 2>/dev/null || true'" | tr -d '\r'; }
+  copies() { listing no_backup/Ovenlight/copies; }
   # Ovenlight started afresh, with the extras given.
   launch() { a shell am force-stop $PKG; a shell "am start -W -n $PKG/.MainActivity $*" >/dev/null; }
   # Ovenlight's relay, this run's, which takes from the next launch, and the stand-in FCM address $1, if given.
@@ -1136,7 +1147,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       send=$(send_to $n $token)
       python3 -c 'import json, sys; m = json.loads(sys.argv[1]); assert str(m["priority"]).lower() == "high", m["priority"]; assert sorted(m["data"]) == ["s"], sorted(m["data"])' "$send" ||
         fail "the send isn't a high-priority message holding only s: $send"
-      ! LC_ALL=C grep -E "Soup|Dinner|recipes" $D/fcm.jsonl $D/fcm.log >/dev/null || fail "the fake FCM saw something readable: $(LC_ALL=C grep -E "Soup|Dinner|recipes" $D/fcm.jsonl $D/fcm.log | head -3)"
+      absent "the fake FCM saw something readable (fcm.jsonl, fcm.log)" -E "Soup|Dinner|recipes" -- cat $D/fcm.jsonl $D/fcm.log
       owner_sealed=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["data"]["s"])' "$send")
       note "high priority, data holding only s (${#owner_sealed} characters), nothing readable in the fake's log"
       start=$SECONDS
@@ -1163,7 +1174,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     a shell input keyevent KEYCODE_BACK; sleep 2
     a shell am force-stop $PKG
     a shell run-as $PKG sh -c "'rm -r no_backup/Ovenlight/copies/*'" >/dev/null 2>&1 || true
-    [[ -z $(copies) ]] || fail "the phone's own copy is still there: $(copies)"
+    absent "the phone's own copy is still there" . -- copies
     stop_connector
     before=$(asked $slot)
     since_open=$(phone_now)
@@ -1337,7 +1348,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   guest_slot=$(box find m $known_slots)
   known_slots="$known_slots $guest_slot"
   note "$(box sealed $guest_slot 'Recipe Box'), $((SECONDS - start)) s after Sam's opening"
-  read kind guest_seq sent <<< "$(box slot $guest_slot)"
+  slot_now=$(box slot $guest_slot) || fail "the ledger has no send for $guest_slot"
+  read kind guest_seq sent <<< "$slot_now"
   a shell input keyevent KEYCODE_BACK; sleep 2
 
   say "pilotlight: the owner's message, which no key on Sam's phone opens, shows nothing"
@@ -1351,7 +1363,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
 
   say "pilotlight: Sam is removed with Ovenlight in the background and the network off, and the wake ends access"
   a shell input keyevent KEYCODE_HOME; sleep 2
-  kept=$(copies)
+  kept=$(copies) || fail "couldn't list Sam's copies"
   [[ -n $kept ]] || fail "Sam's phone keeps no copy"
   sum=$(box sum $guest_slot)
   # adb reverse outlasts airplane mode: the control server and the relay go out of reach too.
@@ -1361,7 +1373,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   n=$(sent_count)
   c revoke --config $D/config.json --state $D/st --app recipes Sam > $D/revoke.txt 2>&1 || fail "revoke: $(cat $D/revoke.txt)"
   sed -E 's#</?untrusted-[^>]*>##g' $D/revoke.txt | grep 'Removed Sam from recipes' >/dev/null || fail "revoke didn't remove Sam: $(cat $D/revoke.txt)"
-  revoked() { local kind seq sent; read kind seq sent <<< "$(box slot $guest_slot)"; [[ $kind == removed ]] && (( seq > guest_seq )) && [[ $(box sum $guest_slot) != "$sum" ]]; }
+  # A sum the relay doesn't give is no change yet.
+  revoked() { local kind seq sent now; read kind seq sent <<< "$(box slot $guest_slot)"; [[ $kind == removed ]] && (( seq > guest_seq )) && now=$(box sum $guest_slot) && [[ -n $now && $now != "$sum" ]]; }
   start=$SECONDS
   until_ok 120 revoked || fail "no removed record reached the relay: $(box slot $guest_slot)"
   note "the relay holds $guest_slot as removed at seq $(box slot $guest_slot | cut -d' ' -f2), $((SECONDS - start)) s after the revoke"
@@ -1377,7 +1390,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   hand_over --es w 1 --es r "'$record'"
   logged "$since_open" "mailbox: recipes.$BASE: removed" ||
     fail "the wake's record didn't remove Recipes: $(a logcat -d -T "$since_open" -s OvenlightLab Ovenlight 2>/dev/null | tail -20)"
-  for store in $kept; do [[ $(copies) != *$store* ]] || fail "the copy in $store is still on the phone"; done
+  for store in $kept; do absent "the copy in $store is still on the phone" -F -e "$store" -- copies; done
   note "handed to the phone offline, the removed record wiped the copy in $kept"
   until_ok 30 logged "$since_open" "notifications: Firebase's registration deleted" ||
     fail "the phone kept its registration with no app left: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -20)"
@@ -1400,9 +1413,10 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   start_connector
   fresh_install
   uid=$(a shell pm list packages -U $PKG | tr -d '\r' | sed -n 's/.* uid:\([0-9]*\).*/\1/p')
+  [[ -n $uid ]] || fail "the package manager gave no uid for Ovenlight"
   since_gms=$(phone_now)
   owner_pass nogms -
-  a logcat -d -T "$since_gms" --uid=$uid '*:E' > $OUT/pilotlight-nogms-errors.log 2>/dev/null || true
+  a logcat -d -T "$since_gms" --uid=$uid '*:E' > $OUT/pilotlight-nogms-errors.log 2>/dev/null || fail "couldn't read the system log for Ovenlight's process"
   ! LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log >/dev/null ||
     fail "errors from Ovenlight without Play services: $(LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log | head -5)"
   note "no errors from Ovenlight's own code; $(LC_ALL=C grep -c ' E ' $OUT/pilotlight-nogms-errors.log || true) error lines in all from its process (pilotlight-nogms-errors.log)"
@@ -1577,11 +1591,11 @@ EOF
   [[ $got == "blob from the page" ]] || fail "the blob download's bytes: $got"
   note "the blob arrived, though the page revoked its URL right after the click"
   # Share and Open run in tasks of their own, so Recents never shows the file under Ovenlight's card.
-  top_task() { a shell dumpsys activity activities | grep -m1 topResumedActivity | grep -o ' t[0-9]*}' || true; }
-  own=$(top_task)
-  [[ -n $own ]] || fail "no resumed task"
+  top_task() { front topResumedActivity | grep -o ' t[0-9]*}'; }
+  other_task() { local task; task=$(top_task) && [[ $task != "$own" ]]; }
+  own=$(top_task) || fail "no resumed task"
   tap_text Share; sleep 3
-  [[ $(top_task) != "$own" ]] || fail "the Sharesheet runs in Ovenlight's task"
+  other_task || fail "the Sharesheet runs in Ovenlight's task"
   note "the Sharesheet runs in a task of its own"
   a shell input keyevent KEYCODE_BACK
   await_text 10 "Download blob" || fail "not back on the page after the Sharesheet: $(screen_text | tr '\n' '|')"
@@ -1589,7 +1603,7 @@ EOF
   await_text 30 "note.txt" Save Share || { shot downloads-failed; fail "no sheet for the blob again: $(screen_text | tr '\n' '|')"; }
   if screen_text | grep -xF Open >/dev/null; then
     tap_text Open; sleep 3
-    [[ $(top_task) != "$own" ]] || fail "Open's viewer runs in Ovenlight's task"
+    other_task || fail "Open's viewer runs in Ovenlight's task"
     note "Open's viewer runs in a task of its own"
     a shell input keyevent KEYCODE_BACK
     await_text 10 "Download blob" || fail "not back on the page after Open: $(screen_text | tr '\n' '|')"
@@ -1638,14 +1652,20 @@ EOF
   sleep 1; tap_text Allow
   # Ovenlight's camera clients, as the camera service lists them: "(Camera ID: 1, ..., Client
   # Package Name: <package>, ...)" lines between "Active Camera Clients:" and "Allowed user IDs".
-  camera_clients() { a shell dumpsys media.camera | tr -d '\r' | sed -n '/Active Camera Clients/,/Allowed user IDs/p' | grep -c "Client Package Name: $PKG," || true; }
+  # Fails when the dump has no such list, so none listed is a read one.
+  camera_clients() {
+    local dump
+    dump=$(a shell dumpsys media.camera | tr -d '\r') && [[ $dump == *'Active Camera Clients'* ]] || return 1
+    sed -n '/Active Camera Clients/,/Allowed user IDs/p' <<< "$dump" | grep -F "Client Package Name: $PKG," || true
+  }
   for i in $(seq 1 15); do screen_text | grep -E '^Camera (live|error)' >/dev/null && break; sleep 1; done
   if screen_text | grep -xF "Camera live" >/dev/null; then
     note "the page has the camera after Ovenlight's prompt"
-    (( $(camera_clients) > 0 )) || fail "the camera service lists no client while the page captures, so it can't show one closing: $(a shell dumpsys media.camera | grep -A5 'Active Camera Clients')"
+    clients=$(camera_clients) || fail "couldn't read the camera service's clients"
+    [[ -n $clients ]] || fail "the camera service lists no client while the page captures, so it can't show one closing: $(a shell dumpsys media.camera | grep -A5 'Active Camera Clients')"
     lock_now
     sleep 3
-    (( $(camera_clients) == 0 )) || fail "the camera is still open under the lock: $(a shell dumpsys media.camera | grep -A3 'Active Camera Clients')"
+    absent "the camera is still open under the lock" . -- camera_clients
     absent "the page script didn't stop the camera, so the view went" 'still capturing after the stop' -- a logcat -d -s Ovenlight
     unlock_now
     await_text 20 "Camera ended" || fail "after the unlock the page isn't the one that captured: $(screen_text | tr '\n' '|')"
@@ -1660,7 +1680,7 @@ EOF
     a shell input keyevent KEYCODE_BACK
     await_text 10 Pantry || fail "Back didn't close the app: $(screen_text | tr '\n' '|')"
     sleep 3
-    (( $(camera_clients) == 0 )) || fail "the camera is still open after the app closed: $(a shell dumpsys media.camera | grep -A3 'Active Camera Clients')"
+    absent "the camera is still open after the app closed" . -- camera_clients
     lock_now
     unlock_now
     await_text 20 Pantry || fail "no launcher after the unlock: $(screen_text | tr '\n' '|')"
@@ -1755,17 +1775,17 @@ EOF
 
   say "upload: a canceled picker answers the page, so the next tap opens one again"
   tap_text "Pick any file"
-  sleep 3; [[ $(front) != *$PKG* ]] || fail "no documents picker: $(front)"
+  sleep 3; outside || fail "no documents picker: $(front)"
   a shell input keyevent KEYCODE_BACK
   await_text 15 "any canceled" || fail "canceling the documents picker didn't answer the page: $(page_state)"
   tap_text "Pick any file"
-  sleep 3; [[ $(front) != *$PKG* ]] || fail "a second tap opened no documents picker: $(front)"
+  sleep 3; outside || fail "a second tap opened no documents picker: $(front)"
   a shell input keyevent KEYCODE_BACK
   await_text 15 "any canceled" || fail "the second cancel didn't answer the page"
   tap_text "Pick a photo"
   await_text 10 "Choose photo" || fail "no sheet for the photo input"
   tap_text "Choose photo"
-  sleep 3; [[ $(front) != *$PKG* ]] || fail "no photo picker: $(front)"
+  sleep 3; outside || fail "no photo picker: $(front)"
   a shell input keyevent KEYCODE_BACK
   await_text 15 "photo canceled" || fail "canceling the photo picker didn't answer the page: $(page_state)"
   tap_text "Pick a photo"
@@ -1803,15 +1823,19 @@ function ping() { ws.send("ping"); }
 </script></body></html>
 EOF
   load_id() { screen_text | grep -m1 -E '^load [0-9]+$' || true; }
+  # The page's echo count, and whether it moved from $echoes_before. A screen that can't be read
+  # shows none, so it never reads as an answer.
+  echoes() { local text; text=$(screen_text) || return 1; grep -m1 -E '^(no echo|echo [0-9]+)$' <<< "$text"; }
+  answered() { local now; now=$(echoes) && [[ $now != "$echoes_before" ]]; }
   pause_secs() { screen_text | sed -n -E 's/^longest pause ([0-9]+)$/\1/p' | head -1; }
   # The same page, its socket the first and still open, answering, and its timers not held up.
   same_page() { # what
     await_text 20 "socket open 1" || fail "$1: the socket isn't the page's first, still open: $(screen_text | tr '\n' '|')"
     [[ $(load_id) == "$loaded" ]] || fail "$1: the page reloaded ($(load_id), was $loaded)"
-    local echoes_before=$(screen_text | grep -m1 -E '^(no echo|echo [0-9]+)$' || true)
+    local echoes_before
+    echoes_before=$(echoes) || fail "$1: the page shows no echo count: $(screen_text | tr '\n' '|')"
     tap_text Ping
-    for i in $(seq 1 10); do [[ $(screen_text | grep -m1 -E '^(no echo|echo [0-9]+)$' || true) != "$echoes_before" ]] && break; sleep 1; done
-    [[ $(screen_text | grep -m1 -E '^(no echo|echo [0-9]+)$' || true) != "$echoes_before" ]] || fail "$1: the socket didn't answer a ping"
+    until_ok 10 answered || fail "$1: the socket didn't answer a ping"
     local gap=$(pause_secs)
     # Out of sight Chromium runs a page's timers once a second; Ovenlight pausing them would
     # show the whole time away here.
@@ -1824,6 +1848,7 @@ EOF
   close_tip
   await_text 40 "Recipe Box return" "socket open 1" || { shot return-failed; fail "the page never opened its socket: $(screen_text | tr '\n' '|')"; }
   loaded=$(load_id)
+  [[ -n $loaded ]] || fail "the page shows no load number: $(screen_text | tr '\n' '|')"
 
   tap_text "Reset pause"
   tap_text "Outside link"
@@ -1995,8 +2020,8 @@ if [[ $SCENARIO == sharing ]]; then
     open_screen_lock() {
       KEEP_LOCK=1 await_text 15 "Use screen lock" || fail "no Use screen lock: $(screen_text | tr '\n' '|')"
       tap_text "Use screen lock"
-      for i in $(seq 1 10); do [[ $(front) != *$PKG/.MainActivity* ]] && break; sleep 1; done
-      [[ $(front) != *$PKG/.MainActivity* ]] || fail "the screen lock's screen didn't open: $(front)"
+      for i in $(seq 1 10); do outside $PKG/.MainActivity && break; sleep 1; done
+      outside $PKG/.MainActivity || fail "the screen lock's screen didn't open: $(front)"
       # Android 10's screen offers the fingerprint first, with its own Use PIN.
       KEEP_LOCK=1 await_text 10 "Use PIN" || fail "the screen lock's screen has no Use PIN: $(screen_text | tr '\n' '|')"
       tap_text "Use PIN"
@@ -2021,7 +2046,7 @@ if [[ $SCENARIO == sharing ]]; then
       back_through $way
       shot sharing-return-$way
       # Whatever comes back, the screen lock's screen or Ovenlight's lock, nothing opens unlocked.
-      if [[ $(front) != *$PKG/.MainActivity* ]]; then
+      if outside $PKG/.MainActivity; then
         note "back through the $way: the screen lock's screen, which Back cancels"
         # Back leaves the PIN for the fingerprint, then cancels.
         for i in 1 2 3; do [[ $(front) == *$PKG/.MainActivity* ]] && break; a shell input keyevent KEYCODE_BACK; sleep 3; done
@@ -2278,6 +2303,7 @@ EOF
   close_tip
   await_text 40 "Recipe Box conditions" Fetch || { shot conditions-failed; fail "the page never loaded: $(screen_text | tr '\n' '|')"; }
   loaded=$(load_id)
+  [[ -n $loaded ]] || fail "the page shows no load number: $(screen_text | tr '\n' '|')"
   fetches_within "opened" 20
   rotate 1; shot conditions-landscape; same_page "landscape"
   rotate 0; same_page "portrait again"
@@ -2392,16 +2418,24 @@ if [[ $SCENARIO == perf ]]; then
 
   say "perf: at Home, with the nodes up and after they close"
   uid=$(a shell pm list packages -U $PKG | tr -d '\r' | sed -n 's/.*uid://p')
+  [[ -n $uid ]] || fail "the package manager gave no uid for Ovenlight"
   pid=$(a shell pidof $PKG | tr -d '\r')
   cpu() { a shell run-as $PKG cat /proc/$pid/stat | awk '{ print $14 + $15 }'; }
-  held() { a shell dumpsys power | LC_ALL=C grep -E "_WAKE_LOCK .*uid=$uid" || true; }
+  # Ovenlight's wake locks. Fails when the power service's dump has no wake lock list, so none
+  # held is a read one.
+  held() {
+    local dump
+    dump=$(a shell dumpsys power) && [[ $dump == *'Wake Locks: size='* ]] || return 1
+    LC_ALL=C grep -E "_WAKE_LOCK .*uid=$uid" <<< "$dump" || true
+  }
   a shell input keyevent KEYCODE_HOME
   sleep 10
   start=$(cpu)
   for at in 10 75 130; do
     (( at == 10 )) || sleep $(( at - last ))
     last=$at
-    [[ -z $(held) ]] || fail "$at s at Home, Ovenlight holds a wake lock: $(held)"
+    locks=$(held) || fail "couldn't read the power service's wake locks"
+    [[ -z $locks ]] || fail "$at s at Home, Ovenlight holds a wake lock: $locks"
     a shell dumpsys activity processes $PKG > $OUT/perf-processes-$at.log
     note "$at s: no wake lock; alarms $(a shell dumpsys alarm | LC_ALL=C grep -c "$PKG" || true), jobs $(a shell dumpsys jobscheduler $PKG | LC_ALL=C grep -c -E '^ *JOB #' || true), $(LC_ALL=C grep -o -i -E 'frozen=[a-z]+|isFrozen=[a-z]+' $OUT/perf-processes-$at.log | head -1 || echo 'no freezer state')"
   done
@@ -2486,7 +2520,7 @@ if [[ $SCENARIO == shortcuts ]]; then
   shot shortcuts-disabled
   tap_text Cookbook || fail "the disabled shortcut left the home screen: $(screen_text | tr '\n' '|')"
   sleep 3
-  [[ $(front) != *$PKG* ]] || fail "the disabled shortcut opened Ovenlight"
+  outside || fail "the disabled shortcut opened Ovenlight: $(front)"
   note "on the home screen it stays, dimmed, and a tap doesn't open Ovenlight"
 
   say "shortcuts: a link to an app that isn't there opens nothing else"
@@ -2682,7 +2716,7 @@ note "no route: $line"
 opened=$since
 sleep 3
 corelog "$opened" | grep '^proxy: ' | sort -u | while read -r l; do note "  $l"; done
-proxy_lines() { corelog "$1" | grep '^proxy: ' || true; }
+proxy_lines() { local log; log=$(corelog "$1") || return 1; grep '^proxy: ' <<< "$log" || true; }
 absent "with no route, a CONNECT got something other than a refusal" -v ': 502 no route$' -- proxy_lines "$opened"
 lab "proxy"
 await 10 '^proxy override' >/dev/null
