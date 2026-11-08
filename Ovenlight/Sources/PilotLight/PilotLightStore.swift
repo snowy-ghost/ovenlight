@@ -54,8 +54,8 @@ final class PilotLightStore: ObservableObject {
     private static func saved() -> [String: Remembered] {
         UserDefaults.standard.data(forKey: rememberedKey).flatMap { try? JSONDecoder().decode([String: Remembered].self, from: $0) } ?? [:]
     }
-    /// This iPhone's own original transactions that StoreKit shows revoked or expired, as the
-    /// last refresh read them.
+    /// This iPhone's own original transactions that StoreKit shows refunded (see `ended(_:live:)`),
+    /// as the last refresh read them.
     @Published private(set) var ended: Set<String> = [] {
         didSet { coverageChanged() }
     }
@@ -337,18 +337,19 @@ final class PilotLightStore: ObservableObject {
     func refresh(handingOff: Bool = true) async {
         if remembered.isEmpty { remembered = Self.saved() }
         var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
-        var live: Set<String> = [], bought: Set<String> = []
+        var live: Set<String> = [], bought: [Bought] = []
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
                   transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
             live.insert(String(transaction.originalID))
             if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
         }
-        // Every purchase this Apple Account made here, revoked and expired ones too.
         for await result in Transaction.all {
-            if case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID) { bought.insert(String(transaction.originalID)) }
+            guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID) else { continue }
+            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate, revoked: transaction.revocationDate != nil))
         }
-        if bought.subtracting(live) != ended { ended = bought.subtracting(live) }
+        let ended = Self.ended(bought, live: live)
+        if ended != self.ended { self.ended = ended }
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
@@ -361,6 +362,22 @@ final class PilotLightStore: ObservableObject {
         // Owed until the relay says it reached this phone: tried at each refresh, which every
         // return to the front brings, once the question has been asked (else after it).
         if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+    }
+
+    /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
+    struct Bought {
+        var original: String
+        var purchased: Date
+        var revoked: Bool
+    }
+
+    /// This iPhone's own original transactions that StoreKit shows refunded: the latest
+    /// transaction of each, by when it was bought, revoked, and none live. One expired, or
+    /// missing, is no sign of a refund: billing retry and a renewal StoreKit hasn't heard of yet
+    /// look the same. An earlier period refunded doesn't end the renewals after it.
+    static func ended(_ bought: [Bought], live: Set<String>) -> Set<String> {
+        let latest = Dictionary(bought.map { ($0.original, $0) }) { $0.purchased >= $1.purchased ? $0 : $1 }
+        return Set(latest.values.filter(\.revoked).map(\.original)).subtracting(live)
     }
 
     /// What the subscription's renewal info says, true when it can't say.

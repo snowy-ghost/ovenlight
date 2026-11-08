@@ -1471,9 +1471,11 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// A purchase of this iPhone's own, remembered on a computer that doesn't answer this
-    /// launch, stops covering once StoreKit shows its original transaction revoked or expired,
-    /// a refund say, though its expiry is a year out, and so does that computer's answer kept
-    /// this launch. One from another store, or another Apple Account, still counts.
+    /// launch, stops covering once StoreKit shows it refunded (see `PilotLightStore.ended`),
+    /// though its expiry is a year out, and so does that computer's answer kept this launch.
+    /// A refund also shows through the computer: once the relay refuses the purchase, its
+    /// answer reads refused, it covers nothing, and it isn't remembered. One from another
+    /// store, or another Apple Account, still counts.
     @MainActor
     func testARefundedOwnPurchaseRememberedOnAnAsleepComputerNoLongerCovers() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -1492,6 +1494,31 @@ final class PilotLightActivationTests: XCTestCase {
             let other = PilotLightStore.remembering([:], computers: ["b.ts.net": try covering(proof)], owners: [], now: now)
             XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: other, ended: ["1000"], now: now), .elsewhere, proof)
         }
+
+        let refused = ["a.ts.net": PilotLightStore.Computer.status(try AdminAPI.decoder.decode(PilotLightStatus.self,
+            from: Data(#"{"active":false,"refused":true,"apps":[]}"#.utf8)))]
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: refused, remembered: remembered, ended: [], now: now), .none,
+                       "the relay refused it")
+        let next = PilotLightStore.remembering(remembered, computers: refused, owners: [], now: now)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: next, ended: [], now: now), .none,
+                       "asleep at the next launch")
+    }
+
+    /// Only a refund ends a purchase of this iPhone's own: the latest transaction of its
+    /// original, by when it was bought, revoked, and none live. One expired, in billing retry,
+    /// or missing a renewal StoreKit hasn't heard of yet, isn't one, nor is a refunded earlier
+    /// period.
+    @MainActor
+    func testOnlyARevokedLatestTransactionEndsAPurchase() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), month: TimeInterval = 30 * 86_400
+        func bought(_ original: String, _ purchased: Date, revoked: Bool = false) -> PilotLightStore.Bought {
+            PilotLightStore.Bought(original: original, purchased: purchased, revoked: revoked)
+        }
+        XCTAssertEqual(PilotLightStore.ended([bought("1000", now - month), bought("1000", now, revoked: true)], live: []), ["1000"], "refunded")
+        XCTAssertEqual(PilotLightStore.ended([bought("1000", now, revoked: true)], live: ["1000"]), [], "live again")
+        XCTAssertEqual(PilotLightStore.ended([bought("2000", now - month)], live: []), [], "expired, or a renewal not heard of yet")
+        XCTAssertEqual(PilotLightStore.ended([bought("3000", now - month, revoked: true), bought("3000", now)], live: []), [],
+                       "an earlier period refunded, its renewal not")
     }
 
     /// However Pilot Light first covers this phone (bought here, restored, Ask to Buy approved
@@ -2625,6 +2652,10 @@ final class PilotLightStoreKitTests: XCTestCase {
         try session.expireSubscription(productIdentifier: product)
         await store.refresh()
         XCTAssertFalse(store.isActive)
+        XCTAssertEqual(store.ended, [], "expired, not refunded")
+
+        try session.refundTransaction(identifier: UInt(transaction.id))
+        await store.refresh()
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
 }
