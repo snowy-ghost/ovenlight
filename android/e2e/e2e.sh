@@ -1067,8 +1067,9 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
   phone_now() { a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r'; }
   # Whether Ovenlight logged a line holding $2 since $1, under its own tag or $3.
   logged() { a logcat -d -T "$1" -s ${3:-Ovenlight} 2>/dev/null | LC_ALL=C grep -F -- "$2" >/dev/null; }
-  # The store folders Ovenlight keeps copies in.
-  copies() { a shell run-as $PKG sh -c "'ls no_backup/Ovenlight/copies 2>/dev/null || true'" | tr -d '\r'; }
+  # The store folders Ovenlight keeps copies in. Fails when the listing didn't run to its end, so
+  # none listed is a read one.
+  copies() { local out; out=$(a shell run-as $PKG sh -c "'ls no_backup/Ovenlight/copies 2>/dev/null; echo end'" | tr -d '\r') && [[ $out == *end ]] || return 1; printf '%s' "${out%end}"; }
   # Ovenlight started afresh, with the extras given.
   launch() { a shell am force-stop $PKG; a shell "am start -W -n $PKG/.MainActivity $*" >/dev/null; }
   # Ovenlight's relay, this run's, which takes from the next launch, and the stand-in FCM address $1, if given.
@@ -1163,7 +1164,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     a shell input keyevent KEYCODE_BACK; sleep 2
     a shell am force-stop $PKG
     a shell run-as $PKG sh -c "'rm -r no_backup/Ovenlight/copies/*'" >/dev/null 2>&1 || true
-    [[ -z $(copies) ]] || fail "the phone's own copy is still there: $(copies)"
+    absent "the phone's own copy is still there" . -- copies
     stop_connector
     before=$(asked $slot)
     since_open=$(phone_now)
@@ -1351,7 +1352,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
 
   say "pilotlight: Sam is removed with Ovenlight in the background and the network off, and the wake ends access"
   a shell input keyevent KEYCODE_HOME; sleep 2
-  kept=$(copies)
+  kept=$(copies) || fail "couldn't list Sam's copies"
   [[ -n $kept ]] || fail "Sam's phone keeps no copy"
   sum=$(box sum $guest_slot)
   # adb reverse outlasts airplane mode: the control server and the relay go out of reach too.
@@ -1377,7 +1378,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   hand_over --es w 1 --es r "'$record'"
   logged "$since_open" "mailbox: recipes.$BASE: removed" ||
     fail "the wake's record didn't remove Recipes: $(a logcat -d -T "$since_open" -s OvenlightLab Ovenlight 2>/dev/null | tail -20)"
-  for store in $kept; do [[ $(copies) != *$store* ]] || fail "the copy in $store is still on the phone"; done
+  for store in $kept; do absent "the copy in $store is still on the phone" -F -e "$store" -- copies; done
   note "handed to the phone offline, the removed record wiped the copy in $kept"
   until_ok 30 logged "$since_open" "notifications: Firebase's registration deleted" ||
     fail "the phone kept its registration with no app left: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -20)"
@@ -1638,14 +1639,20 @@ EOF
   sleep 1; tap_text Allow
   # Ovenlight's camera clients, as the camera service lists them: "(Camera ID: 1, ..., Client
   # Package Name: <package>, ...)" lines between "Active Camera Clients:" and "Allowed user IDs".
-  camera_clients() { a shell dumpsys media.camera | tr -d '\r' | sed -n '/Active Camera Clients/,/Allowed user IDs/p' | grep -c "Client Package Name: $PKG," || true; }
+  # Fails when the dump has no such list, so none listed is a read one.
+  camera_clients() {
+    local dump
+    dump=$(a shell dumpsys media.camera | tr -d '\r') && [[ $dump == *'Active Camera Clients'* ]] || return 1
+    sed -n '/Active Camera Clients/,/Allowed user IDs/p' <<< "$dump" | grep -F "Client Package Name: $PKG," || true
+  }
   for i in $(seq 1 15); do screen_text | grep -E '^Camera (live|error)' >/dev/null && break; sleep 1; done
   if screen_text | grep -xF "Camera live" >/dev/null; then
     note "the page has the camera after Ovenlight's prompt"
-    (( $(camera_clients) > 0 )) || fail "the camera service lists no client while the page captures, so it can't show one closing: $(a shell dumpsys media.camera | grep -A5 'Active Camera Clients')"
+    clients=$(camera_clients) || fail "couldn't read the camera service's clients"
+    [[ -n $clients ]] || fail "the camera service lists no client while the page captures, so it can't show one closing: $(a shell dumpsys media.camera | grep -A5 'Active Camera Clients')"
     lock_now
     sleep 3
-    (( $(camera_clients) == 0 )) || fail "the camera is still open under the lock: $(a shell dumpsys media.camera | grep -A3 'Active Camera Clients')"
+    absent "the camera is still open under the lock" . -- camera_clients
     absent "the page script didn't stop the camera, so the view went" 'still capturing after the stop' -- a logcat -d -s Ovenlight
     unlock_now
     await_text 20 "Camera ended" || fail "after the unlock the page isn't the one that captured: $(screen_text | tr '\n' '|')"
@@ -1660,7 +1667,7 @@ EOF
     a shell input keyevent KEYCODE_BACK
     await_text 10 Pantry || fail "Back didn't close the app: $(screen_text | tr '\n' '|')"
     sleep 3
-    (( $(camera_clients) == 0 )) || fail "the camera is still open after the app closed: $(a shell dumpsys media.camera | grep -A3 'Active Camera Clients')"
+    absent "the camera is still open after the app closed" . -- camera_clients
     lock_now
     unlock_now
     await_text 20 Pantry || fail "no launcher after the unlock: $(screen_text | tr '\n' '|')"
