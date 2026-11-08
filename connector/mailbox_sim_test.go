@@ -122,7 +122,7 @@ type sim struct {
 	most     int                // the most writes a copy took
 	reading  simReading         // the day's writes left, as the connector last heard
 	probed   map[time.Time]bool // the days a copy's write went past the cap with no reading of the day
-	restarts []simRestart       // when the connector started again without its ledger
+	restarts []simRestart       // each start that forgets what landed: without the ledger, or with the round before its settle lost
 	wiped    map[time.Time]int  // the restarts each relay day without the ledger
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
@@ -1524,7 +1524,8 @@ func (m *sim) checkHeld() {
 
 // costs checks the cost property: a device's revocations the relay took number at most 2 in
 // any hour in which neither its access nor its person's keep changed. Like invariants 6 and
-// 7 it holds between restarts, here those without the ledger, which forget what landed.
+// 7 it holds between restarts, here each start that forgets what landed: without the
+// ledger, or with the round before its settle lost.
 func (m *sim) costs() {
 	now, regs, from := m.clock.now().Add(m.back), m.d.pilot.reg.All(), 0
 	if len(m.restarts) > 0 {
