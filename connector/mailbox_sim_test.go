@@ -621,6 +621,7 @@ func (m *sim) register(dev Identity, name, person string) *simPhone {
 // as at its next start, and open the app half the time: after push.json was lost, while an
 // off is in doubt, or with nothing changed at all.
 func (m *sim) registerAgain(p *simPhone) {
+	m.clock.add(time.Second) // a phone starts after the round before it, never in the same instant
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
 	if rec.Code == http.StatusOK && m.rng.IntN(2) == 0 {
@@ -692,6 +693,7 @@ func (m *sim) unsavedRegistration() {
 	}
 	m.note("crash")
 	m.restart(false)
+	m.clock.add(time.Second)
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
 	if rec.Code != http.StatusOK {
@@ -1309,9 +1311,9 @@ func (m *sim) scan() {
 }
 
 // answered checks the relay after a round it answered: every phone that lost the app and
-// had a copy holds its removed record, but for one whose removal the relay answered busy
-// within mailboxRetry, which goes again once that wait is over, and every copy is its
-// phone's person's.
+// had a copy holds its removed record, every copy is its phone's person's, and every phone
+// whose person the app keeps no copy holds off. A removal or off the relay answered busy
+// within mailboxRetry is exempt: it goes again once that wait is over.
 func (m *sim) answered() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
@@ -1326,7 +1328,9 @@ func (m *sim) answered() {
 		// over answers for it, as for invariant 2.
 		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
-		case p.gone < 0 && p.had && m.keepsNone(p):
+		case p.gone < 0 && p.had && m.keepsNone(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+			return w.mode == "busy" && w.kind == mailbox.KindOff && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+		}):
 			if kind, off := m.holdsOff(p); !off {
 				m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
 			}
