@@ -70,11 +70,10 @@ data class PilotLightStatus(
     /** When it answered, which an answer with no expiry lapses from: stamped as it arrives. */
     val answered: Instant? = null,
     /**
-     * For a computer remembered from an earlier launch, which keeps no proof: the store its
-     * purchase is from, `apple`, `play` for a Play purchase that may be this phone's own, or
-     * [PilotLightStore.OTHER_PLAY] for another Google account's.
+     * For a computer remembered from an earlier launch, which keeps no proof: the hex SHA-256 of
+     * the proof it held ([PilotLightStore.sum]), which tells a held purchase of this account.
      */
-    val store: String? = null,
+    val purchase: String? = null,
 ) {
     /** Whether the relay is watching the computer for the sleep alert, through this purchase or another. */
     val watched: Boolean get() = checkedIn != null || watchedElsewhere
@@ -454,8 +453,8 @@ class PilotLightStore(
 
     private val mutableOnHold = MutableStateFlow(false)
 
-    /** This account's held or paused purchases, as the proofs a computer would show for them: what [coverage] leaves out. */
-    private var heldProofs = emptySet<String>()
+    /** This account's held or paused purchases, as the [sum]s of the proofs a computer would show for them: what [coverage] leaves out. */
+    private var heldPurchases = emptySet<String>()
 
     /** This account's subscription is on hold or in a pause, as Play last said: it covers nothing until it's resumed or the payment is fixed in Google Play. */
     val onHold: StateFlow<Boolean> = mutableOnHold
@@ -537,14 +536,6 @@ class PilotLightStore(
             if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
         }
 
-    /**
-     * The tokens of every Play purchase of ours this phone's account has shown, whatever its
-     * state: which `play:` proofs on a computer are its own. Until Play shows one, any may be.
-     */
-    private var ownTokens: Set<String>
-        get() = preferences.getString(OWN_TOKENS_KEY).orEmpty().split(' ').filter { it.isNotEmpty() }.toSet()
-        set(value) = preferences.putString(OWN_TOKENS_KEY, value.sorted().joinToString(" "))
-
     /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for its payment: only then does a launch ask Play. */
     private var holdsOne: Boolean
         get() = preferences.getBoolean(BOUGHT_KEY)
@@ -599,7 +590,7 @@ class PilotLightStore(
     val ownProof: String? get() = token?.let { "play:$it" }
 
     /** What covers the owner now, with this account's subscription held or paused as Play last said: what every screen reads (see [Companion.coverage]). */
-    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = heldProofs)
+    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = heldPurchases)
 
     /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
     val isActive: Boolean get() = coverage() != Coverage.None
@@ -771,12 +762,10 @@ class PilotLightStore(
     internal suspend fun take(purchases: List<PlayPurchase>) {
         buying = false
         val ours = purchases.filter { PRODUCT in it.products }
-        val tokens = ours.map { it.token }
-        if (!ownTokens.containsAll(tokens)) ownTokens += tokens
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
-        heldProofs = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { "play:${it.token}" }.toSet()
-        mutableOnHold.value = heldProofs.isNotEmpty()
+        heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
+        mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought
         // One back from an account hold or a pause keeps its token: a computer that refused it
         // hears of it again now. One Play had at its last answer goes at most hourly (see
@@ -1046,8 +1035,8 @@ class PilotLightStore(
 
     /**
      * Each computer's answers as now known, shown by Sharing's listing (see [computerStates]).
-     * Which have Pilot Light on is kept across launches, with the store its purchase is from
-     * ([PilotLightStatus.store]) but never the proof, for a computer that doesn't answer in a
+     * Which have Pilot Light on is kept across launches, with the SHA-256 of its purchase
+     * ([PilotLightStatus.purchase]) but never the proof, for a computer that doesn't answer in a
      * later one.
      */
     private fun setComputers(answers: Map<String, PilotLightComputer>) {
@@ -1055,11 +1044,10 @@ class PilotLightStore(
         mutableComputers.value = shown(answers)
         mutableAway.value = mutableAway.value intersect mutableComputers.value.keys
         val now = clock()
-        val own = ownTokens
         val on = mutableComputers.value.filterValues(::isOn).toSortedMap().map { (host, computer) ->
             val status = (computer as PilotLightComputer.Status).status
-            val store = status.proof?.let { proof -> proof.substringBefore(':').takeIf { it != "play" || own.isEmpty() || proof.removePrefix("play:") in own } ?: OTHER_PLAY } ?: status.store
-            "$host=${(status.expires ?: status.answered ?: now).epochSecond}" + store?.let { "=$it" }.orEmpty()
+            val purchase = status.proof?.let(::sum) ?: status.purchase
+            "$host=${(status.expires ?: status.answered ?: now).epochSecond}" + purchase?.let { "=$it" }.orEmpty()
         }
         if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
     }
@@ -1091,7 +1079,7 @@ class PilotLightStore(
             val admin = computers.admin(host)
             if (admin == null) {
                 val status = (computer as? PilotLightComputer.Status)?.status?.takeIf { it.active } ?: continue
-                shown[host] = PilotLightComputer.Status(PilotLightStatus(active = true, proof = status.proof, expires = status.expires, answered = status.answered, store = status.store))
+                shown[host] = PilotLightComputer.Status(PilotLightStatus(active = true, proof = status.proof, expires = status.expires, answered = status.answered, purchase = status.purchase))
             } else if (shown[admin].let { it == null || answered(computer) > answered(it) || answered(computer) == answered(it) && host == admin }) {
                 shown[admin] = computer
             }
@@ -1108,7 +1096,6 @@ class PilotLightStore(
         /** The subscription's product ID in Play Console, which can't be changed or reused. */
         const val PRODUCT = "pilotlight"
         const val TOKEN_KEY = "pilotLight.playToken"
-        const val OWN_TOKENS_KEY = "pilotLight.playOwnTokens"
         const val BOUGHT_KEY = "pilotLight.playBought"
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
@@ -1122,22 +1109,22 @@ class PilotLightStore(
         const val ASKED_KEY = "pilotLight.notificationsAsked"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
 
-        /** A remembered computer's store for another Google account's Play purchase (see [PilotLightStatus.store]). */
-        const val OTHER_PLAY = "play-other"
+        /** A proof as a remembered computer keeps it ([PilotLightStatus.purchase]): its SHA-256, in hex, which isn't a credential. */
+        fun sum(proof: String): String = CopyManifest.sha256(proof.toByteArray())
 
         /** How long the relay keeps counting a purchase past its expiry, while the store catches up. */
         private val GRACE = Duration.ofDays(3)
 
         /**
          * The computers not heard from this launch whose Pilot Light was on when they last
-         * answered, as [setComputers] keeps them, "host=expiry=store", with each expiry in seconds:
+         * answered, as [setComputers] keeps them, "host=expiry=purchase", with each expiry in seconds:
          * each counts until its expiry and the relay's grace, and one with none from [now].
          */
         private fun remembered(saved: String?, now: Instant): Map<String, PilotLightComputer> =
             saved.orEmpty().split(' ').filter { it.isNotEmpty() }.associate { entry ->
                 val parts = entry.split('=')
                 val expires = parts.getOrNull(1)?.toLongOrNull()?.let(Instant::ofEpochSecond) ?: now
-                parts[0] to PilotLightComputer.Status(PilotLightStatus(active = true, expires = expires, store = parts.getOrNull(2)?.takeIf { it.isNotEmpty() }))
+                parts[0] to PilotLightComputer.Status(PilotLightStatus(active = true, expires = expires, purchase = parts.getOrNull(2)?.takeIf { it.isNotEmpty() }))
             }.filterValues { !lapsed(it, now) }
 
         /** Past its expiry, or its answer when it has none, and the relay's grace: a computer no longer counts. */
@@ -1154,20 +1141,21 @@ class PilotLightStore(
 
         /**
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
-         * that the relay takes, bought through another store. While this account's subscription is
-         * on hold or in a pause, a computer showing one of its proofs ([held]) doesn't count, nor
-         * does one remembered with a purchase of this phone's own, or with no store, either of
-         * which may be the held one. Screens read the store's own [PilotLightStore.coverage],
-         * which passes [held] itself.
+         * that the relay takes, bought through another store. One holding a purchase in [held],
+         * this account's held or paused ones, doesn't count, asleep or awake. Play showing none of
+         * ours says nothing, since the phone may be on another Play account: a refund shows only as
+         * the computer's refused answer. An awake computer reflects a refund the store notified
+         * within about an hour of the notice, and an unnotified one within a week (the relay's
+         * recheck while a purchase counts). Screens read the store's own
+         * [PilotLightStore.coverage], which passes [held] itself.
          */
         fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Set<String>): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
-            computers.values.any { isOn(it) && !lapsed(it, now) && notHeld(it, held) } -> Coverage.Elsewhere
+            computers.values.any { computer ->
+                isOn(computer) && !lapsed(computer, now) && (computer as PilotLightComputer.Status).status.let { it.purchase ?: it.proof?.let(::sum) } !in held
+            } -> Coverage.Elsewhere
             else -> Coverage.None
         }
-
-        private fun notHeld(computer: PilotLightComputer, held: Set<String>) = held.isEmpty() ||
-            (computer as? PilotLightComputer.Status)?.status?.let { status -> status.proof?.let { it !in held } ?: (status.store != null && status.store != "play") } == true
 
         /**
          * This phone's purchase renews while a computer read this launch holds another store's

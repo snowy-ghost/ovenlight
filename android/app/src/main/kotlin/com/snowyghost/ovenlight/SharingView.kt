@@ -123,6 +123,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -1359,9 +1360,10 @@ class ScreenshotCache(
 
     /** The one screen-sized image, for the detail page showing it. */
     private var screen by mutableStateOf<Pair<String, Bitmap>?>(null)
-    private val loading = mutableSetOf<Pair<String, Size>>()
-    /** Loads under way that a page asked for again after the one that started them went. */
-    private val wanted = mutableSetOf<Pair<String, Size>>()
+    /** Each load under way, done when it ends. */
+    private val loading = mutableMapOf<Pair<String, Size>, CompletableDeferred<Unit>>()
+    /** How many open pages wait on each load under way that another page started. */
+    private val waiting = mutableMapOf<Pair<String, Size>, Int>()
     private val failures = mutableStateListOf<Pair<String, Size>>()
 
     fun image(id: String, size: Size): Bitmap? = when (size) {
@@ -1375,39 +1377,45 @@ class ScreenshotCache(
     /** Its detail page closed: its screen-sized image goes. */
     fun release(id: String) {
         if (screen?.first == id) screen = null
-        wanted -= id to Size.Screen
     }
 
     suspend fun load(id: String, size: Size, client: AdminClient?) {
         val key = id to size
         if (image(id, size) != null) return
-        if (key in loading) {
-            wanted += key
-            return
+        // A page that asks while another's load is out waits on it, for as long as it stays open,
+        // and fetches it itself if that load ended with its page: only an open page's load marks
+        // a failure.
+        while (true) {
+            val out = loading[key] ?: break
+            waiting[key] = (waiting[key] ?: 0) + 1
+            try {
+                out.await()
+            } finally {
+                val left = waiting.getValue(key) - 1
+                if (left == 0) waiting -= key else waiting[key] = left
+            }
+            if (image(id, size) != null || key in failures) return
         }
         // No route to the computer for now: it fails, and the screen tries again once there is one.
         if (client == null) {
             if (key !in failures) failures += key
             return
         }
-        loading += key
+        val done = CompletableDeferred<Unit>()
+        loading[key] = done
         failures -= key
         try {
             val data = try {
                 client.screenshot(id)
             } catch (_: AdminError) {
                 null
-            } catch (cancelled: CancellationException) {
-                // The page that started it went, but one asked for it again: it shows as failed, with Try again.
-                if (key !in wanted) throw cancelled
-                null
             }
-            // Kept for a page that asked again: a withContext that changes dispatcher throws away its
+            // Kept for a page waiting on it: a withContext that changes dispatcher throws away its
             // result in a cancelled coroutine, and one that stays on it doesn't.
             val image = data?.let { withContext(NonCancellable) { withContext(Dispatchers.Default) { decode(it, size) } } }
             // A page that went cancels its load: nothing kept, and nothing failed to show when it's
-            // back, unless a page asked for it again meanwhile.
-            if (!currentCoroutineContext().isActive && key !in wanted) return
+            // back, unless an open page waits on it.
+            if (!currentCoroutineContext().isActive && key !in waiting) return
             when {
                 image == null -> failures += key
                 size == Size.Screen -> screen = id to image
@@ -1418,7 +1426,7 @@ class ScreenshotCache(
             }
         } finally {
             loading -= key
-            wanted -= key
+            done.complete(Unit)
         }
     }
 

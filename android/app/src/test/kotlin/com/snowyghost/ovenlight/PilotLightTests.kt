@@ -482,14 +482,14 @@ class PilotLightTests {
 
     /**
      * A computer that doesn't answer at a launch, asleep say, still covers the owner if its Pilot
-     * Light was on when it last answered: only that bit and its purchase's store are kept, never its proof. A fresh answer
+     * Light was on when it last answered: only that bit and its purchase's SHA-256 are kept, never its proof. A fresh answer
      * replaces it, and a computer no longer the owner's drops it.
      */
     @Test
     fun testCoverageRemembersAComputerThatDoesntAnswer() = runTest {
         val expires = wall.plusSeconds(30 * 86_400)
         store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = expires))).computersAnswered(emptyList())
-        assertEquals("the host, its expiry and its store, never the proof", "a.ts.net=${expires.epochSecond}=apple", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        assertEquals("the host, its expiry and its purchase's SHA-256, never the proof", "a.ts.net=${expires.epochSecond}=${PilotLightStore.sum("apple:jws")}", preferences.getString(PilotLightStore.ACTIVE_KEY))
 
         val asleep = FakeComputers()
         val launch = store(asleep)
@@ -663,7 +663,7 @@ class PilotLightTests {
         assertEquals(Coverage.None, store.coverage())
     }
 
-    /** Held here, an App Store purchase on a computer that doesn't answer this launch still covers, by the store it's remembered with; a remembered Play one, which may be the held one, doesn't. */
+    /** Held here, an App Store purchase on a computer that doesn't answer this launch still covers. */
     @Test
     fun testAHeldSubscriptionCountsARememberedAppStorePurchase() = runTest {
         val expires = wall.plus(Duration.ofDays(30))
@@ -674,45 +674,65 @@ class PilotLightTests {
         store.restore(asking = true)
         assertTrue(store.onHold.value)
         assertEquals(Coverage.Elsewhere, store.coverage())
-
-        preferences.putString(PilotLightStore.ACTIVE_KEY, "a.ts.net=${expires.epochSecond}=play")
-        val play = store(FakeComputers())
-        play.opened(emptyList())
-        play.restore(asking = true)
-        assertEquals("a remembered Play one", Coverage.None, play.coverage())
     }
 
     /**
      * Held here, another Google account's Play purchase on a computer that doesn't answer this
-     * launch still covers; one of this phone's own, the held one say, doesn't, nor does one saved
-     * before Play first showed this phone's own, which it may be.
+     * launch still covers. One of this phone's own, the held one, doesn't, though the computer
+     * answered with it before Play first showed it as this phone's.
      */
     @Test
     fun testAHeldSubscriptionCountsARememberedPurchaseOfAnotherGoogleAccount() = runTest {
         val expires = wall.plus(Duration.ofDays(30))
         store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = expires))).computersAnswered(emptyList())
-        assertEquals("before Play is asked", "a.ts.net=${expires.epochSecond}=play", preferences.getString(PilotLightStore.ACTIVE_KEY))
-
-        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
-        val other = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t9", expires = expires)))
-        other.restore(asking = false)
-        other.computersAnswered(emptyList())
-        assertEquals("a.ts.net=${expires.epochSecond}=${PilotLightStore.OTHER_PLAY}", preferences.getString(PilotLightStore.ACTIVE_KEY))
-        val store = store(FakeComputers())
-        store.opened(emptyList())
-        assertTrue(store.onHold.value)
-        assertEquals(Coverage.Elsewhere, store.coverage())
-
-        owned = listOf(purchase("t1", acknowledged = true))
-        val bought = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = expires)))
-        bought.restore(asking = false)
-        bought.computersAnswered(emptyList())
-        assertEquals("this phone's own", "a.ts.net=${expires.epochSecond}=play", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        assertEquals("before Play is asked", "a.ts.net=${expires.epochSecond}=${PilotLightStore.sum("play:t1")}", preferences.getString(PilotLightStore.ACTIVE_KEY))
         owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
         val held = store(FakeComputers())
         held.opened(emptyList())
         assertTrue(held.onHold.value)
         assertEquals("this phone's own, held", Coverage.None, held.coverage())
+
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t9", expires = expires))).computersAnswered(emptyList())
+        val other = store(FakeComputers())
+        other.opened(emptyList())
+        assertTrue(other.onHold.value)
+        assertEquals("another Google account's", Coverage.Elsewhere, other.coverage())
+    }
+
+    /**
+     * Play showing none of ours is no sign of a refund: the phone may be on another Play account,
+     * and the purchase still counts, on a computer remembered from an earlier launch or one that
+     * answers in this one. A refund shows through the computer: once the relay refuses the
+     * purchase, its answer reads refused, it covers nothing, and it isn't remembered. One from
+     * another store still counts.
+     */
+    @Test
+    fun testARefundedOwnPurchaseRememberedOnAnAsleepComputerNoLongerCovers() = runTest {
+        val expires = wall.plus(Duration.ofDays(365))
+        owned = listOf(purchase("t1", acknowledged = true))
+        val bought = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = expires)))
+        bought.restore(asking = false)
+        bought.computersAnswered(emptyList())
+
+        owned = emptyList()
+        val missing = store(FakeComputers())
+        assertEquals("before Play is asked", Coverage.Elsewhere, missing.coverage())
+        missing.opened(emptyList())
+        assertEquals("Play shows none of ours", Coverage.Elsewhere, missing.coverage())
+        assertEquals("at the next launch too", Coverage.Elsewhere, store(FakeComputers()).coverage())
+        val awake = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = expires)))
+        awake.opened(emptyList())
+        assertEquals("answered this launch", Coverage.Elsewhere, awake.coverage())
+
+        val refused = store(FakeComputers("a.ts.net" to PilotLightStatus(active = false, refused = true)))
+        refused.opened(emptyList())
+        assertEquals("the relay refused it", Coverage.None, refused.coverage())
+        assertEquals("asleep at the next launch", Coverage.None, store(FakeComputers()).coverage())
+
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = expires))).computersAnswered(emptyList())
+        val apple = store(FakeComputers())
+        apple.opened(emptyList())
+        assertEquals("another store's", Coverage.Elsewhere, apple.coverage())
     }
 
     /** A hold or pause lifted in Google Play while Ovenlight was away is found on the next return, so Settings and the launcher read Pilot Light as on. */
@@ -1792,15 +1812,16 @@ class PilotLightTests {
         for (store in listOf("Google", "Play", "Android", "Apple", "App Store")) assertFalse(PilotLightCopy.TWO_SUBSCRIPTIONS.contains(store))
     }
 
-    /** While this account's subscription is held, a computer showing the held purchase doesn't cover, nor does a remembered answer, which may be it: another purchase does, from another Google account too. */
+    /** With this phone's own purchase held, a computer showing it doesn't cover, nor does one remembered with it: another purchase does, from another Google account too. */
     @Test
     fun testAHeldSubscriptionCountsOnlyAnotherPurchase() = runTest {
-        fun on(proof: String?) = mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(active = true, proof = proof, expires = wall.plus(Duration.ofDays(30)))))
-        val held = setOf("play:t1")
+        fun on(proof: String?, purchase: String? = null) = mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(active = true, proof = proof, expires = wall.plus(Duration.ofDays(30)), purchase = purchase)))
+        val held = setOf(PilotLightStore.sum("play:t1"))
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, on("apple:jws"), wall, held))
         assertEquals("another Google account's", Coverage.Elsewhere, PilotLightStore.coverage(null, on("play:other"), wall, held))
         assertEquals("the held one", Coverage.None, PilotLightStore.coverage(null, on("play:t1"), wall, held))
-        assertEquals("remembered", Coverage.None, PilotLightStore.coverage(null, on(null), wall, held))
+        assertEquals("remembered", Coverage.None, PilotLightStore.coverage(null, on(null, PilotLightStore.sum("play:t1")), wall, held))
+        assertEquals("remembered, another's", Coverage.Elsewhere, PilotLightStore.coverage(null, on(null, PilotLightStore.sum("play:other")), wall, held))
         assertEquals("not held", Coverage.Elsewhere, PilotLightStore.coverage(null, on("play:t1"), wall, held = emptySet()))
     }
 

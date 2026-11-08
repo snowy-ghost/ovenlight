@@ -22,6 +22,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -392,6 +394,36 @@ class TypingTests {
             assertFalse(typing("document.getElementById('button').focus()"))
             assertTrue(typing("document.getElementById('host').shadowRoot.getElementById('shadowed').focus()"))
             assertTrue(typing("document.getElementById('frame').contentDocument.getElementById('inner').focus()"))
+        } finally {
+            onMain { view.destroy() }
+        }
+    }
+
+    /**
+     * A page held by a long task that doesn't answer within 2 seconds counts as not typing,
+     * so what asks, the last check before a page gives way to its copy among them, doesn't
+     * wait on it.
+     */
+    @Test
+    fun testAPageThatDoesntAnswerCountsAsNotTyping() {
+        webViewReady()
+        val view = onMain {
+            WebView(ApplicationProvider.getApplicationContext()).also { view ->
+                WebViewSetup.configure(view)
+                view.webViewClient = TestWebViewClient()
+            }
+        }
+        try {
+            onMain { view.loadDataWithBaseURL("https://example.com/", """<input id="text">""", "text/html", "utf-8", null) }
+            waitFor("the page") { evaluate(view, "String(!!document.getElementById('text'))") == "true" }
+            evaluate(view, "document.getElementById('text').focus(); 0")
+            assertTrue(runBlocking(Dispatchers.Main) { AppPage.isActing(view) })
+            onMain { view.evaluateJavascript("{ const end = Date.now() + 6000; while (Date.now() < end); }", null) }
+            val start = TimeSource.Monotonic.markNow()
+            val held = runBlocking(Dispatchers.Main) { AppPage.isActing(view) }
+            val waited = start.elapsedNow()
+            assertFalse(held)
+            assertTrue("answered after $waited", waited < 4.seconds)
         } finally {
             onMain { view.destroy() }
         }

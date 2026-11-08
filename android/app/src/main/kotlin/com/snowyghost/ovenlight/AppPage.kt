@@ -1137,7 +1137,7 @@ class AppPage(
             }
             // Asked again as the copy would clear the page, since getting it ready takes a while. The
             // touch is read last, so one that comes while the page answers whether it's acting counts.
-            val untouched: suspend () -> Boolean = { !isActing() && view.lastTouch?.let { it >= back } != true }
+            val untouched: suspend () -> Boolean = { !isActing(view) && view.lastTouch?.let { it >= back } != true }
             if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || !untouched()) return@launch
             if (showCopy(stillWanted = untouched)) watchForLive()
         }
@@ -1162,14 +1162,9 @@ class AppPage(
      */
     private suspend fun refused() {
         val touched = view.lastTouch?.let { SystemClock.uptimeMillis() - it < TOUCH_WINDOW_MILLIS } == true
-        if (!touched && !isActing()) return
+        if (!touched && !isActing(view)) return
         mutableRefusedWrites.value += 1
     }
-
-    /** Whether the person is acting in the page (see [actingScript]). */
-    private suspend fun isActing(): Boolean = withTimeoutOrNull(2.seconds) {
-        suspendCancellableCoroutine { done -> view.evaluateJavascript(actingScript) { done.resume(it == "true") } }
-    } ?: false
 
     /**
      * Try again or Reload over a copy: looks for the computer at once and for a while, as the
@@ -1575,6 +1570,11 @@ class AppPage(
                     !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type));
             })()
         """.trimIndent()
+
+        /** Whether the person is acting in [view]'s page (see [actingScript]). A page that doesn't answer within 2 seconds, busy with a long task, counts as not. */
+        internal suspend fun isActing(view: WebView): Boolean = withTimeoutOrNull(2.seconds) {
+            suspendCancellableCoroutine { done -> view.evaluateJavascript(actingScript) { done.resume(it == "true") } }
+        } ?: false
 
         // WebView's codes for a path through the proxy that didn't connect: -11 for a tunnel the
         // proxy refused or couldn't open (502, 503, 504), -8 for one held past 10 s, -5 for the
