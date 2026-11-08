@@ -61,10 +61,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -73,6 +77,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1280,6 +1285,67 @@ class SharingViewTests {
         gate.complete(Unit)
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Removing").assertDoesNotExist()
+    }
+
+    /**
+     * A page opened again while the cancelled load of the one before is still out gets its
+     * screenshot from that load. One that went keeps nothing, marks nothing failed, and leaves
+     * the next load free to fetch. Android's fetch ends with its page, so the load still out is
+     * one decoding, and a page that asks again while the fetch ends sees it failed, with Try again.
+     */
+    @Test
+    fun testAScreenshotAskedForAgainComesFromTheLoadStillOut() = runBlocking {
+        val image = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 165, 0)) }
+        val png = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        var fetched = 0
+        var reply: CompletableDeferred<Unit>? = null
+        val client = AdminClient(machine.adminHost) {
+            fetched += 1
+            reply?.await()
+            FetchResponse(200, png)
+        }
+        val decoding = java.util.concurrent.Semaphore(0)
+        val decoded = java.util.concurrent.Semaphore(0)
+        val shots = ScreenshotCache { data, size ->
+            decoding.release()
+            decoded.acquire()
+            IconDecoder.decode(data, size.pixels)
+        }
+        val screen = ScreenshotCache.Size.Screen
+        // Each one runs to its decode, which waits for decoded.
+        fun open(): Job = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", screen, client) }.also { decoding.acquire() }
+
+        val gone = open()
+        gone.cancel()
+        shots.load("f1", screen, client)
+        decoded.release()
+        gone.join()
+        assertNotNull("the page open now", shots.image("f1", screen))
+
+        shots.release("f1")
+        val closed = open()
+        closed.cancel()
+        shots.load("f1", screen, client)
+        shots.release("f1")
+        decoded.release()
+        closed.join()
+        assertNull("opened again and gone again", shots.image("f1", screen))
+        assertFalse(shots.failed("f1", screen))
+
+        val next = open()
+        decoded.release()
+        next.join()
+        assertNotNull(shots.image("f1", screen))
+        assertEquals(3, fetched)
+
+        shots.release("f1")
+        reply = CompletableDeferred()
+        val ended = launch { shots.load("f1", screen, client) }
+        while (fetched < 4) yield()
+        ended.cancel()
+        shots.load("f1", screen, client)
+        ended.join()
+        assertTrue("its fetch ended with the page that went", shots.failed("f1", screen))
     }
 
     @Test
