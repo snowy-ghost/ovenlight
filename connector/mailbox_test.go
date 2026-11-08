@@ -520,14 +520,15 @@ func (s *scene) addApp(slug string) *copyApp {
 	return a
 }
 
-// send is a request to the app's node from who: to the app, as its page in a phone's web
-// view sends it, with Fetch Metadata, and to the connector's own paths as Ovenlight does,
-// without.
+// send is a request to the app's node, at its name while it has one, from who: to the
+// app, as its page in a phone's web view sends it, with Fetch Metadata, and to the
+// connector's own paths as Ovenlight does, without.
 func (s *scene) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	n := s.d.node(slug)
 	whoIsAs(n, who)
+	host := cmp.Or(n.DNSName(), slug+".tail1.ts.net")
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(method, "https://"+slug+".tail1.ts.net"+path, strings.NewReader(body))
+	req := httptest.NewRequest(method, "https://"+host+path, strings.NewReader(body))
 	if !strings.HasPrefix(path, "/__ovenlight/") {
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
@@ -9524,6 +9525,43 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 	nodeUp(s.d.nodes["coach"], host)
 	tablet.want = mailbox.KindOff
 	s.converged()
+}
+
+// DC-MB11-1: once a node is renamed, a slot whose copy went under the old name keeps it
+// while the app keeps the person a copy at either name, though the start page redirects
+// to the name it was built under: no off goes before a build on the new name, or after.
+func TestMailboxRenameKeepsTheCopyAPersonIsKept(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.apps["coach"].ownHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Host != "coach.tail1.ts.net" {
+		t.Fatalf("setup: Sam's slot holds %s under %q", got.Kind, got.Host)
+	}
+	kept := func(when string) {
+		t.Helper()
+		puts := s.putsTo(slot)
+		s.round(time.Minute) // within the pace: the slot keeps its copy under the old name
+		if got := s.manifest(sam).Kind; got != mailbox.KindCopy || s.putsTo(slot) != puts {
+			t.Fatalf("%s: Sam's slot holds %s, %d PUTs", when, got, s.putsTo(slot)-puts)
+		}
+	}
+	nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+	kept("after the rename")
+	s.clock.add(copies.Fresh) // so the copy is built again, with no write to end the pace early
+	if rec := s.send("coach", samDev, http.MethodGet, copyPath, ""); rec.Code != 200 {
+		t.Fatalf("Sam's copy on the new name: %d %s", rec.Code, rec.Body)
+	}
+	kept("after a build on the new name")
+	s.write("coach")
+	s.round(mailboxPace)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Host != "coach-2.tail1.ts.net" {
+		t.Errorf("after a write a pace on: Sam's slot holds %s under %q", got.Kind, got.Host)
+	}
 }
 
 // A removal goes at once over an off whose answer was lost: the off's wait holds back only

@@ -430,6 +430,8 @@ type boxRound struct {
 	// registered for each app, by app and device (see plan).
 	live     map[string]keyed
 	onDevice map[string]bool
+	// hosts is each app's node's name in the plan's snapshot, by app, none while it's down.
+	hosts map[string]string
 	// fresh are the recipients of live slots whose registration changed since, to save.
 	fresh    map[string]*mailbox.Recipient
 	tooLarge map[string]bool
@@ -641,8 +643,9 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 func (r *boxRound) plan() {
 	d := r.d
 	nodes := map[string]*appNode{}
+	r.hosts = map[string]string{}
 	for _, n := range d.snapshot() {
-		nodes[n.App().Slug] = n
+		nodes[n.App().Slug], r.hosts[n.App().Slug] = n, n.DNSName()
 	}
 	reaches := d.reachesApp(r.cfg)
 	r.live, r.onDevice = map[string]keyed{}, map[string]bool{} // by slot: one phone reached as two tailnet devices has one
@@ -698,7 +701,7 @@ func (r *boxRound) plan() {
 // and the slot), never from what the slot owed before or what a build found, so a restart
 // decides the same. A slot whose phone may hold its person's copy (see
 // mailbox.Slot.MayHold) holds off once the app keeps that person none, by Keep Warm or by
-// the copies store (see copies.Store.Keeps), live or not: that one rule is rules 5, 7 and
+// the copies store (see keeps), live or not: that one rule is rules 5, 7 and
 // 8's off. A live slot otherwise takes its person's copy, so a build finds whether the app
 // keeps them one, and an off that landed stays until that copy does.
 func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
@@ -725,7 +728,7 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	case landed && (!isLive || byConfig):
 		// No copy follows the off it may hold, which stays for its month.
 		return mailbox.KindOff, person
-	case slot.MayHold(r.now) && (byConfig || !copies.Open(copiesDir(r.d.stateDir, slot.App)).Keeps(person, slot.Host)):
+	case slot.MayHold(r.now) && (byConfig || !r.keeps(person, slot)):
 		return mailbox.KindOff, person
 	case !isLive && r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
 		return wantGone, person
@@ -738,6 +741,14 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		return "", person // nothing of the person's to hold, and nothing to take back
 	}
 	return mailbox.KindCopy, person
+}
+
+// keeps is whether the app's copies store keeps person a copy at the host the slot's copy
+// went under, or at its node's name now: once the node is renamed, a build there keeps a
+// copy whose start page may redirect to the new name alone.
+func (r *boxRound) keeps(person string, slot mailbox.Slot) bool {
+	store, host := copies.Open(copiesDir(r.d.stateDir, slot.App)), r.hosts[slot.App]
+	return store.Keeps(person, slot.Host) || host != "" && host != slot.Host && store.Keeps(person, host)
 }
 
 // onRelay is whether the relay may hold something the slot names. A revocation in doubt
