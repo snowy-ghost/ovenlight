@@ -43,7 +43,7 @@ func TestMailboxSimulator(t *testing.T) {
 			// The seed replays the run: the phones' keys, and so their slots' names and order,
 			// come from it too.
 			cryptotest.SetGlobalRandom(t, uint64(seed))
-			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, lost: map[string]bool{}, failed: map[string]bool{},
+			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -86,6 +86,12 @@ type sim struct {
 	copies  map[string][]time.Time // the copies each device took since the last restart
 	wakes   map[string][]time.Time // the wakes each token took since the last restart
 	held    map[string]time.Time   // each signed invite's starter name the relay held, until its hold
+	// deniedHad is the denied slots a copy went to since the ledger started over, from a
+	// registration the connector held unsaved.
+	deniedHad map[string]bool
+	replaced  []*simPhone // phones that took a new key, which read only the new one's slot
+	steps     int         // the steps so far
+	again     []simAgain  // phones that register again some steps after push.json was lost
 	// starters is each signed invite's starter, by its name on the relay, so put tells the
 	// empty one that holds the name, which goes as a revocation does.
 	starters map[string]*starter
@@ -199,9 +205,19 @@ type simPhone struct {
 	gone   int    // the relay request from which it gets no push, -1 while it reaches the app
 	had    bool   // whether its slot has held a copy
 	as     string // whose copy its slot last held, which a move leaves it owed an off over
+	// replaced is whether its phone took a new key since (see rekey).
+	replaced bool
+}
+
+// simAgain is a phone that registers again at its next start, the step it comes at.
+type simAgain struct {
+	p    *simPhone
+	step int
 }
 
 func (m *sim) step() {
+	m.steps++
+	m.startAgain()
 	switch k := m.rng.IntN(32); {
 	case k < 4:
 		m.guest()
@@ -285,6 +301,14 @@ func (m *sim) step() {
 		m.refuse()
 	case k == 27:
 		m.losePush()
+	case k == 28:
+		if p := m.pick(m.rng.IntN(3) > 0); p != nil {
+			m.registerAgain(p)
+		}
+	case k == 29:
+		m.rekey()
+	case k == 30:
+		m.unsavedRegistration()
 	default:
 		m.live(time.Duration(1+m.rng.IntN(20)) * time.Minute)
 	}
@@ -529,7 +553,7 @@ func (m *sim) deploy() {
 	m.live(time.Minute)
 }
 
-func (m *sim) guest() {
+func (m *sim) guest() *simPhone {
 	m.made++
 	name := fmt.Sprintf("G%d", m.made)
 	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "n" + name, DeviceName: strings.ToLower(name) + "-phone"}
@@ -543,7 +567,7 @@ func (m *sim) guest() {
 		m.t.Fatalf("claim: %d %v", code, out)
 	}
 	waitFor(m.t, func() bool { return keyDeleted(m.d, res.Invite.ID) }, "the spent key to be deleted")
-	m.register(dev, name, res.Invite.Person)
+	return m.register(dev, name, res.Invite.Person)
 }
 
 // createInvite opens an invite for name. The relay takes its starter's name before it
@@ -572,20 +596,116 @@ func (m *sim) follow(res shareResult) InviteLink {
 	return link
 }
 
-// register has a phone register with the app and open it. One the connector answers with
-// an error isn't followed: the phone would try again at its next start.
-func (m *sim) register(dev Identity, name, person string) {
+// register has a phone register with the app and open it, and returns it. One the
+// connector answers with an error isn't followed: the phone would try again at its next
+// start.
+func (m *sim) register(dev Identity, name, person string) *simPhone {
 	dv := newDevice(m.t, fmt.Sprintf("%02x", m.made))
+	p := &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1}
 	rec := m.send("coach", dev, http.MethodPost, pushPath, dv.body(true))
 	m.note("%s registers %s: %d", name, dev.DeviceID, rec.Code)
 	if rec.Code != http.StatusOK {
-		m.denied[slotOf(m.t, dv)] = &dv
-		return
+		m.mu.Lock()
+		m.denied[slotOf(m.t, dv)] = &p.device
+		m.mu.Unlock()
+		return p
 	}
 	m.send("coach", dev, http.MethodGet, "/", "")
 	m.mu.Lock()
-	m.phones = append(m.phones, &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1})
+	m.phones = append(m.phones, p)
 	m.mu.Unlock()
+	return p
+}
+
+// registerAgain has a phone that still reaches the app register again with its same key,
+// as at its next start, and open the app half the time: after push.json was lost, while an
+// off is in doubt, or with nothing changed at all.
+func (m *sim) registerAgain(p *simPhone) {
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
+	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
+	if rec.Code == http.StatusOK && m.rng.IntN(2) == 0 {
+		m.send("coach", p.dev, http.MethodGet, "/", "")
+	}
+}
+
+// startAgain has each phone due since push.json was lost register again.
+func (m *sim) startAgain() {
+	var later []simAgain
+	for _, a := range m.again {
+		switch {
+		case a.step > m.steps:
+			later = append(later, a)
+		case a.p.gone < 0 && !a.p.replaced:
+			m.registerAgain(a.p)
+		}
+	}
+	m.again = later
+}
+
+// rekey has a phone that still reaches the app take a new key, as after the app is
+// reinstalled, with no removal: the new registration takes the old one's place, and the
+// phone reads only the new key's slot (rule 1).
+func (m *sim) rekey() {
+	p := m.pick(m.rng.IntN(3) > 0)
+	if p == nil {
+		return
+	}
+	m.made++
+	q := &simPhone{phone: &phone{device: newDevice(m.t, fmt.Sprintf("%02x", m.made)), app: "coach", name: p.name, want: mailbox.KindCopy}, dev: p.dev, person: p.person, gone: -1}
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, q.device.body(true))
+	m.note("%s registers %s with a new key: %d", p.name, p.dev.DeviceID, rec.Code)
+	m.mu.Lock()
+	if rec.Code != http.StatusOK {
+		m.denied[slotOf(m.t, q.device)] = &q.device
+		m.mu.Unlock()
+		return
+	}
+	p.replaced = true
+	m.phones = append(slices.DeleteFunc(m.phones, func(o *simPhone) bool { return o == p }), q)
+	m.replaced = append(m.replaced, p)
+	delete(m.slots, slotOf(m.t, p.device))
+	m.mu.Unlock()
+	m.send("coach", q.dev, http.MethodGet, "/", "")
+}
+
+// unsavedRegistration has a phone register while push.json can't be saved: the connector
+// answers 500, though it holds the registration, and copies to it, until it stops. Then it
+// crashes, push.json saving again or not, and the phone tries again with the same key at
+// its next start.
+func (m *sim) unsavedRegistration() {
+	if _, failing := m.failing["push.json"]; !failing {
+		m.disk("push.json")
+	}
+	var p *simPhone
+	if m.rng.IntN(3) > 0 {
+		p = m.guest()
+	} else {
+		m.made++
+		p = m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	}
+	if slices.Contains(m.phones, p) {
+		return
+	}
+	m.live(time.Duration(1+m.rng.IntN(20)) * time.Minute)
+	if m.rng.IntN(2) == 0 {
+		m.disk("push.json")
+	}
+	m.note("crash")
+	m.restart(false)
+	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
+	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
+	if rec.Code != http.StatusOK {
+		return
+	}
+	m.send("coach", p.dev, http.MethodGet, "/", "")
+	slot := slotOf(m.t, p.device)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.denied, slot)
+	if p.had = m.deniedHad[slot]; p.had {
+		p.as = m.personOf(p)
+	}
+	m.phones = append(m.phones, p)
 }
 
 // pick is a phone that still reaches the app, a guest's or the owner's, or nil.
@@ -802,6 +922,7 @@ func (m *sim) restart(lost bool) {
 		for _, p := range m.phones {
 			p.had = false
 		}
+		clear(m.deniedHad)
 		// So does the order among guests: none of their copies before it counts (invariant 3).
 		for _, s := range m.slots {
 			s.landed = time.Time{}
@@ -847,12 +968,17 @@ func (m *sim) restart(lost bool) {
 }
 
 // losePush is the connector starting again with push.json lost: the phones keep the app
-// and their access, and register again at their next start (see settle).
+// and their access, and register again at their next start, each 1 to 15 steps later.
 func (m *sim) losePush() {
 	m.note("push.json is lost")
 	delete(m.failing, "push.json")
 	os.RemoveAll(filepath.Join(m.d.stateDir, "push.json"))
 	m.restart(false)
+	for _, p := range m.phones {
+		if p.gone < 0 {
+			m.again = append(m.again, simAgain{p, m.steps + 1 + m.rng.IntN(15)})
+		}
+	}
 }
 
 // loseSeqs notes the seqs the relay holds that a ledger lost its word of: every one, or
@@ -973,14 +1099,14 @@ func (m *sim) put(name, proof string, object []byte) {
 			w.lost = seq <= held && held == m.lostSeqs[name]
 			return seq <= held
 		}
-		for _, p := range m.phones {
+		for _, p := range slices.Concat(m.phones, m.replaced) {
 			if name != slotOf(m.t, p.device) {
 				continue
 			}
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
-				if man.Kind == mailbox.KindCopy && !w.stale {
+				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
 			}
@@ -990,6 +1116,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			var man mailbox.Manifest
 			if plain, err := seal.OpenManifest(dv.priv, object); err == nil && json.Unmarshal(plain, &man) == nil {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
+				m.deniedHad[name] = m.deniedHad[name] || man.Kind == mailbox.KindCopy && !w.stale
 			}
 		}
 		// An empty starter, which takes or holds its invite's name, goes as a revocation does.
@@ -1651,7 +1778,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			listed[n.(string)] = true
 		}
 		privs := map[string][]byte{}
-		for _, p := range m.phones {
+		for _, p := range slices.Concat(m.phones, m.replaced) {
 			privs[slotOf(m.t, p.device)] = p.priv
 		}
 		for slot, dv := range m.denied {
@@ -1675,7 +1802,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		// started over, a phone that lost the app is owed removed, and one the app keeps no
 		// copy for, or moved to another person since its last copy, is owed off.
 		rebuilding := m.d.pilot.box.ledger.Read().Rebuilding != nil
-		for _, p := range m.phones {
+		for _, p := range slices.Concat(m.phones, m.replaced) {
 			slot := slotOf(m.t, p.device)
 			var man mailbox.Manifest
 			plain, err := seal.OpenManifest(p.priv, f.box[slot])
@@ -1688,7 +1815,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			case rebuilding && m.unsettled[slot]:
 				// Its copy landed after the probe's answer and the settle was lost, so the
 				// rebuild doesn't know its slot landed (the redesign doc's lost-ledger residual).
-			case slices.ContainsFunc(m.phones, func(q *simPhone) bool { return q.dev.DeviceID == p.dev.DeviceID && q.key != p.key }):
+			case p.replaced:
 				// Its phone took a new key, and reads only that one's slot (rule 1).
 			default:
 				m.fail("an index drops %s's %s record, which its phone is still owed (record invariant)", p.dev.DeviceID, man.Kind)
