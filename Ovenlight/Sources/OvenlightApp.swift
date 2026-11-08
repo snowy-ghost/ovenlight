@@ -411,6 +411,24 @@ enum RootSheet: Identifiable {
     }
 }
 
+/// Whether Ovenlight comes back to the front: its first activation, and the first after each
+/// time in the background. Face ID's prompts, Control Center and the like make it inactive
+/// and active again without leaving it, and bring no return.
+struct FrontReturn {
+    private var away = true
+
+    mutating func cameBack(_ phase: ScenePhase) -> Bool {
+        switch phase {
+        case .background: away = true
+        case .active where away:
+            away = false
+            return true
+        default: break
+        }
+        return false
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var lock: LockManager
@@ -425,6 +443,7 @@ struct RootView: View {
     @State private var alertsOwed = false
     @Environment(\.requestReview) private var requestReview
     @Namespace private var launch
+    @State private var front = FrontReturn()
 
     var body: some View {
         ZStack {
@@ -460,6 +479,7 @@ struct RootView: View {
             #endif
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
+            let cameBack = front.cameBack(phase)
             switch phase {
             case .background:
                 lock.didEnterBackground()
@@ -467,6 +487,8 @@ struct RootView: View {
                 KeepWarmSession.setAway(true)
             case .active:
                 lock.willBecomeActive()
+                // Once per return to the front (`FrontReturn`).
+                guard cameBack else { break }
                 // The look this return brings registers again, and hears whether Pilot Light
                 // started or lapsed.
                 PushRegistration.shared.cameToFront()

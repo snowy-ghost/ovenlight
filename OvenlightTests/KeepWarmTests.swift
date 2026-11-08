@@ -465,6 +465,38 @@ final class CopyFetcherTests: XCTestCase {
         XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
     }
 
+    /// A fetch that fails leaves at most its own manifest's bodies beside the copy here, for its
+    /// retry: those of an earlier failed fetch, of a copy since changed, go, as Mailbox.stage
+    /// keeps only its own.
+    func testFailedFetchesLeaveOnlyTheLastOnesBodies() async throws {
+        let store = temporaryStore(self)
+        for committed in [true, false] {
+            let id = UUID()
+            if committed {
+                try serve(recipeBox)
+                let first = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+                XCTAssertEqual(first, .updated)
+            }
+            var tries: [[Answer]] = []
+            for n in 1...3 {
+                let changed = recipeBox.map { var a = $0; a.body += " (\(n))"; return a }
+                try serve(changed)
+                // The last body never comes, as over a connection that drops.
+                StubProtocol.answers.removeValue(forKey: "/__ovenlight/copy/" + sha(Data(changed[3].body.utf8)))
+                let failed = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+                XCTAssertEqual(failed, .failed)
+                tries.append(changed)
+            }
+            for earlier in tries.dropLast() {
+                for answer in earlier {
+                    XCTAssertFalse(store.hasBody(sha(Data(answer.body.utf8)), in: id), "an earlier failed fetch's body stayed (committed: \(committed))")
+                }
+            }
+            XCTAssertTrue(store.hasBody(sha(Data(tries[2][0].body.utf8)), in: id), "the last fetch's bodies stay for its retry")
+            if committed { XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count, "the copy here stays whole") }
+        }
+    }
+
     /// Only the connector's own 404 says there's no copy: any other 404 deletes nothing.
     func testOnlyTheConnectorsNotFoundDeletes() async throws {
         let store = temporaryStore(self)
@@ -3110,9 +3142,10 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// The node's own screen over a loaded live page ends the page's typing: its keyboard goes,
-    /// and keys reach nothing under the screen.
+    /// and keys reach nothing under the screen. Nor does the page raise anything under it
+    /// (`nodeCovered`, testThePageUnderTheNodesScreenRaisesNothing), until it goes.
     func testTheNodesScreenEndsTheTypingInThePageItCovers() async throws {
-        let (webView, _, _, node) = try await openScreen(body: "<input id='f'>")
+        let (webView, coordinator, _, node) = try await openScreen(body: "<input id='f'>")
         addTeardownBlock { @MainActor in node.pretend(.stop) }
         func focused() async throws -> String {
             try await webView.evaluateJavaScript("String(document.hasFocus() && document.activeElement.id)") as? String ?? ""
@@ -3122,10 +3155,15 @@ final class KeepWarmSessionTests: XCTestCase {
         for _ in 0..<30 where try await focused() != "f" { try await Task.sleep(for: .milliseconds(100)) }
         let typing = try await focused()
         XCTAssertEqual(typing, "f", "the field didn't take focus")
+        XCTAssertFalse(coordinator.nodeCovered, "covered before the node's screen")
         node.pretend(.error(ConnectionCopy.stuck))
         for _ in 0..<30 where try await focused() == "f" { try await Task.sleep(for: .milliseconds(100)) }
         let covered = try await focused()
         XCTAssertNotEqual(covered, "f", "the page under the node's screen kept its field")
+        XCTAssertTrue(coordinator.nodeCovered, "the page under the node's screen may raise its dialogs")
+        node.pretend(readyWith: StubProtocol.session())
+        for _ in 0..<30 where coordinator.nodeCovered { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(coordinator.nodeCovered, "still covered once the node's screen went")
     }
 
     /// The chrome's Can't reach alert closes once a call reaches the computer, rather than

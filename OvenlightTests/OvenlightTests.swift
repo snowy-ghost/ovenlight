@@ -477,6 +477,29 @@ final class PageOverSheetsTests: XCTestCase {
         }
     }
 
+    /// The node's screen, its sign-in for one, is Ovenlight's own: the page under it raises
+    /// nothing, and the dialog it had up goes as the screen comes, answered as if dismissed.
+    func testThePageUnderTheNodesScreenRaisesNothing() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let webView = try XCTUnwrap(coordinator.webView)
+        let frame = await FrameProbe.frame(at: "https://notes.tail1234.ts.net")
+        var answers = 0
+        coordinator.webView(webView, runJavaScriptAlertPanelWithMessage: "Hi", initiatedByFrame: frame) { answers += 1 }
+        for _ in 0..<50 where !(top.presentedViewController is UIAlertController) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(top.presentedViewController is UIAlertController, "the page's dialog didn't go up")
+        coordinator.nodeCovered = true
+        XCTAssertFalse(coordinator.isOnTop)
+        for _ in 0..<50 where top.presentedViewController != nil || answers == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(top.presentedViewController, "the page's dialog stayed over the node's screen")
+        XCTAssertEqual(answers, 1, "the dialog the node's screen took away went unanswered")
+        coordinator.webView(webView, runJavaScriptAlertPanelWithMessage: "Again", initiatedByFrame: frame) { answers += 1 }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(top.presentedViewController, "a page's dialog went over the node's screen")
+        XCTAssertEqual(answers, 2, "a dialog under the node's screen went unanswered")
+        coordinator.nodeCovered = false
+        XCTAssertTrue(coordinator.isOnTop)
+    }
+
     /// With Ovenlight inactive (the app switcher, Control Center) the privacy cover is over the
     /// pages: they are not on screen, so nothing they raise waits under it.
     func testAPageUnderThePrivacyCoverIsNotOnTop() throws {
@@ -1265,7 +1288,7 @@ final class MediaCapturePolicyTests: XCTestCase {
     }
 
     /// A camera or microphone refused in Settings would fail the page's request without a
-    /// word: Ovenlight names the one to allow, the camera first.
+    /// word: Ovenlight names the ones to allow, both when a request needs both.
     func testARefusedCameraOrMicrophoneSaysWhereToAllowIt() {
         func refused(_ type: WKMediaCaptureType, _ denied: Set<AVMediaType>) -> String? {
             MediaCapturePolicy.refusedDevice(for: type) { denied.contains($0) ? .denied : .notDetermined }
@@ -1273,7 +1296,8 @@ final class MediaCapturePolicyTests: XCTestCase {
         XCTAssertEqual(refused(.microphone, [.audio]), "Microphone")
         XCTAssertEqual(refused(.camera, [.video, .audio]), "Camera")
         XCTAssertEqual(refused(.cameraAndMicrophone, [.audio]), "Microphone")
-        XCTAssertEqual(refused(.cameraAndMicrophone, [.video, .audio]), "Camera")
+        XCTAssertEqual(refused(.cameraAndMicrophone, [.video]), "Camera")
+        XCTAssertEqual(refused(.cameraAndMicrophone, [.video, .audio]), "Camera and Microphone", "allowing the camera alone would still fail")
         XCTAssertNil(refused(.microphone, [.video]), "the camera isn't asked for")
         XCTAssertNil(refused(.cameraAndMicrophone, []), "iOS still asks")
     }
@@ -1664,12 +1688,6 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: true, voiceOver: false), 40)
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: true), 20, "VoiceOver's pill is always out over the page's top")
         XCTAssertEqual(AppChrome.bandBelowSafeArea(duo, isCopy: false, voiceOver: true), 40)
-        // The handle reaches into the page only where the status bar takes touches over it.
-        for (insets, isCopy, reaches) in [(iPhone, false, true), (iPhone, true, false), (iPhoneOnItsSide, false, true),
-                                          (duo, false, true), (EdgeInsets(top: 20, leading: 0, bottom: 0, trailing: 0), false, false)] {
-            XCTAssertEqual(AppChrome.reachesIntoPage(insets, band: AppChrome.bandBelowSafeArea(insets, isCopy: isCopy, voiceOver: false)), reaches,
-                           "\(insets) \(isCopy ? "copy" : "live")")
-        }
     }
 }
 
@@ -3240,9 +3258,36 @@ final class AppHostViewTests: XCTestCase {
         render(removed, registry: registry)
         XCTAssertNil(owner.stores[removed.id], "no view, no store, nothing attached to a node")
     }
+
+    /// VoiceOver hears the node's screen as it comes up, before a first load as over a page.
+    func testTheNodesScreenIsAnnouncedBeforeTheFirstLoad() {
+        XCTAssertEqual(NodeActionOverlay.coverStatus(app: "Coach", loadError: nil, nodeAction: .signIn,
+                                                     gateFailure: nil, pageShows: false),
+                       ConnectionCopy.signIn(toOpen: "Coach"))
+    }
+}
+
+final class FrontReturnTests: XCTestCase {
+    /// A locked return does its work once: Face ID's prompt makes Ovenlight inactive and active
+    /// again without leaving it.
+    func testOnlyTheFirstActivationAndTheFirstAfterTheBackgroundAreReturns() {
+        var front = FrontReturn()
+        let phases: [ScenePhase] = [.inactive, .active, .inactive, .active, .background, .inactive, .active, .inactive, .active]
+        XCTAssertEqual(phases.map { front.cameBack($0) }, [false, true, false, false, false, false, true, false, false])
+    }
 }
 
 final class AppLoadGateTests: XCTestCase {
+    /// A stuck node's screen covers the page, as sign-in's and approval's do, and no waiting
+    /// gets past it, so a look for the computer stops there.
+    func testALookForTheComputerStopsUnderTheNodesScreen() {
+        XCTAssertEqual(AppLoadGate.liveLook(.failed(ConnectionCopy.stuck), online: true), .stop)
+        XCTAssertEqual(AppLoadGate.liveLook(.failed(ConnectionCopy.stuck), online: false), .stop)
+        XCTAssertEqual(AppLoadGate.liveLook(.awaitingApproval, online: true), .stop)
+        XCTAssertEqual(AppLoadGate.liveLook(.failed("Couldn't connect"), online: true), .wait, "another failure starts again")
+        XCTAssertEqual(AppLoadGate.liveLook(.ready, online: true), .probe)
+    }
+
     /// Only busy time counts toward giving up: a slow sign-in or approval, which waits for the
     /// owner, or a late Try Again on a failed node, doesn't end on Can't Reach once the node
     /// starts again.

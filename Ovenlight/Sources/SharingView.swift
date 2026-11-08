@@ -11,15 +11,22 @@ enum OwnerAuth {
     /// The prompt is up. It makes Ovenlight inactive, which is no reason for the privacy
     /// cover over the sheet that asked.
     private(set) static var isAsking = false
+    /// Face ID or the passcode, for `reason`; tests replace it.
+    static var evaluate: (String) async throws -> Bool = {
+        try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: $0)
+    }
 
+    /// One prompt at a time: a second tap while it's up asks nothing and does nothing, so a
+    /// change shows it's under way only once the owner said yes.
     static func confirm(_ reason: String) async -> Bool {
+        guard !isAsking else { return false }
         isAsking = true
         defer {
             isAsking = false
             OverlayPresenter.ownerAuthEnded()
         }
         do {
-            return try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            return try await evaluate(reason)
         } catch {
             return LockManager.isPasscodeNotSet(error)
         }
@@ -378,6 +385,8 @@ struct SharingAppView: View {
     /// A review invite, which a stray swipe would cancel with the review under way.
     @State private var cancelingReview: AdminInvite?
     @State private var error: String?
+    /// The Remove or Cancel Invite under way, said in the bar while the rows' actions wait for it.
+    @State private var working: String?
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
@@ -469,14 +478,18 @@ struct SharingAppView: View {
                                 GuestPersonRow(name: person.name, detail: person.summary(since: machine.guests.openedSince))
                             }
                             .swipeActions {
-                                // Not destructive, so the row stays while the confirmation asks.
-                                Button("Remove") { removing = person }
-                                    .tint(.red)
-                                Button("Add Device") { compose(.person(person)) }.tint(.accentColor)
+                                if working == nil {
+                                    // Not destructive, so the row stays while the confirmation asks.
+                                    Button("Remove") { removing = person }
+                                        .tint(.red)
+                                    Button("Add Device") { compose(.person(person)) }.tint(.accentColor)
+                                }
                             }
                             .contextMenu {
-                                Button("Add a Device for \(person.name)", systemImage: "plus.rectangle.on.rectangle") { compose(.person(person)) }
-                                Button(SharingCopy.remove(person.name, from: app.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
+                                if working == nil {
+                                    Button("Add a Device for \(person.name)", systemImage: "plus.rectangle.on.rectangle") { compose(.person(person)) }
+                                    Button(SharingCopy.remove(person.name, from: app.name), systemImage: "person.fill.xmark", role: .destructive) { removing = person }
+                                }
                             }
                         }
                     } header: {
@@ -488,11 +501,11 @@ struct SharingAppView: View {
                             ForEach(invites) { invite in
                                 GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
                                     .swipeActions {
-                                        if invite.state == AdminInvite.sent, invite.review == true {
+                                        if working == nil, invite.state == AdminInvite.sent, invite.review == true {
                                             // Not destructive, so the row stays while the owner answers.
                                             Button("Cancel Invite") { cancelingReview = invite }
                                                 .tint(.red)
-                                        } else if invite.state == AdminInvite.sent {
+                                        } else if working == nil, invite.state == AdminInvite.sent {
                                             Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
                                         }
                                     }
@@ -530,7 +543,14 @@ struct SharingAppView: View {
         .navigationTitle(app?.name ?? "App")
         .announcing(error)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await sharing.refresh(apps: registry.apps) }
+        .toolbar {
+            if let working { ToolbarItem(placement: .topBarTrailing) { WorkingIndicator(working) } }
+        }
+        // A failed change's words go as the refresh starts: a refresh that fails says so itself.
+        .refreshable {
+            error = nil
+            await sharing.refresh(apps: registry.apps)
+        }
         .task { await sharing.refreshIfStale(apps: registry.apps) }
         .sheet(item: $composing) { InviteComposer(machine: $0.machine, app: $0.app, target: $0.target) }
         .alert(removalTitle, isPresented: Binding(
@@ -550,30 +570,31 @@ struct SharingAppView: View {
     }
 
     private func remove(_ person: GuestPerson) async {
-        guard let machine, await OwnerAuth.confirm(SharingCopy.remove(person.name, from: app?.name)) else { return }
-        guard let client = sharing.client(for: machine) else {
-            error = AdminError.unreachable.message
-            return
-        }
-        defer { client.session.finishTasksAndInvalidate() }
-        do {
-            error = try await client.removeGuest(person, app: slug).errors?.first
-        } catch {
-            self.error = AdminError.message(for: error)
-        }
-        await sharing.refresh(apps: registry.apps)
+        guard working == nil, await OwnerAuth.confirm(SharingCopy.remove(person.name, from: app?.name)) else { return }
+        await change("Removing") { try await $0.removeGuest(person, app: slug).errors?.first }
     }
 
     private func cancel(_ invite: AdminInvite) async {
-        guard let machine else { return }
+        await change("Canceling") { client in
+            _ = try await client.cancelInvite(invite.id)
+            return nil
+        }
+    }
+
+    /// One change at a time: its error, or none, then the page as it is now.
+    private func change(_ label: String, _ work: (AdminClient) async throws -> String?) async {
+        guard let machine, working == nil else { return }
         guard let client = sharing.client(for: machine) else {
             error = AdminError.unreachable.message
             return
         }
-        defer { client.session.finishTasksAndInvalidate() }
+        working = label
+        defer {
+            working = nil
+            client.session.finishTasksAndInvalidate()
+        }
         do {
-            _ = try await client.cancelInvite(invite.id)
-            error = nil
+            error = try await work(client)
         } catch {
             self.error = AdminError.message(for: error)
         }
@@ -686,7 +707,7 @@ struct InviteComposer: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(working) }
                     ToolbarItem(placement: .confirmationAction) {
                         if working {
-                            ProgressView()
+                            WorkingIndicator("Creating the invite")
                         } else if case .person(let person) = target {
                             Button("Create") { Task { await create(person) } }
                         } else {
@@ -750,7 +771,7 @@ struct InviteComposer: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if working {
-                    ProgressView()
+                    WorkingIndicator("Creating the invite")
                 } else {
                     Button("Create") { Task { await create(group: true) } }
                         .disabled(InviteLink.guestName(groupName) == nil)
@@ -778,10 +799,9 @@ struct InviteComposer: View {
             fail(ConnectionCopy.notConnected)
             return
         }
-        // From the first tap, so a second one during Face ID can't make a second invite.
+        guard await OwnerAuth.confirm("Share \(app.name) with \(who)") else { return }
         working = true
         defer { working = false }
-        guard await OwnerAuth.confirm("Share \(app.name) with \(who)") else { return }
         guard let client = OwnerSharing.shared.client(for: machine) else {
             fail(AdminError.unreachable.message)
             return
@@ -1065,6 +1085,8 @@ private struct FeedbackDetail: View {
     let machine: OwnerSharing.Machine
     let item: AdminFeedback
     @ObservedObject var shots: ScreenshotCache
+    /// Each Try Again, so the page's own load runs again and goes with the page.
+    @State private var attempt = 0
 
     var body: some View {
         ScrollView {
@@ -1084,9 +1106,12 @@ private struct FeedbackDetail: View {
                 .foregroundStyle(Color.secondaryText)
                 if item.hasScreenshot {
                     if shots.failed(item.id, .screen) {
-                        Text("Couldn’t load the screenshot.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondaryText)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Couldn’t load the screenshot.")
+                                .font(.footnote)
+                                .foregroundStyle(Color.secondaryText)
+                            Button("Try Again") { attempt += 1 }
+                        }
                     } else if let image = shots.image(item.id, .screen) ?? shots.image(item.id, .thumbnail) {
                         // The list's thumbnail, the same shape, until the sharp one arrives.
                         Image(uiImage: image)
@@ -1106,7 +1131,7 @@ private struct FeedbackDetail: View {
         .ovenlightGroupedBackground()
         .navigationTitle(machine.apps.first { $0.slug == item.app }?.name ?? item.app)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await shots.load(item.id, .screen, from: machine) }
+        .task(id: attempt) { await shots.load(item.id, .screen, from: machine) }
         // Screen-sized images are big: only the open one is kept.
         .onDisappear { shots.drop(item.id, .screen) }
     }
@@ -1137,6 +1162,20 @@ final class ScreenshotCache: ObservableObject {
     /// Oldest first.
     private var thumbnails: [Key] = []
     private var loading: Set<Key> = []
+    /// Loads under way that a page asked for again after the one that started them went.
+    private var wanted: Set<Key> = []
+    /// A screenshot's bytes from its computer, nil when they couldn't be fetched.
+    private let fetch: (String, OwnerSharing.Machine) async -> Data?
+
+    init(fetch: @escaping (String, OwnerSharing.Machine) async -> Data? = ScreenshotCache.screenshot) {
+        self.fetch = fetch
+    }
+
+    private static func screenshot(_ id: String, from machine: OwnerSharing.Machine) async -> Data? {
+        guard let client = OwnerSharing.shared.client(for: machine) else { return nil }
+        defer { client.session.finishTasksAndInvalidate() }
+        return try? await client.screenshot(id)
+    }
 
     func image(_ id: String, _ size: Size) -> UIImage? { images[Key(id: id, size: size)] }
 
@@ -1144,23 +1183,28 @@ final class ScreenshotCache: ObservableObject {
 
     func drop(_ id: String, _ size: Size) {
         images[Key(id: id, size: size)] = nil
+        wanted.remove(Key(id: id, size: size))
     }
 
     func load(_ id: String, _ size: Size, from machine: OwnerSharing.Machine) async {
         let key = Key(id: id, size: size)
-        guard images[key] == nil, !loading.contains(key) else { return }
-        guard let client = OwnerSharing.shared.client(for: machine) else {
-            failures.insert(key)
+        guard images[key] == nil else { return }
+        guard !loading.contains(key) else {
+            wanted.insert(key)
             return
         }
         loading.insert(key)
         failures.remove(key)
         defer {
             loading.remove(key)
-            client.session.finishTasksAndInvalidate()
+            wanted.remove(key)
         }
-        let data = try? await client.screenshot(id)
-        guard let image = await Task.detached(operation: { data.flatMap { Screenshot.image(from: $0, maxPixels: size.rawValue) } }).value else {
+        let data = await fetch(id, machine)
+        let image = await Task.detached(operation: { data.flatMap { Screenshot.image(from: $0, maxPixels: size.rawValue) } }).value
+        // A page that went cancels its load: nothing kept, and nothing failed to show when it's
+        // back, unless a page asked for it again meanwhile.
+        guard !Task.isCancelled || wanted.contains(key) else { return }
+        guard let image else {
             failures.insert(key)
             return
         }

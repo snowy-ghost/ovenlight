@@ -1969,6 +1969,69 @@ final class FeedbackTests: XCTestCase {
         await capped.value
     }
 
+    /// A page opened again while the cancelled load of the one before is still out gets its
+    /// screenshot from that load. One that went keeps nothing, marks nothing failed, and leaves
+    /// the next load free to fetch.
+    @MainActor
+    func testAScreenshotAskedForAgainComesFromTheLoadStillOut() async throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        }.pngData())
+        var replies: [CheckedContinuation<Data?, Never>] = []
+        let shots = ScreenshotCache { _, _ in await withCheckedContinuation { replies.append($0) } }
+        let machine = OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [])
+        func open(_ count: Int) async -> Task<Void, Never> {
+            let page = Task { await shots.load("f1", .screen, from: machine) }
+            while replies.count < count { await Task.yield() }
+            return page
+        }
+
+        let gone = await open(1)
+        gone.cancel()
+        await shots.load("f1", .screen, from: machine)
+        replies[0].resume(returning: png)
+        await gone.value
+        XCTAssertNotNil(shots.image("f1", .screen), "the page open now")
+
+        shots.drop("f1", .screen)
+        let closed = await open(2)
+        closed.cancel()
+        await shots.load("f1", .screen, from: machine)
+        shots.drop("f1", .screen)
+        replies[1].resume(returning: png)
+        await closed.value
+        XCTAssertNil(shots.image("f1", .screen), "opened again and gone again")
+        XCTAssertFalse(shots.failed("f1", .screen))
+
+        let next = await open(3)
+        replies[2].resume(returning: png)
+        await next.value
+        XCTAssertNotNil(shots.image("f1", .screen))
+    }
+
+    /// One Face ID prompt at a time: a second tap while it's up asks nothing and does nothing,
+    /// so each change can show it's under way only once the owner said yes.
+    @MainActor
+    func testASecondOwnerConfirmWhileOneAsksIsRefused() async {
+        let evaluate = OwnerAuth.evaluate
+        defer { OwnerAuth.evaluate = evaluate }
+        var asked = 0
+        var answer: CheckedContinuation<Bool, Never>?
+        OwnerAuth.evaluate = { _ in
+            asked += 1
+            if asked > 1 { return true }
+            return await withCheckedContinuation { answer = $0 }
+        }
+        let first = Task { await OwnerAuth.confirm("Remove Sam") }
+        while answer == nil { await Task.yield() }
+        let second = await OwnerAuth.confirm("Remove Sam")
+        answer?.resume(returning: true)
+        let confirmed = await first.value
+        XCTAssertEqual([confirmed, second], [true, false])
+        XCTAssertEqual(asked, 1)
+    }
+
     func testScreenshotsAreDecodedSmall() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

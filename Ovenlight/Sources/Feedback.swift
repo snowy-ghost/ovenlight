@@ -171,7 +171,7 @@ struct FeedbackSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if sending {
-                        ProgressView()
+                        WorkingIndicator("Sending")
                     } else {
                         Button("Send") { Task { await send() } }.disabled(!canSend)
                     }

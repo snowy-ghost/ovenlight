@@ -128,7 +128,7 @@ struct SharingPeopleList: View {
             if editMode.isEditing {
                 ToolbarItem(placement: .bottomBar) {
                     if working {
-                        ProgressView()
+                        WorkingIndicator("Removing")
                     } else {
                         Button("Remove", role: .destructive) { removing = Array(selection) }
                             .tint(.red)
@@ -137,7 +137,10 @@ struct SharingPeopleList: View {
                 }
             }
         }
-        .refreshable { await sharing.refresh(apps: registry.apps) }
+        .refreshable {
+            error = nil
+            await sharing.refresh(apps: registry.apps)
+        }
         .task { await sharing.refreshIfStale(apps: registry.apps) }
         .animation(.default, value: sharing.machines)
         // Whoever left the list (removed elsewhere, say) can't stay selected.
@@ -233,6 +236,8 @@ struct SharingPersonView: View {
     @State private var removing: Removal?
     @State private var moving: Moving?
     @State private var working = false
+    /// Said and shown while a removal is under way.
+    private static let removalLabel = "Removing"
     @State private var error: String?
 
     /// A device "This Is Someone Else" moves, and when it joined when they have several, with
@@ -323,7 +328,7 @@ struct SharingPersonView: View {
                 }
                 Section {
                     if working {
-                        HStack { Spacer(); ProgressView(); Spacer() }
+                        HStack { Spacer(); WorkingIndicator(Self.removalLabel, announces: false); Spacer() }
                     } else {
                         if devices.count == 1, let device = devices.first?.first?.deviceId, machine.guests.canMove(devices[0]) {
                             Button(SharingCopy.thisIsSomeoneElse) { moving = Moving(machine: machine, person: person, deviceID: device) }
@@ -342,8 +347,13 @@ struct SharingPersonView: View {
         .ovenlightGroupedBackground()
         .navigationTitle(person?.name ?? "")
         .announcing(error)
+        // The page says it, since the row with the spinner may be scrolled off and not built.
+        .announcing(working ? Self.removalLabel : nil)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await sharing.refresh(apps: registry.apps) }
+        .refreshable {
+            error = nil
+            await sharing.refresh(apps: registry.apps)
+        }
         // A person whose only device moved is gone from the list: back to it.
         .sheet(item: $moving, onDismiss: { if person == nil, error == nil { dismiss() } }) { moving in
             MoveDeviceSheet(machine: moving.machine, person: moving.person, deviceID: moving.deviceID, joined: moving.joined) {
@@ -535,7 +545,7 @@ struct MoveDeviceSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button(done ? "Done" : "Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if working {
-                        ProgressView()
+                        WorkingIndicator("Moving")
                     } else {
                         Button(SharingCopy.move) { Task { await move() } }
                             .disabled(target == nil || done)
@@ -550,10 +560,9 @@ struct MoveDeviceSheet: View {
     private func move() async {
         guard let target, !working, !done else { return }
         error = nil
-        // From the first tap, so a second one during Face ID can't move it twice.
+        guard await OwnerAuth.confirm("Move \(SharingCopy.device(of: person.name, joined: joined)) to \(chosen?.name ?? trimmed)") else { return }
         working = true
         defer { working = false }
-        guard await OwnerAuth.confirm("Move \(SharingCopy.device(of: person.name, joined: joined)) to \(chosen?.name ?? trimmed)") else { return }
         guard let client = OwnerSharing.shared.client(for: machine) else {
             error = AdminError.unreachable.message
             return

@@ -405,6 +405,7 @@ struct Mailbox: Sendable {
         let sizes = Dictionary(copy.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
         let missing = sizes.filter { !store.hasBody($0.key, in: storeID) }
         guard missing.keys.allSatisfy({ sealed[$0] != nil }) else { return false }
+        store.collect(storeID, keeping: copy)
         return await CopyFetcher.fetchBodies(missing) { hash, size in
             guard let entry = sealed[hash], let object = await fetch(entry.chunk, size),
                   let body = try? MailboxSeal.openBody(object, key: entry.key) else { return false }

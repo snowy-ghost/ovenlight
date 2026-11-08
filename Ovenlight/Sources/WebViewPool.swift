@@ -1842,7 +1842,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if settings, let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         }
         let alert = UIAlertController(title: "Ovenlight Can’t Use the \(device)",
-                                      message: "Allow it in Settings, then try again in \(app.name).", preferredStyle: .alert)
+                                      message: "Allow access in Settings, then try again in \(app.name).", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Not Now", style: .cancel) { _ in answer(false) })
         alert.addAction(UIAlertAction(title: "Open Settings", style: .default) { _ in answer(true) })
         raised = alert
@@ -1938,16 +1938,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     // MARK: Downloads
 
-    /// Nothing downloads while this page is kept off screen or under a sheet of Ovenlight's
-    /// either, or with Ovenlight away or locked (a script's `a.click()` would start one under
-    /// another app), or once the person stopped its dialogs. The page's own share sheet and
+    /// Nothing downloads while this page is kept off screen or under a sheet of Ovenlight's or
+    /// the node's screen either, or with Ovenlight away or locked (a script's `a.click()` would
+    /// start one under another app), or once the person stopped its dialogs. The page's own share sheet and
     /// dialogs are no cover: a burst's later files come, as on Android. Past
     /// `DownloadPolicy.hasRoom` the download is refused here, before WebKit starts it: one
     /// refused later never ends, and each holds a process assertion, so a page downloading
     /// without end got Ovenlight killed. One agreed to counts under way from then on (see
     /// `AgreedDownloads`). One the person started and the policy refused says so.
     private func mayDownload(_ url: URL, from source: URL?, tapped: Bool) -> Bool {
-        guard isOnScreen, let top = topController, isOnTop || top is ShareSheet || top === pageDialog,
+        guard isOnScreen, !nodeCovered, let top = topController, isOnTop || top is ShareSheet || top === pageDialog,
               !dialogs.stopped else { return false }
         if DownloadPolicy.hasRoom(underWay: downloads.count + agreed.count, waiting: WebViewPool.shared.waitingDownloads[app.id]?.count ?? 0),
            DownloadPolicy.allows(url: url, from: source, appURL: app.startURL) {
@@ -1999,7 +1999,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): download failed: \(error.localizedDescription, privacy: .public)")
+        // Not the error's words, which can quote the file's name.
+        let ns = error as NSError
+        Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): download failed: \(ns.domain, privacy: .public) \(ns.code)")
         // None after `stop()`, which cancelled them all.
         guard let failed = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         if let file = failed.file { DownloadPolicy.removeFolder(of: file) }
@@ -2194,10 +2196,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         (controller as? ShareSheet)?.wasPresented()
     }
 
+    /// The node's screen (`NodeActionOverlay`) is over this page, Ovenlight's own as its sheets
+    /// are: the page raises nothing under it, and as it comes, the page's dialog goes, answered
+    /// as if dismissed, and so does its video's full screen.
+    var nodeCovered = false {
+        didSet {
+            guard nodeCovered, !oldValue else { return }
+            pageDialog?.dismiss(animated: true)
+            webView?.closeAllMediaPresentations(completionHandler: nil)
+        }
+    }
+
     /// This page is the screen's top: on screen, and no sheet of Ovenlight's, dialog or Safari
-    /// view covers it.
+    /// view, nor the node's screen, covers it.
     var isOnTop: Bool {
-        guard isOnScreen, let webView, let top = topController else { return false }
+        guard !nodeCovered, isOnScreen, let webView, let top = topController else { return false }
         return webView.isDescendant(of: top.view)
     }
 
@@ -2459,13 +2472,19 @@ extension WKSecurityOrigin {
 /// them) and every other origin get WebKit's prompt. Nothing gets either while Ovenlight
 /// is locked, while the page is kept off screen, or once the person stopped its dialogs.
 enum MediaCapturePolicy {
-    /// The device the person refused Ovenlight in Settings that this request needs, camera
-    /// first; nil when iOS would still ask, or already allows it.
+    /// The devices the person refused Ovenlight in Settings that this request needs, both when
+    /// it needs both, so allowing one doesn't leave the other to fail it; nil when iOS would
+    /// still ask, or already allows them.
     static func refusedDevice(for type: WKMediaCaptureType,
                               status: (AVMediaType) -> AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for:)) -> String? {
-        if type != .microphone, status(.video) == .denied { return "Camera" }
-        if type != .camera, status(.audio) == .denied { return "Microphone" }
-        return nil
+        let camera = type != .microphone && status(.video) == .denied
+        let microphone = type != .camera && status(.audio) == .denied
+        switch (camera, microphone) {
+        case (true, true): return "Camera and Microphone"
+        case (true, false): return "Camera"
+        case (false, true): return "Microphone"
+        case (false, false): return nil
+        }
     }
 
     /// `origin`: the asking frame's, nil when WebKit's can't be read.
