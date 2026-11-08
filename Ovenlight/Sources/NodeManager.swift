@@ -321,8 +321,8 @@ final class MembershipNode: ObservableObject {
     var closeNode: (TailscaleNode) async throws -> Void = { try await $0.close() }
     /// Brings a node up (`waitUntilUp`); tests replace it.
     var bringUp: (TailscaleNode) async throws -> Void = { try await $0.up() }
-    /// The time, for `StaleNode`; tests replace it.
-    var now: () -> Date = { .now }
+    /// The time, for `StaleNode`'s spacing; tests replace it.
+    var now: () -> ContinuousClock.Instant = { .now }
     /// Whether Ovenlight is in front, for `StaleNode`: never while testing, unless the test says
     /// so.
     var isInFront: @MainActor () -> Bool = { !NodeManager.isRunningTests && UIApplication.shared.applicationState == .active }
@@ -413,14 +413,16 @@ final class MembershipNode: ObservableObject {
 
     /// Tries again, after a failure or from Reconnect. One at a time, so a second tap adds
     /// nothing to a restart under way. Never the owner's during a Sign Out, whose removals
-    /// and logout go through the node it has.
-    func restart() async {
+    /// and logout go through the node it has. False when it refuses.
+    @discardableResult
+    func restart() async -> Bool {
         guard !state.isStuck, !restarting, !forgetting,
-              !(isOwner && NodeManager.signingOut) else { return }
+              !(isOwner && NodeManager.signingOut) else { return false }
         restarting = true
         defer { restarting = false }
         await stop()
         await start()
+        return true
     }
 
     /// Starts the node unless it is running, after any start or stop under way, waiting for
@@ -707,11 +709,7 @@ final class MembershipNode: ObservableObject {
                     }
                 }
                 send(status.event)
-                let outOfMapPoll = state == .ready && status.backendState == "Running" && status.selfNode?.online == false
-                if stale.polled(outOfMapPoll: outOfMapPoll, canHear: canHear, now: now()) {
-                    await logStaleRestart("out of its map poll", host: nil)
-                    Task { await restart() }
-                }
+                checkStale(status)
                 if isOwner {
                     watchOwnerLogin(status)
                 } else {
@@ -870,7 +868,6 @@ final class MembershipNode: ObservableObject {
     func canReach(_ app: WebApp) async -> Reach {
         guard state == .ready, let session = session() else { return .unreachable }
         let host = Discovery.normalizedHost(app.host)
-        let asked = now()
         let reach: Reach
         if isOwner {
             guard let url = URL(string: OvenlightManifest.path, relativeTo: app.startURL)?.absoluteURL else { return .unreachable }
@@ -885,28 +882,36 @@ final class MembershipNode: ObservableObject {
         answers?[host] = reach != .unreachable
         // Look again in a minute, as after any look that missed a host.
         if reach == .unreachable { lastProbeMissed = true }
-        if state == .ready, stale.probed(host, answered: reach != .unreachable, listedOffline: isListedOffline(host),
-                                         canHear: canHear, asked: asked, now: now()) {
-            await logStaleRestart("its computer stopped answering", host: host)
-            await restart()
-        }
         return reach
     }
 
-    /// In front with a network: only then does a computer's silence, or the node's, say anything.
-    private var canHear: Bool { isInFront() && NetworkPath.shared.isSatisfied }
+    /// A ready node's poll: one out of its map poll for a minute, in front with a network, restarts
+    /// (see `StaleNode`).
+    private func checkStale(_ status: TailnetStatus) {
+        let outOfMapPoll = state == .ready && status.backendState == "Running" && status.selfNode?.online == false
+        let canHear = isInFront() && NetworkPath.shared.isSatisfied
+        if stale.polled(outOfMapPoll: outOfMapPoll, canHear: canHear, now: now()) { Task { await restartStale() } }
+    }
 
     /// Each time Ovenlight comes back to the front (see `StaleNode`).
     func cameToFront() { stale.cameToFront() }
 
-    /// What the node's status said as a stale restart began, so the next one shows whether the
-    /// map poll had ended or the path to the computer had broken. Names and the relay hashed.
-    private func logStaleRestart(_ why: String, host: String?) async {
+    /// Restarts a stale node, and logs what its status said as the restart began, so the next one
+    /// shows whether the map poll had ended or the path to its computers had broken: each
+    /// computer's relay and last handshake, names and relays hashed. A refused restart takes no
+    /// turn.
+    private func restartStale() async {
         let data = try? await node?.statusJSON()
         let signs = data.flatMap { try? JSONDecoder().decode(StaleSigns.self, from: $0.shallowJSON()) }
-        let peer = host.flatMap { host in signs?.peers?.values.first { Discovery.normalizedHost($0.dnsName ?? "") == host } }
-        let handshake = StaleSigns.age(of: peer?.lastHandshake, now: .now).map { "\($0) s ago" } ?? "none"
-        log.notice("\(self.id, privacy: .private(mask: .hash)): stale, \(why, privacy: .public), restarting the node. In its map poll: \(signs?.me?.online ?? false, privacy: .public), health warnings: \(signs?.health?.count ?? 0, privacy: .public), computer \(host ?? "-", privacy: .private(mask: .hash)): relay \(peer?.relay ?? "-", privacy: .private(mask: .hash)), handshake \(handshake, privacy: .public)")
+        let hosts = probeHosts
+        guard await restart() else { return }
+        stale.restarted(now: now())
+        log.notice("\(self.id, privacy: .private(mask: .hash)): stale, out of its map poll, restarted the node. In its map poll: \(signs?.me?.online ?? false, privacy: .public), health warnings: \(signs?.health?.count ?? 0, privacy: .public)")
+        for host in hosts {
+            let peer = signs?.peers?.values.first { Discovery.normalizedHost($0.dnsName ?? "") == host }
+            let handshake = StaleSigns.age(of: peer?.lastHandshake, now: .now).map { "\($0) s ago" } ?? "none"
+            log.notice("\(self.id, privacy: .private(mask: .hash)): computer \(host, privacy: .private(mask: .hash)): relay \(peer?.relay ?? "-", privacy: .private(mask: .hash)), handshake \(handshake, privacy: .public)")
+        }
     }
 
     #if DEBUG
@@ -924,6 +929,12 @@ final class MembershipNode: ObservableObject {
 
     /// For tests: the tailnet as `status` lists it.
     func pretend(status: TailnetStatus?) { self.status = status }
+
+    /// For tests: a poll that read `status`, as far as `StaleNode` goes.
+    func pretend(polled status: TailnetStatus) {
+        self.status = status
+        checkStale(status)
+    }
 
     /// For tests: sessions made from now on go to `protocols`, and with nil, there are none.
     func pretend(sessionsThrough protocols: [AnyClass]?) {
@@ -1203,61 +1214,30 @@ struct PeerAbsence {
     }
 }
 
-/// A ready node that may hold a stale view of its network: a computer that moved while iOS
-/// suspended Ovenlight, or a map poll that ended and hasn't come back, which only a restart
-/// cures. Nothing in the node's status tells stale from off, so the restarts are bounded: one
-/// per app host per stay in front, until it answers, and one per node every `spacing`. Only
-/// while Ovenlight is in front with a network (`canHear`): a dead network or the background
-/// says nothing. An asleep computer that a live poll lists offline never restarts one.
+/// A ready node out of its map poll, which only a restart cures: one that ended and hasn't come
+/// back, leaving its computers listed as they were. Nothing in the node's status tells that from
+/// a slow return, so the restarts are bounded: a minute out of the poll, only while Ovenlight is
+/// in front with a network (`canHear`), and one per node every `spacing`, counted from a restart
+/// that ran.
 struct StaleNode {
-    /// A host missing every probe this long restarts the node: under the gate's 10 s
-    /// `AppLoadGate.reachTimeout`, which waits for the restart rather than giving up.
-    static let missLimit: TimeInterval = 8
     /// Polls in a row out of the map poll, a minute at the ready node's poll of 10 seconds.
     static let outOfPollLimit = 6
-    static let spacing: TimeInterval = 600
-    private var lastRestart: Date?
-    private var missedSince: [String: Date] = [:]
-    private var tried: Set<String> = []
+    static let spacing: Duration = .seconds(600)
+    private var lastRestart: ContinuousClock.Instant?
     private var outOfPoll = 0
 
-    /// Records a probe of `host` asked at `asked`; true when the node should restart.
-    mutating func probed(_ host: String, answered: Bool, listedOffline: Bool, canHear: Bool, asked: Date, now: Date) -> Bool {
-        if answered { tried.remove(host) }
-        guard !answered, !listedOffline, canHear else {
-            missedSince[host] = nil
-            return false
-        }
-        let since = missedSince[host] ?? asked
-        missedSince[host] = since
-        guard now.timeIntervalSince(since) >= Self.missLimit, !tried.contains(host), mayRestart(now) else { return false }
-        tried.insert(host)
-        return true
-    }
-
     /// Records a poll of a ready node; true when the node should restart.
-    mutating func polled(outOfMapPoll: Bool, canHear: Bool, now: Date) -> Bool {
+    mutating func polled(outOfMapPoll: Bool, canHear: Bool, now: ContinuousClock.Instant) -> Bool {
         outOfPoll = outOfMapPoll && canHear ? outOfPoll + 1 : 0
-        guard outOfPoll >= Self.outOfPollLimit, mayRestart(now) else { return false }
-        return true
+        return outOfPoll >= Self.outOfPollLimit && lastRestart.map { now - $0 >= Self.spacing } ?? true
     }
 
-    mutating func cameToFront() {
-        tried = []
-        missedSince = [:]
-        outOfPoll = 0
-    }
+    /// A restart `polled` asked for ran: the next waits `spacing`.
+    mutating func restarted(now: ContinuousClock.Instant) { lastRestart = now }
 
-    mutating func nodeStarted() {
-        missedSince = [:]
-        outOfPoll = 0
-    }
+    mutating func cameToFront() { outOfPoll = 0 }
 
-    private mutating func mayRestart(_ now: Date) -> Bool {
-        guard lastRestart.map({ now.timeIntervalSince($0) >= Self.spacing }) ?? true else { return false }
-        lastRestart = now
-        return true
-    }
+    mutating func nodeStarted() { outOfPoll = 0 }
 }
 
 /// The parts of the node's status a stale restart logs (see `StaleNode`).

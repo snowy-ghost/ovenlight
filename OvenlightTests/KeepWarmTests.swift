@@ -3489,10 +3489,10 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.backLive, back, "the page was said to be live again")
     }
 
-    /// A stale node, its computer listed online and missing every probe, restarts before the
-    /// gate's 10 seconds give up, Connecting all the while, and the app opens through the fresh
-    /// node with no Try Again.
-    func testAStaleNodeOpensTheAppOnceRestarted() async throws {
+    /// A computer listed offline by a map poll that ended: the node, out of its poll for a
+    /// minute in front, restarts, and the app behind Can't Reach opens through the fresh node
+    /// with no Try Again.
+    func testAComputerListedOffByAStaleMapOpensOnceTheNodeRestarts() async throws {
         // A guest's app, whose route names its membership's node, which restarts with no network.
         let nodes = NodeManager.shared
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley",
@@ -3503,24 +3503,30 @@ final class KeepWarmSessionTests: XCTestCase {
         let node = try XCTUnwrap(nodes.guests[membership.id])
         var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!)
         app.membershipID = membership.id
-        // Four times the gate's clock: the node's 8 seconds pass in 2.
-        let opened = Date.now
-        node.now = { opened + Date.now.timeIntervalSince(opened) * 4 }
+        // Its network has listed a peer online, so its listing one offline is believed.
+        UserDefaults.standard.set(true, forKey: "onlineReported.\(membership.id)")
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "onlineReported.\(membership.id)") }
         node.isInFront = { true }
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
         computerAway(node)
-        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Self":{"Online":true},"Peer":{"p0":{"DNSName":"\#(appHost).","Online":true}}}"#.utf8)))
+        let stale = try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"Running","Self":{"Online":false},"Peer":{"p0":{"DNSName":"\#(appHost).","Online":false}}}"#.utf8)))
+        node.pretend(status: stale)
         let (coordinator, _, _) = page(of: app, through: node)
         defer { coordinator.stop() }
         coordinator.openGate()
-        for _ in 0..<120 where node.state == .ready { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<50 where coordinator.gate != .unreachable { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.gate, .unreachable, "a computer listed offline shows Can't Reach at once")
+        for _ in 1...StaleNode.outOfPollLimit { node.pretend(polled: stale) }
+        for _ in 0..<50 where node.state == .ready { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertNotEqual(node.state, .ready, "the stale node never restarted")
-        XCTAssertTrue(coordinator.gate.headsForLive, "\(coordinator.gate) before the restart")
-        // The fresh node starts, and comes up as one that reaches the computer.
+        // The fresh node starts, and comes up with its computer listed and answering.
         for _ in 0..<100 where !node.isRunning { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(node.isRunning, "the fresh node never started")
         await node.stop()
         computerBack(node)
-        for _ in 0..<50 where coordinator.gate != .ready { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<100 where coordinator.gate != .ready { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(coordinator.gate, .ready, "the app didn't open through the fresh node")
     }
 
