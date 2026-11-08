@@ -163,7 +163,8 @@ type sim struct {
 // went on the room kept for revocations.
 type simPut struct {
 	at                    time.Time
-	clock                 time.Time // the computer's clock as it went, which the connector's waits run by
+	clock                 time.Time     // the computer's clock as it went, which the connector's waits run by
+	back                  time.Duration // how far the clock had been set back in all as it went (see sim.back)
 	slot, who, kind, mode string
 	guest                 bool
 	cost, left            int
@@ -1087,7 +1088,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.proof, m.reading, m.probed = proof, simReading{}, map[time.Time]bool{}
 		m.renewed[day]++
 	}
-	w := simPut{at: at, clock: m.clock.now(), mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID}
+	w := simPut{at: at, clock: m.clock.now(), back: m.back, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID}
 	switch kind, _, _ := strings.Cut(name, "/"); kind {
 	case push.BoxManifest, push.BoxStarter:
 		// A manifest the relay refused stale goes again at once, as the same copy.
@@ -1678,16 +1679,16 @@ func (m *sim) watch() {
 
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
 // doc's residual: the registration the connector holds is from no later, by the computer's
-// clock, than the removed record that last landed there (it registered again after the
-// clock was set back), until the phone registers again a day on.
+// clock, than the removed record that last landed there, and the clock was set back after
+// that record landed, until the phone registers again a day on.
 func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 	i := slices.IndexFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
-	if p.person != "" || m.back <= 0 || i < 0 {
+	if p.person != "" || i < 0 {
 		return false
 	}
 	for _, w := range slices.Backward(m.puts) {
 		if w.slot == slotOf(m.t, p.device) && w.counts && !w.refused && !w.stale && !w.busy {
-			return w.kind == mailbox.KindRemoved && !regs[i].Updated.After(w.clock)
+			return w.kind == mailbox.KindRemoved && m.back > w.back && !regs[i].Updated.After(w.clock)
 		}
 	}
 	return false
