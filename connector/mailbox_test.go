@@ -5644,6 +5644,189 @@ func TestMailboxWorksOutWhatAGuestsSlotHolds(t *testing.T) {
 	}
 }
 
+// The off a guest's slot is owed, across what the slot holds, whether its phone is
+// registered and why the app keeps Sam no copy: an off exactly while the phone may hold
+// Sam's copy (Kind copy, or unnamed with its last copy under 30 days old) or holds an off
+// that landed (Kind off, or Revoked under a copy written ahead). Two differences are
+// allowed: the redesign doc's residual for a refusal while nothing builds as Sam, and rule
+// 7's spare off to a registered phone over a slot unnamed more than 30 days. An off owed
+// with its answer lost also stays named by the next index, sent within its wait.
+func TestMailboxOffMatrix(t *testing.T) {
+	const (
+		ownerOnly  = "Keep Warm for the owner"
+		unopened   = "Sam not opening the app for 30 days"
+		refused    = "Sam's start page refused"
+		copied     = "copy"
+		unnamed    = "unnamed"
+		unnamedOld = "unnamed over 30 days"
+		off        = "off"
+		revoked    = "Revoked"
+	)
+	row := func(t *testing.T, state string, live bool, why string, lost, owed, spare bool) {
+		s := newScene(t, keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		ph := s.phone("coach", samDev, "Sam", "b2", true)
+		s.live(time.Hour)
+		if got := s.manifest(ph).Kind; got != mailbox.KindCopy {
+			t.Fatalf("setup: Sam's slot with Keep Warm for everyone: %s", got)
+		}
+		slot := slotOf(t, ph.device)
+		a := s.apps["coach"]
+		// keepsNone has the app keep Sam no copy, for why, or keep Sam one again with Sam
+		// opening it.
+		keepsNone := func(on bool) {
+			switch why {
+			case ownerOnly:
+				s.keepWarm("coach", map[bool]string{true: keepWarmOwner, false: keepWarmEveryone}[on])
+			case unopened:
+				st, id := s.d.node("coach").copies, Guest{Person: sam}.UserID()
+				rs, _ := st.Requests(id)
+				st.SetRequests(id, rs, s.clock.now().Add(-31*24*time.Hour))
+			case refused:
+				a.mu.Lock()
+				a.refuses = map[bool]string{true: "Sam"}[on]
+				a.mu.Unlock()
+			}
+			if !on {
+				s.send("coach", samDev, http.MethodGet, "/", "")
+			}
+		}
+		// builds has the app written twice, 10 minutes apart, so a refused start page ends
+		// Sam's copy. With lost, it goes on for up to an hour until an off went with its
+		// answer lost, and stops there.
+		var offWent, offLost atomic.Bool
+		builds := func() {
+			for i := 0; i < 2 || lost && i < 6; i++ {
+				if offLost.Load() {
+					return
+				}
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+		}
+		unregister := func() {
+			t.Helper()
+			if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		busy := func(on bool) {
+			s.refusePut(nil)
+			if on {
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == slot {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+					}
+					return nil
+				})
+			}
+		}
+		registered := true
+		switch state {
+		case unnamed, unnamedOld:
+			unregister()
+			registered = false
+			s.live(10 * time.Minute)
+			if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+				t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+			}
+			if state == unnamedOld {
+				s.clock.add(mailbox.RevocationKept)
+			}
+		case off, revoked:
+			keepsNone(true)
+			builds()
+			s.live(10 * time.Minute)
+			if got := s.manifest(ph).Kind; got != mailbox.KindOff {
+				t.Fatalf("setup: Sam's slot once the app kept Sam none: %s", got)
+			}
+			if state == revoked {
+				keepsNone(false)
+				busy(true)
+				s.write("coach")
+				s.live(mailboxPace)
+				if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || !got.Revoked || s.manifest(ph).Kind != mailbox.KindOff {
+					t.Fatalf("setup: Sam's copy wasn't written ahead over the off: %+v", got)
+				}
+			}
+		}
+		s.relay.mu.Lock()
+		s.relay.putHook = func(name, _ string, object []byte) {
+			var man mailbox.Manifest
+			if plain, err := seal.OpenManifest(ph.device.priv, object); name == slot && err == nil && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindOff {
+				offWent.Store(true)
+			}
+		}
+		// With lost, the first off lands and its answer is a 502, so it is in doubt.
+		s.relay.storeThen = func(name string) *push.Error {
+			if lost && name == slot && offWent.Load() && offLost.CompareAndSwap(false, true) {
+				return &push.Error{Status: http.StatusBadGateway}
+			}
+			return nil
+		}
+		s.relay.mu.Unlock()
+		if !live && registered {
+			unregister()
+		}
+		keepsNone(true)
+		if live && !registered {
+			if lost {
+				s.round(0) // an off may go before the phone registers again, its answer lost
+			}
+			if rec := s.send("coach", samDev, http.MethodPost, pushPath, ph.device.body(true)); rec.Code != http.StatusOK {
+				t.Fatalf("setup: registering again: %d", rec.Code)
+			}
+		}
+		busy(false)
+		builds()
+		if lost {
+			if !offLost.Load() {
+				t.Fatal("no off went")
+			}
+			indexes := len(s.relay.calls("/v1/box/index"))
+			s.write("coach")
+			s.d.pilot.pokeMailbox()
+			s.round(2 * time.Minute)
+			if len(s.relay.calls("/v1/box/index")) == indexes {
+				t.Fatal("setup: no index within the off's wait")
+			}
+			if s.relay.object(slot) == nil {
+				t.Error("an index deleted the off that went with no answer")
+			}
+			return
+		}
+		s.live(time.Hour)
+		got := s.relay.object(slot) != nil && s.manifest(ph).Kind == mailbox.KindOff
+		switch {
+		case got && spare:
+		case got && !owed:
+			t.Error("Sam's slot holds off, though its phone may hold no copy of Sam's and holds no off")
+		case !got && owed:
+			t.Errorf("Sam's slot holds no off (offs sent %v), though its phone may hold Sam's copy or holds an off", offWent.Load())
+		}
+	}
+	for _, state := range []string{copied, unnamed, unnamedOld, off, revoked} {
+		for _, live := range []bool{true, false} {
+			for _, why := range []string{ownerOnly, unopened, refused} {
+				owed := state != unnamedOld && !(!live && why == refused && (state == copied || state == unnamed))
+				spare := state == unnamedOld && live && why == ownerOnly
+				for _, lost := range []bool{false, true} {
+					if lost && (!owed || state == off) {
+						continue // no off goes, or one landed already
+					}
+					if state == unnamed && live && why != ownerOnly {
+						continue // rule 8 gives no off over a slot whose copy went unnamed
+					}
+					t.Run(fmt.Sprintf("%s, registered %v, %s, answer lost %v", state, live, why, lost), func(t *testing.T) {
+						row(t, state, live, why, lost, owed, spare)
+					})
+				}
+			}
+		}
+	}
+}
+
 // An off that landed stays for its month when a copy written ahead over it never lands and
 // the phone's registration is lost, also after rounds that owed nothing while Sam's build
 // failed: the relay still holds the off, not a copy.
