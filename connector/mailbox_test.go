@@ -6180,6 +6180,33 @@ func TestMailboxRebuildRestartPacesByTheRelaysClock(t *testing.T) {
 	}
 }
 
+// After a lost ledger, a guest whose copy landed in the rebuild doesn't take the next
+// pace's guest floor ahead of one that has had none since: no copy known since the
+// ledger started over is the longest wait.
+func TestMailboxRebuildOrdersGuestsByTheirLastCopy(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Al", "Bartholomew Maximilian Fitzgerald-Longworth")
+	now := s.clock.now()
+	pace := paceOf(now).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.loseLedger()
+	s.write("coach")
+	s.live(2 * time.Minute)
+	var landed, waiting *phone
+	switch a, b := s.current(guests[0]), s.current(guests[1]); {
+	case a && !b:
+		landed, waiting = guests[0], guests[1]
+	case b && !a:
+		landed, waiting = guests[1], guests[0]
+	default:
+		t.Fatalf("setup: the rebuild's pace, the short-named guest's copy went %v, the long-named one's %v, want one", a, b)
+	}
+	s.write("coach")
+	s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(s.clock.now()))
+	if !s.current(waiting) {
+		t.Errorf("the next pace's guest floor: %s's copy went again (%v), %s's, none since the ledger started over, didn't", landed.name, s.current(landed), waiting.name)
+	}
+}
+
 // A lost ledger's rebuild into a box its old objects fill, every new body refused
 // over_quota, ends at its day: the index frees the room and the copies land after it. So
 // does one with an app whose server stopped, once the server answers again.

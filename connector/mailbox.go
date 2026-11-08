@@ -1519,7 +1519,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return 1
 	}
-	last := func(t *boxTarget) time.Time { return r.rec.Slots[t.key].Sent }
+	last := func(t *boxTarget) time.Time {
+		if rb := r.rec.Rebuilding; rb != nil && !rb.Slots[t.key] {
+			return time.Time{} // no copy known since the ledger started over: the longest wait
+		}
+		return r.rec.Slots[t.key].Sent
+	}
 	slices.SortStableFunc(due, func(x, y *boxTarget) int {
 		return cmp.Or(cmp.Compare(guest(x), guest(y)), last(x).Compare(last(y)), cmp.Compare(fresh(y), fresh(x)), cmp.Compare(uploads(x), uploads(y)))
 	})
