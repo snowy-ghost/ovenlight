@@ -1414,8 +1414,10 @@ func (r *boxRound) reserved() {
 func (r *boxRound) named(key string) bool {
 	slot, ok := r.rec.Slots[key]
 	rb := r.rec.Rebuilding
-	return ok && !r.drop[key] && !r.unname[key] && slot.Kind != "" &&
-		(rb == nil || rb.Slots[key] || slot.Kind == mailbox.KindRemoved || slot.Kind == mailbox.KindOff)
+	// Outside the rebuild, a slot this round owes a revocation is named whatever its Kind:
+	// one sent with no answer may have landed, over a copy that went unnamed too.
+	return ok && !r.drop[key] && !r.unname[key] && (rb == nil && r.owing[key] != "" || slot.Kind != "" &&
+		(rb == nil || rb.Slots[key] || slot.Kind == mailbox.KindRemoved || slot.Kind == mailbox.KindOff))
 }
 
 // lost is the slots the relay lacks, or lacks a body of: not current, whatever they were.

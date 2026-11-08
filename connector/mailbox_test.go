@@ -9244,6 +9244,46 @@ func TestMailboxRevocationWaitsOnlyOnItsOwnFailure(t *testing.T) {
 	}
 }
 
+// An off sent with no answer over a guest's slot whose copy went unnamed may have landed:
+// the next index keeps it, though the off waits out its failure before it goes again.
+func TestMailboxIndexKeepsAnOffInDoubtOverAnUnnamedSlot(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	s.relay.mu.Lock()
+	s.relay.lose = true
+	s.relay.mu.Unlock()
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = false
+	s.relay.mu.Unlock()
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("setup: Sam's slot after the off with no answer: %q", got)
+	}
+	// Alex's copy changes, so the next round, within the off's wait, sends an index.
+	indexes := len(s.relay.calls("/v1/box/index"))
+	s.write("coach")
+	s.d.pilot.pokeMailbox()
+	s.round(2 * time.Minute)
+	if len(s.relay.calls("/v1/box/index")) == indexes {
+		t.Fatal("setup: no index within the off's wait")
+	}
+	if s.relay.object(slot) == nil {
+		t.Errorf("the index within the off's wait deleted the off that landed with no answer")
+	}
+}
+
 // An invite's name closed while its starter waits out a failure gets its empty starter at
 // once, and a starter for an invite open again goes over its empty starter's failure: a
 // failure holds back only what failed.
