@@ -3138,6 +3138,12 @@ final class KeepWarmSessionTests: XCTestCase {
     /// live page loaded: the page, its coordinator, and the window.
     private func openScreen(body: String) async throws -> (WKWebView, WebCoordinator, UIWindow, MembershipNode) {
         try await waitOutTheLaunchSweep()
+        // The handle's tip, due on a new install, would keep the chrome out under its popover.
+        // TipKit takes the close a moment later: a screen that opens first shows the tip.
+        ChromeTip().invalidate(reason: .actionPerformed)
+        func closed() -> Bool { if case .invalidated = ChromeTip().status { true } else { false } }
+        for _ in 0..<50 where !closed() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(closed(), "the handle's tip is still due")
         let (guest, node) = try await guestApp()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
@@ -3192,8 +3198,6 @@ final class KeepWarmSessionTests: XCTestCase {
     /// The chrome's Can't reach alert closes once a call reaches the computer, rather than
     /// staying up with a Try Again that does nothing.
     func testTheCantReachAlertClosesOnceTheCallsRecover() async throws {
-        // The handle's tip, due on a new install, would keep the chrome out under its popover.
-        ChromeTip().invalidate(reason: .actionPerformed)
         let (_, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
         computerAway(node)
         coordinator.called(reached: false)
