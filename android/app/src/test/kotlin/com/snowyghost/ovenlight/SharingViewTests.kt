@@ -60,10 +60,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
@@ -1306,11 +1308,11 @@ class SharingViewTests {
         }
         val decoding = java.util.concurrent.Semaphore(0)
         val decoded = java.util.concurrent.Semaphore(0)
-        val shots = ScreenshotCache { data, size ->
+        val shots = ScreenshotCache(decode = { data, size ->
             decoding.release()
             decoded.acquire()
             IconDecoder.decode(data, size.pixels)
-        }
+        })
         val screen = ScreenshotCache.Size.Screen
         // Each one runs to its decode, which waits for decoded.
         fun open(): Job = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", screen, client) }.also { decoding.acquire() }
@@ -1357,20 +1359,27 @@ class SharingViewTests {
     /**
      * A page that goes takes its ask with it, for a thumbnail too: a row that asked again while
      * the first row's load was out, both gone as that fetch ends, marks nothing failed, and the
-     * next row fetches it.
+     * next row fetches it. A row that goes as the decode ends, before its own wait runs again,
+     * counts as gone at once: nothing kept for it, and nothing failed.
      */
     @Test
     fun testAThumbnailAskedForAgainByARowThatWentMarksNothingFailed() = runBlocking {
         val image = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 165, 0)) }
         val png = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         var fetched = 0
-        val reply = CompletableDeferred<Unit>()
+        var reply = CompletableDeferred<Unit>()
         val client = AdminClient(machine.adminHost) {
             fetched += 1
             reply.await()
             FetchResponse(200, png)
         }
-        val shots = ScreenshotCache()
+        var whileDecoding = {}
+        var decodes = true
+        // Decoding on this thread, so a row can go between the decode's end and its own wait's.
+        val shots = ScreenshotCache(
+            decode = { data, size -> whileDecoding(); if (decodes) IconDecoder.decode(data, size.pixels) else null },
+            decodeOn = EmptyCoroutineContext,
+        )
         val thumbnail = ScreenshotCache.Size.Thumbnail
         val first = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", thumbnail, client) }
         val again = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", thumbnail, client) }
@@ -1385,6 +1394,23 @@ class SharingViewTests {
         shots.load("f1", thumbnail, client)
         assertNotNull("the next row's", shots.image("f1", thumbnail))
         assertEquals(2, fetched)
+
+        for ((id, decoding) in listOf("f2" to true, "f3" to false)) {
+            reply = CompletableDeferred()
+            decodes = decoding
+            lateinit var starter: Job
+            lateinit var late: Job
+            whileDecoding = {
+                late.cancel()
+                starter.cancel()
+            }
+            starter = launch(start = CoroutineStart.UNDISPATCHED) { shots.load(id, thumbnail, client) }
+            late = launch(start = CoroutineStart.UNDISPATCHED) { shots.load(id, thumbnail, client) }
+            reply.complete(Unit)
+            joinAll(starter, late)
+            assertNull("$id kept for a row that went", shots.image(id, thumbnail))
+            assertFalse("$id failed for a row that went", shots.failed(id, thumbnail))
+        }
     }
 
     @Test
