@@ -57,7 +57,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
+		holds: map[string]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -156,6 +156,7 @@ type sim struct {
 	dropped      map[string]int       // by slot, the minutes of a working relay since an index dropped a revocation record it was owed, until one lands
 	atProbe      simReading           // the day's writes left as the probe's answer said
 	holds        map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
+	holdGens     map[string]uint64    // and its round
 	paces        map[string]pace      // the mailbox's paces as the last watch left them
 	landings     map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
 	ahead        bool                 // whether the relay holds an index seq more than a day ahead
@@ -1735,13 +1736,15 @@ func (m *sim) watch() {
 		if p.at.Equal(p.copied) {
 			m.landings[key] = p.gen
 		}
-		if !p.early || p.at.Equal(p.copied) || m.holds[key].Equal(p.at) || !p.at.Add(mailboxPace).After(m.clock.now()) {
+		seen, gen := m.holds[key], m.holdGens[key]
+		if !p.early || p.at.Equal(p.copied) || seen.Equal(p.at) || !p.at.Add(mailboxPace).After(m.clock.now()) {
 			continue
 		}
-		m.holds[key] = p.at
-		// A clock set back moves a landing's early pace back too, keeping its round, and that
-		// is no hold either (see mailboxState.setBack).
-		if spent || m.landings[key] == p.gen {
+		m.holds[key], m.holdGens[key] = p.at, p.gen
+		// A clock set back moves an early pace back, keeping its round and its release (see
+		// mailboxState.setBack): a landing's is no hold, and one seen before was judged as it
+		// came, a spent day's while the day read spent.
+		if spent || m.landings[key] == p.gen || gen == p.gen && p.at.Before(seen) {
 			continue
 		}
 		release := p.at.Add(mailboxPace + m.back + m.skew)
