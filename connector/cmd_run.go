@@ -169,23 +169,16 @@ func commandWord(run string) string {
 }
 
 // commandFoundCheck warns when the program a simple command starts (see commandWord)
-// isn't found in the app's directory in the environment the connector runs it with, the
-// login shell's: a tool a terminal finds through an activated virtual environment,
+// isn't found in the app's directory in env, the login shell's environment the connector
+// runs it with: a tool a terminal finds through an activated virtual environment,
 // node_modules/.bin or a PATH set in .zshrc or .bashrc, which a login shell doesn't
-// read. It reads that environment as the connector does, from the environment launchd
-// or systemd gives the connector, not the caller's, which has all of those. Other
+// read. The connector runs it (see supervisors.commandFound), so env grows from what
+// launchd or systemd gives the connector, not the caller's, which has all of those. Other
 // commands go unchecked; the app's output in logs says what didn't start.
-func commandFoundCheck(app App) *Check {
+func commandFoundCheck(app App, env []string) *Check {
 	word := commandWord(app.Run)
 	if word == "" {
 		return nil
-	}
-	home, _ := os.UserHomeDir()
-	env := []string{"HOME=" + home, "USER=" + os.Getenv("USER"), "LOGNAME=" + os.Getenv("LOGNAME"), "SHELL=" + loginShell(),
-		"TMPDIR=" + os.TempDir(), "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
-	env, err := loginEnv(env)
-	if err != nil {
-		return nil // the connector falls back to its own environment, and the log says why
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

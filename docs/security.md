@@ -684,10 +684,11 @@ somewhere that isn't the owner's, so it is sealed like a message.
   connector puts an empty starter in the starter's place the next time it reaches the
   relay. Someone who relays a link carrying the connector's `sign` can replace it with a key
   of their own, but they can't write at its name, so that only keeps the starter away. A
-  made-up `host` gets no starter either: a phone opens a starter only for a host among its tailnet peers, and
-  a guest's tag reaches only the owner's app nodes. So a guest who already has another of
-  the owner's apps gets no starter for a new one while the owner's computer is off, since
-  the new app's host joins their peers only once the claim lands. Three cases leave a name
+  made-up `host` gets no starter either: a phone opens a starter only for a host among
+  its tailnet peers, and a guest's tag reaches only the owner's app nodes. So a guest
+  who already has another of the owner's apps gets no starter for a new one while the
+  owner's computer is off: a phone opens a starter only for a claim that registered a
+  new node. Three cases leave a name
   free while a phone may still look there. A link that went without `sign`, as a group
   link always does, may point at a name the connector doesn't hold. A claim can still be
   pending when the name's hold ends, with the owner's computer unreachable all that time.

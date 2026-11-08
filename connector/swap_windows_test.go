@@ -235,12 +235,11 @@ func waitsOutRollbackBetweenRenames(t *testing.T, ns string) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the tick never reached the renames")
 	}
-	verified := make(chan bool, 1)
-	go func() { verified <- tr.verifyIndex() }() // parked for good once it's right
-	select {
-	case <-verified:
+	parked := false
+	defer func(f func()) { leaveToRollback = f }(leaveToRollback)
+	leaveToRollback = func() { parked = true }
+	if tr.verifyIndex(); !parked {
 		t.Error("verifyIndex returned while nothing was at the service's path")
-	case <-time.After(100 * time.Millisecond):
 	}
 	if exists(installed) {
 		t.Error("not between the renames")

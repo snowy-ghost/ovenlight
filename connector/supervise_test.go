@@ -1588,6 +1588,13 @@ func TestCommandWord(t *testing.T) {
 			t.Errorf("%q: %q, want %q", run, got, want)
 		}
 	}
+	// found looks the command up as the connector does, in the environment it runs the
+	// command with, read from this test's.
+	found := func(app App) *Check {
+		s := newSupervisors(t.TempDir())
+		s.readEnv()
+		return s.commandFound(app)
+	}
 	// Each login shell reads the question alike.
 	for shell, rc := range map[string]string{"/bin/sh": "", "/bin/zsh": "~/.zshrc", "/bin/bash": "~/.bashrc", "fish": ""} {
 		path, err := exec.LookPath(shell)
@@ -1595,10 +1602,10 @@ func TestCommandWord(t *testing.T) {
 			continue
 		}
 		t.Setenv("SHELL", path)
-		if c := commandFoundCheck(App{Slug: "coach", Run: "sh -c true", Dir: t.TempDir()}); c != nil {
+		if c := found(App{Slug: "coach", Run: "sh -c true", Dir: t.TempDir()}); c != nil {
 			t.Errorf("%s, sh: %+v", shell, c)
 		}
-		c := commandFoundCheck(App{Slug: "coach", Run: "uvicorn-not-here", Dir: t.TempDir()})
+		c := found(App{Slug: "coach", Run: "uvicorn-not-here", Dir: t.TempDir()})
 		if c == nil {
 			t.Errorf("%s, missing: found", shell)
 		} else if rc != "" && (!strings.Contains(c.Message, "(not what "+rc+" sets up)") || !strings.Contains(c.Fix, "PATH set only in "+rc+" ")) {
@@ -1609,9 +1616,9 @@ func TestCommandWord(t *testing.T) {
 	}
 	t.Setenv("SHELL", "/bin/sh")
 	dir := t.TempDir()
-	c := commandFoundCheck(App{Slug: "coach", Run: "uvicorn-not-here app:app", Dir: dir})
+	c := found(App{Slug: "coach", Run: "uvicorn-not-here app:app", Dir: dir})
 	if c == nil || !strings.Contains(c.Message, "uvicorn-not-here isn't found in "+dir+" with the PATH") || !strings.HasPrefix(c.Fix, "If a terminal finds uvicorn-not-here through PATH") ||
-		!strings.Contains(c.Fix, "uv run uvicorn-not-here") {
+		!strings.Contains(c.Fix, "PATH=<dir>:$PATH") || !strings.Contains(c.Fix, "uv run uvicorn-not-here") {
 		t.Errorf("missing: %+v", c)
 	}
 	// Node and Python themselves are no project's tools, and a computer may have no Node at
@@ -1621,26 +1628,21 @@ func TestCommandWord(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("SHELL", login)
-	if c := commandFoundCheck(App{Slug: "coach", Run: "npm start", Dir: dir}); c == nil || strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed. Install it from https://nodejs.org") {
+	if c := found(App{Slug: "coach", Run: "npm start", Dir: dir}); c == nil || strings.Contains(c.Fix, "uv run") || !strings.HasPrefix(c.Fix, "If a terminal doesn't find npm either, Node isn't installed. Install it from https://nodejs.org") {
 		t.Errorf("npm: %+v", c)
 	}
 	t.Setenv("SHELL", "/bin/sh")
-	if c := commandFoundCheck(App{Slug: "coach", Run: "true && uvicorn-not-here app:app", Dir: dir}); c != nil {
+	if c := found(App{Slug: "coach", Run: "true && uvicorn-not-here app:app", Dir: dir}); c != nil {
 		t.Errorf("a compound command: %+v", c)
 	}
 	os.WriteFile(filepath.Join(dir, "serve"), []byte("#!/bin/sh\n"), 0o755)
-	if c := commandFoundCheck(App{Slug: "coach", Run: "./serve", Dir: dir}); c != nil {
+	if c := found(App{Slug: "coach", Run: "./serve", Dir: dir}); c != nil {
 		t.Errorf("./serve in the app's dir: %+v", c)
 	}
 	// A path gets no advice about PATH.
-	c = commandFoundCheck(App{Slug: "coach", Run: ".venv/bin/uvicorn app:app", Dir: dir})
+	c = found(App{Slug: "coach", Run: ".venv/bin/uvicorn app:app", Dir: dir})
 	if c == nil || !strings.Contains(c.Message, "no executable at "+filepath.Join(dir, ".venv/bin/uvicorn")) || strings.Contains(c.Fix, "npx") {
 		t.Errorf(".venv/bin/uvicorn: %+v", c)
-	}
-	// On this PATH only, as an activated virtual environment or nvm puts it: launchd's isn't.
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if c := commandFoundCheck(App{Slug: "coach", Run: "serve", Dir: t.TempDir()}); c == nil || !strings.Contains(c.Fix, "PATH=<dir>:$PATH") {
-		t.Errorf("serve on the caller's PATH: %+v", c)
 	}
 	// In ~/.local/bin only, where commands find it too.
 	home := t.TempDir()
@@ -1649,8 +1651,20 @@ func TestCommandWord(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(home, ".local", "bin", "serve-local"), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("HOME", home)
-	if c := commandFoundCheck(App{Slug: "coach", Run: "serve-local", Dir: t.TempDir()}); c != nil {
+	if c := found(App{Slug: "coach", Run: "serve-local", Dir: t.TempDir()}); c != nil {
 		t.Errorf("serve-local in ~/.local/bin: %+v", c)
+	}
+	// On the PATH the service gives the connector, as systemd's has /usr/local/bin, with a
+	// login shell that adds nothing to it, as Ubuntu's bash doesn't: the command finds it.
+	node, keeps := t.TempDir(), filepath.Join(t.TempDir(), "login")
+	os.WriteFile(filepath.Join(node, "npm"), []byte("#!/bin/sh\n"), 0o755)
+	if err := os.WriteFile(keeps, []byte("#!/bin/sh\nexec /bin/sh -c \"$2\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", keeps)
+	t.Setenv("PATH", node+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if c := found(App{Slug: "coach", Run: "npm start", Dir: t.TempDir()}); c != nil {
+		t.Errorf("npm on the service's PATH: %+v", c)
 	}
 }
 

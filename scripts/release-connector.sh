@@ -78,7 +78,7 @@ conn="$root/connector"
 # saved network map, which would hide a guest's removal from the tailnet. ts_omit_debug
 # drops the node's debug LocalAPI, pprof and debug HTTP handlers, and ts_omit_peerapiserver
 # the peer API, so an app's node serves guests nothing but the app. The notices are listed
-# with the same tags, and checkstamp refuses a build without the last three.
+# with the same tags, and checkstamp refuses a build without any of them.
 build_tags="$(cat "$conn/build-tags")"
 name="ovenlight-connector-$version"
 # The keys no release may trust: the test key, and outside a dry run, whose stand-ins may
@@ -214,12 +214,12 @@ pack() {
 }
 
 # checkstamp <binary>: refuses a binary that go didn't stamp as built from HEAD unchanged,
-# or without the tags that keep guests to the app.
+# or without every tag in build-tags.
 checkstamp() {
   local info tags tag
   info="$(go version -m "$1")"
   tags="$(awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }' <<< "$info")"
-  for tag in ts_omit_cachenetmap ts_omit_debug ts_omit_peerapiserver; do
+  for tag in ${build_tags//,/ }; do
     case ",${tags#-tags=}," in
       *,"$tag",*) ;;
       *) refuse "$1 was built without $tag (tags: ${tags:-none})" ;;

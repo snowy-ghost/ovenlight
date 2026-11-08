@@ -1223,6 +1223,22 @@ scenario_gates() {
   refused "build/release isn't the build of 1.1.0 that was signed" publish 1.1.0
   build 1.1.0 1.0.6 1.1.0
   refused "another build of 1.1.0 is signed already" sign air1 1.1.0
+  # A real build without one of build-tags' tags.
+  printf 'package main\n\nfunc main() {}\n' > "$dry/main.go"
+  tags="$(tr , '\n' < "$repo/connector/build-tags" | grep -vx ts_omit_webclient | paste -sd , -)"
+  (cd "$dry" && env -u GOFLAGS GOWORK=off go build -tags "$tags" -o untagged main.go)
+  refused "untagged was built without ts_omit_webclient" stamp "$dry/untagged"
+}
+
+# stamp <binary>: release-connector.sh's checkstamp, which only a signed release reaches, on
+# that binary.
+stamp() {
+  # shellcheck disable=SC2016 # bash -c expands them
+  root="$repo" build_tags="$(cat "$repo/connector/build-tags")" head="$(git -C "$repo" rev-parse HEAD)" \
+    bash -c 'set -euo pipefail
+      . "$root/scripts/connector-release-lib.sh"
+      eval "$(sed -n "$2" "$root/scripts/release-connector.sh")"
+      checkstamp "$1"' stamp "$1" '/^checkstamp() {$/,/^}$/p'
 }
 
 # Sourced, as a state walk does for the helpers above, it stops here.

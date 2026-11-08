@@ -18,6 +18,8 @@ import (
 // home's. A service running a binary from where no install puts it is refused too, naming
 // its definition to remove. When the service runs this HOME's own binary, or none is
 // loaded, both go ahead, and --purge deletes the config folder the service runs with.
+// With this login's XDG folders set, the uninstall printed for another HOME empties them
+// on Linux, and both scripts print the same one.
 // launchctl, systemctl and uname are stubs printing their real formats, and the installed
 // binary a stub too, each logging its calls. HOME has a space in it.
 func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
@@ -26,7 +28,7 @@ func TestInstallScriptsKeepAnotherInstallsService(t *testing.T) {
 	}
 	for _, system := range []string{"Darwin", "Linux"} {
 		for _, script := range []string{"install.sh", "uninstall.sh"} {
-			for _, service := range []string{"foreign", "foreign-state", "elsewhere", "own", "own-link", "none"} {
+			for _, service := range []string{"foreign", "foreign-xdg", "foreign-state", "elsewhere", "own", "own-link", "none"} {
 				if service == "foreign-state" && system != "Linux" {
 					continue
 				}
@@ -68,7 +70,7 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 		if err := os.Symlink(home, filepath.Join(dir, "home link")); err != nil {
 			t.Fatal(err)
 		}
-	case "foreign":
+	case "foreign", "foreign-xdg":
 		running = installed(filepath.Join(dir, "other home"))
 	case "foreign-state":
 		running = filepath.Join(dir, "other state", "ovenlight/bin/ovenlight")
@@ -79,7 +81,7 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 	// Each home's config, the config folder the Linux unit names, and the other home's link
 	// to its binary.
 	mine, theirs := filepath.Join(home, ".config/ovenlight"), filepath.Join(dir, "other home", ".config/ovenlight")
-	unitConfig := map[string]string{"own": filepath.Join(dir, "cfg/ovenlight"), "foreign": theirs,
+	unitConfig := map[string]string{"own": filepath.Join(dir, "cfg/ovenlight"), "foreign": theirs, "foreign-xdg": theirs,
 		"foreign-state": filepath.Join(dir, "other config/ovenlight"), "elsewhere": filepath.Join(dir, "opt/cfg/ovenlight")}[service]
 	theirLink := filepath.Join(dir, "other home", ".local/bin/ovenlight")
 	for _, d := range []string{mine, theirs, unitConfig, filepath.Dir(theirLink)} {
@@ -87,7 +89,8 @@ func testServiceOwner(t *testing.T, system, script, service string) {
 			t.Fatal(err)
 		}
 	}
-	if service == "foreign" {
+	otherHome := service == "foreign" || service == "foreign-xdg"
+	if otherHome {
 		if err := os.Symlink(running, theirLink); err != nil {
 			t.Fatal(err)
 		}
@@ -136,6 +139,9 @@ exit 0
 	writeExec(t, filepath.Join(stubs, "xattr"), "#!/bin/sh\nexit 0\n")
 
 	env := []string{"HOME=" + home, "PATH=" + stubs + ":/usr/bin:/bin", "LANG=C"}
+	if service == "foreign-xdg" {
+		env = append(env, "XDG_STATE_HOME="+filepath.Join(dir, "xdg state"), "XDG_CONFIG_HOME="+filepath.Join(dir, "xdg config"))
+	}
 	args := []string{filepath.Join(release, script)}
 	if script == "uninstall.sh" {
 		args = append(args, "--purge")
@@ -210,6 +216,22 @@ exit 0
 	if !strings.HasSuffix(strings.TrimSuffix(again, " --purge"), "/release/uninstall.sh") {
 		t.Fatalf("%s's refusal doesn't end with the uninstall to run:\n%s", script, out)
 	}
+	if service == "foreign-xdg" {
+		// place is what the printed uninstall sets, before the script's path.
+		place := func(again string) string { return again[:strings.Index(again, filepath.Join(release, "uninstall.sh"))] }
+		want := map[string]string{"Darwin": "HOME=", "Linux": " XDG_STATE_HOME= XDG_CONFIG_HOME= "}[system]
+		if p := place(again); !strings.Contains(p, want) || (system == "Darwin" && strings.Contains(p, "XDG_")) {
+			t.Errorf("%s's uninstall for another HOME sets %q, want %q in it (and no XDG folder on a Mac)", script, p, want)
+		}
+		other := map[string][]string{"install.sh": {filepath.Join(release, "uninstall.sh"), "--purge"}, "uninstall.sh": {filepath.Join(release, "install.sh")}}[script]
+		cmd := exec.Command("bash", other...)
+		cmd.Env = env
+		out, _ := cmd.CombinedOutput()
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if theirs := strings.TrimSpace(lines[len(lines)-1]); !strings.Contains(theirs, "/release/uninstall.sh") || place(theirs) != place(again) {
+			t.Errorf("%s and %s print different uninstalls:\n%s\n%s", script, filepath.Base(other[0]), again, theirs)
+		}
+	}
 	os.Remove(calls)
 	cmd = exec.Command("bash", "-c", again)
 	cmd.Env = env
@@ -219,14 +241,14 @@ exit 0
 	if got, _ := os.ReadFile(calls); !containsAny(string(got), changes) {
 		t.Errorf("%s didn't change the service:\n%s", again, got)
 	}
-	if _, err := os.Lstat(theirLink); service == "foreign" && err == nil {
+	if _, err := os.Lstat(theirLink); otherHome && err == nil {
 		t.Errorf("%s left the other home's link %s", again, theirLink)
 	}
 	if script == "uninstall.sh" {
 		if _, err := os.Stat(mine); err != nil {
 			t.Errorf("%s purged this home's config %s: %v", again, mine, err)
 		}
-		if _, err := os.Stat(unitConfig); err == nil && (service == "foreign" || system == "Linux") {
+		if _, err := os.Stat(unitConfig); err == nil && (otherHome || system == "Linux") {
 			t.Errorf("%s left the service's config %s", again, unitConfig)
 		}
 	}
@@ -399,5 +421,20 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 	}
 	if !reads {
 		t.Error("e2e has no buildConnector building with the tags it reads from build-tags")
+	}
+}
+
+// build-tags holds the tags release-connector.sh says the connector needs, which checkstamp
+// then holds every release binary to.
+func TestBuildTagsHoldTheReleaseTags(t *testing.T) {
+	b, err := os.ReadFile("build-tags")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := "," + strings.TrimRight(string(b), "\r\n") + ","
+	for _, tag := range []string{"ts_omit_webclient", "ts_omit_cachenetmap", "ts_omit_debug", "ts_omit_peerapiserver"} {
+		if !strings.Contains(tags, ","+tag+",") {
+			t.Errorf("build-tags (%q) has no %s", b, tag)
+		}
 	}
 }
