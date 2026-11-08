@@ -77,6 +77,7 @@ type sim struct {
 	denied  map[string]*device // the slots of phones whose registration was answered with an error
 	mode    string             // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
 	keep    string             // the app's Keep Warm
+	unasked map[string]int     // each person whose found-none no build the connector remembers knows of, with the app's copy requests then
 	refused string             // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
 	lost    map[string]bool    // devices deleted from the tailnet, which each guest sync finds
@@ -342,6 +343,10 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	for _, id := range slices.Concat(people, slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
 		if out(keepWarm, id) || out(was, id) {
 			a.noCopy[id], a.unopened[id] = true, true
+			if m.unasked == nil {
+				m.unasked = map[string]int{}
+			}
+			m.unasked[id] = len(a.copied)
 			delete(a.refusedAt, id)
 		}
 	}
@@ -378,6 +383,21 @@ func (m *sim) refuse() {
 // the app's answers to the copies as them end their copy (see copyApp.noCopy).
 func (m *sim) keepsNone(p *simPhone) bool {
 	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" || m.foundNone(m.personOf(p))
+}
+
+// notAsked is whether p's person is kept no copy only by the app's answers, and no copy as
+// them has asked the app since the connector last knew it: rule 8's off comes from a build
+// that finds none, which a round of first-try revocations defers to the next.
+func (m *sim) notAsked(p *simPhone) bool {
+	person := m.personOf(p)
+	mark, ok := m.unasked[person]
+	if !ok || m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" {
+		return false
+	}
+	a := m.apps["coach"]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !slices.ContainsFunc(a.copied[min(mark, len(a.copied)):], func(h http.Header) bool { return h.Get("Ovenlight-User-Id") == person })
 }
 
 // foundNone is whether the app's answers to the copies as person end their copy, which the
@@ -914,6 +934,19 @@ func (m *sim) setRelay(mode string) {
 // restart is the connector starting again from what its files hold.
 func (m *sim) restart(lost bool) {
 	m.scan()
+	// The restart forgets each found-none wait, so rule 8's off waits for the next build.
+	if a := m.apps["coach"]; a != nil {
+		a.mu.Lock()
+		for id, none := range a.noCopy {
+			if none {
+				if m.unasked == nil {
+					m.unasked = map[string]int{}
+				}
+				m.unasked[id] = len(a.copied)
+			}
+		}
+		a.mu.Unlock()
+	}
 	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
 	m.mu.Unlock()
@@ -1334,7 +1367,7 @@ func (m *sim) answered() {
 		// over answers for it, as for invariant 2.
 		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
-		case p.gone < 0 && p.had && m.keepsNone(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+		case p.gone < 0 && p.had && m.keepsNone(p) && !m.notAsked(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
 			if kind, off := m.holdsOff(p); !off {
