@@ -45,7 +45,7 @@ func TestMailboxSimulator(t *testing.T) {
 			cryptotest.SetGlobalRandom(t, uint64(seed))
 			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
+				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
 			// 40 minutes either way. The day's writes run short enough that pacing decides.
 			m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -77,7 +77,6 @@ type sim struct {
 	denied  map[string]*device // the slots of phones whose registration was answered with an error
 	mode    string             // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
 	keep    string             // the app's Keep Warm
-	unasked map[string]int     // each person whose found-none no build the connector remembers knows of, with the app's copy requests then
 	refused string             // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
 	lost    map[string]bool    // devices deleted from the tailnet, which each guest sync finds
@@ -129,34 +128,38 @@ type sim struct {
 	// unanswered counts the probes each relay day whose answer the connector never had.
 	unanswered map[time.Time]int
 	// newProof marks the copies that went as a new proof's probe on a day the connector had word of.
-	newProof   map[int]bool
-	probing    bool                 // whether the round now running sent a probe
-	probeCopy  bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
-	overstated bool                 // whether a restart's ledger missed writes the relay counted, until the next copy
-	heard      bool                 // whether one of its writes was answered
-	probeDay   time.Time            // its relay day
-	crash      int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
-	cutAt      time.Time            // when it did
-	cutSeqs    map[string]int64     // the seqs the relay held then
-	unsettled  map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
-	atProbe    simReading           // the day's writes left as the probe's answer said
-	holds      map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
-	paces      map[string]pace      // the mailbox's paces as the last watch left them
-	landings   map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
-	ahead      bool                 // whether the relay holds an index seq more than a day ahead
-	slow       time.Duration        // how long each body takes to upload
-	drifted    time.Time            // when the relay's clock last drifted
-	slots      map[string]*simSlot  // by slot
-	watched    int                  // the puts watch has seen
-	seen1      time.Time            // when watch last ran
-	short      time.Time            // the day whose writes ran short of the copies due, until it ends
-	dawn       time.Time            // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
-	paceAt     time.Time            // the pace watch is in
-	top        time.Time            // the latest pace watch reached
-	reentered  bool                 // whether paceAt is one the relay's clock drifted back into
-	landed     bool                 // whether a copy or starter landed in it
-	first      *simSlot             // a slot stale and free to take a copy as the pace began
-	firstAt    time.Time            // its since then
+	newProof     map[int]bool
+	probing      bool                 // whether the round now running sent a probe
+	probeCopy    bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
+	overstated   bool                 // whether a restart's ledger missed writes the relay counted, until the next copy
+	heard        bool                 // whether one of its writes was answered
+	probeDay     time.Time            // its relay day
+	probeGuessed bool                 // whether it went on the computer's day (see put)
+	crash        int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
+	cutAt        time.Time            // when it did
+	cutSeqs      map[string]int64     // the seqs the relay held then
+	unsettled    map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
+	cutPut       int                  // the first put of its round, whose revocations aren't written ahead
+	unlearned    map[string]bool      // the slots whose last landing the connector never learned: after it, or answered lost
+	dropped      map[string]int       // by slot, the minutes of a working relay since an index dropped a revocation record it was owed, until one lands
+	atProbe      simReading           // the day's writes left as the probe's answer said
+	holds        map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
+	paces        map[string]pace      // the mailbox's paces as the last watch left them
+	landings     map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
+	ahead        bool                 // whether the relay holds an index seq more than a day ahead
+	slow         time.Duration        // how long each body takes to upload
+	drifted      time.Time            // when the relay's clock last drifted
+	slots        map[string]*simSlot  // by slot
+	watched      int                  // the puts watch has seen
+	seen1        time.Time            // when watch last ran
+	short        time.Time            // the day whose writes ran short of the copies due, until it ends
+	dawn         time.Time            // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
+	paceAt       time.Time            // the pace watch is in
+	top          time.Time            // the latest pace watch reached
+	reentered    bool                 // whether paceAt is one the relay's clock drifted back into
+	landed       bool                 // whether a copy or starter landed in it
+	first        *simSlot             // a slot stale and free to take a copy as the pace began
+	firstAt      time.Time            // its since then
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -259,6 +262,11 @@ func (m *sim) step() {
 			m.mu.Lock()
 			m.back += back
 			m.mu.Unlock()
+			// The connector's waits run by its clock, clamped to now, so a dropped record's
+			// retry is owed mailboxRetry from here.
+			for slot := range m.dropped {
+				m.dropped[slot] = 0
+			}
 			m.clock.step(-back)
 		}
 		m.live(time.Minute)
@@ -343,10 +351,6 @@ func (m *sim) setKeepWarm(keepWarm string) {
 	for _, id := range slices.Concat(people, slices.Collect(maps.Keys(a.noCopy)), slices.Collect(maps.Keys(a.refusedAt))) {
 		if out(keepWarm, id) || out(was, id) {
 			a.noCopy[id], a.unopened[id] = true, true
-			if m.unasked == nil {
-				m.unasked = map[string]int{}
-			}
-			m.unasked[id] = len(a.copied)
 			delete(a.refusedAt, id)
 		}
 	}
@@ -379,25 +383,17 @@ func (m *sim) refuse() {
 	a.mu.Unlock()
 }
 
+// owedRecord is whether p's phone is owed a revocation record in its slot: once a copy
+// landed there since the ledger started over, removed if it lost the app, and off if the
+// app keeps it no copy or it moved to another person since its last copy.
+func (m *sim) owedRecord(p *simPhone) bool {
+	return p.had && (p.gone >= 0 || m.keepsNone(p) || p.as != m.personOf(p))
+}
+
 // keepsNone is whether the app keeps p's person no copy now: Keep Warm leaves them out, or
 // the app's answers to the copies as them end their copy (see copyApp.noCopy).
 func (m *sim) keepsNone(p *simPhone) bool {
 	return m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" || m.foundNone(m.personOf(p))
-}
-
-// notAsked is whether p's person is kept no copy only by the app's answers, and no copy as
-// them has asked the app since the connector last knew it: rule 8's off comes from a build
-// that finds none, which a round of first-try revocations defers to the next.
-func (m *sim) notAsked(p *simPhone) bool {
-	person := m.personOf(p)
-	mark, ok := m.unasked[person]
-	if !ok || m.keep == keepWarmOff || m.keep == keepWarmOwner && p.person != "" {
-		return false
-	}
-	a := m.apps["coach"]
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return !slices.ContainsFunc(a.copied[min(mark, len(a.copied)):], func(h http.Header) bool { return h.Get("Ovenlight-User-Id") == person })
 }
 
 // foundNone is whether the app's answers to the copies as person end their copy, which the
@@ -934,19 +930,6 @@ func (m *sim) setRelay(mode string) {
 // restart is the connector starting again from what its files hold.
 func (m *sim) restart(lost bool) {
 	m.scan()
-	// The restart forgets each found-none wait, so rule 8's off waits for the next build.
-	if a := m.apps["coach"]; a != nil {
-		a.mu.Lock()
-		for id, none := range a.noCopy {
-			if none {
-				if m.unasked == nil {
-					m.unasked = map[string]int{}
-				}
-				m.unasked[id] = len(a.copied)
-			}
-		}
-		a.mu.Unlock()
-	}
 	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
 	m.mu.Unlock()
@@ -1045,6 +1028,11 @@ func (m *sim) cut() {
 			m.unsettled[key] = true
 		}
 	}
+	for _, w := range m.puts[min(m.cutPut, len(m.puts)):] {
+		if w.slot != "" && w.counts && !w.refused && !w.busy && !w.stale {
+			m.unlearned[w.slot] = true
+		}
+	}
 	m.restore(filepath.Join(m.d.stateDir, "mailbox.json"), m.failing["mailbox.json"])
 	delete(m.failing, "mailbox.json")
 	reading := m.atProbe
@@ -1108,7 +1096,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	if m.crash == 1 && m.probing && m.heard {
 		path := filepath.Join(m.d.stateDir, "mailbox.json")
 		saved, _ := os.ReadFile(path)
-		m.crash, m.cutAt, m.failing["mailbox.json"] = 2, m.relayNow(), saved
+		m.crash, m.cutAt, m.cutPut, m.failing["mailbox.json"] = 2, m.relayNow(), m.watched, saved
 		m.relay.mu.Lock()
 		m.cutSeqs = maps.Clone(m.relay.seqs)
 		m.relay.mu.Unlock()
@@ -1196,18 +1184,24 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	// Before any answer since it started, the connector reads the day by its own clock
 	// (relayNowLocked), and a copy on a day it has no word of goes alone: on a computer
-	// clock a day off the relay's, that one may go past the relay's 0 (the redesign doc's
-	// residual for a restart's first copy while the ledger rebuilds).
+	// clock a day off the relay's, or while the ledger rebuilds (below), that one may go past
+	// the relay's 0 (the redesign doc's residual for a restart's first copy while the ledger
+	// rebuilds).
 	// Every answer carries the relay's Date, so the connector's own clock stands in until one
 	// reaches it since the start: a request cut or whose answer was lost tells it nothing.
 	ownDay := m.clock.now().UTC().Truncate(24 * time.Hour)
 	m.relay.mu.Lock()
-	guessed := m.relay.delivered == m.started && !ownDay.Equal(day)
+	fresh := m.relay.delivered == m.started
 	m.relay.mu.Unlock()
+	// While the ledger rebuilds no index goes first, so the first copy since a start goes
+	// before any answer dates the relay's clock, as the probe whatever the saved reading says
+	// (the redesign doc's residual for a restart's first copy while the ledger rebuilds).
+	rebuild := fresh && m.d.pilot.box.ledger.Read().Rebuilding != nil
+	guessed := fresh && (!ownDay.Equal(day) || rebuild)
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
-		case guessed: // the first copy since a start, on the computer's day (above)
+		case guessed && (!m.probing || m.probeIDs[w.copy]): // the first copy since a start, on the computer's day (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
 		// resend after a stale refusal too, and so may the first copy after a restart whose
 		// ledger missed writes the relay counted: a crash before the settle saves leaves the
@@ -1242,13 +1236,16 @@ func (m *sim) put(name, proof string, object []byte) {
 	sameDay := box.writes.Day == connDay.Unix()/86_400
 	knows := sameDay && box.writes.For == proofSum(proof)
 	box.mu.Unlock()
-	if !revoking(w.kind) && !knows && !m.probing {
-		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy] = true, true, false, day, true
+	if !revoking(w.kind) && (!knows || rebuild) && !m.probing {
+		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy], m.probeGuessed = true, true, false, day, true, guessed
 		m.newProof[w.copy] = m.newProof[w.copy] || sameDay
-		if m.probes[day]++; guessed {
+		// A probe on the computer's day is the residual's, and counts toward none of the day's.
+		if guessed {
 			m.guessed[day]++
+		} else {
+			m.probes[day]++
 		}
-		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day]+m.guessed[day] {
+		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day] {
 			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs and %d on the computer's day (probe invariant)",
 				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.guessed[day])
 		}
@@ -1367,7 +1364,7 @@ func (m *sim) answered() {
 		// over answers for it, as for invariant 2.
 		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
-		case p.gone < 0 && p.had && m.keepsNone(p) && !m.notAsked(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+		case p.gone < 0 && p.had && m.keepsNone(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
 			if kind, off := m.holdsOff(p); !off {
@@ -1508,7 +1505,7 @@ func (m *sim) personOf(p *simPhone) string {
 // again at the relay's next 00:00. A sleep starts every wait again.
 func (m *sim) watch() {
 	now := m.relayNow()
-	if m.probing && !m.heard {
+	if m.probing && !m.heard && !m.probeGuessed {
 		m.unanswered[m.probeDay]++
 	}
 	m.probing, m.probeCopy = false, false
@@ -1561,7 +1558,20 @@ func (m *sim) watch() {
 		}
 		m.paceAt, m.landed, m.first = pace, false, nil
 	}
+	// Each phone's slot is tracked before its puts are read, so a copy that lands in the
+	// minute its phone registered counts too (invariant 3, and cut's unsettled).
+	for _, p := range m.phones {
+		key := slotOf(m.t, p.device)
+		if m.slots[key] == nil {
+			m.slots[key] = &simSlot{}
+		}
+		m.slots[key].who, m.slots[key].guest = p.dev.DeviceID, p.person != ""
+	}
 	for _, w := range m.puts[m.watched:] {
+		if w.slot != "" && w.counts && !w.refused && !w.busy && !w.stale {
+			m.unlearned[w.slot] = w.mode == "lose"
+			delete(m.dropped, w.slot)
+		}
 		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.busy {
 			continue
 		}
@@ -1607,6 +1617,22 @@ func (m *sim) watch() {
 		delete(m.unsettled, w.slot)
 	}
 	m.watched, m.paces = len(m.puts), maps.Clone(m.d.pilot.box.paced)
+	// A revocation record a clearing index dropped (the record invariant) lands again within
+	// mailboxRetry of minutes the relay takes writes, while its phone still reads that slot
+	// and is owed it.
+	for slot := range m.dropped {
+		i := slices.IndexFunc(m.phones, func(p *simPhone) bool { return slotOf(m.t, p.device) == slot })
+		if i < 0 || !m.owedRecord(m.phones[i]) {
+			delete(m.dropped, slot)
+			continue
+		}
+		if m.mode == "" || m.mode == "full" || m.mode == "lose" {
+			m.dropped[slot]++
+		}
+		if m.dropped[slot] > int(mailboxRetry/time.Minute)+1 {
+			m.fail("slot %s: a revocation record a clearing index dropped went unlanded for %d minutes of a working relay, past the retry (record invariant)", slot, m.dropped[slot])
+		}
+	}
 	if !m.short.IsZero() && m.short.Before(day) {
 		m.short = time.Time{}
 		if !jumped {
@@ -1631,11 +1657,6 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		if s == nil {
-			s = &simSlot{}
-			m.slots[key] = s
-		}
-		s.who, s.guest = p.dev.DeviceID, p.person != ""
 		free := clean && p.gone < 0 && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", wall) // whatever failed there
@@ -1880,14 +1901,18 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			if f.box[slot] == nil || listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindOff && man.Kind != mailbox.KindRemoved {
 				continue
 			}
-			owed := p.had && (p.gone >= 0 || m.keepsNone(p) || p.as != m.personOf(p))
 			switch {
-			case !owed:
-			case rebuilding && m.unsettled[slot]:
-				// Its copy landed after the probe's answer and the settle was lost, so the
-				// rebuild doesn't know its slot landed (the redesign doc's lost-ledger residual).
+			case !m.owedRecord(p):
 			case p.replaced:
 				// Its phone took a new key, and reads only that one's slot (rule 1).
+			case rebuilding && (m.unsettled[slot] || m.unlearned[slot]):
+				// Its last landing went unlearned, in the round whose settle was lost or with its
+				// answer lost: a revocation in doubt while the ledger rebuilds is left out of the
+				// clearing index until its retry (the spec's rebuild residual), which lands within
+				// mailboxRetry of the relay working (see watch).
+				if _, ok := m.dropped[slot]; !ok {
+					m.dropped[slot] = 0
+				}
 			default:
 				m.fail("an index drops %s's %s record, which its phone is still owed (record invariant)", p.dev.DeviceID, man.Kind)
 				return nil
