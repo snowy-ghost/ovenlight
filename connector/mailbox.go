@@ -430,7 +430,8 @@ type boxRound struct {
 	// registered for each app, by app and device (see plan).
 	live     map[string]keyed
 	onDevice map[string]bool
-	// hosts is each app's node's name in the plan's snapshot, by app, none while it's down.
+	// hosts is each app's node's name in the plan's snapshot, by app, none while its node is
+	// gone or has no name yet.
 	hosts map[string]string
 	// fresh are the recipients of live slots whose registration changed since, to save.
 	fresh    map[string]*mailbox.Recipient
@@ -1622,7 +1623,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				uploaded[h] = tried
 			}
 			if err = tried; err != nil {
-				if !ok && !lane && charged(err) {
+				if !ok && charged(err) {
 					// Charged all the same (see store), so it takes the floor as one that went.
 					p.box.went(p.relayTime(p.now()), asGuest)
 				}
