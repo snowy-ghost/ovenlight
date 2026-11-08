@@ -5,6 +5,10 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../core"
+# The Go that builds the core (scripts/build-android-core.sh), not this computer's: govulncheck
+# judges the standard library of the Go it runs with.
+GOTOOLCHAIN="go$(awk '$1 == "go" { print $2 }' go.mod)"
+export GOTOOLCHAIN
 
 unformatted="$(gofmt -l .)"
 if [ -n "$unformatted" ]; then
