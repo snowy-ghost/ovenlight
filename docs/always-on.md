@@ -413,9 +413,9 @@ To work on a Linux server itself, over SSH from your laptop:
    curl -fsSL https://chatgpt.com/codex/install.sh | sh
    ```
 
-3. Skip any `PATH` line the installer suggests, and answer N if it asks to start your
-   agent now: log out with `exit` and run `ssh pi@oven` again, which adds it. Then run
-   `tmux`.
+3. Answer N if the installer asks to start your agent now, and skip any `PATH` line it
+   suggests. Log out with `exit` and run `ssh pi@oven` again, which puts your agent on
+   your `PATH`. Then run `tmux`.
 4. In tmux, sign your agent in and connect it to Ovenlight:
    - **Claude Code:** run `claude`, open the link it prints to sign in, and install
      Ovenlight's plugin as
