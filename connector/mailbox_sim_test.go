@@ -656,15 +656,18 @@ func (m *sim) rekey() {
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, q.device.body(true))
 	m.note("%s registers %s with a new key: %d", p.name, p.dev.DeviceID, rec.Code)
 	m.mu.Lock()
+	// The phone keeps its new key whatever the answer, and reads only its slot: the old
+	// one retires either way, and a new key answered with an error is denied, never followed.
+	p.replaced = true
+	m.phones = slices.DeleteFunc(m.phones, func(o *simPhone) bool { return o == p })
+	m.replaced = append(m.replaced, p)
+	delete(m.slots, slotOf(m.t, p.device))
 	if rec.Code != http.StatusOK {
 		m.denied[slotOf(m.t, q.device)] = &q.device
 		m.mu.Unlock()
 		return
 	}
-	p.replaced = true
-	m.phones = append(slices.DeleteFunc(m.phones, func(o *simPhone) bool { return o == p }), q)
-	m.replaced = append(m.replaced, p)
-	delete(m.slots, slotOf(m.t, p.device))
+	m.phones = append(m.phones, q)
 	m.mu.Unlock()
 	m.send("coach", q.dev, http.MethodGet, "/", "")
 }
@@ -1329,7 +1332,7 @@ func (m *sim) answered() {
 		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
 		case p.gone < 0 && p.had && m.keepsNone(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && w.kind == mailbox.KindOff && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
 			if kind, off := m.holdsOff(p); !off {
 				m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
