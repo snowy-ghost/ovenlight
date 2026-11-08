@@ -115,7 +115,6 @@ type sim struct {
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
 	guessed  map[time.Time]int  // the probes each relay day that went on the computer's day, before any answer since a start
-	started  int                // the relay requests before the connector last started
 	rounds   int                // the minutes in which a round reached the relay
 	proof    string             // the proof the last PUT carried
 	renewals int                // the proofs the relay handed on
@@ -831,9 +830,6 @@ func (m *sim) restart(lost bool) {
 	m.t.Cleanup(p.counts.flush)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
-	m.relay.mu.Lock()
-	m.started = len(m.relay.requests)
-	m.relay.mu.Unlock()
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
@@ -1031,10 +1027,14 @@ func (m *sim) put(name, proof string, object []byte) {
 	// (relayNowLocked), and a copy on a day it has no word of goes alone: on a computer
 	// clock a day off the relay's, that one may go past the relay's 0 (the redesign doc's
 	// residual for a restart's first copy while the ledger rebuilds).
-	m.relay.mu.Lock()
+	// Every answer carries the relay's Date, so the connector's own clock stands in until one
+	// comes since the start: a request cut or whose answer was lost tells it nothing. Every
+	// answer takes p.mu (pilot.dated), so no request goes with it held.
 	ownDay := m.clock.now().UTC().Truncate(24 * time.Hour)
-	guessed := len(m.relay.requests) == m.started && !ownDay.Equal(day)
-	m.relay.mu.Unlock()
+	m.d.pilot.mu.Lock()
+	_, dated := m.d.pilot.relayNowLocked(m.clock.now())
+	m.d.pilot.mu.Unlock()
+	guessed := !dated && !ownDay.Equal(day)
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
