@@ -9089,6 +9089,188 @@ func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
 	s.converged()
 }
 
+// A removal goes at once over an off whose answer was lost: the off's wait holds back only
+// the off, so a guest removed within it holds removed after the next round.
+func TestMailboxRemovalGoesOverAFailedOffAtOnce(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	person := s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = true
+	s.relay.mu.Unlock()
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = false
+	s.relay.mu.Unlock()
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("setup: Sam's slot after the off with no answer: %s", got)
+	}
+	s.remove(person)
+	s.round(time.Minute)
+	if got := s.manifest(sam).Kind; got != mailbox.KindRemoved {
+		t.Errorf("a minute after Sam was removed, within the off's wait: his slot holds %s", got)
+	}
+}
+
+// A slot's revocation that the relay didn't take waits out its own retry, and holds back
+// only itself: one of the other kind owed within that wait goes at once.
+func TestMailboxRevocationWaitsOnlyOnItsOwnFailure(t *testing.T) {
+	busy := &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	refused := &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+	for _, c := range []struct {
+		first, then string
+		err         *push.Error
+	}{
+		{mailbox.KindOff, mailbox.KindOff, busy},
+		{mailbox.KindRemoved, mailbox.KindRemoved, busy},
+		{mailbox.KindOff, mailbox.KindRemoved, busy},
+		{mailbox.KindOff, mailbox.KindRemoved, refused}, // an hour's wait
+		{mailbox.KindRemoved, mailbox.KindOff, busy},
+	} {
+		t.Run(c.first+" then "+c.then+" "+c.err.Code, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.addApp("zeta")
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			// Sam has zeta too, so removed from coach, his phone stays in the tailnet.
+			phone := samDev
+			phone.Tags = []string{guestTag, policy.GuestTag("zeta")}
+			invite := func(person, slug string) {
+				t.Helper()
+				res, err := s.d.createInvite(guestRef{Person: person}, slug, "terminal", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				link, _ := parseInviteLink(res.Link)
+				app, _ := s.d.cfg.Find(slug)
+				if code, out := claimApp(t, s.d, phone, link.Key, app); code != 200 {
+					t.Fatalf("claiming %s: %d %v", slug, code, out)
+				}
+			}
+			person := s.guest("coach", "Sam", phone)
+			invite(person, "zeta")
+			tablet := s.phone("coach", phone, "Sam", "b2", true)
+			s.round(0)
+			slot := slotOf(t, tablet.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return c.err
+				}
+				return nil
+			})
+			remove := func() {
+				t.Helper()
+				if _, err := s.d.revoke(person, "coach", true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.first == mailbox.KindOff {
+				s.keepWarm("coach", keepWarmOwner)
+			} else {
+				remove()
+			}
+			puts := s.putsTo(slot)
+			s.round(time.Second)
+			if s.putsTo(slot) == puts || s.manifest(tablet).Kind != mailbox.KindCopy {
+				t.Fatalf("setup: %d PUTs of the %s, the slot holds %s", s.putsTo(slot)-puts, c.first, s.manifest(tablet).Kind)
+			}
+			if c.first == c.then {
+				puts = s.putsTo(slot)
+				s.round(time.Minute)
+				if s.putsTo(slot) != puts {
+					t.Fatalf("the %s went again within its wait", c.first)
+				}
+				s.refusePut(nil)
+				s.round(mailboxRetry)
+			} else {
+				s.refusePut(nil)
+				if c.then == mailbox.KindRemoved {
+					remove()
+				} else {
+					// Coach keeps only its owner warm and the phone moves to Annie, who is
+					// invited to coach: it reaches coach as someone coach keeps cold, so its
+					// slot, holding Sam's copy, owes an off.
+					s.keepWarm("coach", keepWarmOwner)
+					moved, err := s.d.moveDevice(phone.DeviceID, guestRef{To: "Annie"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					invite(moved.Person, "coach")
+					if rec := s.send("coach", phone, http.MethodPost, pushPath, tablet.body(true)); rec.Code != 200 {
+						t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+					}
+					s.send("coach", phone, http.MethodGet, "/", "")
+				}
+				s.round(time.Minute)
+			}
+			if got := s.manifest(tablet).Kind; got != c.then {
+				t.Errorf("Sam's slot holds %s, not %s", got, c.then)
+			}
+		})
+	}
+}
+
+// An invite's name closed while its starter waits out a failure gets its empty starter at
+// once, and a starter for an invite open again goes over its empty starter's failure: a
+// failure holds back only what failed.
+func TestMailboxStarterNameWaitsOnlyOnItsOwnFailure(t *testing.T) {
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"}
+	for _, failed := range []string{"starter", "empty starter"} {
+		t.Run(failed, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			getAs(s.d.nodes["coach"], ownerID, "/")
+			eugene := s.guest("coach", "Eugene", dev)
+			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+			s.round(0)
+			if !s.starterCurrent(st) {
+				t.Fatal("setup: the starter didn't land")
+			}
+			puts := s.putsTo(st.object)
+			if failed == "starter" {
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == st.object {
+						return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+					}
+					return nil
+				})
+				s.write("coach")
+				s.round(mailboxPace)
+				s.refusePut(nil)
+				if s.putsTo(st.object) == puts || !s.starterCurrent(st) && s.starterOf(st) == nil {
+					t.Fatalf("setup: %d PUTs of the starter", s.putsTo(st.object)-puts)
+				}
+				s.keepWarm("coach", keepWarmOff)
+				s.round(time.Minute)
+				if man := s.heldStarter(st); man == nil || len(man.Entries) != 0 {
+					t.Errorf("a minute after the name closed, within the starter's wait, the relay holds %+v", man)
+				}
+				return
+			}
+			// The empty starter is refused, which it waits out for an hour.
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == st.object {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+				}
+				return nil
+			})
+			s.keepWarm("coach", keepWarmOff)
+			s.round(mailboxPace)
+			s.refusePut(nil)
+			if s.putsTo(st.object) == puts || !s.starterCurrent(st) {
+				t.Fatalf("setup: %d PUTs of the empty starter, the relay holds %+v", s.putsTo(st.object)-puts, s.heldStarter(st))
+			}
+			s.keepWarm("coach", keepWarmEveryone)
+			s.write("coach")
+			s.round(mailboxPace)
+			if !s.starterCurrent(st) {
+				t.Errorf("a pace after the invite opened again, within the empty starter's wait, the relay holds %+v", s.heldStarter(st))
+			}
+		})
+	}
+}
+
 // An index refused stale, as after one the relay applied whose seq the connector lost, then
 // a clock set back, goes again a day ahead, and the round's copies go after it.
 func TestMailboxStaleIndexJumpsAhead(t *testing.T) {

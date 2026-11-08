@@ -639,9 +639,8 @@ func (m *sim) remove() {
 	m.live(time.Minute)
 	rec := m.d.pilot.box.ledger.Read()
 	for _, q := range m.phones {
-		// A slot whose last PUT failed, as an off whose answer was lost, waits out its retry,
-		// and its removal with it (see revoke).
-		if q.person != p.person || !q.had || m.d.pilot.box.waiting(slotOf(m.t, q.device), "coach", m.clock.now()) {
+		// A slot whose removal failed waits out its retry (see revoke).
+		if q.person != p.person || !q.had || m.d.pilot.box.waiting(slotOf(m.t, q.device), mailbox.KindRemoved, "coach", m.clock.now()) {
 			continue
 		}
 		if man, ok := m.open(q); !ok || man.Kind != mailbox.KindRemoved {
@@ -1166,15 +1165,15 @@ func (m *sim) scan() {
 }
 
 // answered checks the relay after a round it answered: every phone that lost the app and
-// had a copy holds its removed record, but for one the relay answered busy within
-// mailboxRetry, which goes again once that wait is over, and every copy is its phone's
-// person's.
+// had a copy holds its removed record, but for one whose removal the relay answered busy
+// within mailboxRetry, which goes again once that wait is over, and every copy is its
+// phone's person's.
 func (m *sim) answered() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		switch {
 		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && w.kind == mailbox.KindRemoved && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
 			m.fail("after a round the relay answered, %s lost the app but its slot holds %q", p.dev.DeviceID, man.Kind)
 		// A phone moved to another person after the ledger was lost gets no off, and keeps the
@@ -1443,7 +1442,7 @@ func (m *sim) watch() {
 		s.who, s.guest = p.dev.DeviceID, p.person != ""
 		free := clean && p.gone < 0 && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
 		for _, k := range []string{"coach " + m.personOf(p), key} {
-			free = free && !box.waiting(k, "coach", wall)
+			free = free && !box.waiting(k, box.waits[k].kind, "coach", wall) // whatever failed there
 		}
 		if !free || m.current(p) {
 			s.since = time.Time{}

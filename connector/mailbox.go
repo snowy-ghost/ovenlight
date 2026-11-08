@@ -146,8 +146,9 @@ type wait struct {
 	stamp
 	wait    time.Duration
 	lasting bool
-	off     bool // the app has no copy for the person: their slots that held one hold off
-	cut     bool // the round ran out of time before it, which is no word on the copy
+	off     bool   // the app has no copy for the person: their slots that held one hold off
+	cut     bool   // the round ran out of time before it, which is no word on the copy
+	kind    string // a revocation's or empty starter's, what failed; a job's is ""
 }
 
 // pace is a device's last build that ended, which the pace counts from (see mayCopy),
@@ -317,10 +318,12 @@ func (b *mailboxState) nextSeq(last int64, now time.Time) int64 {
 	return b.seq
 }
 
-// waiting is whether the job or revocation by key, of app, waits out a failure now.
-func (b *mailboxState) waiting(key, app string, now time.Time) bool {
+// waiting is whether the job (kind "") or the revocation or empty starter of kind by key,
+// of app, waits out a failure now. A failure holds back only what failed: whatever goes
+// next to the same key, as a removal over a failed off, is a first try.
+func (b *mailboxState) waiting(key, kind, app string, now time.Time) bool {
 	w, ok := b.waits[key]
-	if !ok {
+	if !ok || w.kind != kind {
 		return false
 	}
 	if w.lasting {
@@ -466,7 +469,7 @@ func (d *daemon) mailboxRound() bool {
 	defer r.finish()
 	// A revocation's first try, and deletions, wait on no build: the builds go next round.
 	// While the ledger rebuilds no index goes, so its deletions wait for the rebuild instead.
-	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || !r.rebuilding && (len(r.drop) > 0 || len(r.unname) > 0) {
+	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return box.waits[t.key].kind != t.man.Kind }) || !r.rebuilding && (len(r.drop) > 0 || len(r.unname) > 0) {
 		r.jobs = nil
 	}
 	live, stop := context.WithCancel(context.Background())
@@ -596,8 +599,8 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
 	}
 	// A revocation's wait ends with what it owed, so the slot's next one is a first try.
-	maps.DeleteFunc(box.waits, func(key string, _ wait) bool {
-		return strings.HasPrefix(key, push.BoxManifest+"/") && r.owing[key] == ""
+	maps.DeleteFunc(box.waits, func(key string, w wait) bool {
+		return strings.HasPrefix(key, push.BoxManifest+"/") && r.owing[key] != w.kind
 	})
 	if !r.due() {
 		return nil
@@ -796,9 +799,9 @@ func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 	}
 	t := emptyStarter(key, slot.App, slot.Host, invites[i], slot.Hold, signer)
 	// It goes as a revocation does, so what the slot held leaves the relay at once, but for
-	// its own wait after a failure (see send): whatever the starter's job waits for until
-	// the app changes holds it no more.
-	if w := box.waits[key]; slot.Sum != t.sum() && (w.lasting || !box.waiting(key, slot.App, r.now)) {
+	// its own wait after a failure (see send): whatever the starter's job waits for holds it
+	// no more.
+	if slot.Sum != t.sum() && !box.waiting(key, mailbox.KindStarter, slot.App, r.now) {
 		r.targets = append(r.targets, t)
 	}
 }
@@ -824,7 +827,7 @@ func (r *boxRound) consider(j *job) {
 	// but for a person whose slot holds a copy: built at the pace all the same, to find an
 	// off, which goes on the room kept for revocations.
 	j.spent = box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting
-	if owed || box.waiting(j.key, app, r.now) || j.spent && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
+	if owed || box.waiting(j.key, "", app, r.now) || j.spent && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
 		return r.rec.Slots[key].Kind == mailbox.KindCopy
 	})) {
 		return
@@ -875,7 +878,7 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
 	case !slot.Owed.IsZero() && r.now.Sub(slot.Owed) >= mailbox.RevocationKept:
 		r.drop[key] = true
 	case slot.Kind == kind && slot.Sum == t.sum():
-	case !r.d.pilot.box.waiting(key, slot.App, r.now):
+	case !r.d.pilot.box.waiting(key, kind, slot.App, r.now):
 		r.targets = append(r.targets, t)
 	}
 }
@@ -953,8 +956,8 @@ func (r *boxRound) finish() {
 			box.waits[key] = wait{stamp: r.stamp(), wait: mailboxRetry, lasting: true, cut: true}
 		case jobFailed: // twice as long at each failure in a row
 			prev := box.waits[key]
-			if prev.lasting {
-				prev.wait = 0 // a wait for the app to change, or a cut, is no failure
+			if prev.lasting || prev.kind != "" {
+				prev.wait = 0 // a wait for the app to change, a cut, or an empty starter's is no failure of the job's
 			}
 			box.waits[key] = wait{stamp: r.stamp(), wait: min(max(2*prev.wait, mailboxRetry), mailboxRetryMax)}
 		case jobLasting, jobNoCopy:
@@ -1633,7 +1636,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				r.failed("uploading to the mailbox", err)
 			}
 			if e := (*push.Error)(nil); t.placeholder() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests {
-				p.box.waits[t.key] = wait{stamp: r.stamp(), wait: max(e.RetryAfter, time.Minute)}
+				p.box.waits[t.key] = wait{stamp: r.stamp(), wait: max(e.RetryAfter, time.Minute), kind: t.man.Kind}
 			}
 			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
 				// The purchase's room for revocations is spent until its Retry-After: no round
@@ -1650,11 +1653,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			return
 		case t.job == nil && (code == push.CodeOverQuota || objectRefused(err)):
 			log.Printf("[%s] Pilot Light: the mailbox refused the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
-			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: time.Hour}
+			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: time.Hour, kind: t.man.Kind}
 		case t.job == nil:
 			log.Printf("[%s] Pilot Light: sending the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
 			r.undone = true
-			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: mailboxRetry}
+			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: mailboxRetry, kind: t.man.Kind}
 		case !taken && objectRefused(err):
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			r.fare(t.job, jobLasting)
