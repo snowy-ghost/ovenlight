@@ -902,8 +902,11 @@ func (s *Store) writeBody(m *member, hash string, body []byte) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
-	return jsonfile.WriteFile(path, body)
+	return writeFile(path, body)
 }
+
+// writeFile writes a body: jsonfile.WriteFile, which tests replace to fail a write.
+var writeFile = jsonfile.WriteFile
 
 // Body returns where the body with this hash is kept, if the member's current copy
 // names it: no member fetches another's answers by guessing their hash.

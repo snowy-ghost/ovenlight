@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 const host = "coach.tail1.ts.net"
@@ -664,11 +666,8 @@ func TestAnUnwrittenBodyLeavesTheLimitForTheLastAnswer(t *testing.T) {
 		t.Fatalf("first build: %+v, %v", first, err)
 	}
 	version.Add(1)
-	bodies := filepath.Join(s.dir, "bodies")
-	if err := os.Chmod(bodies, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(bodies, 0o700) })
+	writeFile = func(string, []byte) error { return errors.New("disk full") }
+	t.Cleanup(func() { writeFile = jsonfile.WriteFile })
 	c.add(Fresh)
 	second, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	for i := range 4 {
