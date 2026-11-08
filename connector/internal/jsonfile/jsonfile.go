@@ -6,7 +6,20 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"testing"
 )
+
+// syncFile flushes a file or folder to disk: F_FULLFSYNC on macOS.
+var syncFile = (*os.File).Sync
+
+// SkipSyncForTests has WriteFile skip flushing to disk, which on macOS takes a test
+// package that saves thousands of files minutes. It panics outside a test binary.
+func SkipSyncForTests() {
+	if !testing.Testing() {
+		panic("jsonfile.SkipSyncForTests called outside a test binary")
+	}
+	syncFile = func(*os.File) error { return nil }
+}
 
 // Save writes v as indented JSON to path, as WriteFile does.
 func Save(path string, v any) error {
@@ -31,7 +44,7 @@ func WriteFile(path string, data []byte) error {
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
 	if err == nil {
-		err = tmp.Sync() // F_FULLFSYNC on macOS
+		err = syncFile(tmp)
 	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr

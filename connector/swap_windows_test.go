@@ -7,12 +7,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // TestMain lets the swap's tests run the test binary as a release. supervise_test.go has
 // the Unix one.
 func TestMain(m *testing.M) {
 	runAsRelease()
+	jsonfile.SkipSyncForTests() // as on Unix (see supervise_test.go's TestMain)
 	os.Exit(m.Run())
 }
 

@@ -27,6 +27,8 @@ import (
 	"testing"
 	"time"
 	"unicode"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // testSupervisors runs commands with this process's environment, skipping the login
@@ -389,6 +391,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(1)
 	}
+	jsonfile.SkipSyncForTests() // F_FULLFSYNC on each of the package's saves would take minutes on macOS
 	os.Exit(m.Run())
 }
 
