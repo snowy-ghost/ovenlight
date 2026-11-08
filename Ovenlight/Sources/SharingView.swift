@@ -1,6 +1,7 @@
 import CoreImage.CIFilterBuiltins
 import ImageIO
 import LocalAuthentication
+import os
 import SwiftUI
 
 /// Face ID (or the passcode) before creating an invite, removing a guest or their device, moving a
@@ -1162,8 +1163,9 @@ final class ScreenshotCache: ObservableObject {
     /// Oldest first.
     private var thumbnails: [Key] = []
     private var loading: Set<Key> = []
-    /// Loads under way that a page asked for again after the one that started them went.
-    private var wanted: Set<Key> = []
+    /// The pages waiting on each load under way that another page started, each by its own key:
+    /// whether it went, marked the moment it's cancelled, and its wait.
+    private var waiting: [Key: [UUID: (gone: OSAllocatedUnfairLock<Bool>, wait: CheckedContinuation<Void, Never>)]] = [:]
     /// A screenshot's bytes from its computer, nil when they couldn't be fetched.
     private let fetch: (String, OwnerSharing.Machine) async -> Data?
 
@@ -1183,32 +1185,50 @@ final class ScreenshotCache: ObservableObject {
 
     func drop(_ id: String, _ size: Size) {
         images[Key(id: id, size: size)] = nil
-        wanted.remove(Key(id: id, size: size))
     }
 
     func load(_ id: String, _ size: Size, from machine: OwnerSharing.Machine) async {
         let key = Key(id: id, size: size)
         guard images[key] == nil else { return }
-        guard !loading.contains(key) else {
-            wanted.insert(key)
-            return
+        // A page that asks while another's load is out waits on it, for as long as it stays open,
+        // and fetches it itself if that load ended with its page: only an open page's load marks
+        // a failure.
+        while loading.contains(key) {
+            await endOfLoad(key)
+            guard !Task.isCancelled, images[key] == nil, !failures.contains(key) else { return }
         }
         loading.insert(key)
         failures.remove(key)
         defer {
             loading.remove(key)
-            wanted.remove(key)
+            waiting.removeValue(forKey: key)?.values.forEach { $0.wait.resume() }
         }
         let data = await fetch(id, machine)
         let image = await Task.detached(operation: { data.flatMap { Screenshot.image(from: $0, maxPixels: size.rawValue) } }).value
-        // A page that went cancels its load: nothing kept, and nothing failed to show when it's
-        // back, unless a page asked for it again meanwhile.
-        guard !Task.isCancelled || wanted.contains(key) else { return }
+        // A page that went cancels its load, whose fetch may have ended with it: nothing failed,
+        // and nothing kept unless an open page waits on it.
+        guard !Task.isCancelled || image != nil && waiting[key]?.values.contains(where: { !$0.gone.withLock { $0 } }) == true else { return }
         guard let image else {
             failures.insert(key)
             return
         }
         store(image, for: key)
+    }
+
+    /// Returns once the load of `key` under way ends, or once the caller is cancelled.
+    private func endOfLoad(_ key: Key) async {
+        let waiter = UUID()
+        let gone = OSAllocatedUnfairLock(initialState: false)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { waiting[key, default: [:]][waiter] = (gone, continuation) }
+            }
+        } onCancel: {
+            // Gone at once, wherever the cancel came from: the load can end before this page's
+            // task runs again, and keeps nothing for a page that went.
+            gone.withLock { $0 = true }
+            Task { @MainActor [weak self] in self?.waiting[key]?.removeValue(forKey: waiter)?.wait.resume() }
+        }
     }
 
     private func store(_ image: UIImage, for key: Key) {

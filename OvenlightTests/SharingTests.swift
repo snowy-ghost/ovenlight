@@ -1971,7 +1971,8 @@ final class FeedbackTests: XCTestCase {
 
     /// A page opened again while the cancelled load of the one before is still out gets its
     /// screenshot from that load. One that went keeps nothing, marks nothing failed, and leaves
-    /// the next load free to fetch.
+    /// the next load free to fetch. A fetch that ended with the page that went, as a real one
+    /// does, leaves the page open now to fetch it itself, not to say it couldn't load.
     @MainActor
     func testAScreenshotAskedForAgainComesFromTheLoadStillOut() async throws {
         let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { context in
@@ -1986,19 +1987,24 @@ final class FeedbackTests: XCTestCase {
             while replies.count < count { await Task.yield() }
             return page
         }
+        func settle() async { for _ in 0..<50 { await Task.yield() } }
 
         let gone = await open(1)
         gone.cancel()
-        await shots.load("f1", .screen, from: machine)
+        let now = Task { await shots.load("f1", .screen, from: machine) }
+        await settle()
         replies[0].resume(returning: png)
         await gone.value
+        await now.value
         XCTAssertNotNil(shots.image("f1", .screen), "the page open now")
 
         shots.drop("f1", .screen)
         let closed = await open(2)
         closed.cancel()
-        await shots.load("f1", .screen, from: machine)
-        shots.drop("f1", .screen)
+        let again = Task { await shots.load("f1", .screen, from: machine) }
+        await settle()
+        again.cancel()
+        await again.value
         replies[1].resume(returning: png)
         await closed.value
         XCTAssertNil(shots.image("f1", .screen), "opened again and gone again")
@@ -2008,6 +2014,71 @@ final class FeedbackTests: XCTestCase {
         replies[2].resume(returning: png)
         await next.value
         XCTAssertNotNil(shots.image("f1", .screen))
+
+        shots.drop("f1", .screen)
+        let ended = await open(4)
+        ended.cancel()
+        let after = Task { await shots.load("f1", .screen, from: machine) }
+        await settle()
+        replies[3].resume(returning: nil)
+        await ended.value
+        XCTAssertFalse(shots.failed("f1", .screen), "its fetch ended with the page that went")
+        await settle()
+        XCTAssertEqual(replies.count, 5, "the page open now fetches it itself")
+        guard replies.count == 5 else { return }
+        replies[4].resume(returning: png)
+        await after.value
+        XCTAssertNotNil(shots.image("f1", .screen))
+        XCTAssertFalse(shots.failed("f1", .screen))
+    }
+
+    /// A page that goes takes its ask with it, for a thumbnail too: a row that asked again while
+    /// the first row's load was out, both gone as that fetch ends, marks nothing failed, and the
+    /// next row fetches it.
+    @MainActor
+    func testAThumbnailAskedForAgainByARowThatWentMarksNothingFailed() async throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        }.pngData())
+        var replies: [CheckedContinuation<Data?, Never>] = []
+        let shots = ScreenshotCache { _, _ in await withCheckedContinuation { replies.append($0) } }
+        let machine = OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [])
+        let first = Task { await shots.load("f1", .thumbnail, from: machine) }
+        while replies.isEmpty { await Task.yield() }
+        let again = Task { await shots.load("f1", .thumbnail, from: machine) }
+        for _ in 0..<50 { await Task.yield() }
+        first.cancel()
+        again.cancel()
+        await again.value
+        replies[0].resume(returning: png)
+        await first.value
+        XCTAssertFalse(shots.failed("f1", .thumbnail), "both rows went")
+        XCTAssertNil(shots.image("f1", .thumbnail))
+
+        let next = Task { await shots.load("f1", .thumbnail, from: machine) }
+        while replies.count < 2 { await Task.yield() }
+        replies[1].resume(returning: png)
+        await next.value
+        XCTAssertNotNil(shots.image("f1", .thumbnail), "the next row's")
+        XCTAssertEqual(replies.count, 2)
+
+        // A row that goes as the load ends, before its own task runs again, counts as gone.
+        shots.drop("f1", .thumbnail)
+        let starter = Task { await shots.load("f1", .thumbnail, from: machine) }
+        while replies.count < 3 { await Task.yield() }
+        let late = Task { await shots.load("f1", .thumbnail, from: machine) }
+        for _ in 0..<50 { await Task.yield() }
+        starter.cancel()
+        replies[2].resume(returning: png)
+        // The starter takes its reply and decodes it, then waits behind this test for its turn.
+        for _ in 0..<5 { await Task.yield() }
+        Thread.sleep(forTimeInterval: 0.3)
+        late.cancel()
+        await late.value
+        await starter.value
+        XCTAssertNil(shots.image("f1", .thumbnail), "kept for a row that went")
+        XCTAssertFalse(shots.failed("f1", .thumbnail))
     }
 
     /// One Face ID prompt at a time: a second tap while it's up asks nothing and does nothing,
