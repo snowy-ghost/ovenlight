@@ -59,7 +59,7 @@ in `connector/go.mod`.
 ### Tests
 
 ```sh
-go -C connector test ./...
+go -C connector test -timeout 15m ./...
 ```
 
 The unit tests include the Tailscale API client and `setup-sharing` against an in-memory

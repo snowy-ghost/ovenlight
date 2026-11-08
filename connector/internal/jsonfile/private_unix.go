@@ -71,7 +71,7 @@ func rename(from, to string) error {
 		return err
 	}
 	if dir, err := os.Open(filepath.Dir(to)); err == nil {
-		dir.Sync()
+		syncFile(dir)
 		dir.Close()
 	}
 	return nil

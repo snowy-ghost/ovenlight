@@ -1846,7 +1846,7 @@ func TestRepublishWaitsForGroupInvites(t *testing.T) {
 	if err := d.cfg.Save(d.configPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := publishApp(p, App{Name: "Notes", Slug: "notes", Port: 4318}, nil, nil, false, plain); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
+	if _, err := publishApp(p, App{Name: "Notes", Slug: "notes", Port: 4318}, nil, nil, false, plain, nil); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
 		t.Fatalf("publish with a group invite open: %v", err)
 	}
 	// status counts it too.
@@ -1879,7 +1879,7 @@ func TestRepublishWaitsForRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes := App{Name: "Notes", Slug: "notes", Port: 4318}
-	if _, err := publishApp(p, notes, nil, nil, false, plain); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
+	if _, err := publishApp(p, notes, nil, nil, false, plain, nil); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
 		t.Fatalf("publish before the connector retired them: %v", err)
 	}
 	if cfg, _ := LoadConfig(p.config); len(cfg.Apps) != 1 {
@@ -1894,7 +1894,7 @@ func TestRepublishWaitsForRetirement(t *testing.T) {
 		defer f.Mu.Unlock()
 		return len(f.Devices) == 1
 	}, "Sam's device to be deleted")
-	if res, err := publishApp(p, notes, nil, nil, false, plain); err != nil || res.App.Slug != "notes" {
+	if res, err := publishApp(p, notes, nil, nil, false, plain, nil); err != nil || res.App.Slug != "notes" {
 		t.Fatalf("publish once retired: %+v, %v", res, err)
 	}
 }
@@ -1917,7 +1917,7 @@ func TestMissingConfigRetiresNothing(t *testing.T) {
 		t.Fatal("a missing config retired the guests")
 	}
 	p := &paths{config: d.configPath, state: d.stateDir}
-	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317}, nil, nil, false, plain); err != nil {
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317}, nil, nil, false, plain, nil); err != nil {
 		t.Fatalf("publish with no config file: %v", err)
 	}
 	// A config with no apps retires them.

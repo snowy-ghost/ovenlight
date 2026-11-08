@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
@@ -357,6 +358,59 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 	return req, nil
 }
 
+// probeHome writes the upstream check's GET / (see appRequest) to the app at 127.0.0.1
+// and reads one byte of the answer, returning nil when the app sends one and otherwise
+// what ended the try.
+func probeHome(app App) error {
+	req, err := appRequest(app, "", "/")
+	if err != nil {
+		return err
+	}
+	req.Close = true
+	conn, err := net.DialTimeout("tcp", req.URL.Host, appClient.Timeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(appClient.Timeout))
+	if err = req.Write(conn); err == nil {
+		_, err = conn.Read(make([]byte, 1))
+	}
+	return err
+}
+
+// closedUnanswered reports whether a probeHome error is a connection the app accepted
+// and ended without a byte of answer, as Docker's port forward does while the
+// container's app isn't listening yet. A refusal or a timeout isn't.
+func closedUnanswered(err error) bool {
+	var errno syscall.Errno
+	return errors.Is(err, io.EOF) || errors.As(err, &errno) && (errno == syscall.ECONNRESET || errno == syscall.EPIPE ||
+		runtime.GOOS == "windows" && (errno == 10054 || errno == 10053)) // WSAECONNRESET, WSAECONNABORTED
+}
+
+// answerWait bounds how long publish and restart wait for an app that accepts
+// connections and closes them unanswered, as a container does while its app starts
+// (Paperless migrates its database first). Over MCP, with a new node's 45 s login key
+// and certWait, publish stays within the 240 s claude.ai and Claude Desktop allow a tool
+// call (claude.com/docs/connectors/building).
+var answerWait = 60 * time.Second
+
+// waitAnswering waits up to answerWait for the app to answer GET / while it accepts
+// connections and closes them unanswered, calling waiting with a line saying so first if
+// it has to wait. An answer, a refused connection or a timeout ends it at once, for the
+// checks to judge.
+func waitAnswering(app App, waiting func(string)) {
+	for deadline := time.Now().Add(answerWait); ; time.Sleep(250 * time.Millisecond) {
+		if !closedUnanswered(probeHome(app)) || !time.Now().Before(deadline) {
+			return
+		}
+		if waiting != nil {
+			waiting(fmt.Sprintf("waiting for %s to answer on 127.0.0.1:%d", app.Name, app.Port))
+			waiting = nil
+		}
+	}
+}
+
 func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
 	answer := func(host string, limit int64) (*http.Response, string, error) {
@@ -376,6 +430,12 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	if err != nil {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
+		// Only a connection the app accepted can have closed unanswered.
+		var dial *net.OpError
+		if !os.IsTimeout(err) && !(errors.As(err, &dial) && dial.Op == "dial") && closedUnanswered(probeHome(app)) {
+			c.Fix = fmt.Sprintf("It accepted the connection and closed it without answering, as Docker's port forwarding does while a container's app isn't listening yet. "+
+				"If it's starting, run `ovenlight check %s` in a moment. Otherwise check the app's own log.", app.Slug)
+		}
 		c.unanswered = "GET / (" + noAnswer(err, quote) + ")"
 		return c
 	}

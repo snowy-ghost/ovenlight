@@ -438,7 +438,8 @@ func portTaken(cfg *Config, app App) error {
 // directory are run and dir applied to the app as saved when the config is locked (see
 // resolveRun; nil keeps what it has), so a change made meanwhile isn't written back.
 // shareable makes it a tagged app node; an app that is already shareable stays shareable.
-func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(string) string) (*publishResult, error) {
+// waiting, when not nil, gets the line saying publish waits for the app to answer.
+func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(string) string, waiting func(string)) (*publishResult, error) {
 	app.Run, app.Dir = "", ""
 	if err := app.Validate(); err != nil {
 		return nil, err
@@ -499,6 +500,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		}
 	}
 	check := func() {
+		waitAnswering(app, waiting) // a container the person just started may not answer yet
 		for _, c := range withPortChoice(appChecks(app, "", quote), app, quote) {
 			if c.Status != statusOK {
 				res.Problems = append(res.Problems, c)
@@ -758,7 +760,7 @@ func cmdPublish(args []string) error {
 	}
 	f := newFence(servedNotice)
 	defer f.noticeTo(os.Stderr)
-	res, err := publishApp(p, app, run, dir, *shareable, f.quote)
+	res, err := publishApp(p, app, run, dir, *shareable, f.quote, func(line string) { fmt.Println(line) })
 	if res != nil {
 		f.sawChecks(res.Problems)
 	}

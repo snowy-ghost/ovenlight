@@ -469,8 +469,8 @@ type restartResult struct {
 }
 
 // restartProcess has the connector stop the app's process and start it again, then
-// checks it (see restartChecks).
-func restartProcess(p *paths, slug string, quote func(string) string) (*restartResult, error) {
+// checks it (see restartChecks). waiting is as for publishApp.
+func restartProcess(p *paths, slug string, quote func(string) string, waiting func(string)) (*restartResult, error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return nil, err
@@ -492,6 +492,7 @@ func restartProcess(p *paths, slug string, quote func(string) string) (*restartR
 		return nil, err
 	}
 	waitListening(p, app, before, began)
+	waitAnswering(app, waiting)
 	res := &restartResult{Restarted: slug}
 	status, err := callDaemon(p.state, "status", 10*time.Second)
 	if err != nil {
@@ -535,7 +536,7 @@ func cmdRestart(args []string) error {
 	}
 	f := newFence(servedNotice)
 	defer f.noticeTo(os.Stderr)
-	res, err := restartProcess(p, pos[0], f.quote)
+	res, err := restartProcess(p, pos[0], f.quote, func(line string) { fmt.Println(line) })
 	if err != nil {
 		return err
 	}

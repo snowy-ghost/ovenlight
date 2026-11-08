@@ -658,17 +658,17 @@ func TestPublishKeepWarm(t *testing.T) {
 		app, _ := cfg.Find("coach")
 		return app.KeepWarm
 	}
-	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmOff}, nil, nil, false, plain); err != nil || keep() != keepWarmOff {
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmOff}, nil, nil, false, plain, nil); err != nil || keep() != keepWarmOff {
 		t.Fatalf("off: %v, %q", err, keep())
 	}
-	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317}, nil, nil, false, plain); err != nil || keep() != keepWarmOff {
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317}, nil, nil, false, plain, nil); err != nil || keep() != keepWarmOff {
 		t.Errorf("republished: %v, %q", err, keep())
 	}
-	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmEveryone}, nil, nil, false, plain); err == nil ||
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmEveryone}, nil, nil, false, plain, nil); err == nil ||
 		!strings.Contains(err.Error(), "terminal") || keep() != keepWarmOff {
 		t.Errorf("everyone without a terminal: %v, %q", err, keep())
 	}
-	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: "always"}, nil, nil, false, plain); err == nil {
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: "always"}, nil, nil, false, plain, nil); err == nil {
 		t.Error("an unknown setting was saved")
 	}
 }

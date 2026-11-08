@@ -54,9 +54,9 @@ it starts again by itself after a power cut. Then run these, which install curl 
 steps that follow and keep the computer awake, even with a laptop's lid closed:
 
 ```sh
-sudo apt-get update
-sudo apt-get install -y curl
-sudo mkdir -p /etc/systemd/sleep.conf.d
+sudo apt-get update &&
+sudo apt-get install -y curl &&
+sudo mkdir -p /etc/systemd/sleep.conf.d &&
 printf '[Sleep]\nAllowSuspend=no\nAllowHibernation=no\n' | sudo tee /etc/systemd/sleep.conf.d/stay-awake.conf
 ```
 
@@ -218,9 +218,9 @@ needs it, such as for a new kernel. They also keep Tailscale up to date, and ins
 rsync, which sending apps needs:
 
 ```sh
-sudo apt-get update
-sudo apt-get install -y unattended-upgrades rsync
-printf 'Unattended-Upgrade::Automatic-Reboot "true";\nUnattended-Upgrade::Automatic-Reboot-Time "04:00";\n' | sudo tee /etc/apt/apt.conf.d/52automatic-reboot
+sudo apt-get update &&
+sudo apt-get install -y unattended-upgrades rsync &&
+printf 'Unattended-Upgrade::Automatic-Reboot "true";\nUnattended-Upgrade::Automatic-Reboot-Time "04:00";\n' | sudo tee /etc/apt/apt.conf.d/52automatic-reboot &&
 sudo tailscale set --auto-update
 ```
 
@@ -238,9 +238,9 @@ the system's own may be too old. The last line adds Node's updates to the nightl
 within its major version:
 
 ```sh
-curl -fsSL https://deb.nodesource.com/setup_lts.x -o nodesource_setup.sh
-sudo -E bash nodesource_setup.sh
-sudo apt-get install -y nodejs
+curl -fsSL https://deb.nodesource.com/setup_lts.x -o nodesource_setup.sh &&
+sudo -E bash nodesource_setup.sh &&
+sudo apt-get install -y nodejs &&
 echo 'Unattended-Upgrade::Origins-Pattern:: "site=deb.nodesource.com";' | sudo tee /etc/apt/apt.conf.d/52nodesource
 ```
 
@@ -303,7 +303,7 @@ its folder, name, port and start command in their place.
    starter on the server, which has the connector, and copy it to your laptop to work on:
 
    ```sh
-   ssh pi@oven '~/.local/bin/ovenlight new "Family List" --dir ~/apps'
+   ssh -n pi@oven '~/.local/bin/ovenlight new "Family List" --dir ~/apps'
    mkdir -p ~/src
    rsync -a pi@oven:apps/family-list ~/src/
    ```
@@ -420,11 +420,16 @@ To work on a Linux server itself, over SSH from your laptop:
      Ovenlight's plugin as
      [Connect a coding agent](connector.md#connect-a-coding-agent) shows.
    - **Codex:** turn on device code login in ChatGPT's security settings (in a workspace,
-     its admin allows it). Then run these. The first prints a link and a code to sign in
-     with, and the last starts Codex:
+     its admin allows it). Then run this. It prints a link and a code to sign in with, and
+     waits until you have:
 
      ```sh
      codex login --device-auth
+     ```
+
+     Once you're signed in, connect Codex to Ovenlight and start it:
+
+     ```sh
      codex mcp add ovenlight -- ~/.local/state/ovenlight/bin/ovenlight mcp
      codex
      ```
