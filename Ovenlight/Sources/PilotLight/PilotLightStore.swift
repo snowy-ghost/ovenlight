@@ -345,8 +345,11 @@ final class PilotLightStore: ObservableObject {
             if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
         }
         for await result in Transaction.all {
-            guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID) else { continue }
-            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate, revoked: transaction.revocationDate != nil))
+            let transaction = result.unsafePayloadValue
+            guard Self.productIDs.contains(transaction.productID) else { continue }
+            let verified = if case .verified = result { true } else { false }
+            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate,
+                                 revoked: transaction.revocationDate != nil, verified: verified))
         }
         let ended = Self.ended(bought, live: live)
         if ended != self.ended { self.ended = ended }
@@ -369,15 +372,17 @@ final class PilotLightStore: ObservableObject {
         var original: String
         var purchased: Date
         var revoked: Bool
+        var verified: Bool
     }
 
     /// This iPhone's own original transactions that StoreKit shows refunded: the latest
-    /// transaction of each, by when it was bought, revoked, and none live. One expired, or
-    /// missing, is no sign of a refund: billing retry and a renewal StoreKit hasn't heard of yet
-    /// look the same. An earlier period refunded doesn't end the renewals after it.
+    /// transaction of each, by when it was bought, verified and revoked, and none live. One
+    /// expired, or missing, is no sign of a refund: billing retry and a renewal StoreKit hasn't
+    /// heard of yet look the same. An earlier period refunded doesn't end the renewals after it,
+    /// nor does one that doesn't verify, latest or not: only a signed refund ends a purchase.
     static func ended(_ bought: [Bought], live: Set<String>) -> Set<String> {
         let latest = Dictionary(bought.map { ($0.original, $0) }) { $0.purchased >= $1.purchased ? $0 : $1 }
-        return Set(latest.values.filter(\.revoked).map(\.original)).subtracting(live)
+        return Set(latest.values.filter { $0.verified && $0.revoked }.map(\.original)).subtracting(live)
     }
 
     /// What the subscription's renewal info says, true when it can't say.

@@ -1879,6 +1879,148 @@ final class GuestSilenceTests: XCTestCase {
     }
 }
 
+@MainActor
+final class StaleNodeTests: XCTestCase {
+    private let host = "recipes.tailabc123.ts.net"
+    private let start = ContinuousClock.now
+
+    private func at(_ seconds: Int) -> ContinuousClock.Instant { start + .seconds(seconds) }
+
+    /// Six polls in a row out of its map poll, a minute, restart the node; one back in it
+    /// starts the count over.
+    func testANodeOutOfItsMapPollRestartsAfterAMinute() {
+        var stale = StaleNode()
+        var n = 0
+        func poll(out: Bool = true) -> Bool {
+            n += 1
+            return stale.polled(outOfMapPoll: out, canHear: true, now: at(n * 10))
+        }
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertFalse(poll(out: false), "back in its poll")
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertTrue(poll())
+    }
+
+    /// Away from the front or with no network, a node out of its map poll says nothing: the
+    /// count starts over, as it does when Ovenlight comes back to the front.
+    func testTheCountStartsOverWhenTheAppLeavesTheFrontOrLosesItsNetwork() async {
+        var stale = StaleNode()
+        var n = 0
+        func poll(canHear: Bool = true) -> Bool {
+            n += 1
+            return stale.polled(outOfMapPoll: true, canHear: canHear, now: at(n * 10))
+        }
+        for _ in 0..<60 { XCTAssertFalse(poll(canHear: false), "away or offline") }
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertFalse(poll(canHear: false))
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        stale.cameToFront()
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertTrue(poll())
+
+        // A node's polls away from the front, then in front with no network.
+        let node = readyNode("stale-node-test")
+        node.isInFront = { false }
+        for _ in 1...12 { node.pretend(polled: status(inMapPoll: false)) }
+        node.isInFront = { true }
+        NetworkPath.shared.pretend(satisfied: false)
+        for _ in 1...12 { node.pretend(polled: status(inMapPoll: false)) }
+        for _ in 0..<5 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(node.state, .ready, "restarted away from the front or offline")
+    }
+
+    /// One stale restart per node every ten minutes, counted from the one that ran.
+    func testStaleRestartsAreTenMinutesApart() {
+        var stale = StaleNode()
+        for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second))) }
+        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(60)))
+        stale.restarted(now: at(60))
+        stale.nodeStarted()
+        for second in stride(from: 70, through: 650, by: 10) {
+            XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second)), "out of its poll again at \(second) s")
+        }
+        XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(659)))
+        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(660)))
+    }
+
+    /// A restart refused, as during a Sign Out, takes no turn: the next poll out of the map poll
+    /// restarts the node.
+    func testARefusedStaleRestartKeepsItsSlot() async {
+        var stale = StaleNode()
+        for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second))) }
+        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(60)))
+        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(70)), "a refused restart took a turn")
+
+        let key = NodeManager.signOutPendingKey
+        let pending = UserDefaults.standard.object(forKey: key)
+        addTeardownBlock { UserDefaults.standard.set(pending, forKey: key) }
+        let node = readyNode(Membership.ownerID)
+        let outOfPoll = status(inMapPoll: false)
+        UserDefaults.standard.set(true, forKey: key)
+        for _ in 1...7 { node.pretend(polled: outOfPoll) }
+        for _ in 0..<5 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(node.state, .ready, "restarted during a Sign Out")
+        UserDefaults.standard.set(false, forKey: key)
+        node.pretend(polled: outOfPoll)
+        for _ in 0..<30 where node.state == .ready { try? await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotEqual(node.state, .ready, "the refused restart kept its turn")
+    }
+
+    /// A stale restart's log reads a handshake's age as Go writes its time, and none for Go's
+    /// zero time.
+    func testAStaleRestartReadsTheHandshakesAge() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-07T22:00:00Z"))
+        XCTAssertEqual(StaleSigns.age(of: "2026-11-07T21:58:30.123456789Z", now: now), 90)
+        XCTAssertEqual(StaleSigns.age(of: "2026-11-07T16:59:00-05:00", now: now), 60)
+        XCTAssertNil(StaleSigns.age(of: "0001-01-01T00:00:00Z", now: now))
+        XCTAssertNil(StaleSigns.age(of: nil, now: now))
+    }
+
+    /// The node's status, `host` listed online, the node in its map poll or out of it.
+    private func status(inMapPoll: Bool) -> TailnetStatus {
+        TailnetStatus.decode(Data(#"{"BackendState":"Running","Self":{"DNSName":"phone.tailabc123.ts.net.","Online":\#(inMapPoll),"UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","Online":true,"UserID":1}}}"#.utf8))!
+    }
+
+    /// A ready node that reaches nothing, in front with a network, in its map poll.
+    private func readyNode(_ id: String) -> MembershipNode {
+        let node = MembershipNode(id: id) { nil }
+        let nowhere = URLSessionConfiguration.ephemeral
+        nowhere.proxyConfigurations = [MembershipNode.closedProxy]
+        node.pretend(readyWith: URLSession(configuration: nowhere))
+        node.pretend(status: status(inMapPoll: true))
+        node.isInFront = { true }
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        // A guest's network that has listed a peer online is believed when it lists one offline.
+        UserDefaults.standard.set(true, forKey: "onlineReported.\(id)")
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "onlineReported.\(id)") }
+        return node
+    }
+
+    /// A computer that doesn't answer, asleep while a live map poll still lists it online, as
+    /// Keep Warm's openings meet it, restarts no node for ten minutes of misses, the owner's or a
+    /// guest's.
+    func testAReadyNodeLeavesAnAsleepComputerAlone() async {
+        for id in [Membership.ownerID, "stale-node-test"] {
+            let node = readyNode(id)
+            let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(host)/")!)
+            var t = start
+            node.now = { t }
+            for _ in 0...60 {
+                let reach = await node.canReach(app)
+                XCTAssertEqual(reach, .unreachable)
+                node.pretend(polled: status(inMapPoll: true))
+                t += .seconds(10)
+            }
+            for _ in 0..<5 { await Task.yield() }
+            XCTAssertEqual(node.state, .ready, "\(id): restarted for an asleep computer")
+        }
+    }
+}
+
 final class FeedbackTests: XCTestCase {
     func testBuildsThePayloadTheConnectorExpects() throws {
         let png = Data([0x89, 0x50, 0x4E, 0x47])
@@ -1971,7 +2113,8 @@ final class FeedbackTests: XCTestCase {
 
     /// A page opened again while the cancelled load of the one before is still out gets its
     /// screenshot from that load. One that went keeps nothing, marks nothing failed, and leaves
-    /// the next load free to fetch.
+    /// the next load free to fetch. A fetch that ended with the page that went, as a real one
+    /// does, leaves the page open now to fetch it itself, not to say it couldn't load.
     @MainActor
     func testAScreenshotAskedForAgainComesFromTheLoadStillOut() async throws {
         let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { context in
@@ -1986,19 +2129,24 @@ final class FeedbackTests: XCTestCase {
             while replies.count < count { await Task.yield() }
             return page
         }
+        func settle() async { for _ in 0..<50 { await Task.yield() } }
 
         let gone = await open(1)
         gone.cancel()
-        await shots.load("f1", .screen, from: machine)
+        let now = Task { await shots.load("f1", .screen, from: machine) }
+        await settle()
         replies[0].resume(returning: png)
         await gone.value
+        await now.value
         XCTAssertNotNil(shots.image("f1", .screen), "the page open now")
 
         shots.drop("f1", .screen)
         let closed = await open(2)
         closed.cancel()
-        await shots.load("f1", .screen, from: machine)
-        shots.drop("f1", .screen)
+        let again = Task { await shots.load("f1", .screen, from: machine) }
+        await settle()
+        again.cancel()
+        await again.value
         replies[1].resume(returning: png)
         await closed.value
         XCTAssertNil(shots.image("f1", .screen), "opened again and gone again")
@@ -2008,6 +2156,71 @@ final class FeedbackTests: XCTestCase {
         replies[2].resume(returning: png)
         await next.value
         XCTAssertNotNil(shots.image("f1", .screen))
+
+        shots.drop("f1", .screen)
+        let ended = await open(4)
+        ended.cancel()
+        let after = Task { await shots.load("f1", .screen, from: machine) }
+        await settle()
+        replies[3].resume(returning: nil)
+        await ended.value
+        XCTAssertFalse(shots.failed("f1", .screen), "its fetch ended with the page that went")
+        await settle()
+        XCTAssertEqual(replies.count, 5, "the page open now fetches it itself")
+        guard replies.count == 5 else { return }
+        replies[4].resume(returning: png)
+        await after.value
+        XCTAssertNotNil(shots.image("f1", .screen))
+        XCTAssertFalse(shots.failed("f1", .screen))
+    }
+
+    /// A page that goes takes its ask with it, for a thumbnail too: a row that asked again while
+    /// the first row's load was out, both gone as that fetch ends, marks nothing failed, and the
+    /// next row fetches it.
+    @MainActor
+    func testAThumbnailAskedForAgainByARowThatWentMarksNothingFailed() async throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        }.pngData())
+        var replies: [CheckedContinuation<Data?, Never>] = []
+        let shots = ScreenshotCache { _, _ in await withCheckedContinuation { replies.append($0) } }
+        let machine = OwnerSharing.Machine(adminHost: "notes.t.ts.net", apps: [])
+        let first = Task { await shots.load("f1", .thumbnail, from: machine) }
+        while replies.isEmpty { await Task.yield() }
+        let again = Task { await shots.load("f1", .thumbnail, from: machine) }
+        for _ in 0..<50 { await Task.yield() }
+        first.cancel()
+        again.cancel()
+        await again.value
+        replies[0].resume(returning: png)
+        await first.value
+        XCTAssertFalse(shots.failed("f1", .thumbnail), "both rows went")
+        XCTAssertNil(shots.image("f1", .thumbnail))
+
+        let next = Task { await shots.load("f1", .thumbnail, from: machine) }
+        while replies.count < 2 { await Task.yield() }
+        replies[1].resume(returning: png)
+        await next.value
+        XCTAssertNotNil(shots.image("f1", .thumbnail), "the next row's")
+        XCTAssertEqual(replies.count, 2)
+
+        // A row that goes as the load ends, before its own task runs again, counts as gone.
+        shots.drop("f1", .thumbnail)
+        let starter = Task { await shots.load("f1", .thumbnail, from: machine) }
+        while replies.count < 3 { await Task.yield() }
+        let late = Task { await shots.load("f1", .thumbnail, from: machine) }
+        for _ in 0..<50 { await Task.yield() }
+        starter.cancel()
+        replies[2].resume(returning: png)
+        // The starter takes its reply and decodes it, then waits behind this test for its turn.
+        for _ in 0..<5 { await Task.yield() }
+        Thread.sleep(forTimeInterval: 0.3)
+        late.cancel()
+        await late.value
+        await starter.value
+        XCTAssertNil(shots.image("f1", .thumbnail), "kept for a row that went")
+        XCTAssertFalse(shots.failed("f1", .thumbnail))
     }
 
     /// One Face ID prompt at a time: a second tap while it's up asks nothing and does nothing,

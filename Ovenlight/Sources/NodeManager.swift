@@ -321,6 +321,11 @@ final class MembershipNode: ObservableObject {
     var closeNode: (TailscaleNode) async throws -> Void = { try await $0.close() }
     /// Brings a node up (`waitUntilUp`); tests replace it.
     var bringUp: (TailscaleNode) async throws -> Void = { try await $0.up() }
+    /// The time, for `StaleNode`'s spacing; tests replace it.
+    var now: () -> ContinuousClock.Instant = { .now }
+    /// Whether Ovenlight is in front, for `StaleNode`: never while testing, unless the test says
+    /// so.
+    var isInFront: @MainActor () -> Bool = { !NodeManager.isRunningTests && UIApplication.shared.applicationState == .active }
     /// The node's `up()` under way, which every wait for it shares: each call holds a thread
     /// until the node runs, the key is refused or the node closes.
     private var pendingUp: (node: TailscaleNode, task: Task<Void, Error>)?
@@ -340,6 +345,7 @@ final class MembershipNode: ObservableObject {
     private var loginLostPolls = 0
     private var absence = PeerAbsence()
     private var silence = GuestSilence()
+    private var stale = StaleNode()
     /// Bumped on every start and stop so work from an older node can't touch the new one.
     private var generation = 0
     private let log: Logger
@@ -407,14 +413,16 @@ final class MembershipNode: ObservableObject {
 
     /// Tries again, after a failure or from Reconnect. One at a time, so a second tap adds
     /// nothing to a restart under way. Never the owner's during a Sign Out, whose removals
-    /// and logout go through the node it has.
-    func restart() async {
+    /// and logout go through the node it has. False when it refuses.
+    @discardableResult
+    func restart() async -> Bool {
         guard !state.isStuck, !restarting, !forgetting,
-              !(isOwner && NodeManager.signingOut) else { return }
+              !(isOwner && NodeManager.signingOut) else { return false }
         restarting = true
         defer { restarting = false }
         await stop()
         await start()
+        return true
     }
 
     /// Starts the node unless it is running, after any start or stop under way, waiting for
@@ -513,6 +521,7 @@ final class MembershipNode: ObservableObject {
             cachedSession = nil
             loginLostPolls = 0
             absence = PeerAbsence()
+            stale.nodeStarted()
             guard !forLogout else { return }
             // The front proxy goes on to the new node, closing what went through the old one,
             // and live data stores pick up the route without recreating their web views.
@@ -700,6 +709,7 @@ final class MembershipNode: ObservableObject {
                     }
                 }
                 send(status.event)
+                checkStale(status)
                 if isOwner {
                     watchOwnerLogin(status)
                 } else {
@@ -875,6 +885,35 @@ final class MembershipNode: ObservableObject {
         return reach
     }
 
+    /// A ready node's poll: one out of its map poll for a minute, in front with a network, restarts
+    /// (see `StaleNode`).
+    private func checkStale(_ status: TailnetStatus) {
+        let outOfMapPoll = state == .ready && status.backendState == "Running" && status.selfNode?.online == false
+        let canHear = isInFront() && NetworkPath.shared.isSatisfied
+        if stale.polled(outOfMapPoll: outOfMapPoll, canHear: canHear, now: now()) { Task { await restartStale() } }
+    }
+
+    /// Each time Ovenlight comes back to the front (see `StaleNode`).
+    func cameToFront() { stale.cameToFront() }
+
+    /// Restarts a stale node, and logs what its status said as the restart began, so the next one
+    /// shows whether the map poll had ended or the path to its computers had broken: each
+    /// computer's relay and last handshake, names and relays hashed. A refused restart takes no
+    /// turn.
+    private func restartStale() async {
+        let data = try? await node?.statusJSON(), read = Date.now
+        let signs = data.flatMap { try? JSONDecoder().decode(StaleSigns.self, from: $0.shallowJSON()) }
+        let hosts = probeHosts
+        guard await restart() else { return }
+        stale.restarted(now: now())
+        log.notice("\(self.id, privacy: .private(mask: .hash)): stale, out of its map poll, restarted the node. In its map poll: \(signs?.me?.online ?? false, privacy: .public), health warnings: \(signs?.health?.count ?? 0, privacy: .public)")
+        for host in hosts {
+            let peer = signs?.peers?.values.first { Discovery.normalizedHost($0.dnsName ?? "") == host }
+            let handshake = StaleSigns.age(of: peer?.lastHandshake, now: read).map { "\($0) s ago" } ?? "none"
+            log.notice("\(self.id, privacy: .private(mask: .hash)): computer \(host, privacy: .private(mask: .hash)): relay \(peer?.relay ?? "-", privacy: .private(mask: .hash)), handshake \(handshake, privacy: .public)")
+        }
+    }
+
     #if DEBUG
     /// For tests: as if the node were up, checking apps through `session`, with `answers`
     /// from its last look. Its other sessions go nowhere.
@@ -890,6 +929,12 @@ final class MembershipNode: ObservableObject {
 
     /// For tests: the tailnet as `status` lists it.
     func pretend(status: TailnetStatus?) { self.status = status }
+
+    /// For tests: a poll that read `status`, as far as `StaleNode` goes.
+    func pretend(polled status: TailnetStatus) {
+        self.status = status
+        checkStale(status)
+    }
 
     /// For tests: sessions made from now on go to `protocols`, and with nil, there are none.
     func pretend(sessionsThrough protocols: [AnyClass]?) {
@@ -1169,6 +1214,57 @@ struct PeerAbsence {
     }
 }
 
+/// A ready node out of its map poll, which only a restart cures: one that ended and hasn't come
+/// back, leaving its computers listed as they were. Nothing in the node's status tells that from
+/// a slow return, so the restarts are bounded: a minute out of the poll, only while Ovenlight is
+/// in front with a network (`canHear`), and one per node every `spacing`, counted from a restart
+/// that ran.
+struct StaleNode {
+    /// Polls in a row out of the map poll, a minute at the ready node's poll of 10 seconds.
+    static let outOfPollLimit = 6
+    static let spacing: Duration = .seconds(600)
+    private var lastRestart: ContinuousClock.Instant?
+    private var outOfPoll = 0
+
+    /// Records a poll of a ready node; true when the node should restart.
+    mutating func polled(outOfMapPoll: Bool, canHear: Bool, now: ContinuousClock.Instant) -> Bool {
+        outOfPoll = outOfMapPoll && canHear ? outOfPoll + 1 : 0
+        return outOfPoll >= Self.outOfPollLimit && lastRestart.map { now - $0 >= Self.spacing } ?? true
+    }
+
+    /// A restart `polled` asked for ran: the next waits `spacing`.
+    mutating func restarted(now: ContinuousClock.Instant) { lastRestart = now }
+
+    mutating func cameToFront() { outOfPoll = 0 }
+
+    mutating func nodeStarted() { outOfPoll = 0 }
+}
+
+/// The parts of the node's status a stale restart logs (see `StaleNode`).
+struct StaleSigns: Decodable {
+    struct Peer: Decodable {
+        var dnsName: String?
+        var online: Bool?
+        var relay: String?
+        var lastHandshake: String?
+
+        enum CodingKeys: String, CodingKey { case dnsName = "DNSName", online = "Online", relay = "Relay", lastHandshake = "LastHandshake" }
+    }
+
+    var me: Peer?
+    var health: [String]?
+    var peers: [String: Peer]?
+
+    enum CodingKeys: String, CodingKey { case me = "Self", health = "Health", peers = "Peer" }
+
+    /// Whole seconds since a handshake as Go writes its time, nil for none (Go's zero time).
+    static func age(of handshake: String?, now: Date) -> Int? {
+        let whole = handshake?.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
+        guard let date = whole.flatMap(ISO8601DateFormatter().date(from:)), date.timeIntervalSince1970 > 0 else { return nil }
+        return Int(now.timeIntervalSince(date))
+    }
+}
+
 /// Every membership's node: the owner's own tailnet (when the owner uses Ovenlight with their
 /// own machines) and one guest node per owner whose invite this iPhone accepted.
 @MainActor
@@ -1394,6 +1490,8 @@ final class NodeManager: ObservableObject {
         // A prewarmed launch before the first unlock after a restart reads no defaults, so the
         // Sign Out its `finishSignOut` couldn't see ends here, beside the guests' nodes. Its end
         // reads owner mode, and starts the owner's node if it's on.
+        owner.cameToFront()
+        guests.values.forEach { $0.cameToFront() }
         let finishing = signingOut
         if !finishing, !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
