@@ -358,16 +358,22 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 	return req, nil
 }
 
-// probeHome writes a bare GET / to the app at 127.0.0.1 and reads one byte of the
-// answer, returning nil when the app sends one and otherwise what ended the try.
-func probeHome(port int) error {
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), appClient.Timeout)
+// probeHome writes the upstream check's GET / (see appRequest) to the app at 127.0.0.1
+// and reads one byte of the answer, returning nil when the app sends one and otherwise
+// what ended the try.
+func probeHome(app App) error {
+	req, err := appRequest(app, "", "/")
+	if err != nil {
+		return err
+	}
+	req.Close = true
+	conn, err := net.DialTimeout("tcp", req.URL.Host, appClient.Timeout)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(appClient.Timeout))
-	if _, err = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port); err == nil {
+	if err = req.Write(conn); err == nil {
 		_, err = conn.Read(make([]byte, 1))
 	}
 	return err
@@ -395,7 +401,7 @@ var answerWait = 60 * time.Second
 // checks to judge.
 func waitAnswering(app App, waiting func(string)) {
 	for deadline := time.Now().Add(answerWait); ; time.Sleep(250 * time.Millisecond) {
-		if !closedUnanswered(probeHome(app.Port)) || !time.Now().Before(deadline) {
+		if !closedUnanswered(probeHome(app)) || !time.Now().Before(deadline) {
 			return
 		}
 		if waiting != nil {
@@ -424,7 +430,9 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	if err != nil {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
-		if closedUnanswered(probeHome(app.Port)) {
+		// Only a connection the app accepted can have closed unanswered.
+		var dial *net.OpError
+		if !os.IsTimeout(err) && !(errors.As(err, &dial) && dial.Op == "dial") && closedUnanswered(probeHome(app)) {
 			c.Fix = fmt.Sprintf("It accepted the connection and closed it without answering, as Docker's port forwarding does while a container's app isn't listening yet. "+
 				"If it's starting, run `ovenlight check %s` in a moment. Otherwise check the app's own log.", app.Slug)
 		}

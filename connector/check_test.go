@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -287,7 +288,8 @@ func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
 
 // probeHome's try reads as closed unanswered only when the app accepted the connection
 // and ended it without a byte: closed or reset, before or after the request. A refusal,
-// a timeout or any byte ends publish's wait, a TLS-only server's 400 included.
+// a timeout or any byte ends publish's wait, a TLS-only server's 400 included. It sends
+// the upstream check's request, and the check tries a silent app once, not again.
 func TestProbeHome(t *testing.T) {
 	defer func(c *http.Client) { appClient = c }(appClient)
 	appClient = &http.Client{Timeout: 300 * time.Millisecond}
@@ -328,12 +330,48 @@ func TestProbeHome(t *testing.T) {
 		{"a byte", appServer(t, goodApp(t)).Port, false},
 		{"TLS only", tlsOnly.Listener.Addr().(*net.TCPAddr).Port, false},
 	} {
-		err := probeHome(tc.port)
+		err := probeHome(App{Port: tc.port})
 		t.Logf("%s: %v", tc.name, err)
 		if closedUnanswered(err) != tc.closed {
 			t.Errorf("%s: %v reads as closed unanswered: %v", tc.name, err, !tc.closed)
 		}
 	}
+	var mu sync.Mutex
+	var asked []string
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		h := r.Header.Clone()
+		h.Del("Accept-Encoding") // net/http's own, for gzip it undoes
+		h.Del("Connection")      // the probe's close
+		mu.Lock()
+		asked = append(asked, fmt.Sprintf("%s %s %s %s %v", r.Method, r.RequestURI, r.Proto, r.Host, h))
+		mu.Unlock()
+	})
+	upstreamCheck(app, "", plain)
+	probeHome(app)
+	if mu.Lock(); len(asked) != 2 || asked[0] != asked[1] {
+		t.Errorf("the check and the probe asked %q", asked)
+	}
+	mu.Unlock()
+
+	accepted := make(chan string, 8)
+	silent := accepting(func(c *net.TCPConn) { accepted <- c.RemoteAddr().String(); time.Sleep(time.Second); c.Close() })
+	upstreamCheck(App{Name: "Coach", Slug: "coach", Port: silent}, "", plain)
+	mark, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", silent)) // accepted after every try the check made
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mark.Close()
+	tries := 0
+	for a := range accepted {
+		if a == mark.LocalAddr().String() {
+			break
+		}
+		tries++
+	}
+	if tries != 1 {
+		t.Errorf("the upstream check tried a silent app %d times", tries)
+	}
+
 	// A write after the app reset the connection fails with EPIPE, and Windows has two
 	// errors of its own for an ended connection.
 	ended := []syscall.Errno{syscall.EPIPE, syscall.ECONNRESET}
