@@ -584,8 +584,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   can use the relay as that purchase, so
   it travels only between the owner's own devices, and the relay limits each purchase to
   ten connectors, 100 messages a minute and 2,000 a day. The relay asks the store about
-  a purchase that counts once a day, and again after the store notifies it of a change,
-  so a refund ends Pilot Light within a day.
+  a purchase that counts once a week, and again after the store notifies it of a change.
+  So a refund ends Pilot Light within about an hour of the store's notice while a
+  connector is in use, and within a week if no notice comes.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
