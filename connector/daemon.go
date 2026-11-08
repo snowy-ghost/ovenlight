@@ -650,6 +650,9 @@ type controlRequest struct {
 	// Index and Sig are the canary index update-now applies, and its signature.
 	Index []byte `json:"index,omitempty"`
 	Sig   []byte `json:"sig,omitempty"`
+	// CommandFound has reload then look up Slug's command as the connector runs it, for
+	// publish (see supervisors.commandFound).
+	CommandFound bool `json:"commandFound,omitempty"`
 }
 
 type controlReply struct {
@@ -686,6 +689,8 @@ type controlReply struct {
 	Notified   *notified  `json:"notified,omitempty"` // where a notify went
 	// SelfUpdating is set when the connector updates itself (see selfUpdating).
 	SelfUpdating bool `json:"selfUpdating,omitempty"`
+	// CommandFound is, in a reload reply that asked, why the app's command may not start.
+	CommandFound *Check `json:"commandFound,omitempty"`
 }
 
 // labelStateDir labels the state folder so sandboxed programs can't read what it holds, the
@@ -762,6 +767,13 @@ func (d *daemon) handleControl(conn net.Conn) {
 	case "reload":
 		if err := d.reload(); err != nil {
 			reply = controlReply{Error: err.Error()}
+		} else if req.CommandFound {
+			d.mu.Lock()
+			app, ok := d.cfg.Find(req.Slug)
+			d.mu.Unlock()
+			if ok {
+				reply.CommandFound = d.procs.commandFound(app)
+			}
 		}
 	case "restart":
 		if err := d.restartApp(req.Slug); err != nil {

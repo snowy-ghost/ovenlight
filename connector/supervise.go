@@ -181,6 +181,19 @@ func (s *supervisors) commandEnv() (env []string, failed string) {
 	return slices.Clone(s.env), ""
 }
 
+// commandFound is commandFoundCheck in the environment app's command starts with, or nil
+// while that is the connector's own, as the login shell's can't be read.
+func (s *supervisors) commandFound(app App) *Check {
+	if s == nil {
+		return nil
+	}
+	env, failed := s.commandEnv()
+	if failed != "" {
+		return nil
+	}
+	return commandFoundCheck(app, env)
+}
+
 // withLocalBin is env with $HOME/.local/bin after its PATH, when that folder exists and
 // PATH lacks it, outside Windows. install.sh links the connector there and coding agents
 // put tools such as Node there, while a terminal's shell often adds it only in ~/.zshrc or

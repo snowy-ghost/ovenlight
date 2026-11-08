@@ -505,11 +505,8 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 			}
 		}
 	}
-	if c := protectedFolderCheck(app); c != nil {
-		add(c)
-	} else if app.Run != "" && changedRun {
-		add(commandFoundCheck(app))
-	}
+	protected := protectedFolderCheck(app)
+	add(protected)
 	if app.Run != "" && changedRun {
 		add(emptyFlagCheck(app))
 	}
@@ -521,7 +518,11 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 	began := time.Now()
 	before, _ := listeners(app.Port) // what listens before the copy starts
 	// A new app's node may first need a login key minted, which can take apiContext's 45 s.
-	if _, err := callDaemon(p.state, "reload", 2*time.Minute); err != nil {
+	// The connector looks up a new command's program as it runs it; while it's stopped,
+	// nothing does.
+	lookUp := protected == nil && app.Run != "" && changedRun
+	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "reload", Slug: app.Slug, CommandFound: lookUp}, 2*time.Minute)
+	if err != nil {
 		if errors.Is(err, errDaemonDown) {
 			if app.Run != "" {
 				add(portHeldCheck(app, nil, p.state, quote)) // the connector starts it once it runs
@@ -533,6 +534,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		}
 		return res, err
 	}
+	add(reply.CommandFound)
 	res.Daemon = true
 	switch {
 	case app.Run != "": // the reload has just started it
