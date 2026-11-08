@@ -413,8 +413,9 @@ To work on a Linux server itself, over SSH from your laptop:
    curl -fsSL https://chatgpt.com/codex/install.sh | sh
    ```
 
-3. Skip any `PATH` line the installer suggests: log out with `exit` and run `ssh pi@oven`
-   again, which adds it. Then run `tmux`.
+3. Skip any `PATH` line the installer suggests, and answer N if it asks to start your
+   agent now: log out with `exit` and run `ssh pi@oven` again, which adds it. Then run
+   `tmux`.
 4. In tmux, sign your agent in and connect it to Ovenlight:
    - **Claude Code:** run `claude`, open the link it prints to sign in, and install
      Ovenlight's plugin as
@@ -449,7 +450,7 @@ private as the server. Run this on your laptop (in Git Bash on Windows) at a qui
 since a database written to mid-copy may not restore:
 
 ```sh
-ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight' > oven-backup.tar.gz
+(umask 077 && ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight' > oven-backup.tar.gz)
 ```
 
 It may print `socket ignored`, which is fine.
