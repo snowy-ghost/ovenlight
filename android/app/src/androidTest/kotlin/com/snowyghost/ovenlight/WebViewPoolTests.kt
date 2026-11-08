@@ -1933,8 +1933,9 @@ class WebViewPoolTests {
     }
 
     /**
-     * A touch that comes while the copy is being read, after the check found the page untouched,
-     * keeps the live page all the same.
+     * A touch that comes as the copy gets ready, after the check found the page untouched, keeps
+     * the live page all the same, even one that comes while the page is still answering whether
+     * the person is acting in it.
      */
     @Test
     fun testATouchWhileTheCopyOpensKeepsTheLivePage() {
@@ -1963,16 +1964,19 @@ class WebViewPoolTests {
                     blocked.state == Thread.State.BLOCKED && stack.any { it.className == CopyStore::class.java.name && it.methodName == "fetching" }
                 }
             }
-            onMain {
-                val now = SystemClock.uptimeMillis()
-                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                    val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
-                    page.view.dispatchTouchEvent(touch)
-                    touch.recycle()
-                }
-            }
+            // Busy past the last check's question to the page (two seconds at most), so that's still waiting as the touch comes.
+            onMain { page.view.evaluateJavascript("{ const end = Date.now() + 2500; while (Date.now() < end); }", null) }
         } finally {
             release.countDown()
+        }
+        Thread.sleep(1_000)
+        onMain {
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                page.view.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
         }
         waitFor("the check's end", 20_000) { onMain { !page.checksStillLive } }
         assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })

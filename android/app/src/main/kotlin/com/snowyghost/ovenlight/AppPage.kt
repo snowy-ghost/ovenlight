@@ -1135,8 +1135,9 @@ class AppPage(
                     }
                 }
             }
-            // Asked again as the copy would clear the page, since getting it ready takes a while.
-            val untouched: suspend () -> Boolean = { view.lastTouch?.let { it >= back } != true && !isActing() }
+            // Asked again as the copy would clear the page, since getting it ready takes a while. The
+            // touch is read last, so one that comes while the page answers whether it's acting counts.
+            val untouched: suspend () -> Boolean = { !isActing() && view.lastTouch?.let { it >= back } != true }
             if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || !untouched()) return@launch
             if (showCopy(stillWanted = untouched)) watchForLive()
         }
