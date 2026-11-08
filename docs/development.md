@@ -912,13 +912,13 @@ folder, which `e2e.sh` makes, or else a throwaway one.
 release bundle, for all three ABIs, signed with the upload key (PKCS12, alias `upload`)
 when `PLAY_UPLOAD_KEYSTORE` names its file and `PLAY_UPLOAD_PASSWORD` holds its password.
 `android/scripts/verify-bundle.sh` checks the bundle: the target SDK, every native library
-aligned for 16 KB pages, `govulncheck` on the Go core at the Go release, architecture and
-tags each ABI's library names in its build info, the license notices, no advertising ID or
-media permissions, the camera and microphone not required, WebView's metrics and Safe
-Browsing off, and nothing backed up or moved to a new phone. Play signs what reaches phones
-with Play App Signing, and gives every upload its `versionCode`: the Gradle Play Publisher
-plugin, on only when `PLAY_CREDENTIALS` names a service account's key, asks Play for one
-past the highest on any track.
+aligned for 16 KB pages, `govulncheck` on the Go core as each ABI's library was built (the
+Go release, tags and settings its build info names, cgo included, with the NDK's compiler),
+the license notices, no advertising ID or media permissions, the camera and microphone not
+required, WebView's metrics and Safe Browsing off, and nothing backed up or moved to a new
+phone. Play signs what reaches phones with Play App Signing, and gives every upload its
+`versionCode`: the Gradle Play Publisher plugin, on only when `PLAY_CREDENTIALS` names a
+service account's key, asks Play for one past the highest on any track.
 
 ### Forking the Android app
 
