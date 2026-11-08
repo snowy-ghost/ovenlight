@@ -452,6 +452,8 @@ since a database written to mid-copy may not restore:
 ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight' > oven-backup.tar.gz
 ```
 
+It may print `socket ignored`, which is fine.
+
 To restore it to a new server:
 
 1. Turn the old server off if it still runs, and delete only `oven` on the

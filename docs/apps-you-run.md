@@ -257,6 +257,9 @@ docker run -d --name paperless --restart unless-stopped --network paperless \
 ovenlight publish --port 8000 --name "Paperless"; unset PL_SECRET PL_ADMIN_PW
 ```
 
+Publish then warns that no phone keeps a copy of Paperless's start page, because Paperless
+marks its login page `no-store`. The warning is expected.
+
 - `PAPERLESS_ALLOWED_HOSTS` lists the names Paperless accepts, and Paperless adds
   `localhost` itself. Every other `Host` gets `400`, and a forged header under one created
   no user. Under `localhost` or `127.0.0.1` a forged header was signed in, which only
