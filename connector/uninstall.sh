@@ -26,11 +26,11 @@ ours() { [ "$1" = "$support/bin/ovenlight" ] || [ "$1" -ef "$support/bin/ovenlig
 # The service is one per login, but the binary's place comes from HOME (and XDG_STATE_HOME on
 # Linux): a loaded service running another binary (not this one by a path through a link)
 # is another install's, which this would stop and leave unable to start, so it changes
-# nothing. It prints this run again with what places that binary, worked out from its
-# path: HOME when the path is under a home's default folders, so --purge and the
-# ~/.local/bin link follow that home too (with any XDG folder this login sets emptied), and
-# XDG_STATE_HOME otherwise. For a binary where no install puts it, it names the file that
-# starts the service instead.
+# nothing. It prints this run again with what places that binary, worked out from its path
+# as install.sh's refusal does: HOME when the path is under a home's default folders, so
+# --purge and the ~/.local/bin link follow that home too (with any XDG folder this login
+# sets emptied), and XDG_STATE_HOME otherwise. For a binary where no install puts it, it
+# names the file that starts the service instead.
 # refuse_foreign <running binary> <the file that starts it>
 again="$(printf %q "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")")${1:+ $(printf %q "$1")}"
 refuse_foreign() {
