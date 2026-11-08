@@ -671,7 +671,7 @@ func (r *boxRound) plan() {
 		case !isLive && (slot.Kind == mailbox.KindOff || slot.Revoked):
 			// It holds an off, or may under a copy written ahead: the off stays for its month.
 			r.revoke(key, slot, mailbox.KindOff)
-		case !isLive && slot.As != "" && (slot.Kind != "" || r.now.Sub(slot.Sent) < mailbox.RevocationKept) &&
+		case !isLive && slot.MayHold(r.now) &&
 			!(app.keepsCopiesFor(RoleGuest) && copies.Open(copiesDir(d.stateDir, slot.App)).Keeps(person, slot.Host)):
 			// A guest's phone with no registration may hold its person's copy, on the relay or
 			// unnamed, for the 30 days after it last landed. Once the app keeps that person no
@@ -811,8 +811,9 @@ func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 // mayCopy) holds no confirmed copy as its person, or wasn't built for since the app was
 // written to or the mailbox poked. A slot the pace held back keeps its reason for when it
 // may. A copy 12 hours old goes again too, but brings no round of its own: the backstop's
-// comes within 6 hours. A person the app had no copy for gets off on each slot still
-// holding one first, whatever the wait or the pace, and builds again once it landed.
+// comes within 6 hours. A person the app had no copy for gets off on each slot whose
+// phone may hold their copy first, whatever the wait or the pace, and builds again once
+// it landed.
 func (r *boxRound) consider(j *job) {
 	box := r.d.pilot.box
 	app := j.n.App().Slug
@@ -824,11 +825,11 @@ func (r *boxRound) consider(j *job) {
 		r.wanted = append(r.wanted, j.slots()...) // what the relay won't take holds no index off
 	}
 	// A spent day's copies and starters wait for the relay's next, with no build each pace,
-	// but for a person whose slot holds a copy: built at the pace all the same, to find an
-	// off, which goes on the room kept for revocations.
+	// but for a person a slot's phone may hold the copy of: built at the pace all the same,
+	// to find an off, which goes on the room kept for revocations.
 	j.spent = box.copies(r.d.pilot.relayTime(r.now), r.proof) == copiesWaiting
 	if owed || box.waiting(j.key, "", app, r.now) || j.spent && (j.inv != nil || !slices.ContainsFunc(j.slots(), func(key string) bool {
-		return r.rec.Slots[key].Kind == mailbox.KindCopy
+		return r.rec.Slots[key].MayHold(r.now)
 	})) {
 		return
 	}
@@ -972,13 +973,14 @@ func (r *boxRound) finish() {
 	box.mu.Unlock()
 }
 
-// noCopy is rule 8's off: each of the person's slots still holding a copy turns off, and
-// whether any did. A build that found them no copy brings it, this round's (see decide)
-// or the last one's, which their lasting wait carries (see consider).
+// noCopy is rule 8's off: each of the person's slots whose phone may hold their copy (see
+// mailbox.Slot.MayHold) turns off, and whether any did. A build that found them no copy
+// brings it, this round's (see decide) or the last one's, which their lasting wait
+// carries (see consider).
 func (r *boxRound) noCopy(j *job) bool {
 	owed := false
 	for _, key := range j.slots() {
-		if slot, ok := r.rec.Slots[key]; ok && slot.Kind == mailbox.KindCopy {
+		if slot := r.rec.Slots[key]; slot.MayHold(r.now) {
 			r.revoke(key, slot, mailbox.KindOff)
 			owed = true
 		}

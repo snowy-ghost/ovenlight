@@ -5815,9 +5815,6 @@ func TestMailboxOffMatrix(t *testing.T) {
 					if lost && (!owed || state == off) {
 						continue // no off goes, or one landed already
 					}
-					if state == unnamed && live && why != ownerOnly {
-						continue // rule 8 gives no off over a slot whose copy went unnamed
-					}
 					t.Run(fmt.Sprintf("%s, registered %v, %s, answer lost %v", state, live, why, lost), func(t *testing.T) {
 						row(t, state, live, why, lost, owed, spare)
 					})
@@ -9464,6 +9461,89 @@ func TestMailboxIndexKeepsAnOffInDoubtOverAnUnnamedSlot(t *testing.T) {
 	}
 	if s.relay.object(slot) == nil {
 		t.Errorf("the index within the off's wait deleted the off that landed with no answer")
+	}
+}
+
+// A guest's phone whose copy went unnamed may still hold it, so once it registers again
+// and its build finds that person no copy, its slot gets off (rule 8, on a slot whose
+// phone may hold the copy, as rule 5 says).
+func TestMailboxOffOverAnUnnamedSlotWhoseGuestRegistersAgain(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if s.relay.object(slot) == nil {
+		t.Fatal("setup: Sam's copy didn't land")
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: registering again: %d", rec.Code)
+	}
+	s.write("coach")
+	s.live(time.Hour)
+	if s.relay.object(slot) == nil {
+		t.Fatal("Sam's build found no copy, but the slot whose phone may hold Sam's copy holds nothing")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot holds %q, want off", got)
+	}
+}
+
+// An off sent with no answer over a guest's unnamed slot stays owed when its phone
+// registers again and its build finds that person no copy: the slot still may hold the
+// copy, so the next index keeps the off that landed.
+func TestMailboxOffInDoubtOverAnUnnamedSlotStaysWhenItsGuestRegistersAgain(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, sam.device)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; s.relay.object(slot) != nil || got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.relay.mu.Lock()
+	s.relay.lose = true
+	s.relay.mu.Unlock()
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(0)
+	s.relay.mu.Lock()
+	s.relay.lose = false
+	s.relay.mu.Unlock()
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Fatalf("setup: Sam's slot after the off with no answer: %q", got)
+	}
+	s.keepWarm("coach", keepWarmEveryone)
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, sam.device.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: registering again: %d", rec.Code)
+	}
+	s.write("coach")
+	s.live(time.Hour)
+	if s.relay.object(slot) == nil {
+		t.Fatal("an index deleted the off that landed with no answer, though Sam's build found no copy")
+	}
+	if got := s.manifest(sam).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's slot holds %q, want off", got)
 	}
 }
 
