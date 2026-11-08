@@ -26,27 +26,6 @@ class StaleNodeTests {
         assertTrue(poll())
     }
 
-    /**
-     * Away from the front or with no network, a node out of its map poll says nothing: the count
-     * starts over, as it does when Ovenlight comes back to the front.
-     */
-    @Test
-    fun testTheCountStartsOverWhenTheAppLeavesTheFrontOrLosesItsNetwork() {
-        val stale = StaleNode()
-        var n = 0L
-        fun poll(canHear: Boolean = true): Boolean {
-            n += 1
-            return stale.poll(canHear = canHear, at = n * 10)
-        }
-        repeat(60) { assertFalse("away or offline", poll(canHear = false)) }
-        repeat(5) { assertFalse(poll()) }
-        assertFalse(poll(canHear = false))
-        repeat(5) { assertFalse(poll()) }
-        stale.cameToFront()
-        repeat(5) { assertFalse(poll()) }
-        assertTrue(poll())
-    }
-
     /** One stale restart per node every ten minutes, counted from the one that ran. */
     @Test
     fun testStaleRestartsAreTenMinutesApart() {

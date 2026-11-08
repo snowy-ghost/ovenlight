@@ -1374,4 +1374,39 @@ class NodeManagerTests {
         advanceTimeBy(10_000)
         assertEquals("the refused restart kept its turn", 2, clients.nodes.size)
     }
+
+    /**
+     * Away from the front or with no network, a node out of its map poll says nothing: the count
+     * starts over, as it does when Ovenlight comes back to the front. A ready node kept out of its
+     * map poll with no network (or on an excursion, which canHear covers) isn't restarted.
+     */
+    @Test
+    fun testTheCountStartsOverWhenTheAppLeavesTheFrontOrLosesItsNetwork() = runTest {
+        val stale = StaleNode()
+        var n = 0L
+        fun poll(canHear: Boolean = true): Boolean {
+            n += 1
+            return stale.polled(outOfMapPoll = true, canHear = canHear, now = n * 10_000)
+        }
+        repeat(60) { assertFalse("away or offline", poll(canHear = false)) }
+        repeat(5) { assertFalse(poll()) }
+        assertFalse(poll(canHear = false))
+        repeat(5) { assertFalse(poll()) }
+        stale.cameToFront()
+        repeat(5) { assertFalse(poll()) }
+        assertTrue(poll())
+
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        clients.respond = { FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) }
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        nodes.canHear = { false }
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf.replace("\"Online\":true", "\"Online\":false"))
+        advanceTimeBy(120_000)
+        assertEquals("restarted with no network", NodeState.Ready, nodes.owner.state.value)
+        assertEquals(1, clients.nodes.size)
+    }
 }
