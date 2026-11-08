@@ -194,9 +194,11 @@ type simSlot struct {
 type simPhone struct {
 	*phone
 	dev    Identity
-	person string // the guest's person, "" for an owner's phone
-	gone   int    // the relay request from which it gets no push, -1 while it reaches the app
-	had    bool   // whether its slot has held a copy
+	person string    // the guest's person, "" for an owner's phone
+	gone   int       // the relay request from which it gets no push, -1 while it reaches the app
+	had    bool      // whether its slot has held a copy
+	as     string    // whose copy its slot last held, which a move leaves it owed an off over
+	at     time.Time // when it registered, on the computer's clock
 }
 
 func (m *sim) step() {
@@ -582,7 +584,7 @@ func (m *sim) register(dev Identity, name, person string) {
 	}
 	m.send("coach", dev, http.MethodGet, "/", "")
 	m.mu.Lock()
-	m.phones = append(m.phones, &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1})
+	m.phones = append(m.phones, &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1, at: m.clock.now()})
 	m.mu.Unlock()
 }
 
@@ -1165,6 +1167,7 @@ func (m *sim) scan() {
 		}
 		if man.Kind == mailbox.KindCopy {
 			p.had = p.had || p.gone < 0 && len(m.copies[p.dev.DeviceID]) > 0
+			p.as = m.userID(man)
 			for _, e := range man.Entries {
 				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
 					m.fail("%s's copy names body %s, which the relay doesn't hold", p.dev.DeviceID, e.Path)
@@ -1627,11 +1630,11 @@ func (m *sim) paced() {
 	}
 }
 
-// gate is the relay's refuseFor in mode: a cut breaks every request, busy answers each
-// manifest and starter PUT 503 busy and writes nothing, as when the relay holds its name
-// mid-write, and an index the relay would apply must keep every body a manifest it keeps
-// names and, while the ledger rebuilds, every live slot that landed since (the index
-// invariant). It runs under the relay's lock, with the request last in its log.
+// gate is the relay's refuseFor in mode: a cut breaks every request, and an index the relay
+// would apply must keep every body a manifest it keeps names and, while the ledger
+// rebuilds, every live slot that landed since (the index invariant), and every revocation
+// record its phone is still owed (the record invariant). It runs under the relay's lock,
+// with the request last in its log.
 func (m *sim) gate(mode string) func(string) *push.Error {
 	return func(path string) *push.Error {
 		if mode == "cut" {
@@ -1668,7 +1671,33 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				}
 			}
 		}
-		if m.d.pilot.box.ledger.Read().Rebuilding != nil {
+		// The record invariant: an index never drops a revocation record its phone is still
+		// owed, by the simulator's own model. Once a copy landed in its slot since the ledger
+		// started over, a phone that lost the app is owed removed, and one the app keeps no
+		// copy for, or moved to another person since its last copy, is owed off.
+		rebuilding := m.d.pilot.box.ledger.Read().Rebuilding != nil
+		for _, p := range m.phones {
+			slot := slotOf(m.t, p.device)
+			var man mailbox.Manifest
+			plain, err := seal.OpenManifest(p.priv, f.box[slot])
+			if f.box[slot] == nil || listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindOff && man.Kind != mailbox.KindRemoved {
+				continue
+			}
+			owed := p.had && (p.gone >= 0 || m.keepsNone(p) || p.as != m.personOf(p))
+			switch {
+			case !owed:
+			case rebuilding: // the clearing index's leftover (the redesign doc's rebuild residual)
+			case slices.ContainsFunc(m.phones, func(q *simPhone) bool { return q.dev.DeviceID == p.dev.DeviceID && q.key != p.key }):
+				// Its phone took a new key, and reads only that one's slot (rule 1).
+			case m.clock.now().Sub(p.at) >= mailbox.RevocationKept:
+				// It may be past its 30 days, which count from no earlier than its phone
+				// registered.
+			default:
+				m.fail("an index drops %s's %s record, which its phone is still owed (record invariant)", p.dev.DeviceID, man.Kind)
+				return nil
+			}
+		}
+		if rebuilding {
 			regs := m.d.pilot.reg.All()
 			for _, p := range m.phones {
 				slot := slotOf(m.t, p.device)
