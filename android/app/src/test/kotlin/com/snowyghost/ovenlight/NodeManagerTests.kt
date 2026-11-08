@@ -1371,9 +1371,9 @@ class NodeManagerTests {
         val preferences = MemoryStore()
         val nodes = manager(clients, preferences)
         for (node in readyNodes(clients, nodes, preferences, listedOnline = false)) {
-            repeat(61) {
+            repeat(121) {
                 node.canReach(recipesApp)
-                advanceTimeBy(10_000)
+                advanceTimeBy(5_000)
             }
             assertEquals("${node.id}: restarted for an asleep computer", NodeState.Ready, node.state.value)
             assertEquals(1, clients.nodes.count { it.id == node.id })

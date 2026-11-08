@@ -33,6 +33,7 @@ class StaleNodeTests {
         assertFalse(stale.missed(at = 7))
         assertTrue(stale.missed(asked = 1, at = 8))
         assertFalse("twice", stale.missed(at = 9))
+        assertFalse(stale.missed(at = 3592))
         assertFalse("twice in one stay in front", stale.missed(at = 3600))
         assertFalse(stale.probed(host, answered = true, listedOffline = false, canHear = true, asked = 3_601_000, now = 3_601_000))
         assertFalse(stale.missed(at = 3602))
@@ -46,7 +47,7 @@ class StaleNodeTests {
     @Test
     fun testAComputerListedOfflineNeverRestartsALiveNode() {
         val stale = StaleNode()
-        for (second in 0L..3600L step 10) {
+        for (second in 0L..3600L step 5) {
             assertFalse(stale.poll(out = false, at = second))
             assertFalse(stale.probed(host, answered = false, listedOffline = true, canHear = true, asked = second * 1_000, now = second * 1_000 + 1_000))
         }
