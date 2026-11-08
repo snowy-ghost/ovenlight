@@ -93,7 +93,7 @@
 # the background and the network off, the guest's wake reaches the fake at normal priority with
 # the removed record, which wipes the copy, ends access and deletes the registration. Last, the
 # owner's pass again with Play services disabled, with no address and no question about
-# notifications. It boots -read-only, since it disables Play services.
+# notifications.
 # Each writes what it saw to
 # android/e2e/out/: gates.txt, logs and screenshots.
 #
@@ -369,10 +369,9 @@ for p in ${OVENLIGHT_E2E_PORTS:-$(seq 5554 2 5582)}; do
   if ! adb devices | grep "^emulator-${p}[[:space:]]" >/dev/null; then emulator_port=$p; break; fi
 done
 [[ -n $emulator_port ]] || fail "no free emulator port"
-avd_flags="${OVENLIGHT_AVD_FLAGS:-} -tcpdump $D/emulator.pcap"
-# pilotlight disables Play services, which only a boot that saves nothing may.
-if [[ $SCENARIO == pilotlight && $avd_flags != *-read-only* ]]; then avd_flags="$avd_flags -read-only"; fi
-OVENLIGHT_AVD_FLAGS=$avd_flags $ROOT/android/scripts/avds.sh boot $AVD $emulator_port >/dev/null || { emulator_port=; fail "the emulator didn't boot"; }
+# The boot saves nothing to the AVD, so pilotlight may disable Play services and the conditions
+# may change settings.
+OVENLIGHT_AVD_FLAGS="${OVENLIGHT_AVD_FLAGS:-} -tcpdump $D/emulator.pcap" $ROOT/android/scripts/avds.sh boot $AVD $emulator_port >/dev/null || { emulator_port=; fail "the emulator didn't boot"; }
 S=emulator-$emulator_port
 [[ -z $(a shell pm path $PKG 2>/dev/null) ]] || fail "Ovenlight is already on $AVD; this run would replace it"
 a reverse tcp:$HSPORT tcp:$HSPORT >/dev/null
