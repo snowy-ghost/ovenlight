@@ -43,7 +43,7 @@ func TestMailboxSimulator(t *testing.T) {
 			// The seed replays the run: the phones' keys, and so their slots' names and order,
 			// come from it too.
 			cryptotest.SetGlobalRandom(t, uint64(seed))
-			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+			m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 				copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 				holds: map[string]time.Time{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
 			// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -70,16 +70,22 @@ func TestMailboxSimulator(t *testing.T) {
 // sim is one sequence: the scene, what it did, and what it expects of each phone.
 type sim struct {
 	*scene
-	seed    int64
-	rng     *rand.Rand
-	did     []string           // each step, for a failure's report
-	failing map[string][]byte  // state files that can't be saved, each with what it held as last saved
-	denied  map[string]*device // the slots of phones whose registration was answered with an error
-	mode    string             // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
-	keep    string             // the app's Keep Warm
-	refused string             // the user whose start page the app refuses or answers no-store, "" for none
-	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
-	lost    map[string]bool    // devices deleted from the tailnet, which each guest sync finds
+	seed int64
+	rng  *rand.Rand
+	// The phones' side (see simHeld) draws from a stream of its own, so a seed's steps stay as they were.
+	orng    *rand.Rand
+	holding map[string]*simHeld  // by device
+	preLost map[[32]byte]bool    // the slot objects the relay held at a restart without the ledger
+	changed map[string]time.Time // by device, when its access or its person's keep last changed, in real time
+	prints  map[string]string    // by device, its access and its person's keep as scan last saw them
+	did     []string             // each step, for a failure's report
+	failing map[string][]byte    // state files that can't be saved, each with what it held as last saved
+	denied  map[string]*device   // the slots of phones whose registration was answered with an error
+	mode    string               // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
+	keep    string               // the app's Keep Warm
+	refused string               // the user whose start page the app refuses or answers no-store, "" for none
+	back    time.Duration        // how far the clock was set back in all: real time is the clock's plus this
+	lost    map[string]bool      // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
 	made    int                    // devices made, for fresh names
 	seen    int                    // relay requests checked
@@ -325,6 +331,11 @@ func (m *sim) step() {
 		m.live(time.Duration(1+m.rng.IntN(20)) * time.Minute)
 	}
 	m.scan()
+	for _, p := range m.phones {
+		if m.orng.IntN(2) == 0 {
+			m.read(p)
+		}
+	}
 }
 
 // setKeepWarm sets the app's Keep Warm, as the config's reload does: the copies it no
@@ -451,7 +462,7 @@ func (m *sim) fail(format string, args ...any) {
 	m.t.Helper()
 	msg := fmt.Sprintf(format, args...)
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(P1)", "(P2)", "(P3)", "(cost property)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -562,7 +573,7 @@ func (m *sim) deploy() {
 	to := m.apps["coach"].scripts.Add(int64(k))
 	for _, p := range m.phones {
 		if p.gone < 0 {
-			m.send("coach", p.dev, http.MethodGet, "/", "")
+			m.opens(p)
 			for i := to - int64(k); i < to; i++ {
 				m.send("coach", p.dev, http.MethodGet, fmt.Sprintf("/js/%d.js", i+1), "")
 			}
@@ -629,7 +640,7 @@ func (m *sim) register(dev Identity, name, person string) *simPhone {
 		m.mu.Unlock()
 		return p
 	}
-	m.send("coach", dev, http.MethodGet, "/", "")
+	m.opens(p)
 	m.mu.Lock()
 	m.phones = append(m.phones, p)
 	m.mu.Unlock()
@@ -644,7 +655,7 @@ func (m *sim) registerAgain(p *simPhone) {
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
 	if rec.Code == http.StatusOK && m.rng.IntN(2) == 0 {
-		m.send("coach", p.dev, http.MethodGet, "/", "")
+		m.opens(p)
 	}
 }
 
@@ -688,7 +699,7 @@ func (m *sim) rekey() {
 	}
 	m.phones = append(m.phones, q)
 	m.mu.Unlock()
-	m.send("coach", q.dev, http.MethodGet, "/", "")
+	m.opens(q)
 }
 
 // unsavedRegistration has a phone register while push.json can't be saved: the connector
@@ -721,7 +732,7 @@ func (m *sim) unsavedRegistration() {
 	if rec.Code != http.StatusOK {
 		return
 	}
-	m.send("coach", p.dev, http.MethodGet, "/", "")
+	m.opens(p)
 	slot := slotOf(m.t, p.device)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -946,6 +957,7 @@ func (m *sim) restart(lost bool) {
 		for _, p := range m.phones {
 			p.had = false
 		}
+		m.lostLedger()
 		clear(m.deniedHad)
 		// So does the order among guests: none of their copies before it counts (invariant 3).
 		for _, s := range m.slots {
@@ -1282,6 +1294,8 @@ func (m *sim) scan() {
 				m.wakes[token] = append(m.wakes[token], m.clock.now().Add(m.back))
 				if record, _ := dv.(map[string]any)["record"].(string); record == "" {
 					pushed = append(pushed, dv)
+				} else {
+					m.woken(token, record)
 				}
 			}
 		}
@@ -1344,6 +1358,7 @@ func (m *sim) scan() {
 			m.fail("%s was sent removed while it reaches the app", p.dev.DeviceID)
 		}
 	}
+	m.costs()
 }
 
 // answered checks the relay after a round it answered: every phone that lost the app and
@@ -1372,7 +1387,176 @@ func (m *sim) answered() {
 			}
 		}
 	}
+	m.checkHeld()
 }
+
+// simHeld is what a phone holds of the app, by device and so across its keys, as its copy
+// store does: the phones' side of the mailbox, which P1 to P3 judge in place of what the
+// slots held. It reads its slot as Mailbox.swift and Mailbox.kt take it.
+type simHeld struct {
+	person, whoami string           // the copy's person, "" for none, and whom the app last answered the phone as
+	slot           string           // the slot the copy came from
+	made, fetched  time.Time        // the copy's Made, and the instant it ages from, in real time
+	old            bool             // the copy came before a restart without the ledger, which may leave it to its 30 days
+	took, removed  bool             // whether it took a copy since that restart, and applied removed since its last copy
+	seq            map[string]int64 // the last seq taken, by slot
+}
+
+func (m *sim) heldOf(p *simPhone) *simHeld {
+	h := m.holding[p.dev.DeviceID]
+	if h == nil {
+		h = &simHeld{seq: map[string]int64{}}
+		m.holding[p.dev.DeviceID] = h
+	}
+	return h
+}
+
+// opens has p's phone open the app, whose answer names the person the computer takes it for.
+func (m *sim) opens(p *simPhone) {
+	m.send("coach", p.dev, http.MethodGet, "/", "")
+	if p.gone < 0 {
+		m.heldOf(p).whoami = m.personOf(p)
+	}
+}
+
+// read has p's phone ask its slot, the relay still in reach of a phone that lost the app.
+func (m *sim) read(p *simPhone) { m.take(p, m.relay.object(slotOf(m.t, p.device)), true) }
+
+// woken applies the revocation record a wake carried to the phone it went to, unless the
+// wake was lost on the way.
+func (m *sim) woken(token, record string) {
+	sealed, err := base64.StdEncoding.DecodeString(record)
+	i := slices.IndexFunc(m.phones, func(p *simPhone) bool { return p.token == token })
+	if err == nil && i >= 0 && m.orng.IntN(4) > 0 {
+		m.take(m.phones[i], sealed, false)
+	}
+}
+
+// take applies a manifest of p's slot as the phone does: a seq below the last taken is
+// refused, off or removed wipes the copy (an off made before it is refused), and a copy
+// 30 days old or of another person than the app last answered as is refused, the latter
+// taking the copy held with it. Only a fetch takes a copy, never a wake.
+func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
+	h, now, slot := m.heldOf(p), m.clock.now().Add(m.back), slotOf(m.t, p.device)
+	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
+		h.person = ""
+	}
+	if sealed == nil {
+		return
+	}
+	man, ok := m.openAs(p, sealed)
+	if !ok || man.Seq < h.seq[slot] {
+		return
+	}
+	switch man.Kind {
+	case mailbox.KindOff, mailbox.KindRemoved:
+		if man.Kind == mailbox.KindOff && h.person != "" && h.made.After(man.Made) {
+			return
+		}
+		h.person, h.seq[slot], h.removed = "", man.Seq, h.removed || man.Kind == mailbox.KindRemoved
+	case mailbox.KindCopy:
+		person := m.userID(man)
+		switch {
+		case !fetch || now.Sub(man.Made) >= copyMaxAge:
+		case h.whoami != "" && person != h.whoami:
+			h.person = ""
+		case h.person == person && !h.made.Before(man.Made):
+			h.seq[slot] = man.Seq
+		default:
+			fetched := man.Made // a copy ages from when its computer made it, or from now if that is later
+			if now.Before(fetched) {
+				fetched = now
+			}
+			h.person, h.slot, h.made, h.fetched, h.seq[slot] = person, slot, man.Made, fetched, man.Seq
+			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
+		}
+	}
+}
+
+// lostLedger marks what a restart without the ledger leaves to the copies' 30 days: each
+// copy held, and each a slot holds.
+func (m *sim) lostLedger() {
+	for _, h := range m.holding {
+		h.old, h.took = h.old || h.person != "", false
+	}
+	m.relay.mu.Lock()
+	defer m.relay.mu.Unlock()
+	for name, object := range m.relay.box {
+		if strings.HasPrefix(name, push.BoxManifest+"/") {
+			m.preLost[sha256.Sum256(object)] = true
+		}
+	}
+}
+
+// checkHeld has each phone read its slot half the time after a round the relay answered,
+// and judges what it then holds, whatever its slot's history: P1, a phone that reaches the
+// app holds no other person's copy; P2, none while the app keeps its person none; P3, a
+// phone that lost the app holds none, and applied removed if it took one. A copy from
+// before a restart without the ledger is left to its 30 days, and a revocation the relay
+// answered busy within mailboxRetry goes again once that wait is over.
+func (m *sim) checkHeld() {
+	for _, p := range m.phones {
+		if m.orng.IntN(2) == 0 {
+			continue
+		}
+		m.read(p)
+		h, slot := m.heldOf(p), slotOf(m.t, p.device)
+		// Until the phones wipe their copies on a new key, one from an old key's slot is exempt, as replaced is.
+		if h.old || h.slot != "" && h.slot != slot || slices.ContainsFunc(m.puts, func(w simPut) bool {
+			return w.mode == "busy" && revoking(w.kind) && w.slot == slot && m.clock.now().Sub(w.clock) < mailboxRetry
+		}) {
+			continue
+		}
+		switch {
+		case p.gone >= 0 && h.person != "":
+			m.fail("after a round the relay answered, %s lost the app but holds %s's copy (P3)", p.dev.DeviceID, h.person)
+		case p.gone >= 0 && h.took && !h.removed:
+			m.fail("after a round the relay answered, %s lost the app but took no removed (P3)", p.dev.DeviceID)
+		case p.gone >= 0 || h.person == "":
+		case h.person != m.personOf(p):
+			m.fail("after a round the relay answered, %s holds %s's copy, not %s's (P1)", p.dev.DeviceID, h.person, m.personOf(p))
+		case m.keepsNone(p):
+			m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but it holds one (P2)", p.dev.DeviceID, m.keep)
+		}
+	}
+}
+
+// costs checks the cost property: a device's revocations the relay took number at most 2 in
+// any hour in which neither its access nor its person's keep changed.
+func (m *sim) costs() {
+	now, regs := m.clock.now().Add(m.back), m.d.pilot.reg.All()
+	seen := map[string]bool{}
+	for _, p := range m.phones {
+		state := fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name, slotOf(m.t, p.device),
+			slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }))
+		if seen[p.dev.DeviceID] = true; m.prints[p.dev.DeviceID] != state {
+			m.prints[p.dev.DeviceID], m.changed[p.dev.DeviceID] = state, now
+		}
+	}
+	for dev := range m.prints {
+		if !seen[dev] {
+			delete(m.prints, dev)
+			m.changed[dev] = now
+		}
+	}
+	took := map[string]int{}
+	for _, w := range slices.Backward(m.puts) {
+		if w.clock.Add(w.back).Before(now.Add(-time.Hour)) {
+			break
+		}
+		if (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved) && w.counts && !w.refused && !w.stale && !w.busy && w.mode != "lose" {
+			took[w.who]++
+		}
+	}
+	for dev, n := range took {
+		if n > 2 && m.changed[dev].Before(now.Add(-time.Hour)) {
+			m.fail("%s took %d revocations in the hour, with neither its access nor its person's keep changed (cost property)", dev, n)
+		}
+	}
+}
+
+// copyMaxAge is how long a phone keeps a copy, from when it was made (CopyStore.maxAge).
+const copyMaxAge = 30 * 24 * time.Hour
 
 // settle has every failure stop, and every phone that reaches the app register again and
 // open it, as at its next start, runs the loop two hours, and checks the relay converged: each phone
@@ -1404,7 +1588,7 @@ func (m *sim) settle() {
 	for _, p := range m.phones {
 		if p.gone < 0 {
 			m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
-			m.send("coach", p.dev, http.MethodGet, "/", "")
+			m.opens(p)
 			live++
 		}
 	}
