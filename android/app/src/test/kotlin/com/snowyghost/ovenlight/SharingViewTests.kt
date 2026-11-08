@@ -1291,7 +1291,7 @@ class SharingViewTests {
      * A page opened again while the cancelled load of the one before is still out gets its
      * screenshot from that load. One that went keeps nothing, marks nothing failed, and leaves
      * the next load free to fetch. Android's fetch ends with its page, so the load still out is
-     * one decoding, and a page that asks again while the fetch ends sees it failed, with Try again.
+     * one decoding, and a page that asks again while the fetch ends fetches it itself.
      */
     @Test
     fun testAScreenshotAskedForAgainComesFromTheLoadStillOut() = runBlocking {
@@ -1317,15 +1317,16 @@ class SharingViewTests {
 
         val gone = open()
         gone.cancel()
-        shots.load("f1", screen, client)
+        val now = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", screen, client) }
         decoded.release()
         gone.join()
+        now.join()
         assertNotNull("the page open now", shots.image("f1", screen))
 
         shots.release("f1")
         val closed = open()
         closed.cancel()
-        shots.load("f1", screen, client)
+        launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", screen, client) }.cancel()
         shots.release("f1")
         decoded.release()
         closed.join()
@@ -1343,9 +1344,47 @@ class SharingViewTests {
         val ended = launch { shots.load("f1", screen, client) }
         while (fetched < 4) yield()
         ended.cancel()
-        shots.load("f1", screen, client)
+        val after = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", screen, client) }
         ended.join()
-        assertTrue("its fetch ended with the page that went", shots.failed("f1", screen))
+        while (fetched < 5) yield()
+        reply.complete(Unit)
+        decoded.release()
+        after.join()
+        assertNotNull("its fetch ended with the page that went, so the page open now fetched it", shots.image("f1", screen))
+        assertFalse(shots.failed("f1", screen))
+    }
+
+    /**
+     * A page that goes takes its ask with it, for a thumbnail too: a row that asked again while
+     * the first row's load was out, both gone as that fetch ends, marks nothing failed, and the
+     * next row fetches it.
+     */
+    @Test
+    fun testAThumbnailAskedForAgainByARowThatWentMarksNothingFailed() = runBlocking {
+        val image = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 165, 0)) }
+        val png = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        var fetched = 0
+        val reply = CompletableDeferred<Unit>()
+        val client = AdminClient(machine.adminHost) {
+            fetched += 1
+            reply.await()
+            FetchResponse(200, png)
+        }
+        val shots = ScreenshotCache()
+        val thumbnail = ScreenshotCache.Size.Thumbnail
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", thumbnail, client) }
+        val again = launch(start = CoroutineStart.UNDISPATCHED) { shots.load("f1", thumbnail, client) }
+        first.cancel()
+        again.cancel()
+        first.join()
+        again.join()
+        assertFalse("both rows went", shots.failed("f1", thumbnail))
+        assertNull(shots.image("f1", thumbnail))
+
+        reply.complete(Unit)
+        shots.load("f1", thumbnail, client)
+        assertNotNull("the next row's", shots.image("f1", thumbnail))
+        assertEquals(2, fetched)
     }
 
     @Test
