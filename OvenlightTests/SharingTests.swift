@@ -1879,6 +1879,164 @@ final class GuestSilenceTests: XCTestCase {
     }
 }
 
+@MainActor
+final class StaleNodeTests: XCTestCase {
+    private let host = "recipes.tailabc123.ts.net"
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func missed(_ stale: inout StaleNode, _ host: String? = nil, at t: TimeInterval, canHear: Bool = true) -> Bool {
+        stale.probed(host ?? self.host, answered: false, listedOffline: false, canHear: canHear, asked: start + t, now: start + t)
+    }
+
+    /// A host that misses every probe for 8 seconds, counted from when the first was asked,
+    /// restarts the node, once per stay in front however long it misses, until it answers or
+    /// Ovenlight comes back to the front.
+    func testAHostThatStopsAnsweringRestartsTheNodeOnce() {
+        var stale = StaleNode()
+        XCTAssertFalse(missed(&stale, at: 0))
+        XCTAssertFalse(missed(&stale, at: 7))
+        XCTAssertTrue(stale.probed(host, answered: false, listedOffline: false, canHear: true, asked: start + 1, now: start + 8))
+        XCTAssertFalse(missed(&stale, at: 9), "twice")
+        XCTAssertFalse(missed(&stale, at: 3600), "twice in one stay in front")
+        XCTAssertFalse(stale.probed(host, answered: true, listedOffline: false, canHear: true, asked: start + 3601, now: start + 3601))
+        XCTAssertFalse(missed(&stale, at: 3602))
+        XCTAssertTrue(missed(&stale, at: 3610), "once it answered")
+        stale.cameToFront()
+        XCTAssertFalse(missed(&stale, at: 7200))
+        XCTAssertTrue(missed(&stale, at: 7208), "back in front")
+    }
+
+    /// An asleep computer that a live map poll lists offline never restarts the node, for an
+    /// hour of misses.
+    func testAComputerListedOfflineNeverRestartsALiveNode() {
+        var stale = StaleNode()
+        for second in stride(from: 0, through: 3600, by: 10) {
+            let now = start + TimeInterval(second)
+            XCTAssertFalse(stale.polled(outOfMapPoll: false, canHear: true, now: now))
+            XCTAssertFalse(stale.probed(host, answered: false, listedOffline: true, canHear: true, asked: now, now: now + 1))
+        }
+    }
+
+    /// Six polls in a row out of its map poll, a minute, restart the node; one back in it
+    /// starts the count over.
+    func testANodeOutOfItsMapPollRestartsAfterAMinute() {
+        var stale = StaleNode()
+        var n = 0
+        func poll(out: Bool = true) -> Bool {
+            n += 1
+            return stale.polled(outOfMapPoll: out, canHear: true, now: start + TimeInterval(n * 10))
+        }
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertFalse(poll(out: false), "back in its poll")
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertTrue(poll())
+    }
+
+    /// Away from the front or with no network, a node out of its map poll and a host that
+    /// misses say nothing: the count starts over, as it does when Ovenlight comes back to the
+    /// front.
+    func testTheCountStartsOverWhenTheAppLeavesTheFrontOrLosesItsNetwork() {
+        var stale = StaleNode()
+        var n = 0
+        func poll(canHear: Bool = true) -> Bool {
+            n += 1
+            return stale.polled(outOfMapPoll: true, canHear: canHear, now: start + TimeInterval(n * 10))
+        }
+        for _ in 0..<60 { XCTAssertFalse(poll(canHear: false), "away or offline") }
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertFalse(poll(canHear: false))
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        stale.cameToFront()
+        for _ in 1...5 { XCTAssertFalse(poll()) }
+        XCTAssertTrue(poll())
+
+        var probes = StaleNode()
+        XCTAssertFalse(missed(&probes, at: 0, canHear: false))
+        XCTAssertFalse(missed(&probes, at: 1))
+        XCTAssertFalse(missed(&probes, at: 8), "a miss away or offline counted")
+        XCTAssertTrue(missed(&probes, at: 9))
+    }
+
+    /// One stale restart per node every ten minutes, whichever host or poll asks.
+    func testStaleRestartsAreTenMinutesApart() {
+        var stale = StaleNode()
+        let other = "notes.tailabc123.ts.net"
+        XCTAssertFalse(missed(&stale, at: 0))
+        XCTAssertTrue(missed(&stale, at: 8))
+        XCTAssertFalse(missed(&stale, other, at: 10))
+        XCTAssertFalse(missed(&stale, other, at: 607), "another host")
+        for n in 1...20 {
+            XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: start + 400 + TimeInterval(n * 10)), "out of its poll")
+        }
+        XCTAssertTrue(missed(&stale, other, at: 608))
+        XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: start + 1207))
+        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: start + 1208))
+    }
+
+    /// A stale restart's log reads a handshake's age as Go writes its time, and none for Go's
+    /// zero time.
+    func testAStaleRestartReadsTheHandshakesAge() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-07T22:00:00Z"))
+        XCTAssertEqual(StaleSigns.age(of: "2026-11-07T21:58:30.123456789Z", now: now), 90)
+        XCTAssertEqual(StaleSigns.age(of: "2026-11-07T16:59:00-05:00", now: now), 60)
+        XCTAssertNil(StaleSigns.age(of: "0001-01-01T00:00:00Z", now: now))
+        XCTAssertNil(StaleSigns.age(of: nil, now: now))
+    }
+
+    /// A ready node that reaches nothing, in front, with `host` listed online or offline.
+    private func readyNode(_ id: String, listedOnline: Bool) -> (MembershipNode, WebApp) {
+        let node = MembershipNode(id: id) { nil }
+        let nowhere = URLSessionConfiguration.ephemeral
+        nowhere.proxyConfigurations = [MembershipNode.closedProxy]
+        node.pretend(readyWith: URLSession(configuration: nowhere))
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Self":{"DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","Online":\#(listedOnline),"UserID":1}}}"#.utf8)))
+        node.isInFront = { true }
+        // A guest's network that has listed a peer online is believed when it lists one offline.
+        UserDefaults.standard.set(true, forKey: "onlineReported.\(id)")
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "onlineReported.\(id)") }
+        return (node, WebApp(name: "Recipe Box", startURL: URL(string: "https://\(host)/")!))
+    }
+
+    /// A ready node whose computer, listed online, misses every probe for 8 seconds restarts
+    /// before the gate's 10 seconds give up on the app, the owner's and a guest's. Away from the
+    /// front the same misses restart nothing.
+    func testAReadyNodeThatCantReachAHostRestartsBeforeTheGateGivesUp() async {
+        for id in [Membership.ownerID, "stale-node-test"] {
+            let (node, app) = readyNode(id, listedOnline: true)
+            var t = start
+            node.now = { t }
+            node.isInFront = { false }
+            for _ in 0...2 {
+                _ = await node.canReach(app)
+                t += 8
+            }
+            XCTAssertEqual(node.state, .ready, "\(id): restarted in the background")
+            node.isInFront = { true }
+            let missed = await node.canReach(app)
+            XCTAssertEqual(missed, .unreachable)
+            XCTAssertEqual(node.state, .ready, "\(id): restarted at the first miss")
+            t += 8
+            _ = await node.canReach(app)
+            XCTAssertNotEqual(node.state, .ready, "\(id): never restarted")
+        }
+    }
+
+    /// The same node with its computer listed offline by a live poll, asleep, restarts for none
+    /// of ten minutes of misses.
+    func testAReadyNodeLeavesAnAsleepComputerAlone() async {
+        for id in [Membership.ownerID, "stale-node-test"] {
+            let (node, app) = readyNode(id, listedOnline: false)
+            var t = start
+            node.now = { t }
+            for _ in 0...60 {
+                _ = await node.canReach(app)
+                t += 10
+            }
+            XCTAssertEqual(node.state, .ready, "\(id): restarted for an asleep computer")
+        }
+    }
+}
+
 final class FeedbackTests: XCTestCase {
     func testBuildsThePayloadTheConnectorExpects() throws {
         let png = Data([0x89, 0x50, 0x4E, 0x47])

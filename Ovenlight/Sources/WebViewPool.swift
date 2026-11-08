@@ -614,7 +614,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .unreachable:
                     break
                 }
-                if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return await giveUpForCopy() }
+                // A stale node restarts before this (`StaleNode`): its app waits for the fresh one.
+                if node.map({ $0.state == .ready }) ?? true, Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout {
+                    return await giveUpForCopy()
+                }
                 try? await Task.sleep(for: .seconds(1))
             } else {
                 advance(.nodeNotReady)

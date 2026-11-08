@@ -3489,6 +3489,41 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.backLive, back, "the page was said to be live again")
     }
 
+    /// A stale node, its computer listed online and missing every probe, restarts before the
+    /// gate's 10 seconds give up, Connecting all the while, and the app opens through the fresh
+    /// node with no Try Again.
+    func testAStaleNodeOpensTheAppOnceRestarted() async throws {
+        // A guest's app, whose route names its membership's node, which restarts with no network.
+        let nodes = NodeManager.shared
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley",
+                                app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam")
+        let membership = Membership(invite: invite)
+        nodes.memberships.upsert(membership)
+        addTeardownBlock { @MainActor in await nodes.removeGuest(membership.id) }
+        let node = try XCTUnwrap(nodes.guests[membership.id])
+        var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!)
+        app.membershipID = membership.id
+        // Four times the gate's clock: the node's 8 seconds pass in 2.
+        let opened = Date.now
+        node.now = { opened + Date.now.timeIntervalSince(opened) * 4 }
+        node.isInFront = { true }
+        computerAway(node)
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Self":{"Online":true},"Peer":{"p0":{"DNSName":"\#(appHost).","Online":true}}}"#.utf8)))
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.openGate()
+        for _ in 0..<120 where node.state == .ready { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotEqual(node.state, .ready, "the stale node never restarted")
+        XCTAssertTrue(coordinator.gate.headsForLive, "\(coordinator.gate) before the restart")
+        // The fresh node starts, and comes up as one that reaches the computer.
+        for _ in 0..<100 where !node.isRunning { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(node.isRunning, "the fresh node never started")
+        await node.stop()
+        computerBack(node)
+        for _ in 0..<50 where coordinator.gate != .ready { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.gate, .ready, "the app didn't open through the fresh node")
+    }
+
     /// The app's computer answers, and its app too, through `node`.
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
