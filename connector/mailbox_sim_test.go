@@ -293,6 +293,9 @@ func (m *sim) step() {
 		}
 		m.note("the relay's clock drifts %v", d)
 		m.skew, m.drifted = m.skew+d, m.relayNow()
+		for _, h := range m.holding {
+			h.lag = max(h.lag, -m.skew)
+		}
 		m.live(time.Minute)
 	case k == 18:
 		m.deploy()
@@ -1412,6 +1415,9 @@ type simHeld struct {
 	old            bool      // the copy came before a restart without the ledger, which may leave it to its 30 days
 	took, removed  bool      // whether it took a copy since that restart, and applied removed since its last copy
 	seq            int64     // the last seq taken
+	// trail is how far the latest off it refused for its made trailed the copy, and lag how
+	// far the relay's clock has trailed real time at most since the copy came.
+	trail, lag time.Duration
 }
 
 func (m *sim) heldOf(p *simPhone) *simHeld {
@@ -1462,7 +1468,9 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 	}
 	switch man.Kind {
 	case mailbox.KindOff, mailbox.KindRemoved:
-		if man.Kind == mailbox.KindOff && h.person != "" && h.made.After(man.Made) {
+		// Both phones weigh an off against the copy's made or, if sooner, when it came.
+		if man.Kind == mailbox.KindOff && h.person != "" && h.fetched.After(man.Made) {
+			h.trail = max(h.trail, h.fetched.Sub(man.Made))
 			return
 		}
 		h.person, h.seq, h.removed = "", man.Seq, h.removed || man.Kind == mailbox.KindRemoved
@@ -1479,7 +1487,7 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 			if now.Before(fetched) {
 				fetched = now
 			}
-			h.person, h.made, h.fetched, h.seq = person, man.Made, fetched, man.Seq
+			h.person, h.made, h.fetched, h.seq, h.trail, h.lag = person, man.Made, fetched, man.Seq, 0, max(-m.skew, 0)
 			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
 		}
 	}
@@ -1526,7 +1534,9 @@ func (m *sim) checkHeld() {
 		case p.gone >= 0 || h.person == "":
 		case h.person != m.personOf(p):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's (P1)", p.dev.DeviceID, h.person, m.personOf(p))
-		case m.keepsNone(p):
+		// An off made on a relay's clock that trails real time can trail the copy by as much,
+		// which the phone refuses (the redesign doc's residual for a relay's clock behind).
+		case m.keepsNone(p) && (h.trail == 0 || h.trail > h.lag):
 			m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but it holds one (P2)", p.dev.DeviceID, m.keep)
 		}
 	}
