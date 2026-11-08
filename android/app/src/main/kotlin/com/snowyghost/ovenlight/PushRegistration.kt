@@ -708,14 +708,18 @@ class PushRegistration(
     }
 
     /**
-     * A claim landed for [app], already here: a new key takes its key's place, and its next
+     * A claim landed for [app], already here: a new key takes its key's place, inside [wipe], which
+     * deletes the copies the old key brought first (MailboxRefresh.wipe), and its next
      * registration, due at once, sends it to its connector. What was sealed to the old key opens
      * nowhere, and its slot in the mailbox is never asked again. The set with the new grant is
-     * put, so the relay's row stays. While no new key can be kept, the old one still goes.
+     * put, so the relay's row stays. While no new key can be kept, the old one still goes. An app
+     * with no key yet makes its first as its registration comes due, and wipes nothing.
      */
-    suspend fun renew(app: WebApp) {
+    suspend fun renew(app: WebApp, wipe: suspend (rekey: suspend () -> Unit) -> Unit) {
         val host = Discovery.normalizedHost(app.host)
-        withContext(io) { if (keys.replace(host, owner = !app.isShared) == null) keys.delete(host) }
+        if (withContext(io) { keys.key(host, owner = !app.isShared, create = false) } != null) {
+            wipe { withContext(io) { if (keys.replace(host, owner = !app.isShared) == null) keys.delete(host) } }
+        }
         // The key the removed device registered is gone, and the new one is owed its removal.
         devicesRemoved.removeAll { hostOf(it) == host }
         sent.remove(host)

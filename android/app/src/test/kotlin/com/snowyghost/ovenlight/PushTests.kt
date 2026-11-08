@@ -2568,7 +2568,7 @@ class PushTests {
         runCurrent()
         val before = relay.calls.size
 
-        push.renew(guide)
+        push.renew(guide) { it() }
         runCurrent()
         val renewed = keys.key(guide.host, owner = false, create = false)!!
         assertFalse(renewed.contentEquals(old))

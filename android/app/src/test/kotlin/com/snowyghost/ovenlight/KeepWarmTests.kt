@@ -24,6 +24,7 @@ import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -1360,6 +1361,7 @@ class KeepWarmTests {
     /** Sam's phone, as [samsPhone] makes it. */
     private class SamsPhone(val nodes: NodeManager) {
         lateinit var app: WebApp
+        lateinit var registry: AppRegistry
         lateinit var guests: GuestManager
         val router = Router()
 
@@ -1380,7 +1382,7 @@ class KeepWarmTests {
 
     /** Sam's phone, joined to an app shared with him, whose copy came a minute ago, unless not [withCopy]. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun TestScope.samsPhone(withCopy: Boolean = true): SamsPhone {
+    private suspend fun TestScope.samsPhone(withCopy: Boolean = true, renewPushKey: suspend (WebApp) -> Unit = {}): SamsPhone {
         val clients = FakeClients()
         val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
@@ -1389,8 +1391,8 @@ class KeepWarmTests {
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
         val phone = SamsPhone(nodes)
-        val registry = offlineRegistry(ovenlight, discarding = { if (it == phone.app.id) phone.page?.drop() })
-        val guests = GuestManager(nodes, registry, phone.router, backgroundScope, { testScheduler.currentTime }, {}).also { phone.guests = it }
+        val registry = offlineRegistry(ovenlight, discarding = { if (it == phone.app.id) phone.page?.drop() }).also { phone.registry = it }
+        val guests = GuestManager(nodes, registry, phone.router, backgroundScope, { testScheduler.currentTime }, {}, renewPushKey = renewPushKey).also { phone.guests = it }
         clients.anyStatus = status("Running", peers = """"k1":{"HostName":"recipes","DNSName":"$appHost.","OS":"linux","Online":true,"UserID":1}""")
         clients.respond = { request ->
             when (val path = request.url.encodedPath) {
@@ -2026,6 +2028,375 @@ class KeepWarmTests {
         assertTrue("the mailbox, for a copy fetched a day ahead", asks(fetched, now))
         assertTrue(asks(asked, now + 24.hours.toJavaDuration()))
         assertTrue("the mailbox, asked a day ahead", asks(asked, now))
+    }
+
+    // A key made anew wipes the host's copies
+
+    /** The relay, as each path answers, each ask waiting first for [hold]. */
+    private class Relay {
+        val answers = java.util.concurrent.ConcurrentHashMap<String, FetchResponse>()
+        @Volatile var hold: (suspend (path: String) -> Unit)? = null
+        val send: Send = { request -> request.url.encodedPath.let { path -> hold?.invoke(path); answers[path] } }
+    }
+
+    /** Sam's phone ([samsPhone]) with Pilot Light: the app's push key, the relay's mailbox and its fetches, wired as the app model wires them. */
+    private class Claiming(val phone: SamsPhone, val folder: File, val keys: PushKeys, val sealing: FakeSealing, val relay: Relay, val mailbox: Mailbox) {
+        lateinit var refresh: MailboxRefresh
+        lateinit var push: PushRegistration
+        val app: WebApp get() = phone.app
+
+        /** Runs as each fetch's key is read, off the test's thread. */
+        @Volatile var reading: (() -> Unit)? = null
+
+        /** The relay's copy of the app, sealed to [key], under [seq], for Sam. */
+        fun serve(key: ByteArray, seq: Long = 1) {
+            relay.answers["/v1/box/m/${sealing.slotName(sealing.publicKey(key))}"] =
+                FetchResponse(200, sealing.seal(remade("copy", made(seq), seq, person = "guest:p-sam", host = appHost), key), mapOf("ETag" to "\"$seq\""))
+            relay.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = FetchResponse(200, MailboxVectors.bodySealed)
+        }
+
+        /** An hour ago, a second later for each [seq]. */
+        fun made(seq: Long): String = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.HOURS).minusSeconds(3600 - seq).toString()
+    }
+
+    /** [Claiming] over the keys sealed by [seal], whose fetches see [apps] of the registry's, and whose key made anew asks for a new copy unless not [refetch]. */
+    private suspend fun TestScope.claiming(seal: CopySeal = KeySeal.random(), apps: (List<WebApp>) -> List<WebApp> = { it }, refetch: Boolean = true): Claiming {
+        lateinit var c: Claiming
+        val phone = samsPhone(withCopy = false) { app -> c.push.renew(app) { c.refresh.wipe(app, it) } }
+        val folder = Files.createTempDirectory("claiming").toFile().also(roots::add)
+        val sealing = FakeSealing()
+        val keys = PushKeys(File(folder, "push-keys.json"), seal, sealing)
+        val relay = Relay()
+        c = Claiming(phone, folder, keys, sealing, relay, Mailbox("https://relay.test/", relay.send, shared, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), sealing))
+        val reading = object : Sealing by sealing {
+            override fun slotName(publicKey: ByteArray): String = sealing.slotName(publicKey).also { c.reading?.invoke() }
+        }
+        c.refresh = MailboxRefresh(
+            c.mailbox, keys, reading, shared, apps = { apps(phone.registry.apps) }, accessEnded = { phone.guests.accessEnded(it) }, backgroundScope, hasPilotLight = { true },
+            closePages = { phone.guests.closePages(listOf(it)) }, copySession = { if (refetch) phone.nodes.copySession(it) else null },
+        )
+        keys.lost = c.refresh::lost
+        c.push = PushRegistration(keys, MemoryStore(), phone.nodes, backgroundScope, FakeNotices(), FakeAddress(), { phone.registry.apps })
+        return c
+    }
+
+    /** A fresh invite's claim of the app already here, as its owner's after removing Sam, once its join ends. */
+    private suspend fun claimAgain(phone: SamsPhone) {
+        val invite = UUID.randomUUID().toString().take(10)
+        phone.guests.accept(
+            InviteLink.parse(
+                URI(
+                    "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=$appHost&invite=$invite" +
+                        "&key=" + "tskey-auth-" + "kGuest2-NotReal" + "&name=Recipe+Box&owner=Riley&to=Sam&v=1",
+                ),
+                allowLocalHTTP = false,
+            ),
+        )
+        assertEquals("the claim didn't land", JoinPhase.Joined(phone.app.id), phone.guests.phases.value[invite])
+    }
+
+    /** Runs the test's work, and waits for what runs off its thread, until [done], for up to five seconds. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.until(done: () -> Boolean) {
+        repeat(500) {
+            if (done()) return
+            advanceTimeBy(10)
+            withContext(Dispatchers.Default) { kotlinx.coroutines.delay(10) }
+        }
+        assertTrue("still waiting", done())
+    }
+
+    /** A seal over a key of its own that runs [sealing] as each key is sealed. */
+    private open class WatchedSeal(private val sealing: () -> Unit = {}) : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
+        override fun seal(plain: ByteArray, name: String): ByteArray {
+            sealing()
+            return super.seal(plain, name)
+        }
+    }
+
+    /**
+     * A claim of an app already here makes its push key anew, which its next registration
+     * carries, once its copy and what the mailbox staged for it are gone: from then on the
+     * connector's revocations reach only the new key's slot. A record sealed to the old key,
+     * as a wake held back since the owner removed the person brings, opens nowhere.
+     */
+    @Test
+    fun testAClaimOfAnAppAlreadyHereWipesItsCopyBeforeItsNewKey() = runTest {
+        var watching = false
+        var left: Boolean? = null
+        lateinit var c: Claiming
+        c = claiming(WatchedSeal { if (watching) left = shared.exists(c.app.dataStoreID) || c.mailbox.hasStaged(c.app.dataStoreID) })
+        val id = c.app.dataStoreID
+        val old = c.keys.key(appHost, owner = false, create = true)!!
+        c.serve(old, seq = 1)
+        assertEquals(Mailbox.Outcome.Updated, c.refresh.fetch(c.app))
+        c.serve(old, seq = 2)
+        assertEquals(Mailbox.Outcome.Staged, c.mailbox.refresh(c.refresh.target(c.app)!!, unlocked = false))
+        watching = true
+
+        claimAgain(c.phone)
+        assertEquals("the copy was still here as its key was made anew", false, left)
+        val fresh = c.keys.key(appHost, owner = false, create = false)!!
+        assertFalse(fresh.contentEquals(old))
+        assertFalse(shared.exists(id))
+        assertFalse(c.mailbox.hasStaged(id))
+        assertEquals(c.keys.publicKey(fresh), Json.parseToJsonElement(c.push.due(c.app)!!.first).jsonObject.getValue("key").jsonPrimitive.content)
+        val removed = c.sealing.seal(remade("removed", c.made(3), seq = 3, host = appHost), old)
+        assertEquals("sealed to the old key", Mailbox.Outcome.Failed, c.mailbox.revoke(removed, c.refresh.target(c.app)!!))
+    }
+
+    /**
+     * A mailbox fetch that read the app's old key before a claim made it anew, and goes on only
+     * once the claim has landed, never begins: the key is read inside the fetch, so the claim
+     * waits for it. One that began under the old key after the wipe would bring the old copy back.
+     */
+    @Test
+    fun testAMailboxFetchUnderTheOldKeyBringsNoCopyBackAfterAClaim() = runTest {
+        val c = claiming(refetch = false)
+        val id = c.app.dataStoreID
+        c.serve(c.keys.key(appHost, owner = false, create = true)!!)
+        val read = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        c.reading = {
+            c.reading = null
+            read.countDown()
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        val fetching = backgroundScope.async { c.refresh.fetch(c.app) }
+        until { read.count == 0L }
+        val registered = KeepWarmSession.fetches[id] != null
+        val claim = backgroundScope.async { claimAgain(c.phone) }
+        until { claim.isCompleted || registered && KeepWarmSession.fetches[id] == null }
+        release.countDown()
+        until { claim.isCompleted && fetching.isCompleted }
+        claim.await()
+        assertNull("a fetch began under the old key", fetching.await())
+        assertFalse("the old copy came back", shared.exists(id))
+    }
+
+    /**
+     * A mailbox fetch under the old key, already under way when a claim makes the key anew and
+     * held there mid-way, ends before the claim deletes the copies: nothing it brings, the copy
+     * or, while locked, what it stages, comes after the wipe.
+     */
+    @Test
+    fun testAMailboxFetchStartedBeforeTheBlockWritesNoCopyAfterTheWipe() = runTest {
+        for (unlocked in listOf(true, false)) {
+            val c = claiming()
+            val id = c.app.dataStoreID
+            c.serve(c.keys.key(appHost, owner = false, create = true)!!)
+            val target = c.refresh.target(c.app)!!
+            val asked = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            c.relay.hold = { path ->
+                if (path.startsWith("/v1/box/c/")) {
+                    asked.complete(Unit)
+                    release.await()
+                }
+            }
+            val fetching = backgroundScope.async { KeepWarmSession.fetch(id, backgroundScope) { c.mailbox.refresh(target, unlocked) } }
+            until { asked.isCompleted }
+            val claim = backgroundScope.async { claimAgain(c.phone) }
+            until { claim.isCompleted || KeepWarmSession.fetches[id] == null }
+            release.complete(Unit)
+            until { claim.isCompleted && fetching.isCompleted }
+            claim.await()
+            assertFalse("unlocked $unlocked: a copy came in after the wipe", shared.exists(id))
+            assertEquals("unlocked $unlocked: something was staged after the wipe", emptyList<String>(), File(c.folder, "staged").list().orEmpty().toList())
+        }
+    }
+
+    /**
+     * A copy on screen closes before a key made anew takes it, and only then, so the live
+     * page stays, and the app asks its computer for a new copy at once, as after a move
+     * (KeepWarmSession.dropCopy), though a look asked a moment ago.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAWipeForANewKeyClosesTheCopyOnScreenAndBringsANewOne() = runTest {
+        val c = claiming()
+        val app = c.app
+        val id = app.dataStoreID
+        val makeSession = c.phone.nodes.copySession(app)!!
+        c.phone.copy = mapOf("/__ovenlight/copy" to FetchResponse(200, manifest(recipeBox, made = c.made(1)))) +
+            recipeBox.associate { "/__ovenlight/copy/" + sha(it.body) to FetchResponse(200, it.body.toByteArray()) }
+        KeepWarmSession.refreshIfDue(app, makeSession, backgroundScope, afterLook = true)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        // It fetches off the test's thread.
+        KeepWarmSession.fetches[id]?.join()
+        assertTrue("the look's fetch brought no copy", shared.exists(id))
+        val closed = mutableListOf<List<UUID>>()
+        val remove: (UUID) -> Unit = { shared.remove(it) }
+        KeepWarmSession.wipe(listOf(app), { closed += it.map(WebApp::id) }, remove, { makeSession }, backgroundScope) {}
+        assertEquals("the live page closed", emptyList<List<UUID>>(), closed)
+        assertFalse(shared.exists(id))
+        assertNotNull("no new copy was asked for", KeepWarmSession.fetches[id])
+        KeepWarmSession.removing(id) {}
+
+        saveCopy(recipeBox, shared, id)
+        val page = KeepWarmSession(app, { null }, this).also { c.phone.page = it }
+        assertNotNull(page.open(app.name))
+        KeepWarmSession.wipe(listOf(app), { apps ->
+            closed += apps.map(WebApp::id)
+            page.close()
+        }, remove, { makeSession }, backgroundScope) {}
+        assertEquals("the copy on screen stayed", listOf(listOf(app.id)), closed)
+        assertFalse(shared.exists(id))
+        assertNotNull("no new copy was asked for once the copy closed", KeepWarmSession.fetches[id])
+        KeepWarmSession.removing(id) {}
+    }
+
+    /**
+     * A key made anew takes only the copies: the app keeps its data store, where its page keeps
+     * what it saved, and whom this phone was last taken for, which keeps anyone else's copy out.
+     */
+    @Test
+    fun testANewKeyKeepsTheAppsDataStoreAndPerson() = runTest {
+        var watching = false
+        var person: String? = null
+        lateinit var c: Claiming
+        c = claiming(WatchedSeal { if (watching) person = shared.person(c.app.dataStoreID) })
+        val id = c.app.dataStoreID
+        c.keys.key(appHost, owner = false, create = true)!!
+        saveCopy(recipeBox, shared, id)
+        assertEquals("guest:p-sam", shared.person(id))
+        watching = true
+        claimAgain(c.phone)
+        assertFalse(shared.exists(id))
+        assertEquals(listOf(id), c.phone.registry.apps.map { it.dataStoreID })
+        assertEquals("whom the phone was taken for, as its key was made anew", "guest:p-sam", person)
+    }
+
+    /** Every app at a host shares its push key, so a key made anew takes the copy of each, not only the one claimed. */
+    @Test
+    fun testEveryAppAtTheHostLosesItsCopyWithTheHostsKey() = runTest {
+        var twin: WebApp? = null
+        val c = claiming(apps = { it + listOfNotNull(twin) })
+        val other = c.app.copy(id = UUID.randomUUID(), dataStoreID = UUID.randomUUID(), slug = "recipes-two").also { twin = it }
+        c.keys.key(appHost, owner = false, create = true)!!
+        for (id in listOf(c.app.dataStoreID, other.dataStoreID)) saveCopy(recipeBox, shared, id)
+        claimAgain(c.phone)
+        assertFalse(shared.exists(c.app.dataStoreID))
+        assertFalse("the other app's copy outlived the host's key", shared.exists(other.dataStoreID))
+    }
+
+    /** A new key that can't be kept leaves no key: the old one goes with the copies, and the next registration makes one (PushRegistration.due). */
+    @Test
+    fun testANewKeyThatCantBeKeptLeavesNoCopyUnderAnyKey() = runTest {
+        var refusing = false
+        val c = claiming(WatchedSeal { if (refusing) throw passingRefusal() })
+        val old = c.keys.key(appHost, owner = false, create = true)!!
+        saveCopy(recipeBox, shared, c.app.dataStoreID)
+        refusing = true
+        claimAgain(c.phone)
+        assertFalse(shared.exists(c.app.dataStoreID))
+        assertNull("the old key stayed", c.keys.key(appHost, owner = false, create = false))
+        refusing = false
+        assertFalse(c.keys.key(appHost, owner = false, create = true)!!.contentEquals(old))
+    }
+
+    /**
+     * Only a key made anew wipes: none goes as a key is first made, with the Keystore key that
+     * seals it, as it's relabeled (an owner's), while Keystore refuses in a way that may pass,
+     * as the next launch finds it, or as a starter's app registers.
+     */
+    @Test
+    fun testARegistrationThatFindsItsKeyMakesNoWipe() = runTest {
+        val seal = object : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
+            var missing = true
+            var failure: Exception? = null
+
+            override fun seal(plain: ByteArray, name: String): ByteArray = if (missing) throw MissingKeyException() else super.seal(plain, name)
+
+            override fun open(sealed: ByteArray, name: String): ByteArray = failure?.let { throw it } ?: super.open(sealed, name)
+
+            override fun newKey() {
+                missing = false
+                super.newKey()
+            }
+        }
+        val c = claiming(seal)
+        val id = c.app.dataStoreID
+        val wiped = mutableListOf<Set<String>>()
+        val lost: (Set<String>) -> Unit = { wiped += it }
+        c.keys.lost = lost
+        saveCopy(recipeBox, shared, id)
+        assertNotNull("the key's first registration", c.push.due(c.app))
+        c.keys.key(appHost, owner = true, create = false)
+        c.keys.key(appHost, owner = false, create = false)
+        seal.failure = passingRefusal()
+        assertNull("a refusal that may pass", c.keys.key(appHost, owner = false, create = true))
+        seal.failure = null
+        val later = PushKeys(File(c.folder, "push-keys.json"), seal, c.sealing, launch = "later").also { it.lost = lost }
+        assertNotNull("the next launch", later.key(appHost, owner = false, create = false))
+        val starter = c.phone.registry.addShared(
+            "Notes", "notes.tailabc123.ts.net", "notes", c.app.membershipID!!, "Riley", starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i1",
+        )!!
+        saveCopy(recipeBox, shared, starter.dataStoreID)
+        assertNotNull("the starter's registration", c.push.due(starter))
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList<Set<String>>(), wiped)
+        assertTrue(shared.exists(id))
+        assertTrue(shared.exists(starter.dataStoreID))
+    }
+
+    /**
+     * Android only: a push key found broken for good, as one the Keystore key that sealed it no
+     * longer opens, takes its app's copy before a new key takes its place: no revocation can
+     * reach a copy sealed to it. It goes with the copy, so it's found broken once.
+     */
+    @Test
+    fun testABrokenPushKeyWipesTheCopyBeforeItsReplacement() = runTest {
+        val c = claiming()
+        val id = c.app.dataStoreID
+        val file = File(c.folder, "push-keys.json")
+        val old = c.keys.key(appHost, owner = false, create = true)!!
+        saveCopy(recipeBox, shared, id)
+        var left: Boolean? = null
+        val replaced = PushKeys(file, WatchedSeal { left = shared.exists(id) }, c.sealing).also { it.lost = c.refresh::lost }
+            .key(appHost, owner = false, create = true)!!
+        assertEquals("the copy was still here as its key was replaced", false, left)
+        assertFalse(shared.exists(id))
+        assertFalse(replaced.contentEquals(old))
+
+        val broken = PushKeys(file, KeySeal.random(), c.sealing).also { it.lost = c.refresh::lost }
+        saveCopy(recipeBox, shared, id)
+        assertNull(broken.key(appHost, owner = false, create = false))
+        assertFalse("a mailbox read left the copy", shared.exists(id))
+        saveCopy(recipeBox, shared, id)
+        assertNull(broken.key(appHost, owner = false, create = false))
+        testScheduler.advanceUntilIdle()
+        assertTrue("the broken key was found again", shared.exists(id))
+    }
+
+    /**
+     * Android only: a new Keystore key, made as the one before refuses for good, leaves every
+     * push key it sealed unopenable, so every app with one loses its copy as it's made.
+     */
+    @Test
+    fun testANewSealingKeyWipesEveryAppsCopyAsItsKeyIsReplaced() = runTest {
+        val seal = object : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
+            var gone = false
+
+            override fun seal(plain: ByteArray, name: String): ByteArray = if (gone) throw MissingKeyException() else super.seal(plain, name)
+
+            override fun newKey() {
+                gone = false
+                super.newKey()
+            }
+        }
+        var notes: WebApp? = null
+        val c = claiming(seal, apps = { it + listOfNotNull(notes) })
+        val other = c.app.copy(id = UUID.randomUUID(), dataStoreID = UUID.randomUUID(), startURL = URI("https://notes.tailabc123.ts.net/"), slug = "notes")
+            .also { notes = it }
+        for (app in listOf(c.app, other)) {
+            c.keys.key(app.host, owner = false, create = true)!!
+            saveCopy(recipeBox, shared, app.dataStoreID)
+        }
+        seal.gone = true
+        assertNotNull("a third app's first key", c.keys.key("pantry.tailabc123.ts.net", owner = false, create = true))
+        assertFalse(shared.exists(c.app.dataStoreID))
+        assertFalse("another app's copy outlived its key", shared.exists(other.dataStoreID))
     }
 
     /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */

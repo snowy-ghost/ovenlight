@@ -82,6 +82,13 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
 
     class AppKey(val host: String, val owner: Boolean, val key: ByteArray)
 
+    /**
+     * Runs as the keys of [hosts] are found broken for good, before any takes their place, so
+     * their apps' copies go (MailboxRefresh.lost): nothing sealed to a broken key opens again,
+     * so no revocation could reach a copy that hung on it. Any thread, with these keys held.
+     */
+    @Volatile var lost: (hosts: Set<String>) -> Unit = {}
+
     /** A key as the file keeps it: sealed, in standard base64. */
     @Serializable
     private class Saved(val owner: Boolean, val key: String)
@@ -92,7 +99,8 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
      * while Keystore refuses or the file can't be written, and while the saved one won't open
      * just now: what needs it waits for the next try. Only a key that's broken is replaced: one
      * its key never sealed, a Keystore key that's gone or invalid for good, or one Keystore
-     * refuses for good ([Refusals]), as a key blob KeyMint refuses after a firmware update.
+     * refuses for good ([Refusals]), as a key blob KeyMint refuses after a firmware update. A
+     * broken key's copies go as it's found ([lost]), and the key with them, so it's found once.
      */
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
@@ -103,7 +111,10 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
             val key = try {
                 open(name, found)
             } catch (e: Exception) {
-                if (e.broken()) null else return null
+                if (!e.broken()) return null
+                lost(setOf(name))
+                if (!create) runCatching { write(saved - name) }
+                null
             }
             if (key != null) {
                 if (found.owner != owner) runCatching { write(saved + (name to Saved(owner, found.key))) }
@@ -228,8 +239,8 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     /**
      * [key] sealed under [host]. A key refused twice, and not by a refusal that may pass
      * ([Refusals]), is missing (as before the first key) or broken for good, so a new one
-     * takes its place: the keys sealed under the old one open no more, and each app makes and
-     * registers a new key as it would a first.
+     * takes its place: the keys sealed under the old one open no more, so every app with one
+     * loses its copies first ([lost]), and makes and registers a new key as it would a first.
      */
     private fun sealed(key: ByteArray, host: String): ByteArray {
         repeat(2) { tries ->
@@ -239,6 +250,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
                 if (tries == 1 && !refusals.broken(refusal)) throw refusal
             }
         }
+        read()?.keys?.takeIf { it.isNotEmpty() }?.let(lost)
         seal.newKey()
         return seal.seal(key, host).also { refusals.worked() }
     }
