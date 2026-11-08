@@ -122,10 +122,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1344,6 +1346,8 @@ private fun sentAt(context: Context, at: Instant): String {
 class ScreenshotCache(
     /** A screenshot's bitmap from its bytes, at most [Size.pixels] on its long side, null when they don't decode. */
     private val decode: (ByteArray, Size) -> Bitmap? = { data, size -> IconDecoder.decode(data, size.pixels, maxSide = MAX_SIDE) },
+    /** Where [decode] runs, off the main thread. */
+    private val decodeOn: CoroutineContext = Dispatchers.Default,
 ) {
     /** The most pixels on the long side: a row's thumbnail, and the largest screen, rounded up. */
     enum class Size(val pixels: Int) {
@@ -1362,8 +1366,8 @@ class ScreenshotCache(
     private var screen by mutableStateOf<Pair<String, Bitmap>?>(null)
     /** Each load under way, done when it ends. */
     private val loading = mutableMapOf<Pair<String, Size>, CompletableDeferred<Unit>>()
-    /** How many open pages wait on each load under way that another page started. */
-    private val waiting = mutableMapOf<Pair<String, Size>, Int>()
+    /** The pages waiting on each load under way that another page started, each by its job, which a cancel ends at once. */
+    private val waiting = mutableMapOf<Pair<String, Size>, MutableSet<Job>>()
     private val failures = mutableStateListOf<Pair<String, Size>>()
 
     fun image(id: String, size: Size): Bitmap? = when (size) {
@@ -1387,12 +1391,15 @@ class ScreenshotCache(
         // a failure.
         while (true) {
             val out = loading[key] ?: break
-            waiting[key] = (waiting[key] ?: 0) + 1
+            val waiter = currentCoroutineContext()[Job] ?: Job()
+            waiting.getOrPut(key) { mutableSetOf() } += waiter
             try {
                 out.await()
             } finally {
-                val left = waiting.getValue(key) - 1
-                if (left == 0) waiting -= key else waiting[key] = left
+                waiting[key]?.let {
+                    it -= waiter
+                    if (it.isEmpty()) waiting -= key
+                }
             }
             if (image(id, size) != null || key in failures) return
         }
@@ -1412,10 +1419,11 @@ class ScreenshotCache(
             }
             // Kept for a page waiting on it: a withContext that changes dispatcher throws away its
             // result in a cancelled coroutine, and one that stays on it doesn't.
-            val image = data?.let { withContext(NonCancellable) { withContext(Dispatchers.Default) { decode(it, size) } } }
-            // A page that went cancels its load: nothing kept, and nothing failed to show when it's
-            // back, unless an open page waits on it.
-            if (!currentCoroutineContext().isActive && key !in waiting) return
+            val image = data?.let { withContext(NonCancellable) { withContext(decodeOn) { decode(it, size) } } }
+            // A page that went cancels its load, whose fetch may have ended with it: nothing failed,
+            // and nothing kept unless an open page waits on it. A page that went counts as gone
+            // from its cancel on, before its own wait runs again.
+            if (!currentCoroutineContext().isActive && (image == null || waiting[key].orEmpty().none { it.isActive })) return
             when {
                 image == null -> failures += key
                 size == Size.Screen -> screen = id to image
