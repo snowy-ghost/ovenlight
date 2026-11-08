@@ -1261,6 +1261,27 @@ class SharingViewTests {
         assertEquals("M", read.resultMetadata[com.google.zxing.ResultMetadataType.ERROR_CORRECTION_LEVEL])
     }
 
+    /**
+     * A change under way is said as it starts and named on its progress, since the control that
+     * had TalkBack's focus went with it. A person's page is one scrolling column, composed whole,
+     * so its removal row says it itself, where the iPhone's row leaves that to its page.
+     */
+    @Test
+    fun testAChangeUnderWayIsSaidAndNamed() {
+        val gate = CompletableDeferred<Unit>()
+        val sharing = SharingState(MutableStateFlow(listOf(machine)), client = {
+            AdminClient(it.adminHost) { request -> requests += request; gate.await(); FetchResponse(200, """{"removed":[]}""".toByteArray()) }
+        })
+        show(sharing, SharingPage.Person(machine.id, "p2"))
+        text("Remove Kim").performClick()
+        inDialog("Remove").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Removing").assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Removing").assertDoesNotExist()
+    }
+
     @Test
     fun testScreenshotsAreDecodedSmall() {
         val image = Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 165, 0)) }
