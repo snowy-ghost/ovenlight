@@ -71,7 +71,7 @@ data class PilotLightStatus(
     val answered: Instant? = null,
     /**
      * For a computer remembered from an earlier launch, which keeps no proof: the hex SHA-256 of
-     * the proof it held ([PilotLightStore.sum]), which tells one of this phone's own purchases.
+     * the proof it held ([PilotLightStore.sum]), which tells a held purchase of this account.
      */
     val purchase: String? = null,
 ) {
@@ -453,6 +453,9 @@ class PilotLightStore(
 
     private val mutableOnHold = MutableStateFlow(false)
 
+    /** This account's held or paused purchases, as the [sum]s of the proofs a computer would show for them: what [coverage] leaves out. */
+    private var heldPurchases = emptySet<String>()
+
     /** This account's subscription is on hold or in a pause, as Play last said: it covers nothing until it's resumed or the payment is fixed in Google Play. */
     val onHold: StateFlow<Boolean> = mutableOnHold
 
@@ -533,14 +536,6 @@ class PilotLightStore(
             if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
         }
 
-    /**
-     * The tokens of every Play purchase of ours this phone's account has shown, whatever its
-     * state: which `play:` proofs on a computer are its own. Until Play shows one, any may be.
-     */
-    private var ownTokens: Set<String>
-        get() = preferences.getString(OWN_TOKENS_KEY).orEmpty().split(' ').filter { it.isNotEmpty() }.toSet()
-        set(value) = preferences.putString(OWN_TOKENS_KEY, value.sorted().joinToString(" "))
-
     /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for its payment: only then does a launch ask Play. */
     private var holdsOne: Boolean
         get() = preferences.getBoolean(BOUGHT_KEY)
@@ -594,11 +589,8 @@ class PilotLightStore(
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
 
-    /** What covers the owner now, with this account's purchases as Play last said: what every screen reads (see [Companion.coverage]). */
-    fun coverage(): Coverage = coverage(
-        mutablePurchase.value, mutableComputers.value, clock(),
-        gone = if (heardNone) ownTokens.map { sum("play:$it") }.toSet() else emptySet(),
-    )
+    /** What covers the owner now, with this account's subscription held or paused as Play last said: what every screen reads (see [Companion.coverage]). */
+    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = heldPurchases)
 
     /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
     val isActive: Boolean get() = coverage() != Coverage.None
@@ -770,11 +762,10 @@ class PilotLightStore(
     internal suspend fun take(purchases: List<PlayPurchase>) {
         buying = false
         val ours = purchases.filter { PRODUCT in it.products }
-        val tokens = ours.map { it.token }
-        if (!ownTokens.containsAll(tokens)) ownTokens += tokens
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
-        mutableOnHold.value = bought == null && ours.any { it.state == PlayPurchase.State.OnHold }
+        heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
+        mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought
         // One back from an account hold or a pause keeps its token: a computer that refused it
         // hears of it again now. One Play had at its last answer goes at most hourly (see
@@ -1105,7 +1096,6 @@ class PilotLightStore(
         /** The subscription's product ID in Play Console, which can't be changed or reused. */
         const val PRODUCT = "pilotlight"
         const val TOKEN_KEY = "pilotLight.playToken"
-        const val OWN_TOKENS_KEY = "pilotLight.playOwnTokens"
         const val BOUGHT_KEY = "pilotLight.playBought"
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
@@ -1151,16 +1141,18 @@ class PilotLightStore(
 
         /**
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
-         * that the relay takes, bought through another store. One holding a purchase in [gone]
-         * doesn't count: this phone's own, once Play's last answer had none of ours that counts
-         * (refunded, lapsed, held or paused), though the computer, asleep or not yet refused by the
-         * relay, still shows it. Screens read the store's own [PilotLightStore.coverage], which
-         * passes [gone] itself.
+         * that the relay takes, bought through another store. One holding a purchase in [held],
+         * this account's held or paused ones, doesn't count, asleep or awake. Play showing none of
+         * ours says nothing, since the phone may be on another Play account: a refund shows only as
+         * the computer's refused answer. An awake computer reflects a refund the store notified
+         * within about an hour of the notice, and an unnotified one within a week (the relay's
+         * recheck while a purchase counts). Screens read the store's own
+         * [PilotLightStore.coverage], which passes [held] itself.
          */
-        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, gone: Set<String>): Coverage = when {
+        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Set<String>): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
             computers.values.any { computer ->
-                isOn(computer) && !lapsed(computer, now) && (computer as PilotLightComputer.Status).status.let { it.purchase ?: it.proof?.let(::sum) } !in gone
+                isOn(computer) && !lapsed(computer, now) && (computer as PilotLightComputer.Status).status.let { it.purchase ?: it.proof?.let(::sum) } !in held
             } -> Coverage.Elsewhere
             else -> Coverage.None
         }
