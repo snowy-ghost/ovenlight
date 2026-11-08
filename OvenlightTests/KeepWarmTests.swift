@@ -1642,6 +1642,29 @@ final class TypingTests: XCTestCase {
         let frame = try await typing(after: "document.getElementById('frame').contentDocument.getElementById('inner').focus()")
         XCTAssertTrue(frame)
     }
+
+    /// A page held by a long task that doesn't answer within 2 seconds counts as not typing,
+    /// so what asks, the last check before a Keep Warm copy among them, doesn't wait on it.
+    @MainActor
+    func testAPageThatDoesntAnswerCountsAsNotTyping() async throws {
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        webView.loadHTMLString(#"<input id="text">"#, baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<100 where webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        _ = try await webView.callAsyncJavaScript("document.getElementById('text').focus()", contentWorld: .page)
+        let answered = await WebCoordinator.isTyping(in: webView)
+        XCTAssertTrue(answered)
+        webView.evaluateJavaScript("{ const end = Date.now() + 6000; while (Date.now() < end); }", completionHandler: nil)
+        let start = ContinuousClock.now
+        let held = await WebCoordinator.isTyping(in: webView)
+        XCTAssertFalse(held)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
+    }
 }
 
 /// An app's coordinator, driving a real web view, ends its first load whatever WebKit

@@ -1299,7 +1299,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // The touch is read last, so one that comes while the page answers counts.
             let untouched: () async -> Bool = { [weak self] in
                 guard let self else { return false }
-                return await !isTyping() && lastTouch < cameBack
+                return await !Self.isTyping(in: webView) && lastTouch < cameBack
             }
             guard let self, copyMade == nil, gate == .ready, !stopped, await untouched(), !Task.isCancelled, isOnScreen else { return }
             if await showCopy(stillWanted: untouched) { watchForLive() }
@@ -1310,13 +1310,32 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// few seconds of their touch on the page, or while they type in it. The page's own
     /// requests pass without a word, such as a read an app sends as a POST.
     private func refused() async {
-        if Date.now.timeIntervalSince(lastTouch) >= 10, !(await isTyping()) { return }
+        if Date.now.timeIntervalSince(lastTouch) >= 10, !(await Self.isTyping(in: webView)) { return }
         refusedWrites += 1
     }
 
-    /// Whether the person is typing in the page (see `typingScript`).
-    private func isTyping() async -> Bool {
-        (try? await webView?.callAsyncJavaScript(Self.typingScript, contentWorld: .defaultClient)) as? Bool ?? false
+    /// Whether the person is typing in the page (see `typingScript`). A page that doesn't answer
+    /// within 2 seconds, held by a long task or a dialog, counts as not typing.
+    static func isTyping(in webView: WKWebView?) async -> Bool {
+        guard let webView else { return false }
+        return await withCheckedContinuation { continuation in
+            let reply = Reply(continuation)
+            Task { reply.give((try? await webView.callAsyncJavaScript(typingScript, contentWorld: .defaultClient)) as? Bool ?? false) }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                reply.give(false)
+            }
+        }
+    }
+
+    /// The first of two answers.
+    @MainActor private final class Reply {
+        private var waiting: CheckedContinuation<Bool, Never>?
+        init(_ waiting: CheckedContinuation<Bool, Never>) { self.waiting = waiting }
+        func give(_ answer: Bool) {
+            waiting?.resume(returning: answer)
+            waiting = nil
+        }
     }
 
     /// Whether a field that takes text has focus, in the page, a web component or a frame
