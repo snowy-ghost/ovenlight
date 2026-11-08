@@ -155,6 +155,7 @@ type sim struct {
 // went on the room kept for revocations.
 type simPut struct {
 	at                    time.Time
+	clock                 time.Time // the computer's clock as it went, which the connector's waits run by
 	slot, who, kind, mode string
 	guest                 bool
 	cost, left            int
@@ -945,7 +946,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.proof, m.reading, m.probed = proof, simReading{}, map[time.Time]bool{}
 		m.renewed[day]++
 	}
-	w := simPut{at: at, mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID}
+	w := simPut{at: at, clock: m.clock.now(), mode: m.mode, kind: "body", who: "a body", left: m.left(at), copy: m.copyID}
 	switch kind, _, _ := strings.Cut(name, "/"); kind {
 	case push.BoxManifest, push.BoxStarter:
 		// A manifest the relay refused stale goes again at once, as the same copy.
@@ -1165,12 +1166,16 @@ func (m *sim) scan() {
 }
 
 // answered checks the relay after a round it answered: every phone that lost the app and
-// had a copy holds its removed record, and every copy is its phone's person's.
+// had a copy holds its removed record, but for one the relay answered busy within
+// mailboxRetry, which goes again once that wait is over, and every copy is its phone's
+// person's.
 func (m *sim) answered() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
 		switch {
-		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved):
+		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+			return w.mode == "busy" && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+		}):
 			m.fail("after a round the relay answered, %s lost the app but its slot holds %q", p.dev.DeviceID, man.Kind)
 		// A phone moved to another person after the ledger was lost gets no off, and keeps the
 		// old person's copy until the new person's lands (the redesign doc's residual for a
