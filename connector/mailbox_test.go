@@ -9045,6 +9045,50 @@ func TestMailboxManifestInDoubtKeepsItsBodies(t *testing.T) {
 	s.converged()
 }
 
+// The off a person with no copy is owed goes again after its wait while the app's node is
+// down, and the slot keeps owing it from when it first did, so the month it's kept for
+// doesn't start over. It lands once the relay takes it.
+func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	for range 2 {
+		s.write("coach")
+		s.round(mailboxPace)
+	}
+	owed := s.d.pilot.box.ledger.Read().Slots[slot].Owed
+	if owed.IsZero() || s.manifest(tablet).Kind != mailbox.KindCopy {
+		t.Fatalf("before the node went down: owed since %v, Sam's slot %s", owed, s.manifest(tablet).Kind)
+	}
+	host := nodeDown(s.d.nodes["coach"])
+	puts := s.putsTo(slot)
+	s.live(mailboxRetry + time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot].Owed; s.putsTo(slot) == puts || !got.Equal(owed) {
+		t.Fatalf("with the node down: %d PUTs of the off, owed since %v, not %v", s.putsTo(slot)-puts, got, owed)
+	}
+	s.refusePut(nil)
+	s.live(mailboxRetry + time.Minute)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
+		t.Fatalf("with the node down and the relay taking it, Sam's slot: %s", got)
+	}
+	nodeUp(s.d.nodes["coach"], host)
+	tablet.want = mailbox.KindOff
+	s.converged()
+}
+
 // An index refused stale, as after one the relay applied whose seq the connector lost, then
 // a clock set back, goes again a day ahead, and the round's copies go after it.
 func TestMailboxStaleIndexJumpsAhead(t *testing.T) {

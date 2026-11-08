@@ -700,11 +700,17 @@ func (r *boxRound) plan() {
 		if n != nil {
 			host = n.DNSName()
 		}
-		if host == "" {
-			continue // its node is down: its slots hold what they hold
-		}
 		for _, person := range slices.Sorted(maps.Keys(people[slug])) {
-			r.consider(&job{n: n, host: host, key: slug + " " + person, userID: person, as: person, regs: people[slug][person]})
+			key, regs := slug+" "+person, people[slug][person]
+			if host == "" {
+				// Its node is down: its slots hold what they hold, but for an off a person with no
+				// copy is owed, which goes on as consider has it.
+				if r.d.pilot.box.waits[key].off {
+					r.noCopy(&job{key: key, regs: regs})
+				}
+				continue
+			}
+			r.consider(&job{n: n, host: host, key: key, userID: person, as: person, regs: regs})
 		}
 	}
 	r.planStarters(nodes)
