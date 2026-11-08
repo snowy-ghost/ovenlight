@@ -1415,7 +1415,10 @@ func (m *sim) settle() {
 		case p.gone >= 0 && !p.had:
 		case p.gone >= 0 && (!ok || man.Kind != mailbox.KindRemoved):
 			m.fail("%s lost the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
-		case p.gone >= 0 && !slices.ContainsFunc(m.wakesOf(p.phone, p.gone), func(r string) bool { return r != "" }):
+		case p.gone >= 0 && !slices.ContainsFunc(m.wakesOf(p.phone, p.gone), func(r string) bool { return r != "" }) &&
+			// A removed record a wake carried before the phone registered again, with no copy
+			// over it since, is the one it holds: nothing new to wake it for.
+			!slices.Contains(m.wakesOf(p.phone, 0), base64.StdEncoding.EncodeToString(m.relay.object(slotOf(m.t, p.device)))):
 			m.fail("%s's removed record went in no wake", p.dev.DeviceID)
 		case p.gone >= 0:
 		case !ok || man.Kind != mailbox.KindCopy:
