@@ -914,6 +914,38 @@ final class MailboxFetchTests: XCTestCase {
         }
     }
 
+    /// A copy that would open while a claim's wipe waits for the fetch under way shows nothing:
+    /// the copy is about to go under it.
+    @MainActor
+    func testACopyThatWouldOpenWhileAWipeWaitsShowsNothing() async throws {
+        let (app, node) = try await guestPhone()
+        let id = app.dataStoreID
+        _ = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        // A fetch under way that ends only once let go, so the claim's wipe waits for it.
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let under = Task {
+            await KeepWarmSession.fetch(for: id) {
+                await withCheckedContinuation { done in
+                    DispatchQueue.global().async { asked.signal(); _ = release.wait(timeout: .now() + 20); done.resume() }
+                }
+            }
+        }
+        try await waitFor(asked, "the fetch under way began")
+        let claiming = Task { try await self.claimAgain(app, through: node) }
+        for _ in 0..<50 where KeepWarmSession.fetches[id] != nil { try await Task.sleep(for: .milliseconds(20)) }
+        let made = await page.open(appName: app.name)
+        XCTAssertNil(made, "a copy opened while the wipe waited")
+        page.close()
+        release.signal()
+        try await claiming.value
+        _ = await under.value
+    }
+
     /// A copy on screen closes before a key made anew takes it, and only then, so the live
     /// page stays, and the app asks its computer for a new copy at once, as after a move
     /// (`KeepWarmSession.dropCopy`).
