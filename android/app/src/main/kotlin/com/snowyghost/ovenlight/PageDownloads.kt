@@ -278,6 +278,8 @@ class PageDownloads(
             // Listed until its body is read and closed, so a cancel ends a body that stalls too.
             calls += call
             try {
+                // A cancel that came before the call was listed missed it.
+                currentCoroutineContext().ensureActive()
                 call.execute().use { response ->
                     // WebView hands over the URL it was redirected to; another redirect now could lead
                     // anywhere the owner's node reaches, so it isn't followed.
