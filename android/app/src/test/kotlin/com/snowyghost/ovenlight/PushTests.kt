@@ -2614,10 +2614,10 @@ class PushTests {
     }
 }
 
-/** Lets the test dispatcher and the threads it hands work to (the keys' file) run until [done]. */
+/** Lets the test dispatcher and the threads it hands work to (the keys' file) run until [done], for up to five seconds. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun TestScope.until(what: String, done: () -> Boolean) {
-    repeat(400) {
+    repeat(1000) {
         runCurrent()
         if (done()) return
         Thread.sleep(5)

@@ -17,6 +17,8 @@ import java.security.InvalidKeyException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,6 +29,7 @@ import kotlin.time.toJavaDuration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +37,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -2048,6 +2052,9 @@ class KeepWarmTests {
         /** Runs as each fetch's key is read, off the test's thread. */
         @Volatile var reading: (() -> Unit)? = null
 
+        /** Runs as the mailbox closes a page's copy. */
+        @Volatile var closing: ((WebApp) -> Unit)? = null
+
         /** The relay's copy of the app, sealed to [key], under [seq], for Sam. */
         fun serve(key: ByteArray, seq: Long = 1) {
             relay.answers["/v1/box/m/${sealing.slotName(sealing.publicKey(key))}"] =
@@ -2073,7 +2080,7 @@ class KeepWarmTests {
         }
         c.refresh = MailboxRefresh(
             c.mailbox, keys, reading, shared, apps = { apps(phone.registry.apps) }, accessEnded = { phone.guests.accessEnded(it) }, backgroundScope, hasPilotLight = { true },
-            closePages = { phone.guests.closePages(listOf(it)) }, copySession = { if (refetch) phone.nodes.copySession(it) else null },
+            closePages = { app -> c.closing?.invoke(app); phone.guests.closePages(listOf(app)) }, copySession = { if (refetch) phone.nodes.copySession(it) else null },
         )
         keys.lost = c.refresh::lost
         c.push = PushRegistration(keys, MemoryStore(), phone.nodes, backgroundScope, FakeNotices(), FakeAddress(), { phone.registry.apps })
@@ -2157,8 +2164,8 @@ class KeepWarmTests {
 
     /**
      * A mailbox fetch under the old key, already under way when a claim makes the key anew and
-     * held there mid-way, ends before the claim deletes the copies: nothing it brings, the copy
-     * or, while locked, what it stages, comes after the wipe.
+     * past its last check for cancellation, ends before the claim deletes the copies: nothing
+     * it brings, the copy or, while locked, what it stages, comes after the wipe.
      */
     @Test
     fun testAMailboxFetchStartedBeforeTheBlockWritesNoCopyAfterTheWipe() = runTest {
@@ -2167,24 +2174,85 @@ class KeepWarmTests {
             val id = c.app.dataStoreID
             c.serve(c.keys.key(appHost, owner = false, create = true)!!)
             val target = c.refresh.target(c.app)!!
-            val asked = CompletableDeferred<Unit>()
-            val release = CompletableDeferred<Unit>()
-            c.relay.hold = { path ->
-                if (path.startsWith("/v1/box/c/")) {
-                    asked.complete(Unit)
-                    release.await()
+            // Once let go it brings its copy, canceled or not.
+            val asked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val fetching = backgroundScope.async {
+                KeepWarmSession.fetch(id, backgroundScope) {
+                    withContext(NonCancellable) {
+                        asked.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        c.mailbox.refresh(target, unlocked)
+                    }
                 }
             }
-            val fetching = backgroundScope.async { KeepWarmSession.fetch(id, backgroundScope) { c.mailbox.refresh(target, unlocked) } }
-            until("the fetch under way asked for its body") { asked.isCompleted }
+            until("the fetch under way began") { asked.count == 0L }
             val claim = backgroundScope.async { claimAgain(c.phone) }
             until("the claim stopped the fetch") { claim.isCompleted || KeepWarmSession.fetches[id] == null }
-            release.complete(Unit)
+            release.countDown()
             until("the claim and the fetch ended") { claim.isCompleted && fetching.isCompleted }
             claim.await()
             assertFalse("unlocked $unlocked: a copy came in after the wipe", shared.exists(id))
             assertEquals("unlocked $unlocked: something was staged after the wipe", emptyList<String>(), File(c.folder, "staged").list().orEmpty().toList())
         }
+    }
+
+    /**
+     * A wake's `removed` sealed to an app's old key, waiting for a copy on screen to close while a
+     * claim of the app makes the key anew, lands only after the claim: it ends nothing, and the
+     * app and its new key stay.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARemovedFetchedUnderTheOldKeyAfterAClaimEndsNothing() = runTest {
+        val c = claiming(refetch = false)
+        val id = c.app.dataStoreID
+        val old = c.keys.key(appHost, owner = false, create = true)!!
+        saveCopy(recipeBox, shared, id)
+        val page = KeepWarmSession(c.app, { null }, backgroundScope)
+        assertNotNull(page.open(c.app.name))
+        val removed = c.sealing.seal(remade("removed", c.made(7), seq = 7, host = appHost), old)
+        val closing = CompletableDeferred<Unit>()
+        c.closing = { closing.complete(Unit) }
+        val revoking = backgroundScope.async { c.refresh.revoke(removed) }
+        until("the revocation closed the copy") { closing.isCompleted }
+        claimAgain(c.phone)
+        page.close()
+        until("the revocation ended") { revoking.isCompleted }
+        assertEquals("the record sealed to the old key wasn't taken", Mailbox.Outcome.Removed, revoking.await())
+        runCurrent()
+        assertEquals("the app just claimed again went", listOf(c.app.id), c.phone.registry.apps.map { it.id })
+        assertNull("something says access ended", c.phone.guests.notice.value)
+        assertFalse("the claim kept the old key", c.keys.key(appHost, owner = false, create = false)!!.contentEquals(old))
+    }
+
+    /** A copy that would open while a claim's wipe waits for the fetch under way shows nothing: the copy is about to go under it. */
+    @Test
+    fun testACopyThatWouldOpenWhileAWipeWaitsShowsNothing() = runTest {
+        val c = claiming(refetch = false)
+        val id = c.app.dataStoreID
+        c.keys.key(appHost, owner = false, create = true)!!
+        saveCopy(recipeBox, shared, id)
+        // A fetch under way that ends only once let go, so the claim's wipe waits for it.
+        val asked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val under = backgroundScope.async {
+            KeepWarmSession.fetch(id, backgroundScope) {
+                withContext(NonCancellable) {
+                    asked.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+            }
+        }
+        until("the fetch under way began") { asked.count == 0L }
+        val claim = backgroundScope.async { claimAgain(c.phone) }
+        until("the claim stopped the fetch") { claim.isCompleted || KeepWarmSession.fetches[id] == null }
+        val page = KeepWarmSession(c.app, { null }, backgroundScope)
+        assertNull("a copy opened while the wipe waited", page.open(c.app.name))
+        page.close()
+        release.countDown()
+        until("the claim and the fetch ended") { claim.isCompleted && under.isCompleted }
+        claim.await()
     }
 
     /**
