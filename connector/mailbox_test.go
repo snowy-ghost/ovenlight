@@ -8248,6 +8248,37 @@ func TestMailboxBusyCopyCountsAgainstItsPace(t *testing.T) {
 	}
 }
 
+// A copy whose body the relay answers busy spent that write all the same, so it takes its
+// pace's floor as one that went: the job's retries within the pace wait for the next once
+// the budget is spent, and so do the other guests' copies, whose bodies would go busy too.
+func TestMailboxBusyBodyTakesThePacesFloor(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if !strings.HasPrefix(name, push.BoxBody+"/") {
+			return nil
+		}
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.live(mailboxPace - time.Minute)
+	s.relay.mu.Lock()
+	bodies := 0
+	for _, c := range s.relay.requests[from:] {
+		if strings.HasPrefix(c.Path, "/v1/box/"+push.BoxBody+"/") {
+			bodies++
+		}
+	}
+	s.relay.mu.Unlock()
+	// The pace's share of the 60 writes left is one, and each floor sends one copy more.
+	if bodies == 0 || bodies > 3 {
+		t.Errorf("%d bodies went busy in the pace, want its share of one and one copy on each floor at most", bodies)
+	}
+}
+
 // Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
 // one whose last copy is oldest, so a short day goes round the guests.
 func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {

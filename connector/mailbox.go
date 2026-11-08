@@ -1617,6 +1617,10 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				uploaded[h] = tried
 			}
 			if err = tried; err != nil {
+				if !ok && !lane && charged(err) {
+					// Charged all the same (see store), so it takes the floor as one that went.
+					p.box.went(p.relayTime(p.now()), asGuest)
+				}
 				// Another connector took its name, as someone who learned it from their own
 				// copy can once the relay purged a lapsed mailbox: it goes under a new one.
 				if e := new(push.Error); errors.As(err, &e) && e.Code == push.CodeNotYours {
@@ -1633,7 +1637,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		if err == nil {
 			if !lane {
-				// Only one that goes takes the floor, of the pace its manifest lands in.
+				// Only one that goes, or whose body was charged (above), takes the floor, of the
+				// pace its manifest lands in.
 				p.box.went(p.relayTime(p.now()), asGuest)
 			}
 			err = r.put(ctx, conn, t)
@@ -1854,10 +1859,8 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 			p.box.saveWrites()
 		}
 	}
-	switch relayCode(err) {
-	case push.CodeStale, push.CodeBusy, push.CodeOverQuota, push.CodeNotYours:
-		// The box refused it after the relay counted it, with no word of what's left: it's
-		// charged as the write it was.
+	if charged(err) {
+		// No word of what's left: it's charged as the write it was.
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		zero := false
@@ -2658,6 +2661,15 @@ func starterKey(inv Invite, host string) string {
 func objectRefused(err error) bool {
 	var e *push.Error
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
+}
+
+// charged is a write the box refused after the relay counted it against the day's writes.
+func charged(err error) bool {
+	switch relayCode(err) {
+	case push.CodeStale, push.CodeBusy, push.CodeOverQuota, push.CodeNotYours:
+		return true
+	}
+	return false
 }
 
 // outOfTime is a request the round's own deadline cut short.
