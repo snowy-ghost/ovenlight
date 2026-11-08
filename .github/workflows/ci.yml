@@ -19,7 +19,7 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     # More than the tests' own -timeout, so a test that hangs reports where.
-    timeout-minutes: 20
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: connector
@@ -58,9 +58,10 @@ jobs:
       - name: third-party notices
         if: runner.os == 'Linux'
         run: ../scripts/third-party-notices.sh . -tags "$RELEASE_TAGS" | grep -F 'Copyright (c) 2016 Caleb Spare'
+      # The race detector slows the mailbox simulator about fourteenfold: some 15 minutes here.
       - name: go test -race
         if: runner.os == 'Linux'
-        run: go test -race -count=1 -timeout 15m ./...
+        run: go test -race -count=1 -timeout 40m ./...
       # The race detector needs cgo and a C compiler, which this runner doesn't promise.
       - name: go test
         if: runner.os == 'Windows'
