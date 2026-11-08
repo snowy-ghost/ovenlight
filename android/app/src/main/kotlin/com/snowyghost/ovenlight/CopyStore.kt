@@ -277,7 +277,8 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
     /**
      * One lock per store, held by [commit] from its check to its rename, by [remove] (and so [removeAll]), and by
      * [discard] and [warm] from comparing to deleting: a copy file read and found wanting is deleted only
-     * while it is still the one on disk. Never held while a file is opened, and [stamp] takes none.
+     * while it is still the one on disk. [collect] reads the copy under it, so [opened] runs inside it and takes
+     * only [Refusals]' monitor there. [stamp] takes none.
      */
     private val locks = ConcurrentHashMap<UUID, Any>()
 
