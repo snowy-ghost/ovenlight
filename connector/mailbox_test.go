@@ -8104,6 +8104,43 @@ func TestMailboxBusyCopyIsChargedAsTheRelayCountsIt(t *testing.T) {
 	}
 }
 
+// A copy the relay answers busy spent a day's write all the same (see the test above), so
+// a second within its phone's pace counts against that pace as one in doubt does: a phone
+// whose copy landed, then whose next copy came back busy, takes no third within the pace.
+func TestMailboxBusyCopyCountsAgainstItsPace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	if !s.current(owner) {
+		t.Fatal("setup: no copy")
+	}
+	slot := slotOf(t, owner.device)
+	t0, from := s.clock.now(), s.putsTo(slot)
+	busy := 0
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if name != slot || busy > 0 {
+			return nil
+		}
+		busy++
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.live(5 * time.Minute)
+	s.write("coach")
+	s.live(mailboxPace - time.Minute - s.clock.now().Sub(t0))
+	s.relay.mu.Lock()
+	b := busy
+	s.relay.mu.Unlock()
+	if b == 0 {
+		t.Fatal("setup: no copy came back busy")
+	}
+	if n := 1 + s.putsTo(slot) - from; n > 2 {
+		t.Errorf("%d copies to the owner's phone within the pace of %s, one of them busy, want 2 at most", n, t0.Format("15:04:05"))
+	}
+}
+
 // Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
 // one whose last copy is oldest, so a short day goes round the guests.
 func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {

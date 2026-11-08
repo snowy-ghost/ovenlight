@@ -1712,6 +1712,9 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		var e *push.Error
 		if errors.As(err, &e) && e.WroteNothing() {
 			t.sent = false // the relay still holds what it held
+			if t.job != nil && (e.Code == push.CodeBusy || e.Code == push.CodeOverQuota) && r.d.pilot.now().Sub(r.d.pilot.box.paced[t.job.paced(t.key)].copied) < mailboxPace {
+				r.pace(t, false) // charged all the same (see store): a second write within the pace holds the next to the pace after
+			}
 		} else if t.job != nil {
 			r.pace(t, false) // no answer, or one in doubt: it may have landed
 		}
