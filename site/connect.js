@@ -1,7 +1,6 @@
 // The bridge from a box page in Ovenlight to Claude's app. A box's Connect Claude opens
-// #u=<the box's MCP URL>&k=<six-digit sign-in code>, its Fix with Claude opens
-// #fix=<the app's name>, and the bind prompt in Claude's chat links to
-// #bind=<bind code>&app=<the app's name>. The page reads the fragment once, then clears
+// #u=<the box's MCP URL>&k=<six-digit sign-in code>, and its Fix with Claude opens
+// #fix=<the app's name>. The page reads the fragment once, then clears
 // it, so a reload or the history shows none of it, and sends it nowhere but Add to
 // Claude's link and the clipboard: no requests, no storage (the page's
 // Content-Security-Policy blocks them too). Its links go to claude.ai paths that Claude's
@@ -57,34 +56,10 @@
   var mcp = boxURL(params.get("u"));
   var code = params.get("k") || "";
   var app = label(params.get("fix"));
-  var bind = params.get("bind") || "";
-  var box = label(params.get("app"));
 
-  if (/^[A-HJKMNP-Z2-9]{3}-[A-HJKMNP-Z2-9]{3}$/.test(bind) && box) {
-    // The bind code rides only in this page's fragment and the clipboard: the link to
-    // Ovenlight names the app, nothing secret, since on iPhone any app can claim the
-    // ovenlight: scheme. On Android an intent: link names Ovenlight's package.
-    var onIPhone = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-    var query = "open?app=" + encodeURIComponent(box);
-    var open = document.getElementById("open-box");
-    open.href = onAndroid
-      ? "intent://" + query + "#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end"
-      : "ovenlight://" + query;
-    open.addEventListener("click", function () {
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(bind).catch(function () {});
-    });
-    // Ovenlight is for iPhone and Android; elsewhere the button would do nothing.
-    var onPhone = onIPhone || onAndroid;
-    open.hidden = !onPhone;
-    document.getElementById("bind-steps").hidden = !onPhone;
-    document.getElementById("bind-typed").hidden = !onPhone;
-    document.getElementById("bind-elsewhere").hidden = onPhone;
-    Array.prototype.forEach.call(document.querySelectorAll("[data-bind]"), function (e) { e.textContent = bind; });
-    document.getElementById("title").textContent = document.title = "Finish connecting Claude";
-    document.getElementById("bind").hidden = false;
-  } else if (mcp && /^[0-9]{6}$/.test(code)) {
-    // The code rides in the connector's URL, so the box's sign-in page only asks to let
-    // Claude in. The tap copies it too, for a sign-in page that asks for it anyway.
+  if (mcp && /^[0-9]{6}$/.test(code)) {
+    // The code rides in the connector's URL, so Claude signs in with no sign-in page. The
+    // tap copies it too, for a sign-in page that asks for it anyway.
     var withCode = new URL(mcp);
     withCode.pathname = "/mcp/" + code;
     var add = document.getElementById("add");
@@ -107,6 +82,8 @@
     var ends = Date.now() + CODE_LIFE;
     var expire = function () {
       if (Date.now() < ends) return;
+      document.getElementById("add-step").hidden = true; // a dead code can't be added
+      document.getElementById("code-note").className = ""; // and its line is no longer a footnote
       document.getElementById("code-line").hidden = true;
       document.getElementById("code-gone").hidden = false;
       shown.textContent = "";
