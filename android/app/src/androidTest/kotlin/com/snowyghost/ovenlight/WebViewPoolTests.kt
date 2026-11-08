@@ -98,15 +98,18 @@ class WebViewPoolTests {
             withTimeout(30_000) { WebViewSetup.ready() }
         },
     )
-        onMain {
-            nodes = NodeManager(
-                clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
-                scope, Dispatchers.IO, System::currentTimeMillis, {},
-            )
-            pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
-            // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
-            pool.guests = GuestManager(nodes, OvenlightApp.model.registry, Router(), scope, SystemClock::uptimeMillis, log = {})
-        }
+        build()
+    }
+
+    /** The test's nodes, on the clock [now], and its pool. */
+    private fun build(now: () -> Long = System::currentTimeMillis) = onMain {
+        nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            scope, Dispatchers.IO, now, {},
+        )
+        pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
+        // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
+        pool.guests = GuestManager(nodes, OvenlightApp.model.registry, Router(), scope, SystemClock::uptimeMillis, log = {})
     }
 
     /** Apps with a copy (see [recipes]). */
@@ -1009,6 +1012,42 @@ class WebViewPoolTests {
 
     /** The connector's answer for an app that isn't running. */
     private fun appDown() = WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", mapOf(ConnectorError.header to "unavailable", "Cache-Control" to "no-store"), "unavailable".byteInputStream())
+
+    /**
+     * A stale node, its computer listed online and missing every probe, restarts before the
+     * gate's 10 seconds give up, Connecting all the while, and the app opens through the fresh
+     * node with no Try Again.
+     */
+    @Test
+    fun testAStaleNodeOpensTheAppOnceRestarted() {
+        // Four times the gate's clock: the node's 8 seconds pass in 2.
+        val opened = System.currentTimeMillis()
+        build(now = { opened + (System.currentTimeMillis() - opened) * 4 })
+        // An app with no copy, whose page would say it can't reach the computer.
+        val app = WebApp(name = "Recipe Box", startURL = URI("https://laptop.tailabc123.ts.net/"))
+        val answering = AtomicBoolean(true)
+        val reachable = { answering.get() }
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":true,"UserID":1}""",
+            )
+            clients.respond = { if (reachable()) FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) else null }
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        answering.set(false)
+        val page = open(app, reachable = reachable) { live() }
+        val gates = onMain { mutableListOf<AppLoadGate>().also { gates -> scope.launch { page.gate.collect { gates += it } } } }
+        waitFor("the stale node restarted", millis = 8_000) { onMain { nodes.owner.state.value != NodeState.Ready } }
+        assertTrue("${onMain { page.gate.value }} before the restart", onMain { page.gate.value.headsForLive })
+        // The fresh node starts, and comes up as one that reaches the computer.
+        waitFor("the fresh node started") { onMain { clients.nodes.size == 2 && nodes.owner.isRunning } }
+        answering.set(true)
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        assertFalse("Try Again showed: ${onMain { gates.toList() }}", onMain { AppLoadGate.Unreachable in gates })
+    }
 
     /**
      * A live page back on screen checks that its computer is still there, and Ovenlight leaving

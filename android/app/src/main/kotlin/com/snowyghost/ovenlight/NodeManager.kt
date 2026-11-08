@@ -2,7 +2,11 @@ package com.snowyghost.ovenlight
 
 import java.io.File
 import java.net.URI
+import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
@@ -352,6 +356,7 @@ class MembershipNode(
     private var loginLostPolls = 0
     private var absence = PeerAbsence()
     private val silence = GuestSilence()
+    private val stale = StaleNode()
 
     /** Bumped on every start and stop so work from an older node can't touch the new one. */
     private var generation = 0
@@ -374,17 +379,18 @@ class MembershipNode(
     /**
      * Tries again, after a failure or from Reconnect. One at a time, so a second tap adds nothing
      * to a restart under way. Not the owner's during a Sign Out, from its removals on: a mark left
-     * by a force quit is finished at launch.
+     * by a force quit is finished at launch. True when it ran.
      */
-    suspend fun restart() {
+    suspend fun restart(): Boolean {
         val signingOut = id == Membership.ownerID && preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY)
-        if (state.value.isStuck || forgotten || signingOut || !restarting.compareAndSet(false, true)) return
+        if (state.value.isStuck || forgotten || signingOut || !restarting.compareAndSet(false, true)) return false
         try {
             stop()
             start()
         } finally {
             restarting.set(false)
         }
+        return true
     }
 
     /**
@@ -516,6 +522,7 @@ class MembershipNode(
         cachedFetch = null
         loginLostPolls = 0
         absence = PeerAbsence()
+        stale.nodeStarted()
         log("$id: node started")
         if (polls) pollJob = scope.launch { poll(current) }
     }
@@ -624,6 +631,8 @@ class MembershipNode(
                     if (isOwner) status.tailnet?.magicDNSSuffix?.takeIf { it.isNotEmpty() }?.let(rememberOwnerSuffix)
                 }
                 send(status.event)
+                val outOfMapPoll = mutableState.value == NodeState.Ready && status.backendState == "Running" && status.selfNode?.online == false
+                if (stale.polled(outOfMapPoll, canHear = hearing, now = now())) scope.launch { restartStale("out of its map poll", host = null) }
                 if (isOwner) {
                     watchOwnerLogin(status, node)
                 } else {
@@ -782,6 +791,8 @@ class MembershipNode(
         val fetch = fetch()
         if (mutableState.value != NodeState.Ready || fetch == null) return Reach.Unreachable
         val host = Discovery.normalizedHost(app.host)
+        val asked = now()
+        val hearingAsked = hearing
         val reach = if (isOwner) {
             val manifest = app.startURL.resolve(OvenlightManifest.path)
             if (fetchOrNull(fetch, manifest) != null) Reach.Reached else Reach.Unreachable
@@ -791,7 +802,29 @@ class MembershipNode(
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lastProbeMissed = true
+        if (mutableState.value == NodeState.Ready && stale.probed(host, reach != Reach.Unreachable, isListedOffline(host), hearingAsked && hearing, asked, now())) {
+            restartStale("its computer stopped answering", host)
+        }
         return reach
+    }
+
+    /** In front, off any excursion, with a network: only then does a computer's silence, or the node's, say anything. */
+    private val hearing: Boolean get() = canHear() && !pollingPaused()
+
+    /** Each time Ovenlight comes back to the front (see [StaleNode]). */
+    fun cameToFront() = stale.cameToFront(now())
+
+    /**
+     * Restarts a stale node (see [StaleNode]), and logs what its status said as the restart
+     * began, so the next one shows whether the map poll had ended or the path to the computer
+     * had broken.
+     */
+    private suspend fun restartStale(why: String, host: String?) {
+        val node = node
+        val signs = node?.let { withContext(io) { runCatching { it.statusJSON() }.getOrNull() } }?.let(StaleSigns::decode)
+        if (!restart()) return
+        stale.restarted(host, now())
+        log("$id: ${(signs ?: StaleSigns()).describe(why, host, Instant.now())}, restarted the node")
     }
 
     /** A whoami's person ID and name, for [onPersonID] before whatever asked goes on. */
@@ -1061,6 +1094,8 @@ class NodeManager(
             withContext(io) { CopyStore.shared.warm() }
             refreshCopies()
         }
+        owner.cameToFront()
+        mutableGuests.value.values.forEach { it.cameToFront() }
         if (mutableOwnerEnabled.value) launch { owner.start() }
         for (node in mutableGuests.value.values) launch { node.start() }
     }
@@ -1372,6 +1407,119 @@ class GuestSilence {
     companion object {
         const val firstRestart = 3
         const val maxGap = 60
+    }
+}
+
+/**
+ * A ready node that may hold a stale view of its network: a computer that moved while Ovenlight
+ * was away, or a map poll that ended and hasn't come back, which only a restart cures. Nothing in
+ * the node's status tells stale from off, so the restarts are bounded: one per app host per stay
+ * in front, until it answers, and one per node every [spacing]. Only what the phone could hear
+ * counts: a probe asked in this stay in front that could hear from its ask to its end, and a
+ * poll that could hear. An asleep computer that a live poll lists offline never restarts one.
+ * Times are in milliseconds.
+ */
+class StaleNode {
+    private class Misses(val since: Long, var last: Long)
+
+    private var lastRestart: Long? = null
+    private var frontSince = Long.MIN_VALUE
+    private val misses = mutableMapOf<String, Misses>()
+    private val tried = mutableSetOf<String>()
+    private var outOfPoll = 0
+
+    /**
+     * Records a probe of [host] asked at [asked]; true when the node should restart. Misses count
+     * only in a row: an ask more than [missLimit] after the last miss starts over.
+     */
+    fun probed(host: String, answered: Boolean, listedOffline: Boolean, canHear: Boolean, asked: Long, now: Long): Boolean {
+        if (answered) tried -= host
+        if (answered || listedOffline || !canHear || asked < frontSince) {
+            misses -= host
+            return false
+        }
+        val run = misses[host]?.takeIf { asked - it.last <= missLimit } ?: Misses(since = asked, last = now)
+        run.last = now
+        misses[host] = run
+        return now - run.since >= missLimit && host !in tried && mayRestart(now)
+    }
+
+    /** Records a poll of a ready node; true when the node should restart. */
+    fun polled(outOfMapPoll: Boolean, canHear: Boolean, now: Long): Boolean {
+        outOfPoll = if (outOfMapPoll && canHear) outOfPoll + 1 else 0
+        return outOfPoll >= outOfPollLimit && mayRestart(now)
+    }
+
+    /** A restart [probed] or [polled] asked for ran: the next waits [spacing], and [host] its answer or a return to the front. */
+    fun restarted(host: String?, now: Long) {
+        lastRestart = now
+        host?.let { tried += it }
+    }
+
+    fun cameToFront(now: Long) {
+        frontSince = now
+        tried.clear()
+        misses.clear()
+        outOfPoll = 0
+    }
+
+    fun nodeStarted() {
+        misses.clear()
+        outOfPoll = 0
+    }
+
+    private fun mayRestart(now: Long): Boolean = lastRestart?.let { now - it >= spacing } ?: true
+
+    companion object {
+        /** A host missing every probe this long restarts the node: under the gate's 10 s [AppLoadGate.reachTimeout], which waits for the restart rather than giving up. */
+        const val missLimit = 8_000L
+
+        /** Polls in a row out of the map poll, a minute at the ready node's poll of 10 seconds. */
+        const val outOfPollLimit = 6
+        const val spacing = 600_000L
+    }
+}
+
+/** The parts of the node's status a stale restart logs (see [StaleNode]). */
+@Serializable
+data class StaleSigns(
+    @SerialName("Self") val self: Peer? = null,
+    @SerialName("Health") val health: List<String> = emptyList(),
+    @SerialName("Peer") val peers: Map<String, Peer> = emptyMap(),
+) {
+    @Serializable
+    data class Peer(
+        @SerialName("DNSName") val dnsName: String = "",
+        @SerialName("Online") val online: Boolean = false,
+        @SerialName("Relay") val relay: String = "",
+        @SerialName("LastHandshake") val lastHandshake: String = "",
+    )
+
+    /** What a restart for [why] logs: whether the node was in its map poll, its health warnings, and [host]'s relay and handshake, the host hashed. */
+    fun describe(why: String, host: String?, now: Instant): String {
+        val peer = host?.let { host -> peers.values.firstOrNull { Discovery.normalizedHost(it.dnsName) == host } }
+        val handshake = age(peer?.lastHandshake, now)?.let { "$it s ago" } ?: "none"
+        val computer = host?.let { CopyManifest.sha256(it.toByteArray()).take(12) } ?: "-"
+        return "stale, $why. In its map poll: ${self?.online ?: false}, health warnings: ${health.size}, " +
+            "computer $computer: relay ${peer?.relay?.ifEmpty { null } ?: "-"}, handshake $handshake"
+    }
+
+    companion object {
+        fun decode(json: String): StaleSigns? = try {
+            ovenlightJSON.decodeFromString(serializer(), json)
+        } catch (_: Exception) {
+            null
+        }
+
+        /** Whole seconds since a handshake as Go writes its time, null for none (Go's zero time). */
+        fun age(handshake: String?, now: Instant): Long? {
+            val at = try {
+                OffsetDateTime.parse(handshake ?: return null).toInstant().truncatedTo(ChronoUnit.SECONDS)
+            } catch (_: DateTimeParseException) {
+                return null
+            }
+            return if (at.epochSecond > 0) Duration.between(at, now).seconds else null
+        }
     }
 }
 
