@@ -13,6 +13,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -57,5 +58,29 @@ class UnlockPromptTests {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(Authenticator.Result.Success, unlock!!.getCompleted())
         assertFalse(prompt.showingCredentialScreen)
+    }
+
+    /**
+     * One screen lock prompt at a time: a second tap while it's up asks nothing and does nothing,
+     * so each change can show it's under way only once the owner said yes.
+     */
+    @Test
+    fun testASecondOwnerConfirmWhileOneAsksIsRefused() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val activity = controller.get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        val prompt = UnlockPrompt(activity, confirmedAfterRestart = {}, confirmAnswered = {})
+        controller.start().resume()
+        val scope = MainScope()
+
+        val first = scope.async { prompt.confirm("Remove Sam") }
+        shadowOf(Looper.getMainLooper()).idle()
+        val asked = shadowOf(activity).nextStartedActivityForResult
+        val second = scope.async { prompt.confirm("Remove Sam") }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull("asked once", shadowOf(activity).nextStartedActivityForResult)
+        shadowOf(activity).receiveResult(asked.intent, Activity.RESULT_OK, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(true, false), listOf(first.getCompleted(), second.getCompleted()))
     }
 }
