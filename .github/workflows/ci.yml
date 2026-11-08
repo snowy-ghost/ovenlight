@@ -248,13 +248,11 @@ jobs:
         run: grep -q "^tailscale.com $(cd core && go list -m -f '{{.Version}}' tailscale.com)\$" app/libs/THIRD_PARTY_NOTICES.txt
 
   # The app's instrumented tests on an emulator: WebView, the proxy, profiles, the lock and every
-  # screen's accessibility checks. On pushes to android until it merges, since GitHub runs
-  # schedules only on the default branch, then weekly. API 36: on 37 Espresso 3.7.0 can't start
-  # (Android 17 removed the InputManager method it reflects on). 36's image has WebView M133,
-  # below Ovenlight's M144 floor, so it gets Google's own WebView from 37's image, as avds.sh
-  # gives the mini's AVDs.
+  # screen's accessibility checks. API 36: on 37 Espresso 3.7.0 can't start (Android 17 removed
+  # the InputManager method it reflects on). 36's image has WebView M133, below Ovenlight's M144
+  # floor, so it gets Google's own WebView from 37's image, as avds.sh gives the mini's AVDs.
   android-emulator:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/android') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:

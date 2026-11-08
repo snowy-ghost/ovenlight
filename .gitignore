@@ -26,6 +26,14 @@ captures/
 *.keystore
 keystore.properties
 /android/app/libs/
+# Android Studio's signed bundles
+/android/app/release/
+
+# What go build leaves beside the sources
+/connector/connector
+/connector/connector.exe
+/android/core/core
+/scripts/sitedocs/sitedocs
 
 # The Android e2e harness output
 /android/e2e/out/

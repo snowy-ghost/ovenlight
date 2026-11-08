@@ -34,7 +34,12 @@ abis="$(unzip -Z1 "$aab" 'base/lib/*' | cut -d/ -f3 | sort -u | tr '\n' ' ')"
 [ "$abis" = "arm64-v8a armeabi-v7a x86_64 " ] || fail "the native libraries are for: $abis"
 
 bundletool dump config --bundle="$aab" | grep -q PAGE_ALIGNMENT_16K || fail "the bundle doesn't ask Play for 16 KB alignment"
-readelf="$(ls "$sdk/ndk/$(prop ovenlight.ndkVersion)"/toolchains/llvm/prebuilt/*/bin/llvm-readelf | head -1)"
+# The NDK gradle.properties pins, its tools for this computer as gomobile finds them.
+ndk="$sdk/ndk/$(prop ovenlight.ndkVersion)"
+[ -d "$ndk" ] || fail "no NDK $(prop ovenlight.ndkVersion) in $sdk/ndk"
+ndkbin="$ndk/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
+readelf="$ndkbin/llvm-readelf"
+[ -x "$readelf" ] || fail "no llvm-readelf in $ndkbin"
 unzip -q "$aab" 'base/lib/*' -d "$work/libs"
 for so in "$work"/libs/base/lib/*/*.so; do
   aligns="$("$readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }')"
@@ -46,10 +51,12 @@ done
 # The Go core's build tags, every one in android/core/build-tags (scripts/build-android-core.sh
 # says why). Each ABI by name: AndroidX's own libraries fill all three folders even when the
 # core is in one only. Then govulncheck on android/core as each ABI was built: the Go release,
-# GOARCH and tags its build info names. Not -mode=binary: the library's symbols are stripped
-# (-s), so govulncheck would read only its module list and flag every advisory in any module it
-# links. govulncheck itself is built with the Go on android/core's go line: one built with an
-# older Go refuses packages that need a newer one.
+# tags and build settings (GOOS, GOARCH, CGO_ENABLED and the rest) its build info names, and,
+# with cgo on, the NDK's clang for that ABI at minSdk, the compiler gomobile builds it with. Not
+# -mode=binary: the library's symbols are stripped (-s), so govulncheck would read only its
+# module list and flag every advisory in any module it links. govulncheck itself is built with
+# the Go on android/core's go line: one built with an older Go refuses packages that need a
+# newer one.
 core_tags="$(cat "$android/core/build-tags")"
 [ -n "$core_tags" ] || fail "no tags in android/core/build-tags"
 GOTOOLCHAIN="go$(awk '$1 == "go" { print $2 }' "$android/core/go.mod")" GOBIN="$work/bin" \
@@ -66,10 +73,24 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
     esac
   done
   release="$(awk 'NR == 1 { print $2 }' <<<"$info")"
-  arch="$(awk '$1 == "build" && $2 ~ /^GOARCH=/ { print substr($2, 8) }' <<<"$info")"
-  (cd "$android/core" && GOTOOLCHAIN="$release" GOOS=android GOARCH="$arch" CGO_ENABLED=0 \
+  settings=()
+  while read -r setting; do settings+=("$setting"); done < <(
+    awk '$1 == "build" && $2 ~ /^[A-Z][A-Z0-9_]*=/ { sub(/^[[:space:]]*build[[:space:]]+/, ""); print }' <<<"$info")
+  if [[ " ${settings[*]} " == *" CGO_ENABLED=1 "* ]]; then
+    case " ${settings[*]} " in
+      *" GOARCH=arm64 "*) cc=aarch64-linux-android ;;
+      *" GOARCH=arm "*) cc=armv7a-linux-androideabi ;;
+      *" GOARCH=amd64 "*) cc=x86_64-linux-android ;;
+      *) fail "no NDK clang for ${so#"$work"/libs/} (${settings[*]})" ;;
+    esac
+    cc="$ndkbin/$cc$(prop ovenlight.minSdk)-clang"
+    [ -x "$cc" ] || fail "no $(basename "$cc") in $ndkbin to scan ${so#"$work"/libs/} with cgo"
+    settings+=("CC=$cc")
+  fi
+  echo "govulncheck on ${so#"$work"/libs/}: $release ${settings[*]}"
+  (cd "$android/core" && env GOTOOLCHAIN="$release" "${settings[@]}" \
     "$work/bin/govulncheck" -tags "${tags#-tags=}" ./...) ||
-    fail "govulncheck refuses the Go core in ${so#"$work"/libs/} ($release, $arch)"
+    fail "govulncheck refuses the Go core in ${so#"$work"/libs/} ($release, ${settings[*]})"
 done
 # The APKs Play makes from the bundle, as bundletool makes them (signed with the debug key).
 bundletool build-apks --bundle="$aab" --output="$work/app.apks" > /dev/null
