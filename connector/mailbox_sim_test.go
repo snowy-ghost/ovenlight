@@ -115,6 +115,7 @@ type sim struct {
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
 	guessed  map[time.Time]int  // the probes each relay day that went on the computer's day, before any answer since a start
+	started  int                // the answers the relay delivered before the connector last started
 	rounds   int                // the minutes in which a round reached the relay
 	proof    string             // the proof the last PUT carried
 	renewals int                // the proofs the relay handed on
@@ -194,11 +195,10 @@ type simSlot struct {
 type simPhone struct {
 	*phone
 	dev    Identity
-	person string    // the guest's person, "" for an owner's phone
-	gone   int       // the relay request from which it gets no push, -1 while it reaches the app
-	had    bool      // whether its slot has held a copy
-	as     string    // whose copy its slot last held, which a move leaves it owed an off over
-	at     time.Time // when it registered, on the computer's clock
+	person string // the guest's person, "" for an owner's phone
+	gone   int    // the relay request from which it gets no push, -1 while it reaches the app
+	had    bool   // whether its slot has held a copy
+	as     string // whose copy its slot last held, which a move leaves it owed an off over
 }
 
 func (m *sim) step() {
@@ -584,7 +584,7 @@ func (m *sim) register(dev Identity, name, person string) {
 	}
 	m.send("coach", dev, http.MethodGet, "/", "")
 	m.mu.Lock()
-	m.phones = append(m.phones, &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1, at: m.clock.now()})
+	m.phones = append(m.phones, &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1})
 	m.mu.Unlock()
 }
 
@@ -767,12 +767,10 @@ func (m *sim) setRelay(mode string) {
 	switch mode {
 	case "busy":
 		// The relay admits a PUT, charging the day's write, before its box answers busy
-		// (relay src/index.ts, store), so a busy PUT spends a write and lands nothing.
-		m.relay.refuseAdmitted = func(name string) *push.Error {
-			if kind, _, _ := strings.Cut(name, "/"); kind == push.BoxManifest || kind == push.BoxStarter {
-				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
-			}
-			return nil
+		// (relay src/index.ts, store), so a busy PUT spends a write and lands nothing, a body's
+		// as a manifest's.
+		m.relay.refuseAdmitted = func(string) *push.Error {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 		}
 	case "down":
 		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
@@ -832,6 +830,9 @@ func (m *sim) restart(lost bool) {
 	m.t.Cleanup(p.counts.flush)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
+	m.relay.mu.Lock()
+	m.started = m.relay.delivered
+	m.relay.mu.Unlock()
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
@@ -1030,13 +1031,11 @@ func (m *sim) put(name, proof string, object []byte) {
 	// clock a day off the relay's, that one may go past the relay's 0 (the redesign doc's
 	// residual for a restart's first copy while the ledger rebuilds).
 	// Every answer carries the relay's Date, so the connector's own clock stands in until one
-	// comes since the start: a request cut or whose answer was lost tells it nothing. Every
-	// answer takes p.mu (pilot.dated), so no request goes with it held.
+	// reaches it since the start: a request cut or whose answer was lost tells it nothing.
 	ownDay := m.clock.now().UTC().Truncate(24 * time.Hour)
-	m.d.pilot.mu.Lock()
-	_, dated := m.d.pilot.relayNowLocked(m.clock.now())
-	m.d.pilot.mu.Unlock()
-	guessed := !dated && !ownDay.Equal(day)
+	m.relay.mu.Lock()
+	guessed := m.relay.delivered == m.started && !ownDay.Equal(day)
+	m.relay.mu.Unlock()
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
@@ -1054,7 +1053,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			m.probed[day] = true
 		}
 	}
-	w.busy = m.mode == "busy" && w.slot != "" && !w.refused
+	w.busy = m.mode == "busy" && !w.refused
 	answered := w.counts && !w.refused && !w.stale && !w.busy && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
 	if answered {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
@@ -1686,12 +1685,11 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 			owed := p.had && (p.gone >= 0 || m.keepsNone(p) || p.as != m.personOf(p))
 			switch {
 			case !owed:
-			case rebuilding: // the clearing index's leftover (the redesign doc's rebuild residual)
+			case rebuilding && m.unsettled[slot]:
+				// Its copy landed after the probe's answer and the settle was lost, so the
+				// rebuild doesn't know its slot landed (the redesign doc's lost-ledger residual).
 			case slices.ContainsFunc(m.phones, func(q *simPhone) bool { return q.dev.DeviceID == p.dev.DeviceID && q.key != p.key }):
 				// Its phone took a new key, and reads only that one's slot (rule 1).
-			case m.clock.now().Sub(p.at) >= mailbox.RevocationKept:
-				// It may be past its 30 days, which count from no earlier than its phone
-				// registered.
 			default:
 				m.fail("an index drops %s's %s record, which its phone is still owed (record invariant)", p.dev.DeviceID, man.Kind)
 				return nil

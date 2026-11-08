@@ -75,6 +75,8 @@ type fakeRelay struct {
 	// for, by name, after the admission charged the day's write, as the relay's box answers
 	// busy (relay src/index.ts, store: admit, then reserve).
 	refuseAdmitted func(name string) *push.Error
+	// delivered is how many answers reached the connector: every one but those cut or lost.
+	delivered int
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
@@ -181,9 +183,6 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			e = f.refusePut(name, raw)
 		}
 		conn := r.Header.Get("Ovenlight-Connector")
-		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && e == nil && r.Method == http.MethodPut && f.owners[name] != "" && f.owners[name] != conn {
-			e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
-		}
 		if items, _ := cmp.Or(body["messages"], body["devices"], body["down"]).([]any); e == nil && slices.ContainsFunc(items, func(m any) bool { return grantOf(m) == "" }) {
 			e = &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}
 		}
@@ -212,8 +211,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				if past {
 					left = 0
 				}
+				// The box reserves the name only after the admission, so it answers busy, then
+				// not_yours, on a write already charged (relay src/box.ts, reserve).
+				name := strings.TrimPrefix(r.URL.Path, "/v1/box/")
 				if f.refuseAdmitted != nil {
-					e = f.refuseAdmitted(strings.TrimPrefix(r.URL.Path, "/v1/box/"))
+					e = f.refuseAdmitted(name)
+				}
+				if e == nil && f.owners[name] != "" && f.owners[name] != conn {
+					e = &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
 				}
 			}
 		}
@@ -378,6 +383,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
+		f.mu.Lock()
+		f.delivered++
+		f.mu.Unlock()
 	}))
 	t.Cleanup(f.Close)
 	return f
