@@ -83,7 +83,7 @@
     var title = "Fix " + app + " with Claude";
     document.getElementById("title").textContent = title;
     document.title = title;
-    document.getElementById("open-claude").href = message(GUIDE + "My Ovenlight app " + app + " isn't working right. Run check_app and read its logs, then find the problem and fix it. Here's what I see: ");
+    document.getElementById("open-claude").href = message(GUIDE + "My Ovenlight app " + app + " isn't working right. Run status and read the app's logs, then find the problem and fix it. Here's what I see: ");
     document.getElementById("fix").hidden = false;
   } else {
     document.getElementById("broken").hidden = false;
