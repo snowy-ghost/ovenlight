@@ -62,7 +62,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
 	m.relay.mu.Lock()
-	m.relay.putHook, m.relay.date, m.relay.writes = m.put, m.relayNow, 30+m.rng.IntN(300)
+	m.relay.putHook, m.relay.date, m.relay.boot, m.relay.writes = m.put, m.relayNow, m.clock.sinceBoot, 30+m.rng.IntN(300)
 	m.relay.refuseFor = m.gate("")
 	m.relay.mu.Unlock()
 	m.proof = m.proofNow()
@@ -168,7 +168,7 @@ type sim struct {
 	short        time.Time            // the day whose writes ran short of the copies due, until it ends
 	dawn         time.Time            // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
 	paceAt       time.Time            // the pace watch is in
-	top          time.Time            // the latest pace watch or an answer's Date reached
+	top          time.Time            // the latest pace watch or the connector's reading of the relay's clock reached
 	reentered    bool                 // whether paceAt is one the relay's clock drifted back into
 	landed       bool                 // whether a copy or starter landed in it
 	first        *simSlot             // a slot stale and free to take a copy as the pace began
@@ -1001,7 +1001,7 @@ func (m *sim) restart(lost bool) {
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
 	m.relay.mu.Lock()
-	m.started = m.relay.delivered
+	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
 	m.relay.mu.Unlock()
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
@@ -1760,8 +1760,10 @@ func (m *sim) watch() {
 	back := now.Before(m.seen1)
 	m.seen1 = now
 	day := now.UTC().Truncate(24 * time.Hour)
-	// The connector reaches a pace by any answer's Date, between watches too, so a clock now
-	// back within a pace of one an answer dated is in the pace the connector reached there.
+	// The connector reaches a pace by its reading of the relay's clock, between watches too:
+	// an answer's Date, or the last one moved on to a later answer, past a step back no
+	// answer had told it of. So a clock now back within a pace of one that reading reached is
+	// in the pace the connector reached there.
 	m.relay.mu.Lock()
 	dated := m.relay.dated.Truncate(mailboxPace)
 	m.relay.mu.Unlock()

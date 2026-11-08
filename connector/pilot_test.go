@@ -115,10 +115,16 @@ type fakeRelay struct {
 	alertedAt   int64
 	lostAnswers int
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
-	// none, answers carry no Date, so the connector goes by its own clock. dated is the
-	// latest Date an answer that reached the connector carried.
-	date  func() time.Time
-	dated time.Time
+	// none, answers carry no Date, so the connector goes by its own clock. boot, when set,
+	// is the computer's time since boot, by which the connector moves the last Date on
+	// until the next (see pilot.relayNowLocked). dated is the latest the connector's
+	// reading of the relay's clock reached as an answer came: the Date the answer carried,
+	// or the last one before it moved on by boot. last and lastBoot are that last Date
+	// and boot as it came, zero once the connector starts again.
+	date        func() time.Time
+	boot        func() time.Duration
+	dated, last time.Time
+	lastBoot    time.Duration
 	// answers, when set, is what a box PUT's answer leaves out, as an older relay does:
 	// "computers" answers writes and day alone, "writes" answers {}.
 	answers string
@@ -346,6 +352,13 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	})
 	// Every answer the relay takes adds until and any newer proof, as the relay does.
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		boot := f.boot
+		f.mu.Unlock()
+		var went time.Duration // the computer's time since boot as the request went
+		if boot != nil {
+			went = boot()
+		}
 		raw, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		var sent struct {
@@ -385,12 +398,23 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			dated = date().UTC().Truncate(time.Second)
 			w.Header().Set("Date", dated.Format(http.TimeFormat))
 		}
+		var booted time.Duration
+		if boot != nil {
+			booted = boot()
+		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
 		f.mu.Lock()
 		f.delivered++
+		// The connector sent the request reading the relay's clock as the last Date moved on.
+		if moved := f.last.Add(went - f.lastBoot); boot != nil && !f.last.IsZero() && went >= f.lastBoot && moved.After(f.dated) {
+			f.dated = moved
+		}
 		if dated.After(f.dated) {
 			f.dated = dated
+		}
+		if !dated.IsZero() {
+			f.last, f.lastBoot = dated, booted
 		}
 		f.mu.Unlock()
 	}))
