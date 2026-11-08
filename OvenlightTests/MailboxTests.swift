@@ -1344,10 +1344,10 @@ final class PilotLightActivationTests: XCTestCase {
         func status(active: Bool) throws -> PilotLightStore.Computer {
             .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "apps": []])))
         }
-        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a": try status(active: true)], remembered: [:], now: .now), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a": try status(active: true)], remembered: [:], ended: [], now: .now), .own)
         XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": try status(active: true)],
-                                                remembered: [:], now: .now), .elsewhere)
-        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": .tooOld], remembered: [:], now: .now), .none)
+                                                remembered: [:], ended: [], now: .now), .elsewhere)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": .tooOld], remembered: [:], ended: [], now: .now), .none)
         // Bought here while a computer holds another subscription: the line says which to cancel.
         XCTAssertEqual(PilotLightStore.offer(.own, looking: false, anotherSubscription: true), .own(anotherSubscription: true))
         // A covering answer that lands during a purchase leaves the plans up, so the purchase completes on them.
@@ -1372,8 +1372,13 @@ final class PilotLightActivationTests: XCTestCase {
             status.answered = answered
             return .status(status)
         }
+        func saved(_ until: [String: Date]) -> [String: PilotLightStore.Remembered] { until.mapValues { .init(until: $0) } }
         func coverage(_ remembered: [String: Date], computers: [String: PilotLightStore.Computer] = [:], at time: Date = now) -> PilotLightStore.Coverage {
-            PilotLightStore.coverage(entitled: false, computers: computers, remembered: remembered, now: time)
+            PilotLightStore.coverage(entitled: false, computers: computers, remembered: saved(remembered), ended: [], now: time)
+        }
+        func remembering(_ remembered: [String: Date], computers: [String: PilotLightStore.Computer], owners: Set<String>,
+                         superseded: Set<String> = [], now time: Date) -> [String: Date] {
+            PilotLightStore.remembering(saved(remembered), computers: computers, owners: owners, superseded: superseded, now: time).mapValues(\.until)
         }
         let expires = now + 30 * day
         XCTAssertEqual(coverage(["a.ts.net": expires]), .elsewhere)
@@ -1391,23 +1396,23 @@ final class PilotLightActivationTests: XCTestCase {
         let unexpiring = ["c.ts.net": try status(active: true)]
         XCTAssertEqual(coverage([:], computers: unexpiring, at: now + 3 * day - 60), .elsewhere, "an answer with no expiry, in the grace")
         XCTAssertEqual(coverage([:], computers: unexpiring, at: now + 3 * day + 60), .none, "an answer with no expiry, past it")
-        XCTAssertEqual(PilotLightStore.remembering([:], computers: unexpiring, owners: [], now: now + 2 * day), ["c.ts.net": now],
+        XCTAssertEqual(remembering([:], computers: unexpiring, owners: [], now: now + 2 * day), ["c.ts.net": now],
                        "remembered from when it answered, not from each look since")
         let decoded = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(#"{"active":true,"apps":[]}"#.utf8))
         XCTAssertLessThan(abs(decoded.answered.timeIntervalSinceNow), 60, "answered as it's decoded")
 
-        var kept = PilotLightStore.remembering([:], computers: ["a.ts.net": try status(active: true, expires: expires), "b.ts.net": .tooOld,
+        var kept = remembering([:], computers: ["a.ts.net": try status(active: true, expires: expires), "b.ts.net": .tooOld,
                                                                 "c.ts.net": try status(active: true)], owners: [], now: now)
         XCTAssertEqual(kept, ["a.ts.net": expires, "c.ts.net": now], "its expiry, or when it was heard when the relay gave none")
-        kept = PilotLightStore.remembering(kept, computers: [:], owners: [], now: now + day)
+        kept = remembering(kept, computers: [:], owners: [], now: now + day)
         XCTAssertEqual(kept, ["a.ts.net": expires, "c.ts.net": now], "no answer keeps them")
-        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: [], now: now + 4 * day), ["a.ts.net": expires],
+        XCTAssertEqual(remembering(kept, computers: [:], owners: [], now: now + 4 * day), ["a.ts.net": expires],
                        "one heard with no expiry, past the grace")
-        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: ["a.ts.net", "c.ts.net", "d.ts.net"], now: now), kept,
+        XCTAssertEqual(remembering(kept, computers: [:], owners: ["a.ts.net", "c.ts.net", "d.ts.net"], now: now), kept,
                        "still the owner's, asleep")
-        XCTAssertEqual(PilotLightStore.remembering(kept, computers: ["a.ts.net": try status(active: false)], owners: [], now: now),
+        XCTAssertEqual(remembering(kept, computers: ["a.ts.net": try status(active: false)], owners: [], now: now),
                        ["c.ts.net": now])
-        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: ["d.ts.net"], now: now), [:], "removed")
+        XCTAssertEqual(remembering(kept, computers: [:], owners: ["d.ts.net"], now: now), [:], "removed")
 
         // A computer's admin host moves when the old one stops answering: the new one's answer is that computer's.
         let app = { (host: String) in AdminApp(slug: host, name: host, url: "https://\(host)/", online: true, shareable: true, guests: 0) }
@@ -1415,13 +1420,13 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.superseded([machine], computers: [:]), [], "not yet heard on its new host")
         let superseded = PilotLightStore.superseded([machine], computers: ["b.ts.net": try status(active: false)])
         XCTAssertEqual(superseded, ["a.ts.net"])
-        XCTAssertEqual(coverage(PilotLightStore.remembering(["a.ts.net": expires], computers: ["b.ts.net": try status(active: false)], owners: [],
+        XCTAssertEqual(coverage(remembering(["a.ts.net": expires], computers: ["b.ts.net": try status(active: false)], owners: [],
                                                             superseded: superseded, now: now), computers: ["b.ts.net": try status(active: false)]),
                        .none, "the former admin host's answer no longer covers")
 
         // Signing out of the owner's computers, or stopping using them, forgets them all.
         let store = PilotLightStore.shared
-        UserDefaults.standard.set(["a.ts.net": expires.timeIntervalSince1970], forKey: "pilotLightOn")
+        UserDefaults.standard.set(try JSONEncoder().encode(saved(["a.ts.net": expires])), forKey: "pilotLightOn")
         store.ownerForgotten()
         XCTAssertEqual(store.remembered, [:])
         XCTAssertTrue(store.computers.isEmpty)
@@ -1445,13 +1450,13 @@ final class PilotLightActivationTests: XCTestCase {
         }
         let until = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded()) + 30 * 86_400
         // What the disk holds, which the launch read as nothing.
-        UserDefaults.standard.set(["a.ts.net": until.timeIntervalSince1970], forKey: "pilotLightOn")
+        UserDefaults.standard.set(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]), forKey: "pilotLightOn")
         store.remember()
-        XCTAssertEqual(store.remembered, ["a.ts.net": until], "kept, not written over")
+        XCTAssertEqual(store.remembered, ["a.ts.net": PilotLightStore.Remembered(until: until)], "kept, not written over")
         store.ownerForgotten()
-        UserDefaults.standard.set(["a.ts.net": until.timeIntervalSince1970], forKey: "pilotLightOn")
+        UserDefaults.standard.set(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]), forKey: "pilotLightOn")
         await store.refresh()
-        XCTAssertEqual(store.remembered, ["a.ts.net": until], "read again")
+        XCTAssertEqual(store.remembered, ["a.ts.net": PilotLightStore.Remembered(until: until)], "read again")
         if store.transaction == nil { XCTAssertEqual(store.coverage, .elsewhere) }
     }
 
@@ -1461,8 +1466,32 @@ final class PilotLightActivationTests: XCTestCase {
     func testAPurchaseInGraceIsStillOwn() throws {
         let active = PilotLightStore.Computer.status(try AdminAPI.decoder.decode(PilotLightStatus.self,
             from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []])))
-        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a.ts.net": active], remembered: [:], now: .now), .own)
-        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: [:], remembered: [:], now: .now), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a.ts.net": active], remembered: [:], ended: [], now: .now), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: [:], remembered: [:], ended: [], now: .now), .own)
+    }
+
+    /// A purchase of this iPhone's own, remembered on a computer that doesn't answer this
+    /// launch, stops covering once StoreKit shows its original transaction revoked or expired,
+    /// a refund say, though its expiry is a year out, and so does that computer's answer kept
+    /// this launch. One from another store, or another Apple Account, still counts.
+    @MainActor
+    func testARefundedOwnPurchaseRememberedOnAnAsleepComputerNoLongerCovers() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func covering(_ proof: String) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
+                "active": true, "proof": proof, "expires": ISO8601DateFormatter().string(from: now + 365 * 86_400), "apps": []])))
+        }
+        let own = ["a.ts.net": try covering("apple:" + signedTransaction("1000"))]
+        let remembered = PilotLightStore.remembering([:], computers: own, owners: [], now: now)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: remembered, ended: [], now: now), .elsewhere,
+                       "before StoreKit is asked")
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: remembered, ended: ["1000"], now: now), .none)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: own, remembered: remembered, ended: ["1000"], now: now), .none,
+                       "its answer, kept this launch")
+        for proof in ["play:token", "apple:" + signedTransaction("2000")] {
+            let other = PilotLightStore.remembering([:], computers: ["b.ts.net": try covering(proof)], owners: [], now: now)
+            XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: other, ended: ["1000"], now: now), .elsewhere, proof)
+        }
     }
 
     /// However Pilot Light first covers this phone (bought here, restored, Ask to Buy approved
@@ -1939,9 +1968,10 @@ final class PilotLightActivationTests: XCTestCase {
                 case let step where step.hasSuffix("Remembered") || step.hasSuffix("Expired"):
                     let host = hosts.first { step.hasPrefix($0.prefix(2)) }!
                     let live = step.hasSuffix("Remembered")
-                    var saved = UserDefaults.standard.dictionary(forKey: "pilotLightOn") as? [String: Double] ?? [:]
-                    saved[host] = (live ? Date.now + 86_400 : Date.now - PilotLightStore.grace - 60).timeIntervalSince1970
-                    UserDefaults.standard.set(saved, forKey: "pilotLightOn")
+                    var saved = UserDefaults.standard.data(forKey: "pilotLightOn")
+                        .flatMap { try? JSONDecoder().decode([String: PilotLightStore.Remembered].self, from: $0) } ?? [:]
+                    saved[host] = PilotLightStore.Remembered(until: live ? Date.now + 86_400 : Date.now - PilotLightStore.grace - 60)
+                    UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: "pilotLightOn")
                     store.remember()
                     if live { remembered.insert(host) } else { remembered.remove(host) }
                 case "launcher":
@@ -2578,6 +2608,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         await store.refresh()
         XCTAssertTrue(store.isActive)
+        XCTAssertEqual(store.ended, [])
         XCTAssertEqual(store.proof, store.transaction.map { "apple:" + $0 }, "the signed transaction, named by its store")
         XCTAssertTrue(store.willAutoRenew)
         let center = UNUserNotificationCenter.current()
@@ -2594,6 +2625,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         try session.expireSubscription(productIdentifier: product)
         await store.refresh()
         XCTAssertFalse(store.isActive)
+        XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
 }
 
