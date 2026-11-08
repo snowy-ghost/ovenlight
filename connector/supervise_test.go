@@ -1904,6 +1904,43 @@ func TestDoctorWithoutApps(t *testing.T) {
 	}
 }
 
+// Doctor checks what the computer itself does to the connector before any app is
+// published: sleep on a Mac or PC, and linger for the user service on Linux.
+func TestDoctorChecksTheComputerWithoutApps(t *testing.T) {
+	wasGOOS, wasOutput := doctorGOOS, doctorOutput
+	t.Cleanup(func() { doctorGOOS, doctorOutput = wasGOOS, wasOutput })
+	t.Setenv("USER", "pi")
+	powercfg := powercfgPath() + " /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE"
+	outputs := map[string]string{
+		"/usr/bin/pmset -g":                             " sleep                10\n",
+		"/usr/bin/pmset -g batt":                        "Now drawing from 'AC Power'\n",
+		"systemctl --user is-enabled --quiet ovenlight": "",
+		"loginctl show-user pi -p Linger --value":       "no\n",
+		powercfg: "Current AC Power Setting Index: 0x00000708\nCurrent DC Power Setting Index: 0x00000384\n",
+	}
+	doctorOutput = func(name string, arg ...string) ([]byte, error) {
+		out, ok := outputs[strings.Join(append([]string{name}, arg...), " ")]
+		if !ok {
+			return nil, fmt.Errorf("unexpected command %s %q", name, arg)
+		}
+		return []byte(out), nil
+	}
+	dir := t.TempDir()
+	for goos, want := range map[string]Check{
+		"darwin":  sleepCheck(outputs["/usr/bin/pmset -g"], outputs["/usr/bin/pmset -g batt"]),
+		"windows": windowsSleepCheck(outputs[powercfg]),
+		"linux":   lingerCheck("no", "pi"),
+	} {
+		t.Run(goos, func(t *testing.T) {
+			doctorGOOS = goos
+			checks := runDoctor(&Config{}, filepath.Join(dir, "state"), filepath.Join(dir, "config.json"), newFence(othersChose))
+			if c := findCheck(t, checks, want.ID); c != want || c.Status != statusWarn {
+				t.Errorf("%+v, want %+v", c, want)
+			}
+		})
+	}
+}
+
 // A connector that runs and doesn't answer is restarted: starting it leaves it as it is.
 func TestDaemonFixes(t *testing.T) {
 	state, err := os.MkdirTemp("", "ol") // short, for the control socket's path

@@ -611,6 +611,13 @@ func windowsSleepCheck(powercfgOutput string) Check {
 	return c
 }
 
+// doctorGOOS is the system whose own checks doctor runs, and doctorOutput runs one of their
+// commands and gives its output: variables, so a test gives each system on one computer.
+var (
+	doctorGOOS   = runtime.GOOS
+	doctorOutput = func(name string, arg ...string) ([]byte, error) { return exec.Command(name, arg...).Output() }
+)
+
 // runDoctor combines the app checks with what the daemon knows about each node, and
 // checks sharing when any app is shareable. f fences each Tailscale login a node reports,
 // which whoever signed the node in chose, but the recorded owner's (see fenceStatus).
@@ -634,6 +641,32 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if c := updateFinding(u, v, reply != nil, now); c != nil {
 		checks = append(checks, *c)
 	}
+	switch doctorGOOS {
+	case "darwin":
+		out, err := doctorOutput("/usr/bin/pmset", "-g")
+		if err != nil {
+			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
+		} else {
+			batt, _ := doctorOutput("/usr/bin/pmset", "-g", "batt")
+			checks = append(checks, sleepCheck(string(out), string(batt)))
+		}
+	case "linux":
+		// Only for the user service install.sh sets up: a connector run another way stops
+		// with whatever started it, linger or not.
+		if _, err := doctorOutput("systemctl", "--user", "is-enabled", "--quiet", "ovenlight"); err == nil {
+			u := cmp.Or(os.Getenv("USER"), os.Getenv("LOGNAME"))
+			if out, err := doctorOutput("loginctl", "show-user", u, "-p", "Linger", "--value"); err == nil && u != "" {
+				checks = append(checks, lingerCheck(string(out), u))
+			}
+		}
+	case "windows":
+		out, err := doctorOutput(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE")
+		if err != nil {
+			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
+		} else {
+			checks = append(checks, windowsSleepCheck(string(out)))
+		}
+	}
 	if len(cfg.Apps) == 0 {
 		return append(checks, Check{ID: "apps", Status: statusWarn, Message: "no apps are published",
 			Fix: `ovenlight publish --port <n> --name "<App Name>"`, Actor: actorAgent})
@@ -651,32 +684,6 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		}
 		if c, ok := envWarning(status.EnvError, status.Processes, slugs); ok {
 			checks = append(checks, c)
-		}
-	}
-	switch runtime.GOOS {
-	case "darwin":
-		out, err := exec.Command("/usr/bin/pmset", "-g").Output()
-		if err != nil {
-			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
-		} else {
-			batt, _ := exec.Command("/usr/bin/pmset", "-g", "batt").Output()
-			checks = append(checks, sleepCheck(string(out), string(batt)))
-		}
-	case "linux":
-		// Only for the user service install.sh sets up: a connector run another way stops
-		// with whatever started it, linger or not.
-		if exec.Command("systemctl", "--user", "is-enabled", "--quiet", "ovenlight").Run() == nil {
-			u := cmp.Or(os.Getenv("USER"), os.Getenv("LOGNAME"))
-			if out, err := exec.Command("loginctl", "show-user", u, "-p", "Linger", "--value").Output(); err == nil && u != "" {
-				checks = append(checks, lingerCheck(string(out), u))
-			}
-		}
-	case "windows":
-		out, err := exec.Command(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE").Output()
-		if err != nil {
-			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
-		} else {
-			checks = append(checks, windowsSleepCheck(string(out)))
 		}
 	}
 	for _, app := range cfg.Apps {
