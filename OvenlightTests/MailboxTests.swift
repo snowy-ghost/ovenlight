@@ -1507,18 +1507,22 @@ final class PilotLightActivationTests: XCTestCase {
     /// Only a refund ends a purchase of this iPhone's own: the latest transaction of its
     /// original, by when it was bought, revoked, and none live. One expired, in billing retry,
     /// or missing a renewal StoreKit hasn't heard of yet, isn't one, nor is a refunded earlier
-    /// period.
+    /// period, nor a latest transaction that doesn't verify.
     @MainActor
     func testOnlyARevokedLatestTransactionEndsAPurchase() {
         let now = Date(timeIntervalSince1970: 1_800_000_000), month: TimeInterval = 30 * 86_400
-        func bought(_ original: String, _ purchased: Date, revoked: Bool = false) -> PilotLightStore.Bought {
-            PilotLightStore.Bought(original: original, purchased: purchased, revoked: revoked)
+        func bought(_ original: String, _ purchased: Date, revoked: Bool = false, verified: Bool = true) -> PilotLightStore.Bought {
+            PilotLightStore.Bought(original: original, purchased: purchased, revoked: revoked, verified: verified)
         }
         XCTAssertEqual(PilotLightStore.ended([bought("1000", now - month), bought("1000", now, revoked: true)], live: []), ["1000"], "refunded")
         XCTAssertEqual(PilotLightStore.ended([bought("1000", now, revoked: true)], live: ["1000"]), [], "live again")
         XCTAssertEqual(PilotLightStore.ended([bought("2000", now - month)], live: []), [], "expired, or a renewal not heard of yet")
         XCTAssertEqual(PilotLightStore.ended([bought("3000", now - month, revoked: true), bought("3000", now)], live: []), [],
                        "an earlier period refunded, its renewal not")
+        XCTAssertEqual(PilotLightStore.ended([bought("4000", now - month, revoked: true), bought("4000", now, verified: false)], live: []), [],
+                       "an earlier period refunded, its renewal unverified")
+        XCTAssertEqual(PilotLightStore.ended([bought("5000", now - month), bought("5000", now, revoked: true, verified: false)], live: []), [],
+                       "an unverified refund")
     }
 
     /// However Pilot Light first covers this phone (bought here, restored, Ask to Buy approved
