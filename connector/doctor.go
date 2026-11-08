@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
@@ -357,25 +358,63 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 	return req, nil
 }
 
+// askHome asks the app for / (see appRequest), reading up to limit bytes of the answer.
+func askHome(app App, host string, limit int64) (*http.Response, string, error) {
+	req, err := appRequest(app, host, "/")
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := appClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+	return resp, string(body), nil
+}
+
+// closedUnanswered reports whether err is a connection the app accepted and closed
+// without an answer, as Docker's port forward does while the container's app isn't
+// listening yet.
+func closedUnanswered(err error) bool {
+	var errno syscall.Errno
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.As(err, &errno) && (errno == syscall.ECONNRESET || runtime.GOOS == "windows" && errno == 10054) // WSAECONNRESET
+}
+
+// answerWait bounds how long publish and restart wait for an app that accepts
+// connections and closes them unanswered, as a container does while its app starts
+// (Paperless migrates its database first). Over MCP, with a new node's 45 s login key
+// and certWait, publish stays within the 240 s claude.ai and Claude Desktop allow a tool
+// call (claude.com/docs/connectors/building).
+var answerWait = 60 * time.Second
+
+// waitAnswering waits up to answerWait for the app to answer GET / while it accepts
+// connections and closes them unanswered, calling waiting with a line saying so first if
+// it has to wait. An answer, a refused connection or a timeout ends it at once, for the
+// checks to judge.
+func waitAnswering(app App, waiting func(string)) {
+	for deadline := time.Now().Add(answerWait); ; time.Sleep(250 * time.Millisecond) {
+		if _, _, err := askHome(app, "", 0); !closedUnanswered(err) || !time.Now().Before(deadline) {
+			return
+		}
+		if waiting != nil {
+			waiting(fmt.Sprintf("waiting for %s to answer on 127.0.0.1:%d", app.Name, app.Port))
+			waiting = nil
+		}
+	}
+}
+
 func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
-	answer := func(host string, limit int64) (*http.Response, string, error) {
-		req, err := appRequest(app, host, "/")
-		if err != nil {
-			return nil, "", err
-		}
-		resp, err := appClient.Do(req)
-		if err != nil {
-			return nil, "", err
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
-		return resp, string(body), nil
-	}
-	resp, body, err := answer(host, copies.MaxBody+1) // all a copy keeps, to tell one too long
+	resp, body, err := askHome(app, host, copies.MaxBody+1) // all a copy keeps, to tell one too long
 	if err != nil {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
+		if closedUnanswered(err) {
+			c.Fix = fmt.Sprintf("It accepted the connection and closed it without answering, as Docker does for a container whose app isn't listening yet. "+
+				"If it's starting, run ovenlight check %s in a moment. Otherwise check the app's own log.", app.Slug)
+		}
 		c.unanswered = "GET / (" + noAnswer(err, quote) + ")"
 		return c
 	}
@@ -397,7 +436,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	if server, fix := hostRejection(resp.StatusCode, body); fix != "" {
 		c.Message = fmt.Sprintf("%s refuses the app's tailnet name, %s, with %s, so Ovenlight shows that error", server, host, status)
 		c.Fix = fix
-	} else if local, _, err := answer("", 0); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
+	} else if local, _, err := askHome(app, "", 0); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
 		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, quote(clip(local.Status, 80)))
 		c.Fix = `Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS = [".ts.net", "127.0.0.1"] in Django or config.hosts in Rails, then restart it.`
 		if app.owner == "" {

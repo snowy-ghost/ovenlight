@@ -632,7 +632,7 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		}
 		app := App{Name: strings.TrimSpace(args.Name), Slug: slug, Port: cmp.Or(args.Port, existing.Port)}
 		f := newFence(servedNotice)
-		res, err := publishApp(p, app, nil, nil, false, f.quote) // it keeps the command
+		res, err := publishApp(p, app, nil, nil, false, f.quote, nil) // it keeps the command
 		var taken portTakenError
 		if errors.As(err, &taken) {
 			return nil, errors.New(taken.message(true))
@@ -682,7 +682,7 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 	case "restart_app":
 		// It changes neither the command nor the port, so it is allowed for shareable apps.
 		f := newFence(servedNotice)
-		res, err := restartProcess(p, args.Slug, f.quote)
+		res, err := restartProcess(p, args.Slug, f.quote, nil)
 		if res != nil {
 			f.sawChecks(res.Problems)
 			if f.used {

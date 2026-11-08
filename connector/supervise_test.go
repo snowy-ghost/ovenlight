@@ -1050,7 +1050,7 @@ func TestPublishRefusesAnotherAppsPort(t *testing.T) {
 	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	_, err := publishApp(p, App{Name: "Interview Coach", Slug: "interview-coach", Port: 4317}, nil, nil, false, plain)
+	_, err := publishApp(p, App{Name: "Interview Coach", Slug: "interview-coach", Port: 4317}, nil, nil, false, plain, nil)
 	if err == nil || !strings.Contains(err.Error(), "publish with --slug coach") {
 		t.Errorf("CLI: %v", err)
 	}
@@ -1060,7 +1060,7 @@ func TestPublishRefusesAnotherAppsPort(t *testing.T) {
 	}
 	// The app itself, renamed on its port, then moved to a free one.
 	for _, port := range []int{4317, 4318} {
-		if _, err := publishApp(p, App{Name: "Interview Coach", Slug: "coach", Port: port}, nil, nil, false, plain); err != nil {
+		if _, err := publishApp(p, App{Name: "Interview Coach", Slug: "coach", Port: port}, nil, nil, false, plain, nil); err != nil {
 			t.Errorf("port %d: %v", port, err)
 		}
 	}
@@ -1084,7 +1084,7 @@ func TestPublishRunSaysWhenThePortIsTaken(t *testing.T) {
 	// Publishing again with the same command still finds it: the config doesn't say
 	// what listens.
 	for _, run := range []string{"npm start", "npm start", "npm run dev"} {
-		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, &run, &dir, false, plain)
+		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, &run, &dir, false, plain, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1237,19 +1237,61 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 	}
 	port := free.Addr().(*net.TCPAddr).Port
 	free.Close()
+	s, dir := testSupervisors(t, quick)
+	p := fakeConnector(t, s, dir)
+	for _, tc := range []struct {
+		port                       int
+		run, id, status, want, fix string
+	}{
+		// Compound, so publish doesn't read the login environment, which takes a -race test binary a second to start.
+		{held, "true; exec sleep 30", "port-in-use", statusFail, "can't start while it does", ""},
+		{port, "exec sleep 30", "port-listening", statusWarn, "still starting", ""},
+		{port, "sleep 0.05; exit 127", "port-listening", statusFail, "its command ended (exit status 127)", "didn't find the command's program"},
+		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)", "a port hard-coded"},
+	} {
+		began := time.Now()
+		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false, plain, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(began); tc.status == statusFail && took > startWait-500*time.Millisecond {
+			t.Errorf("publish %q waited %v for a copy that ended", tc.run, took)
+		}
+		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) || !strings.Contains(c.Fix, tc.fix) ||
+			(c.Status == statusWarn && !strings.Contains(c.Fix, "ovenlight check coach")) {
+			t.Errorf("publish %q: %+v", tc.run, c)
+		}
+		restarted, err := restartProcess(p, "coach", plain, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := findCheck(t, restarted.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) {
+			t.Errorf("restart %q: %+v", tc.run, c)
+		}
+	}
+	// This connector reports no command; status shows the config's.
+	if out, err := collectStatus(p, plain); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
+		t.Errorf("status: %+v, %v", out, err)
+	}
+}
+
+// fakeConnector answers the control requests of publish and restart for an app saved in
+// dir's config as the connector would, running its command with s, and reports coach's
+// node serving.
+func fakeConnector(t *testing.T, s *supervisors, dir string) *paths {
+	t.Helper()
 	// A socket path has to be short, shorter than t.TempDir's.
 	state, err := os.MkdirTemp("", "ol")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	s, dir := testSupervisors(t, quick)
 	p := &paths{config: filepath.Join(dir, "config.json"), state: state}
 	control, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer control.Close()
+	t.Cleanup(func() { control.Close() })
 	go func() {
 		for {
 			conn, err := control.Accept()
@@ -1270,40 +1312,134 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 			conn.Close()
 		}
 	}()
+	return p
+}
+
+// lateListener closes each connection it accepts unanswered until answerAt, as Docker's
+// port forward does while the container's app starts, and hands on the later ones.
+type lateListener struct {
+	net.Listener
+	answerAt time.Time
+}
+
+func (l lateListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil || !time.Now().Before(l.answerAt) {
+			return c, err
+		}
+		c.Close()
+	}
+}
+
+// Publish waits for an app that accepts connections and closes them unanswered, as a
+// container does while its app starts, and says so once. It fails one that never
+// answers, after the wait, and waits for nothing on a port that refuses. Publish and
+// restart wait the same way for a copy the connector starts that answers late.
+func TestPublishWaitsForAPortAppThatAnswersLate(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // publish checks the command with the login shell, which reads no profile of the developer's
+	defer func(wait time.Duration) { answerWait = wait }(answerWait)
+	answerWait = 10 * time.Second // far past the second the late app takes, even on a loaded machine
+	s, dir := testSupervisors(t, quick)
+	p := fakeConnector(t, s, dir)
+	var said []string
+	waiting := func(line string) { said = append(said, line) }
 	for _, tc := range []struct {
-		port                       int
-		run, id, status, want, fix string
+		name     string
+		answerIn time.Duration // 0 for a port nothing listens on
+		id, fix  string        // the failing check, none for an app that answers
 	}{
-		// Compound, so publish doesn't read the login environment, which takes a -race test binary a second to start.
-		{held, "true; exec sleep 30", "port-in-use", statusFail, "can't start while it does", ""},
-		{port, "exec sleep 30", "port-listening", statusWarn, "still starting", ""},
-		{port, "sleep 0.05; exit 127", "port-listening", statusFail, "its command ended (exit status 127)", "didn't find the command's program"},
-		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)", "a port hard-coded"},
+		{"late", time.Second, "", ""},
+		{"never", time.Hour, "upstream", "closed it without answering, as Docker does for a container whose app isn't listening yet. If it's starting, run ovenlight check coach in a moment"},
+		{"refused", 0, "port-listening", "Start Coach"},
 	} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		if tc.answerIn == 0 {
+			ln.Close()
+		} else {
+			go http.Serve(lateListener{ln, time.Now().Add(tc.answerIn)}, goodApp(t))
+			defer ln.Close()
+		}
+		said = nil
 		began := time.Now()
-		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: tc.port}, &tc.run, &dir, false, plain)
+		res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, nil, nil, false, plain, waiting)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if took := time.Since(began); tc.status == statusFail && took > startWait-500*time.Millisecond {
-			t.Errorf("publish %q waited %v for a copy that ended", tc.run, took)
+		took := time.Since(began)
+		wantSaid := []string{fmt.Sprintf("waiting for Coach to answer on 127.0.0.1:%d", port)}
+		switch tc.name {
+		case "late":
+			if c := findID(res.Problems, "upstream"); c != nil {
+				t.Errorf("late: upstream %+v", c)
+			}
+		case "never":
+			if took < answerWait {
+				t.Errorf("never: publish judged after %v, before the %v wait ended", took, answerWait)
+			}
+		case "refused":
+			wantSaid = nil
+			if took > answerWait/2 {
+				t.Errorf("refused: publish waited %v", took)
+			}
 		}
-		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) || !strings.Contains(c.Fix, tc.fix) ||
-			(c.Status == statusWarn && !strings.Contains(c.Fix, "ovenlight check coach")) {
-			t.Errorf("publish %q: %+v", tc.run, c)
+		if !slices.Equal(said, wantSaid) {
+			t.Errorf("%s: said %q, want %q", tc.name, said, wantSaid)
 		}
-		restarted, err := restartProcess(p, "coach", plain)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c := findCheck(t, restarted.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) {
-			t.Errorf("restart %q: %+v", tc.run, c)
+		if tc.id != "" {
+			if c := findCheck(t, res.Problems, tc.id); c.Status != statusFail || !strings.Contains(c.Fix, tc.fix) {
+				t.Errorf("%s: %+v", tc.name, c)
+			}
 		}
 	}
-	// This connector reports no command; status shows the config's.
-	if out, err := collectStatus(p, plain); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
-		t.Errorf("status: %+v, %v", out, err)
+
+	// A copy the connector starts that listens, then answers a second later.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	t.Setenv("OVENLIGHT_TEST_LATE", "1")
+	// Compound, so publish doesn't read the login environment.
+	run := "true; exec '" + os.Args[0] + "' -test.run='^TestLateAppHelper$'"
+	said = nil
+	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, &run, &dir, false, plain, waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSaid := []string{fmt.Sprintf("waiting for Coach to answer on 127.0.0.1:%d", port)}
+	if c := findID(res.Problems, "upstream"); c != nil || !slices.Equal(said, wantSaid) {
+		t.Errorf("publish --run: upstream %+v, said %q", c, said)
+	}
+	said = nil
+	restarted, err := restartProcess(p, "coach", plain, waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := findID(restarted.Problems, "upstream"); c != nil || !slices.Equal(said, wantSaid) {
+		t.Errorf("restart: upstream %+v, said %q, log %s", c, said, appLog(s, "coach"))
+	}
+}
+
+// TestLateAppHelper is the app TestPublishWaitsForAPortAppThatAnswersLate has the
+// connector run: it listens on $PORT, closes each connection unanswered for a second,
+// then serves a page.
+func TestLateAppHelper(t *testing.T) {
+	if os.Getenv("OVENLIGHT_TEST_LATE") == "" {
+		t.Skip("TestPublishWaitsForAPortAppThatAnswersLate runs it")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	http.Serve(lateListener{ln, time.Now().Add(time.Second)}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<!doctype html><title>Coach</title>")
+	}))
 }
 
 // 5000 and 7000 are AirPlay Receiver's on macOS, so publish suggests another port.
@@ -1708,7 +1844,7 @@ func TestPublishWithoutACommandChecksAfterTheReload(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, new(""), nil, false, plain)
+	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, new(""), nil, false, plain, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

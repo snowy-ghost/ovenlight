@@ -808,7 +808,7 @@ func TestMCPCheckApp(t *testing.T) {
 		!strings.Contains(c.Fix, "publish --config "+shellQuote(p.config)+" --state "+shellQuote(p.state)+" --slug coach --dir '<folder>' --run '<command>'") {
 		t.Errorf("no command: %+v, %v", c, err)
 	}
-	if _, err := restartProcess(p, "coach", plain); err == nil || !strings.Contains(err.Error(), "nothing to restart. To have the connector start the app") {
+	if _, err := restartProcess(p, "coach", plain, nil); err == nil || !strings.Contains(err.Error(), "nothing to restart. To have the connector start the app") {
 		t.Errorf("restarting it: %v", err)
 	}
 
