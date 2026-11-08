@@ -1198,8 +1198,10 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
-	if w.kind == "body" && w.refused {
-		w.cost, m.bodies, m.copyID = m.bodies, 0, m.copyID+1 // a copy the cap cut short spent the bodies it sent
+	if w.kind == "body" && (w.refused || m.mode == "busy") {
+		// A copy the cap cut short, or whose body came back busy, which the connector gives up
+		// on (boxRound.send), spent the bodies it sent: the next bodies are another copy's.
+		w.cost, m.bodies, m.copyID = m.bodies, 0, m.copyID+1
 	}
 	// The relay turns a write past the day's cap away on its headers, before the body comes
 	// (relay src/index.ts, its admission ahead of the write), so its 429's Date is the instant
