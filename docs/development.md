@@ -816,14 +816,13 @@ android/gradlew -p android :app:assembleDebug
 `go.mod`. It runs one node per network, as the iPhone app does, and the local proxy that
 every page and every native request goes through.
 `scripts/build-android-core.sh` binds it with gomobile into
-`android/app/libs/ovenlight-core.aar`, gitignored and cached (`--force` rebuilds), with
-the licenses of what it links beside it for Acknowledgements. Gradle runs the script
-before every build: for arm64-v8a only in a debug build, and for arm64-v8a, armeabi-v7a
-and x86_64 when a release or bundle task is asked for, so a debug build runs only on an
-arm64 phone or emulator (such as one on an Apple silicon computer). It builds with the
-`ts_omit_debug`, `ts_omit_peerapiserver` and `ts_omit_cachenetmap` tags, links for 16 KB
-pages, and turns off log upload, and the log files tsnet would keep for it, for every
-node.
+`android/app/libs/ovenlight-core.aar`, gitignored and cached (`--force` rebuilds), with the
+licenses of what it links beside it for Acknowledgements. Gradle runs the script before
+every build: for arm64-v8a only in a debug build, and for arm64-v8a, armeabi-v7a and x86_64
+when a release or bundle task is asked for, so a debug build runs only on an arm64 phone or
+emulator (such as one on an Apple silicon computer). It builds with the tags in
+`android/core/build-tags`, links for 16 KB pages, and turns off log upload, and the log
+files tsnet would keep for it, for every node.
 
 ### Android tests
 

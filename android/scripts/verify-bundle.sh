@@ -43,20 +43,21 @@ for so in "$work"/libs/base/lib/*/*.so; do
     [ $((align)) -ge 16384 ] || fail "${so#"$work"/libs/} has a LOAD segment aligned to $align"
   done
 done
-# The Go core's build tags (scripts/build-android-core.sh): no debug LocalAPI handlers, no
-# peerAPI server (its DNS endpoint would answer an inviter from the phone's own networks) and
-# no saved netmap (a removed guest would stay hidden by an old one). Each ABI by name:
-# AndroidX's own libraries fill all three folders even when the core is in one only.
-# Then govulncheck on android/core as each ABI was built: the Go release, GOARCH and tags its
-# build info names. Not -mode=binary: the library's symbols are stripped (-s), so govulncheck
-# would read only its module list and flag every advisory in any module it links.
+# The Go core's build tags, every one in android/core/build-tags (scripts/build-android-core.sh
+# says why). Each ABI by name: AndroidX's own libraries fill all three folders even when the
+# core is in one only. Then govulncheck on android/core as each ABI was built: the Go release,
+# GOARCH and tags its build info names. Not -mode=binary: the library's symbols are stripped
+# (-s), so govulncheck would read only its module list and flag every advisory in any module it
+# links.
+core_tags="$(cat "$android/core/build-tags")"
+[ -n "$core_tags" ] || fail "no tags in android/core/build-tags"
 GOBIN="$work/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 for abi in arm64-v8a armeabi-v7a x86_64; do
   so="$work/libs/base/lib/$abi/libgojni.so"
   [ -f "$so" ] || fail "no Go core for $abi"
   info="$(go version -m "$so")"
   tags="$(awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }' <<<"$info")"
-  for tag in ts_omit_debug ts_omit_peerapiserver ts_omit_cachenetmap; do
+  for tag in ${core_tags//,/ }; do
     case ",${tags#-tags=}," in
       *,"$tag",*) ;;
       *) fail "${so#"$work"/libs/} was built without $tag (tags: ${tags:-none})" ;;
