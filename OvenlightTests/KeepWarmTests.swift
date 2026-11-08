@@ -4483,6 +4483,46 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(pages[1].0.copyMade, "the untouched page kept its place")
     }
 
+    /// A touch that comes as the copy gets ready, after the check found the page untouched,
+    /// keeps the live page all the same, even one that comes while the page is still answering
+    /// whether the person is typing in it.
+    func testATouchWhileTheCopyOpensKeepsTheLivePage() async throws {
+        try await waitOutTheLaunchSweep()
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        webView.loadHTMLString("<p>Live</p>", baseURL: app.startURL)
+        for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        _ = try await run("window.kept = 'yes'; return ''", in: webView)
+        coordinator.pretend(gate: .ready)
+        // The store's lock, held so the copy's opening waits as it counts its fetch.
+        let holding = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 60) }
+        }
+        holding.wait()
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        // Its node isn't up, which the check gives 30 seconds.
+        while KeepWarmSession.showing[app.dataStoreID] == nil { try await Task.sleep(for: .milliseconds(100)) }
+        // Busy past the last check's question to the page, so that's still waiting as the touch comes.
+        webView.evaluateJavaScript("{ const end = Date.now() + 2500; while (Date.now() < end); }", completionHandler: nil)
+        release.signal()
+        try await Task.sleep(for: .seconds(1))
+        let watcher = try XCTUnwrap(webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first)
+        watcher.touchesBegan([], with: UIEvent())
+        await check.value
+        XCTAssertNil(coordinator.copyMade, "gave way to the copy under the person's touch")
+        let kept = try await run("return String(window.kept)", in: webView)
+        XCTAssertEqual(kept, "yes")
+    }
+
     /// The copy's page moved to a document it made itself, at a blob address, then on to a
     /// page of the copy. Once the app is live, Back goes nowhere: WebKit would bring the
     /// document back from its back-forward cache as it was, where what it saves would reach
