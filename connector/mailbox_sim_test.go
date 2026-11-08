@@ -95,7 +95,7 @@ type sim struct {
 	// deniedHad is the denied slots a copy went to since the ledger started over, from a
 	// registration the connector held unsaved.
 	deniedHad map[string]bool
-	replaced  []*simPhone // phones that took a new key, which read only the new one's slot
+	replaced  []*simPhone // phones that took a new key, whose old slots nobody reads
 	steps     int         // the steps so far
 	again     []simAgain  // phones that register again some steps after push.json was lost
 	// starters is each signed invite's starter, by its name on the relay, so put tells the
@@ -692,6 +692,9 @@ func (m *sim) rekey() {
 	m.phones = slices.DeleteFunc(m.phones, func(o *simPhone) bool { return o == p })
 	m.replaced = append(m.replaced, p)
 	delete(m.slots, slotOf(m.t, p.device))
+	// The phone wipes its copy store as it takes the new key, so its new slot starts with
+	// nothing to answer for.
+	delete(m.holding, p.dev.DeviceID)
 	if rec.Code != http.StatusOK {
 		m.denied[slotOf(m.t, q.device)] = &q.device
 		m.mu.Unlock()
@@ -1390,22 +1393,21 @@ func (m *sim) answered() {
 	m.checkHeld()
 }
 
-// simHeld is what a phone holds of the app, by device and so across its keys, as its copy
-// store does: the phones' side of the mailbox, which P1 to P3 judge in place of what the
-// slots held. It reads its slot as Mailbox.swift and Mailbox.kt take it.
+// simHeld is what a phone holds of the app, by device, as its copy store does until it
+// takes a new key (see rekey): the phones' side of the mailbox, which P1 to P3 judge in
+// place of what the slots held. It reads its slot as Mailbox.swift and Mailbox.kt take it.
 type simHeld struct {
-	person, whoami string           // the copy's person, "" for none, and whom the app last answered the phone as
-	slot           string           // the slot the copy came from
-	made, fetched  time.Time        // the copy's Made, and the instant it ages from, in real time
-	old            bool             // the copy came before a restart without the ledger, which may leave it to its 30 days
-	took, removed  bool             // whether it took a copy since that restart, and applied removed since its last copy
-	seq            map[string]int64 // the last seq taken, by slot
+	person, whoami string    // the copy's person, "" for none, and whom the app last answered the phone as
+	made, fetched  time.Time // the copy's Made, and the instant it ages from, in real time
+	old            bool      // the copy came before a restart without the ledger, which may leave it to its 30 days
+	took, removed  bool      // whether it took a copy since that restart, and applied removed since its last copy
+	seq            int64     // the last seq taken
 }
 
 func (m *sim) heldOf(p *simPhone) *simHeld {
 	h := m.holding[p.dev.DeviceID]
 	if h == nil {
-		h = &simHeld{seq: map[string]int64{}}
+		h = &simHeld{}
 		m.holding[p.dev.DeviceID] = h
 	}
 	return h
@@ -1437,7 +1439,7 @@ func (m *sim) woken(token, record string) {
 // 30 days old or of another person than the app last answered as is refused, the latter
 // taking the copy held with it. Only a fetch takes a copy, never a wake.
 func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
-	h, now, slot := m.heldOf(p), m.clock.now().Add(m.back), slotOf(m.t, p.device)
+	h, now := m.heldOf(p), m.clock.now().Add(m.back)
 	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
 		h.person = ""
 	}
@@ -1445,7 +1447,7 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 		return
 	}
 	man, ok := m.openAs(p, sealed)
-	if !ok || man.Seq < h.seq[slot] {
+	if !ok || man.Seq < h.seq {
 		return
 	}
 	switch man.Kind {
@@ -1453,7 +1455,7 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 		if man.Kind == mailbox.KindOff && h.person != "" && h.made.After(man.Made) {
 			return
 		}
-		h.person, h.seq[slot], h.removed = "", man.Seq, h.removed || man.Kind == mailbox.KindRemoved
+		h.person, h.seq, h.removed = "", man.Seq, h.removed || man.Kind == mailbox.KindRemoved
 	case mailbox.KindCopy:
 		person := m.userID(man)
 		switch {
@@ -1461,13 +1463,13 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 		case h.whoami != "" && person != h.whoami:
 			h.person = ""
 		case h.person == person && !h.made.Before(man.Made):
-			h.seq[slot] = man.Seq
+			h.seq = man.Seq
 		default:
 			fetched := man.Made // a copy ages from when its computer made it, or from now if that is later
 			if now.Before(fetched) {
 				fetched = now
 			}
-			h.person, h.slot, h.made, h.fetched, h.seq[slot] = person, slot, man.Made, fetched, man.Seq
+			h.person, h.made, h.fetched, h.seq = person, man.Made, fetched, man.Seq
 			h.old, h.took, h.removed = m.preLost[sha256.Sum256(sealed)], true, false
 		}
 	}
@@ -1501,8 +1503,7 @@ func (m *sim) checkHeld() {
 		}
 		m.read(p)
 		h, slot := m.heldOf(p), slotOf(m.t, p.device)
-		// Until the phones wipe their copies on a new key, one from an old key's slot is exempt, as replaced is.
-		if h.old || h.slot != "" && h.slot != slot || slices.ContainsFunc(m.puts, func(w simPut) bool {
+		if h.old || slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.mode == "busy" && revoking(w.kind) && w.slot == slot && m.clock.now().Sub(w.clock) < mailboxRetry
 		}) {
 			continue
@@ -2086,9 +2087,9 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				continue
 			}
 			switch {
-			case !m.owedRecord(p):
 			case p.replaced:
-				// Its phone took a new key, and reads only that one's slot (rule 1).
+				// Its phone took a new key and wiped its copies (rule 1), so nobody reads this slot.
+			case !m.owedRecord(p):
 			case rebuilding && (m.unsettled[slot] || m.unlearned[slot]):
 				// Its last landing went unlearned, in the round whose settle was lost or with its
 				// answer lost: a revocation in doubt while the ledger rebuilds is left out of the
