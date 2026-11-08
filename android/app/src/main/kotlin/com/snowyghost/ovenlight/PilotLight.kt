@@ -453,9 +453,6 @@ class PilotLightStore(
 
     private val mutableOnHold = MutableStateFlow(false)
 
-    /** This account's held or paused purchases, as the proofs a computer would show for them: what [coverage] leaves out. */
-    private var heldProofs = emptySet<String>()
-
     /** This account's subscription is on hold or in a pause, as Play last said: it covers nothing until it's resumed or the payment is fixed in Google Play. */
     val onHold: StateFlow<Boolean> = mutableOnHold
 
@@ -599,7 +596,7 @@ class PilotLightStore(
 
     /** What covers the owner now, with this account's purchases as Play last said: what every screen reads (see [Companion.coverage]). */
     fun coverage(): Coverage = coverage(
-        mutablePurchase.value, mutableComputers.value, clock(), held = heldProofs,
+        mutablePurchase.value, mutableComputers.value, clock(),
         gone = if (heardNone) ownTokens.map { sum("play:$it") }.toSet() else emptySet(),
     )
 
@@ -777,8 +774,7 @@ class PilotLightStore(
         if (!ownTokens.containsAll(tokens)) ownTokens += tokens
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
-        heldProofs = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { "play:${it.token}" }.toSet()
-        mutableOnHold.value = heldProofs.isNotEmpty()
+        mutableOnHold.value = bought == null && ours.any { it.state == PlayPurchase.State.OnHold }
         mutablePurchase.value = bought
         // One back from an account hold or a pause keeps its token: a computer that refused it
         // hears of it again now. One Play had at its last answer goes at most hourly (see
@@ -1155,20 +1151,19 @@ class PilotLightStore(
 
         /**
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
-         * that the relay takes, bought through another store. While this account's subscription is
-         * on hold or in a pause, a computer showing one of its proofs ([held]) doesn't count. Nor
-         * does one remembered with a purchase in [gone]: this phone's own, once Play's last answer
-         * had none of ours that counts (refunded, lapsed or held), though the computer, asleep say,
-         * hasn't heard. Screens read the store's own [PilotLightStore.coverage], which passes both.
+         * that the relay takes, bought through another store. One holding a purchase in [gone]
+         * doesn't count: this phone's own, once Play's last answer had none of ours that counts
+         * (refunded, lapsed, held or paused), though the computer, asleep or not yet refused by the
+         * relay, still shows it. Screens read the store's own [PilotLightStore.coverage], which
+         * passes [gone] itself.
          */
-        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, held: Set<String>, gone: Set<String> = emptySet()): Coverage = when {
+        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, gone: Set<String>): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
-            computers.values.any { isOn(it) && !lapsed(it, now) && counts(it, held, gone) } -> Coverage.Elsewhere
+            computers.values.any { computer ->
+                isOn(computer) && !lapsed(computer, now) && (computer as PilotLightComputer.Status).status.let { it.purchase ?: it.proof?.let(::sum) } !in gone
+            } -> Coverage.Elsewhere
             else -> Coverage.None
         }
-
-        private fun counts(computer: PilotLightComputer, held: Set<String>, gone: Set<String>) =
-            (computer as? PilotLightComputer.Status)?.status?.let { it.proof !in held && it.purchase !in gone } == true
 
         /**
          * This phone's purchase renews while a computer read this launch holds another store's

@@ -400,7 +400,7 @@ class PilotLightTests {
         }
         assertEquals(setOf("notes.ts.net"), rows.keys)
         assertEquals(emptySet<String>(), store.away.value)
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, store.computerStates.value, wall, held = emptySet()))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, store.computerStates.value, wall, gone = emptySet()))
     }
 
     /** Bought on Play: `play:<token>` goes to each of the owner's computers, then Play hears it was taken, once it's saved for handing on. */
@@ -631,7 +631,7 @@ class PilotLightTests {
         owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
         store.restore(asking = true)
         assertTrue(store.onHold.value)
-        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall, held = emptySet()))
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall, gone = emptySet()))
         assertTrue("Manage still shows", store.boughtOnPlayHere)
         assertTrue(store(FakeComputers()).boughtOnPlayHere)
 
@@ -648,7 +648,7 @@ class PilotLightTests {
         runCurrent()
         assertEquals("not once Play shows it again", 1, managesOpened)
         assertFalse(store.onHold.value)
-        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall, held = emptySet()))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, emptyMap(), wall, gone = emptySet()))
     }
 
     /** A held or paused subscription a computer still answers for with its `play:` proof reads as off everywhere the store's coverage is read: Settings, the launcher's card and the offer. */
@@ -702,7 +702,8 @@ class PilotLightTests {
     /**
      * A purchase of this phone's own, remembered on a computer that doesn't answer this launch,
      * stops covering once Play's answer has none of ours, a refund say, though its expiry is a
-     * year out. One from another store still counts.
+     * year out. So does one a computer still shows this launch, before the relay refuses it. One
+     * from another store still counts.
      */
     @Test
     fun testARefundedOwnPurchaseRememberedOnAnAsleepComputerNoLongerCovers() = runTest {
@@ -718,6 +719,9 @@ class PilotLightTests {
         refunded.opened(emptyList())
         assertEquals(Coverage.None, refunded.coverage())
         assertEquals("at the next launch too", Coverage.None, store(FakeComputers()).coverage())
+        val awake = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = expires)))
+        awake.opened(emptyList())
+        assertEquals("answered this launch", Coverage.None, awake.coverage())
 
         store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = expires))).computersAnswered(emptyList())
         val apple = store(FakeComputers())
@@ -749,7 +753,7 @@ class PilotLightTests {
         store.opened(emptyList())
         assertEquals(Coverage.Own, store.coverage())
         assertTrue(store.isActive)
-        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true))), wall, held = emptySet()))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true))), wall, gone = emptySet()))
     }
 
     /** A purchase that waits for approval, as a family's purchase approval holds one, says so over the plans, with no problem to show. */
@@ -1407,12 +1411,13 @@ class PilotLightTests {
     /**
      * The offer follows its rule whatever happens in between, over the real node, discovery and
      * sharing: this phone's pending or own purchase, else the covered status once any covering
-     * answer is in, fresh or remembered, else the plans, with "Looking for your computer…" while
-     * a read this opening started is out. Each seed scripts every shape's opening, then 200 steps
-     * at random: computers sleep, wake, change their answers and miss probes, the node signs in,
-     * out and fails, the phone goes offline, and Play's answer changes. Each computer has one
-     * read out at a time, nothing shows after Sign Out, `lastLook` moves only with a read, and a
-     * covering computer is read within half a minute of the open screen having cause to look.
+     * answer is in, fresh or remembered, but for this phone's own once Play shows none of ours
+     * bought, else the plans, with "Looking for your computer…" while a read this opening started
+     * is out. Each seed scripts every shape's opening, then 200 steps at random: computers sleep,
+     * wake, change their answers and miss probes, the node signs in, out and fails, the phone
+     * goes offline, and Play's answer changes. Each computer has one read out at a time, nothing
+     * shows after Sign Out, `lastLook` moves only with a read, and a covering computer is read
+     * within half a minute of the open screen having cause to look.
      */
     @Test
     fun testTheOfferKeepsItsRuleThroughAnyOrderOfEvents() {
@@ -1789,31 +1794,30 @@ class PilotLightTests {
     @Test
     fun testWhatThePilotLightScreenOffers() {
         fun status(active: Boolean) = PilotLightComputer.Status(PilotLightStatus.decode("""{"active":$active,"apps":[]}""".toByteArray()))
-        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a" to status(active = true)), wall, held = emptySet()))
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, mapOf("a" to status(active = false), "b" to status(active = true)), wall, held = emptySet()))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a" to status(active = true)), wall, gone = emptySet()))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, mapOf("a" to status(active = false), "b" to status(active = true)), wall, gone = emptySet()))
         assertEquals(
             "a purchase still pending",
-            Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld), wall, held = emptySet()),
+            Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld), wall, gone = emptySet()),
         )
         val lapsed = PilotLightComputer.Status(PilotLightStatus(active = true, expires = wall.minus(Duration.ofDays(4))))
-        assertEquals("past its expiry and the relay's grace", Coverage.None, PilotLightStore.coverage(null, mapOf("a" to lapsed), wall, held = emptySet()))
+        assertEquals("past its expiry and the relay's grace", Coverage.None, PilotLightStore.coverage(null, mapOf("a" to lapsed), wall, gone = emptySet()))
         // Shown on both phones, it names neither store.
         CopyRules.assertNeutral(PilotLightCopy.TWO_SUBSCRIPTIONS)
         for (store in listOf("Google", "Play", "Android", "Apple", "App Store")) assertFalse(PilotLightCopy.TWO_SUBSCRIPTIONS.contains(store))
     }
 
-    /** While this account's subscription is held, a computer showing the held purchase doesn't cover, nor does one remembered with a purchase of this phone's own: another purchase does, from another Google account too. */
+    /** With this phone's own purchase gone, held say, a computer showing it doesn't cover, nor does one remembered with it: another purchase does, from another Google account too. */
     @Test
     fun testAHeldSubscriptionCountsOnlyAnotherPurchase() = runTest {
         fun on(proof: String?, purchase: String? = null) = mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(active = true, proof = proof, expires = wall.plus(Duration.ofDays(30)), purchase = purchase)))
-        val held = setOf("play:t1")
         val gone = setOf(PilotLightStore.sum("play:t1"))
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, on("apple:jws"), wall, held, gone))
-        assertEquals("another Google account's", Coverage.Elsewhere, PilotLightStore.coverage(null, on("play:other"), wall, held, gone))
-        assertEquals("the held one", Coverage.None, PilotLightStore.coverage(null, on("play:t1"), wall, held, gone))
-        assertEquals("remembered", Coverage.None, PilotLightStore.coverage(null, on(null, PilotLightStore.sum("play:t1")), wall, held, gone))
-        assertEquals("remembered, another's", Coverage.Elsewhere, PilotLightStore.coverage(null, on(null, PilotLightStore.sum("play:other")), wall, held, gone))
-        assertEquals("not held", Coverage.Elsewhere, PilotLightStore.coverage(null, on("play:t1"), wall, held = emptySet()))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, on("apple:jws"), wall, gone))
+        assertEquals("another Google account's", Coverage.Elsewhere, PilotLightStore.coverage(null, on("play:other"), wall, gone))
+        assertEquals("the held one", Coverage.None, PilotLightStore.coverage(null, on("play:t1"), wall, gone))
+        assertEquals("remembered", Coverage.None, PilotLightStore.coverage(null, on(null, PilotLightStore.sum("play:t1")), wall, gone))
+        assertEquals("remembered, another's", Coverage.Elsewhere, PilotLightStore.coverage(null, on(null, PilotLightStore.sum("play:other")), wall, gone))
+        assertEquals("not gone", Coverage.Elsewhere, PilotLightStore.coverage(null, on("play:t1"), wall, gone = emptySet()))
     }
 
     /** Held here, with a computer holding another Google account's purchase: Pilot Light reads as on. */
@@ -1850,7 +1854,7 @@ class PilotLightTests {
 
         store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = later))).look(emptyList())
         val remembered = store(FakeComputers().apply { connected = false }).computerStates.value
-        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, remembered, wall, held = emptySet()))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, remembered, wall, gone = emptySet()))
         assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
     }
 
@@ -2457,6 +2461,15 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
     private var signedIn = true
     private var forgotten = false
     private var playSaid: List<PlayPurchase> = emptyList()
+        set(value) {
+            field = value
+            playAnswered = true
+            ownTokens += value.filter { PilotLightStore.PRODUCT in it.products }.map { it.token }
+        }
+
+    /** Play answered at all, and every token of ours it has shown: a `play:` proof with one is this phone's own. */
+    private var playAnswered = false
+    private var ownTokens = emptySet<String>()
     private var open = false
     private var openedAt = 0L
     private var read = false
@@ -2665,7 +2678,9 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
             bought != null -> OfferShown.Own(
                 bought.autoRenewing && heard.values.any { it.active && it.expires?.isAfter(wall) == true && it.proof?.startsWith("apple:") == true },
             )
-            heard.values.any { it.active && it.expires?.plus(Duration.ofDays(3))?.isBefore(wall) != true } || live.isNotEmpty() -> OfferShown.Status
+            heard.values.any {
+                it.active && it.expires?.plus(Duration.ofDays(3))?.isBefore(wall) != true && !(playAnswered && it.proof?.removePrefix("play:") in ownTokens)
+            } || live.isNotEmpty() -> OfferShown.Status
             else -> OfferShown.Plans(out.any { it.get && it.signedIn && it.epoch == epoch && it.started >= openedAt })
         }
     }
