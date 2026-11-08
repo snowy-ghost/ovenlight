@@ -225,10 +225,11 @@ final class PushRegistration: NSObject, ObservableObject {
     /// sealed to the old one (`KeepWarmSession.wipe`), so the relay's set trades the old grant
     /// for the new one in one PUT, never passing through an empty set, and the registration
     /// after the claim takes the new key to the connector. A key the Keychain didn't take goes,
-    /// and the next registration makes one (`due`). Nothing for a host with no key here.
+    /// and the next registration makes one (`due`), as does a saved key that won't open.
+    /// Nothing for a host with no key saved here.
     func renewKey(of app: WebApp, wipe: (_ rekey: () -> Void) async -> Void) async {
         let host = PushKeys.normalized(app.host)
-        guard PushKeys.key(for: host, owner: !app.isShared, create: false) != nil else { return }
+        guard PushKeys.saved(host: host) else { return }
         await wipe {
             if PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
         }

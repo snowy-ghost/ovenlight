@@ -96,6 +96,14 @@ enum PushKeys {
         return (items as? [[String: Any]])?.compactMap(appKey)
     }
 
+    /// Whether a key is saved for `host`, whether or not it opens.
+    static func saved(host: String) -> Bool {
+        var lookup = query(account(host))
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        lookup[kSecReturnAttributes as String] = true
+        return SecItemCopyMatching(lookup as CFDictionary, nil) == errSecSuccess
+    }
+
     /// One app's key, by its account, read alone.
     private static func find(_ account: String) -> AppKey? {
         var lookup = query(account)
