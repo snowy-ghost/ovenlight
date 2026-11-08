@@ -466,8 +466,8 @@ To restore it to a new server:
 
 3. Set up the new server through [step 4](#4-turn-on-automatic-updates), with the same
    username as the old one, since each app runs from its folder's full path.
-4. Type `exit`. Then, on your laptop, in the folder that holds `oven-backup.tar.gz`,
-   unpack the copy on the new server:
+4. Type `exit`. Then, on your laptop (in Git Bash on Windows), in the folder that holds
+   `oven-backup.tar.gz`, unpack the copy on the new server:
 
    ```sh
    ssh pi@oven 'tar xzf -' < oven-backup.tar.gz
