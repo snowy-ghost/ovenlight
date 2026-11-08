@@ -151,6 +151,8 @@ type sim struct {
 	short      time.Time            // the day whose writes ran short of the copies due, until it ends
 	dawn       time.Time            // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
 	paceAt     time.Time            // the pace watch is in
+	top        time.Time            // the latest pace watch reached
+	reentered  bool                 // whether paceAt is one the relay's clock drifted back into
 	landed     bool                 // whether a copy or starter landed in it
 	first      *simSlot             // a slot stale and free to take a copy as the pace began
 	firstAt    time.Time            // its since then
@@ -1421,6 +1423,7 @@ func (m *sim) settle() {
 			!slices.Contains(m.wakesOf(p.phone, 0), base64.StdEncoding.EncodeToString(m.relay.object(slotOf(m.t, p.device)))):
 			m.fail("%s's removed record went in no wake", p.dev.DeviceID)
 		case p.gone >= 0:
+		case ok && man.Kind == mailbox.KindRemoved && m.removedBack(p, m.d.pilot.reg.All()):
 		case !ok || man.Kind != mailbox.KindCopy:
 			m.fail("%s reaches the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
 		case m.userID(man) != m.personOf(p) || len(man.Entries) == 0 || bodyOf(m.t, m.relay, man.Entries[0]) != m.greeting("coach", p.name):
@@ -1513,9 +1516,14 @@ func (m *sim) watch() {
 	day := now.UTC().Truncate(24 * time.Hour)
 	if pace := now.Truncate(mailboxPace); !pace.Equal(m.paceAt) {
 		// No hold while there is room (invariant 1).
-		if s := m.first; s != nil && !jumped && !back && !m.landed && s.since.Equal(m.firstAt) {
+		if s := m.first; s != nil && !jumped && !back && !m.reentered && !m.landed && s.since.Equal(m.firstAt) {
 			m.fail("pace %s, slot %s: stale since %s as the pace began, with the day's writes to cover it, and no copy landed in the pace (invariant 1)",
 				paceName(m.paceAt), s.who, s.since.UTC().Format("15:04:05"))
+		}
+		// The connector stays in the pace it had reached (nowLocked), so the one the clock
+		// drifts back into, and that one again as the clock comes to it, isn't judged.
+		if m.reentered = !pace.After(m.top) && !pace.Before(m.top.Add(-mailboxPace)); !m.reentered {
+			m.top = pace
 		}
 		m.paceAt, m.landed, m.first = pace, false, nil
 	}
@@ -1594,7 +1602,7 @@ func (m *sim) watch() {
 			m.slots[key] = s
 		}
 		s.who, s.guest = p.dev.DeviceID, p.person != ""
-		free := clean && p.gone < 0 && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
+		free := clean && p.gone < 0 && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", wall) // whatever failed there
 		}
@@ -1657,13 +1665,32 @@ func (m *sim) watch() {
 	// Trusting the day (invariant 5): after a day that ran short, a stale slot lands within
 	// 2 paces of the relay's 00:00.
 	if !m.dawn.IsZero() && !now.Before(m.dawn.Add(2*mailboxPace)) {
-		if len(stale) > 0 && !slices.ContainsFunc(m.puts, func(w simPut) bool {
+		// A slot that went stale past the first pace, as one registered then, waits as any does.
+		due := slices.IndexFunc(stale, func(s *simSlot) bool { return !s.since.After(m.dawn.Add(mailboxPace)) })
+		if due >= 0 && !slices.ContainsFunc(m.puts, func(w simPut) bool {
 			return w.kind == mailbox.KindCopy && w.counts && !w.refused && !w.busy && !w.at.Before(m.dawn)
 		}) {
-			m.fail("pace %s, slot %s: the day before ran short, and no copy landed within 2 paces of the relay's 00:00 (invariant 5)", paceName(now), stale[0].who)
+			m.fail("pace %s, slot %s: the day before ran short, and no copy landed within 2 paces of the relay's 00:00 (invariant 5)", paceName(now), stale[due].who)
 		}
 		m.dawn = time.Time{}
 	}
+}
+
+// removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
+// doc's residual: the registration the connector holds is from no later, by the computer's
+// clock, than the removed record that last landed there (it registered again after the
+// clock was set back), until the phone registers again a day on.
+func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
+	i := slices.IndexFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
+	if p.person != "" || m.back <= 0 || i < 0 {
+		return false
+	}
+	for _, w := range slices.Backward(m.puts) {
+		if w.slot == slotOf(m.t, p.device) && w.counts && !w.refused && !w.stale && !w.busy {
+			return w.kind == mailbox.KindRemoved && !regs[i].Updated.After(w.clock)
+		}
+	}
+	return false
 }
 
 // current is whether the phone's slot holds its person's copy as the app answers now.
