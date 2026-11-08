@@ -632,7 +632,8 @@ class MembershipNode(
                 }
                 send(status.event)
                 val outOfMapPoll = mutableState.value == NodeState.Ready && status.backendState == "Running" && status.selfNode?.online == false
-                if (stale.polled(outOfMapPoll, canHear = hearing, now = now())) scope.launch { restartStale("out of its map poll", host = null) }
+                // In front, off any excursion, with a network: only then does the node's silence say anything.
+                if (stale.polled(outOfMapPoll, canHear = canHear() && !pollingPaused(), now = now())) scope.launch { restartStale() }
                 if (isOwner) {
                     watchOwnerLogin(status, node)
                 } else {
@@ -791,8 +792,6 @@ class MembershipNode(
         val fetch = fetch()
         if (mutableState.value != NodeState.Ready || fetch == null) return Reach.Unreachable
         val host = Discovery.normalizedHost(app.host)
-        val asked = now()
-        val hearingAsked = hearing
         val reach = if (isOwner) {
             val manifest = app.startURL.resolve(OvenlightManifest.path)
             if (fetchOrNull(fetch, manifest) != null) Reach.Reached else Reach.Unreachable
@@ -802,29 +801,26 @@ class MembershipNode(
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lastProbeMissed = true
-        if (mutableState.value == NodeState.Ready && stale.probed(host, reach != Reach.Unreachable, isListedOffline(host), hearingAsked && hearing, asked, now())) {
-            restartStale("its computer stopped answering", host)
-        }
         return reach
     }
 
-    /** In front, off any excursion, with a network: only then does a computer's silence, or the node's, say anything. */
-    private val hearing: Boolean get() = canHear() && !pollingPaused()
-
     /** Each time Ovenlight comes back to the front (see [StaleNode]). */
-    fun cameToFront() = stale.cameToFront(now())
+    fun cameToFront() = stale.cameToFront()
 
     /**
      * Restarts a stale node (see [StaleNode]), and logs what its status said as the restart
-     * began, so the next one shows whether the map poll had ended or the path to the computer
-     * had broken.
+     * began, so the next one shows whether the map poll had ended or the path to its computers
+     * had broken: each computer's relay and its last handshake's age as the status was read,
+     * hosts hashed. A refused restart takes no turn.
      */
-    private suspend fun restartStale(why: String, host: String?) {
-        val node = node
-        val signs = node?.let { withContext(io) { runCatching { it.statusJSON() }.getOrNull() } }?.let(StaleSigns::decode)
+    private suspend fun restartStale() {
+        val signs = node?.let { withContext(io) { runCatching { it.statusJSON() }.getOrNull() } }?.let(StaleSigns::decode) ?: StaleSigns()
+        val read = Instant.now()
+        val hosts = probeHosts
         if (!restart()) return
-        stale.restarted(host, now())
-        log("$id: ${(signs ?: StaleSigns()).describe(why, host, Instant.now())}, restarted the node")
+        stale.restarted(now())
+        log("$id: stale, out of its map poll, restarted the node. ${signs.mapPoll()}")
+        for (host in hosts) log("$id: ${signs.computer(host, read)}")
     }
 
     /** A whoami's person ID and name, for [onPersonID] before whatever asked goes on. */
@@ -1411,69 +1407,36 @@ class GuestSilence {
 }
 
 /**
- * A ready node that may hold a stale view of its network: a computer that moved while Ovenlight
- * was away, or a map poll that ended and hasn't come back, which only a restart cures. Nothing in
- * the node's status tells stale from off, so the restarts are bounded: one per app host per stay
- * in front, until it answers, and one per node every [spacing]. Only what the phone could hear
- * counts: a probe asked in this stay in front that could hear from its ask to its end, and a
- * poll that could hear. An asleep computer that a live poll lists offline never restarts one.
- * Times are in milliseconds.
+ * A ready node out of its map poll, which only a restart cures: one that ended and hasn't come
+ * back, leaving its computers listed as they were. Nothing in the node's status tells that from
+ * a slow return, so the restarts are bounded: a minute out of the poll, only while Ovenlight is
+ * in front with a network, and one per node every [spacing], counted from a restart that ran.
+ * Times are in milliseconds on the node's monotonic clock.
  */
 class StaleNode {
-    private class Misses(val since: Long, var last: Long)
-
     private var lastRestart: Long? = null
-    private var frontSince = Long.MIN_VALUE
-    private val misses = mutableMapOf<String, Misses>()
-    private val tried = mutableSetOf<String>()
     private var outOfPoll = 0
-
-    /**
-     * Records a probe of [host] asked at [asked]; true when the node should restart. Misses count
-     * only in a row: an ask more than [missLimit] after the last miss starts over.
-     */
-    fun probed(host: String, answered: Boolean, listedOffline: Boolean, canHear: Boolean, asked: Long, now: Long): Boolean {
-        if (answered) tried -= host
-        if (answered || listedOffline || !canHear || asked < frontSince) {
-            misses -= host
-            return false
-        }
-        val run = misses[host]?.takeIf { asked - it.last <= missLimit } ?: Misses(since = asked, last = now)
-        run.last = now
-        misses[host] = run
-        return now - run.since >= missLimit && host !in tried && mayRestart(now)
-    }
 
     /** Records a poll of a ready node; true when the node should restart. */
     fun polled(outOfMapPoll: Boolean, canHear: Boolean, now: Long): Boolean {
         outOfPoll = if (outOfMapPoll && canHear) outOfPoll + 1 else 0
-        return outOfPoll >= outOfPollLimit && mayRestart(now)
+        return outOfPoll >= outOfPollLimit && lastRestart.let { it == null || now - it >= spacing }
     }
 
-    /** A restart [probed] or [polled] asked for ran: the next waits [spacing], and [host] its answer or a return to the front. */
-    fun restarted(host: String?, now: Long) {
+    /** A restart [polled] asked for ran: the next waits [spacing]. */
+    fun restarted(now: Long) {
         lastRestart = now
-        host?.let { tried += it }
     }
 
-    fun cameToFront(now: Long) {
-        frontSince = now
-        tried.clear()
-        misses.clear()
+    fun cameToFront() {
         outOfPoll = 0
     }
 
     fun nodeStarted() {
-        misses.clear()
         outOfPoll = 0
     }
 
-    private fun mayRestart(now: Long): Boolean = lastRestart?.let { now - it >= spacing } ?: true
-
     companion object {
-        /** A host missing every probe this long restarts the node: under the gate's 10 s [AppLoadGate.reachTimeout], which waits for the restart rather than giving up. */
-        const val missLimit = 8_000L
-
         /** Polls in a row out of the map poll, a minute at the ready node's poll of 10 seconds. */
         const val outOfPollLimit = 6
         const val spacing = 600_000L
@@ -1495,13 +1458,14 @@ data class StaleSigns(
         @SerialName("LastHandshake") val lastHandshake: String = "",
     )
 
-    /** What a restart for [why] logs: whether the node was in its map poll, its health warnings, and [host]'s relay and handshake, the host hashed. */
-    fun describe(why: String, host: String?, now: Instant): String {
-        val peer = host?.let { host -> peers.values.firstOrNull { Discovery.normalizedHost(it.dnsName) == host } }
+    /** Whether the node was in its map poll, and its health warnings. */
+    fun mapPoll(): String = "In its map poll: ${self?.online ?: false}, health warnings: ${health.size}"
+
+    /** [host]'s relay and last handshake, the host hashed. */
+    fun computer(host: String, now: Instant): String {
+        val peer = peers.values.firstOrNull { Discovery.normalizedHost(it.dnsName) == host }
         val handshake = age(peer?.lastHandshake, now)?.let { "$it s ago" } ?: "none"
-        val computer = host?.let { CopyManifest.sha256(it.toByteArray()).take(12) } ?: "-"
-        return "stale, $why. In its map poll: ${self?.online ?: false}, health warnings: ${health.size}, " +
-            "computer $computer: relay ${peer?.relay?.ifEmpty { null } ?: "-"}, handshake $handshake"
+        return "computer ${CopyManifest.sha256(host.toByteArray()).take(12)}: relay ${peer?.relay?.ifEmpty { null } ?: "-"}, handshake $handshake"
     }
 
     companion object {

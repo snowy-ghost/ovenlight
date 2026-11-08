@@ -1300,11 +1300,11 @@ class NodeManagerTests {
     private val recipesApp = WebApp(name = "Recipe Box", startURL = URI("https://recipes.tailabc123.ts.net/"))
 
     /**
-     * The owner's node and a guest's, each ready, in front, with the recipes computer listed
-     * [listedOnline], and nothing answering from then on.
+     * The owner's node and a guest's, each ready, in front, in their map poll, with the recipes
+     * computer listed online, and nothing answering from then on.
      */
-    private suspend fun TestScope.readyNodes(clients: FakeClients, nodes: NodeManager, preferences: KeyValueStore, listedOnline: Boolean): List<MembershipNode> {
-        val recipes = """"k1":{"HostName":"recipes","DNSName":"recipes.tailabc123.ts.net.","OS":"linux","Online":$listedOnline,"UserID":1}"""
+    private suspend fun TestScope.readyNodes(clients: FakeClients, nodes: NodeManager, preferences: KeyValueStore): List<MembershipNode> {
+        val recipes = """"k1":{"HostName":"recipes","DNSName":"recipes.tailabc123.ts.net.","OS":"linux","Online":true,"UserID":1}"""
         val invite = InviteLink.parse(
             URI(
                 "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=recipes.tailabc123.ts.net" +
@@ -1328,55 +1328,50 @@ class NodeManagerTests {
     }
 
     /**
-     * A ready node whose computer, listed online, misses every probe for 8 seconds restarts
-     * before the gate's 10 seconds give up on the app, the owner's and a guest's. Away from the
-     * front the same misses restart nothing.
+     * A computer that doesn't answer, asleep while a live map poll still lists it online, as Keep
+     * Warm's openings meet it, restarts no node for ten minutes of misses, the owner's or a guest's.
      */
-    @Test
-    fun testAReadyNodeThatCantReachAHostRestartsBeforeTheGateGivesUp() = runTest {
-        val clients = FakeClients()
-        val preferences = MemoryStore()
-        val nodes = manager(clients, preferences)
-        for (node in readyNodes(clients, nodes, preferences, listedOnline = true)) {
-            nodes.pollingPaused = true
-            repeat(3) {
-                node.canReach(recipesApp)
-                advanceTimeBy(8_000)
-            }
-            assertEquals("${node.id}: restarted in the background", NodeState.Ready, node.state.value)
-            // A probe asked away from the front that ends back in it says nothing either.
-            val held = CompletableDeferred<Unit>()
-            clients.beforeAnswer = { held.await() }
-            val probe = async { node.canReach(recipesApp) }
-            runCurrent()
-            nodes.pollingPaused = false
-            advanceTimeBy(8_000)
-            held.complete(Unit)
-            assertEquals(Reach.Unreachable, probe.await())
-            clients.beforeAnswer = {}
-            assertEquals("${node.id}: restarted for a probe asked in the background", NodeState.Ready, node.state.value)
-            assertEquals(Reach.Unreachable, node.canReach(recipesApp))
-            assertEquals("${node.id}: restarted at the first miss", NodeState.Ready, node.state.value)
-            advanceTimeBy(8_000)
-            node.canReach(recipesApp)
-            assertNotEquals("${node.id}: never restarted", NodeState.Ready, node.state.value)
-            assertEquals("${node.id}: one restart", 2, clients.nodes.count { it.id == node.id })
-        }
-    }
-
-    /** The same nodes with their computer listed offline by a live poll, asleep, restart for none of ten minutes of misses. */
     @Test
     fun testAReadyNodeLeavesAnAsleepComputerAlone() = runTest {
         val clients = FakeClients()
         val preferences = MemoryStore()
         val nodes = manager(clients, preferences)
-        for (node in readyNodes(clients, nodes, preferences, listedOnline = false)) {
+        for (node in readyNodes(clients, nodes, preferences)) {
             repeat(121) {
-                node.canReach(recipesApp)
+                assertEquals(Reach.Unreachable, node.canReach(recipesApp))
                 advanceTimeBy(5_000)
             }
             assertEquals("${node.id}: restarted for an asleep computer", NodeState.Ready, node.state.value)
             assertEquals(1, clients.nodes.count { it.id == node.id })
         }
+    }
+
+    /**
+     * A restart refused, as during a Sign Out, takes no turn: the next poll out of the map poll
+     * restarts the node.
+     */
+    @Test
+    fun testARefusedStaleRestartKeepsItsSlot() = runTest {
+        val stale = StaleNode()
+        for (second in 10..50 step 10) assertFalse(stale.polled(outOfMapPoll = true, canHear = true, now = second * 1_000L))
+        assertTrue(stale.polled(outOfMapPoll = true, canHear = true, now = 60_000))
+        assertTrue("a refused restart took a turn", stale.polled(outOfMapPoll = true, canHear = true, now = 70_000))
+
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        clients.respond = { FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) }
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf.replace("\"Online\":true", "\"Online\":false"))
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        advanceTimeBy(70_000)
+        assertEquals("restarted during a Sign Out", NodeState.Ready, nodes.owner.state.value)
+        assertEquals(1, clients.nodes.size)
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, false)
+        advanceTimeBy(10_000)
+        assertEquals("the refused restart kept its turn", 2, clients.nodes.size)
     }
 }

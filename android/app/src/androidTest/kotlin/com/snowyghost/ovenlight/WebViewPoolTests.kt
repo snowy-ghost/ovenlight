@@ -98,18 +98,15 @@ class WebViewPoolTests {
             withTimeout(30_000) { WebViewSetup.ready() }
         },
     )
-        build()
-    }
-
-    /** The test's nodes, on the clock [now], and its pool. */
-    private fun build(now: () -> Long = System::currentTimeMillis) = onMain {
-        nodes = NodeManager(
-            clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
-            scope, Dispatchers.IO, now, {},
-        )
-        pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
-        // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
-        pool.guests = GuestManager(nodes, OvenlightApp.model.registry, Router(), scope, SystemClock::uptimeMillis, log = {})
+        onMain {
+            nodes = NodeManager(
+                clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+                scope, Dispatchers.IO, System::currentTimeMillis, {},
+            )
+            pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
+            // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
+            pool.guests = GuestManager(nodes, OvenlightApp.model.registry, Router(), scope, SystemClock::uptimeMillis, log = {})
+        }
     }
 
     /** Apps with a copy (see [recipes]). */
@@ -1014,39 +1011,49 @@ class WebViewPoolTests {
     private fun appDown() = WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", mapOf(ConnectorError.header to "unavailable", "Cache-Control" to "no-store"), "unavailable".byteInputStream())
 
     /**
-     * A stale node, its computer listed online and missing every probe, restarts before the
-     * gate's 10 seconds give up, Connecting all the while, and the app opens through the fresh
-     * node with no Try Again.
+     * A computer listed offline by a map poll that ended: the node, out of its poll for a minute
+     * in front, restarts, and the app behind Can't Reach opens through the fresh node with no
+     * Try Again.
      */
     @Test
-    fun testAStaleNodeOpensTheAppOnceRestarted() {
-        // Four times the gate's clock: the node's 8 seconds pass in 2.
-        val opened = System.currentTimeMillis()
-        build(now = { opened + (System.currentTimeMillis() - opened) * 4 })
-        // An app with no copy, whose page would say it can't reach the computer.
+    fun testAComputerListedOffByAStaleMapOpensOnceTheNodeRestarts() {
+        // An app with no copy, whose page says it can't reach the computer.
         val app = WebApp(name = "Recipe Box", startURL = URI("https://laptop.tailabc123.ts.net/"))
         val answering = AtomicBoolean(true)
-        val reachable = { answering.get() }
         onMain {
             clients.status[Membership.ownerID] = status(
                 "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
                 peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":true,"UserID":1}""",
             )
-            clients.respond = { if (reachable()) FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) else null }
+            clients.respond = { if (answering.get()) FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) else null }
             nodes.rememberOwnerSuffix("tailabc123.ts.net")
             nodes.enableOwner()
         }
         waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        // The map poll ends, and the node goes on listing the computer as it last was: offline.
         answering.set(false)
-        val page = open(app, reachable = reachable) { live() }
-        val gates = onMain { mutableListOf<AppLoadGate>().also { gates -> scope.launch { page.gate.collect { gates += it } } } }
-        waitFor("the stale node restarted", millis = 8_000) { onMain { nodes.owner.state.value != NodeState.Ready } }
-        assertTrue("${onMain { page.gate.value }} before the restart", onMain { page.gate.value.headsForLive })
-        // The fresh node starts, and comes up as one that reaches the computer.
-        waitFor("the fresh node started") { onMain { clients.nodes.size == 2 && nodes.owner.isRunning } }
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":false,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":false,"UserID":1}""",
+            )
+        }
+        waitFor("the stale listing", millis = 15_000) { onMain { nodes.owner.isListedOffline(app.host) } }
+        // On screen, where Can't Reach shows.
+        val page = onMain {
+            pool.page(app).apply { testAnswers = { live() } }.also { pool.onScreen = app.id }
+        }
+        waitFor("Can't Reach at once", millis = 5_000) { onMain { page.gate.value == AppLoadGate.Unreachable } }
+        waitFor("the stale node restarted", millis = 80_000) { onMain { clients.nodes.size == 2 } }
+        // The fresh node comes up with its computer listed and answering.
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":true,"UserID":1}""",
+            )
+        }
         answering.set(true)
-        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
-        assertFalse("Try Again showed: ${onMain { gates.toList() }}", onMain { AppLoadGate.Unreachable in gates })
+        waitFor("the live page", millis = 20_000) { onMain { page.hasLoadedOnce.value } }
     }
 
     /**

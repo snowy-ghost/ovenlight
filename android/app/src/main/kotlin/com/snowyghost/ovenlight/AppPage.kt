@@ -598,8 +598,7 @@ class AppPage(
                     }
                     Reach.Unreachable -> Unit
                 }
-                // A stale node restarts before this (StaleNode): its app waits for the fresh one.
-                if (node.state.value == NodeState.Ready && since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUpForCopy()
+                if (since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUpForCopy()
                 delay(1_000)
             } else {
                 advance(AppLoadGate.Event.NodeNotReady)
@@ -1128,7 +1127,7 @@ class AppPage(
                     LiveLook.Probe -> {
                         val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
                         if (node.canReach(app) != Reach.Unreachable) return@launch
-                        if (node.state.value == NodeState.Ready && since.elapsedNow() >= AppLoadGate.reachTimeout) break
+                        if (since.elapsedNow() >= AppLoadGate.reachTimeout) break
                     }
                     LiveLook.Wait -> {
                         probingSince = null
