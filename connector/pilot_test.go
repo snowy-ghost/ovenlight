@@ -71,6 +71,10 @@ type fakeRelay struct {
 	// refusePut, when set, refuses each box PUT it answers an error for, by name and the
 	// object it carries.
 	refusePut func(name string, object []byte) *push.Error
+	// refuseAdmitted, when set, refuses each box PUT the relay admitted it answers an error
+	// for, by name, after the admission charged the day's write, as the relay's box answers
+	// busy (relay src/index.ts, store: admit, then reserve).
+	refuseAdmitted func(name string) *push.Error
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
 	// lose, when set, stores each box PUT and then cuts the connection, as when the
@@ -207,6 +211,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				left, relayDay, computers = max(writes-f.wrote[day], 0), day.Unix()/86_400, len(f.writers[day])
 				if past {
 					left = 0
+				}
+				if f.refuseAdmitted != nil {
+					e = f.refuseAdmitted(strings.TrimPrefix(r.URL.Path, "/v1/box/"))
 				}
 			}
 		}

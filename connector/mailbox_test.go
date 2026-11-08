@@ -7892,6 +7892,38 @@ func TestMailboxBudgetSendsACopyNeedingMostOfTheWritesLeft(t *testing.T) {
 	}
 }
 
+// The relay charges a box PUT's write before its box answers busy (relay src/index.ts:
+// admit, then store), and the busy answer says nothing of the writes left: the connector
+// charges it the same, so the writes it reckons left stay the relay's.
+func TestMailboxBusyCopyIsChargedAsTheRelayCountsIt(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 1_000)
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	slot, busy := slotOf(t, owner.device), 0
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if name != slot {
+			return nil
+		}
+		busy++
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxPace)
+	box := s.d.pilot.box
+	box.mu.Lock()
+	left := box.writes.Left
+	box.mu.Unlock()
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if busy == 0 {
+		t.Fatal("the owner's copy didn't go")
+	}
+	if want := s.relay.writes - s.relay.wrote[day]; left != want {
+		t.Errorf("after a busy answer the connector reckons %d writes left, the relay %d", left, want)
+	}
+}
+
 // Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
 // one whose last copy is oldest, so a short day goes round the guests.
 func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {

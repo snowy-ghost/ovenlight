@@ -161,6 +161,7 @@ type simPut struct {
 	cost, left            int
 	counts, refused, kept bool
 	stale                 bool // refused for its seq
+	busy                  bool // answered busy: charged the day's write, landed nothing, said nothing of the day
 	lost                  bool // refused for a seq the relay held from before a ledger lost it
 	again                 bool // the at-once resend of a manifest the relay just refused stale
 	copy                  int  // the copy it is a write of (see copyID)
@@ -761,8 +762,17 @@ func (m *sim) setRelay(mode string) {
 	if day := m.relayNow().UTC().Truncate(24 * time.Hour); was == "spent" && mode != "spent" && m.relay.wrote != nil {
 		m.relay.wrote[day] = max(m.relay.wrote[day], m.relay.writes)
 	}
-	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent = nil, m.gate(mode), false, 0, nil
+	m.relay.refuse, m.relay.refuseFor, m.relay.lose, m.relay.room, m.relay.spent, m.relay.refuseAdmitted = nil, m.gate(mode), false, 0, nil, nil
 	switch mode {
+	case "busy":
+		// The relay admits a PUT, charging the day's write, before its box answers busy
+		// (relay src/index.ts, store), so a busy PUT spends a write and lands nothing.
+		m.relay.refuseAdmitted = func(name string) *push.Error {
+			if kind, _, _ := strings.Cut(name, "/"); kind == push.BoxManifest || kind == push.BoxStarter {
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+			}
+			return nil
+		}
 	case "down":
 		m.relay.refuse = &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
 	case "lose":
@@ -1002,7 +1012,7 @@ func (m *sim) put(name, proof string, object []byte) {
 		m.bodies, m.retry = m.bodies+1, ""
 	}
 	kept := (strings.HasPrefix(name, push.BoxManifest+"/") || strings.HasPrefix(name, push.BoxStarter+"/")) && len(object) <= 1<<10
-	w.counts = m.mode == "" || m.mode == "full" || m.mode == "lose" || m.mode == "spent" && kept
+	w.counts = m.mode == "" || m.mode == "full" || m.mode == "lose" || m.mode == "busy" || m.mode == "spent" && kept
 	if m.mode == "spent" {
 		w.left = 0 // a spent day answers a kept revocation none left
 	}
@@ -1042,9 +1052,14 @@ func (m *sim) put(name, proof string, object []byte) {
 			m.probed[day] = true
 		}
 	}
-	answered := w.counts && !w.refused && !w.stale && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
+	w.busy = m.mode == "busy" && w.slot != "" && !w.refused
+	answered := w.counts && !w.refused && !w.stale && !w.busy && m.mode != "lose" && !(m.mode == "full" && w.kind == "body" && len(object) > 1)
 	if answered {
 		m.reading = simReading{day: day, left: max(w.left-1, 0), ok: true}
+	}
+	// A busy answer says nothing of the day, and the connector charges it as the write it was.
+	if w.busy && m.reading.ok && m.reading.day.Equal(day) {
+		m.reading.left = max(m.reading.left-1, 0)
 	}
 	// One probe a relay day while the ledger lasts (the probe invariant): a copy or starter
 	// that goes with no word of the day's writes left, beyond one for each restart without
@@ -1366,7 +1381,7 @@ func (m *sim) watch() {
 		m.paceAt, m.landed, m.first = pace, false, nil
 	}
 	for _, w := range m.puts[m.watched:] {
-		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused {
+		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.busy {
 			continue
 		}
 		if w.stale {
@@ -1504,7 +1519,7 @@ func (m *sim) watch() {
 	// 2 paces of the relay's 00:00.
 	if !m.dawn.IsZero() && !now.Before(m.dawn.Add(2*mailboxPace)) {
 		if len(stale) > 0 && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.kind == mailbox.KindCopy && w.counts && !w.refused && !w.at.Before(m.dawn)
+			return w.kind == mailbox.KindCopy && w.counts && !w.refused && !w.busy && !w.at.Before(m.dawn)
 		}) {
 			m.fail("pace %s, slot %s: the day before ran short, and no copy landed within 2 paces of the relay's 00:00 (invariant 5)", paceName(now), stale[0].who)
 		}
@@ -1621,9 +1636,6 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 	return func(path string) *push.Error {
 		if mode == "cut" {
 			return errCut
-		}
-		if kind, _, _ := strings.Cut(strings.TrimPrefix(path, "/v1/box/"), "/"); mode == "busy" && (kind == push.BoxManifest || kind == push.BoxStarter) {
-			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 		}
 		f := m.relay
 		c := f.requests[len(f.requests)-1]
