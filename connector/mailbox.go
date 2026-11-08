@@ -1739,7 +1739,13 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	man := t.man
 	man.Seq = seq
 	if man.Made.IsZero() {
-		man.Made = r.now.UTC().Truncate(time.Second)
+		made := r.now
+		// Both phones refuse an off made before the copy they hold, as it came: the relay's
+		// clock, which a wall clock set back since doesn't move, keeps a revocation after it.
+		if relayNow := r.d.pilot.relayTime(r.now); t.revocation() && relayNow.After(made) {
+			made = relayNow
+		}
+		man.Made = made.UTC().Truncate(time.Second)
 	}
 	plain, err := push.Marshal(man)
 	if err != nil {

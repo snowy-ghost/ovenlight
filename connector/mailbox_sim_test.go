@@ -2212,6 +2212,38 @@ func TestMailboxSimulatorRevocationAnswerLostWhileRebuilding(t *testing.T) {
 	m.settle()
 }
 
+// A guest's copy lands, the computer's clock goes back 10 minutes, and Keep Warm goes off.
+// The off made on the computer's clock now would be older than the copy the phone holds,
+// which both phones refuse, so the phone that reads its slot must still wipe the copy.
+func TestMailboxSimulatorOffAfterClockSetBack(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	m.read(g)
+	if h := m.heldOf(g); h.person != m.personOf(g) {
+		t.Fatalf("setup: the guest's phone holds %q's copy, want %q's: %v", h.person, m.personOf(g), m.did)
+	}
+	m.note("clock set back")
+	m.mu.Lock()
+	m.back += 10 * time.Minute
+	m.mu.Unlock()
+	m.clock.step(-10 * time.Minute)
+	m.setKeepWarm(keepWarmOff)
+	m.live(mailboxRetry)
+	if kind, off := m.holdsOff(g); !off {
+		t.Fatalf("setup: the guest's slot holds %q, want off: %v", kind, m.did)
+	}
+	m.read(g)
+	if h := m.heldOf(g); h.person != "" {
+		t.Errorf("the guest's phone refused its slot's off and holds %q's copy (made %v), with Keep Warm off", h.person, h.made)
+	}
+}
+
 // A ledger lost while an app's node is down: the connector's rebuild finishes without
 // that node's slots, so an index may drop them or the bodies their copies name, but none
 // that a slot of a node that's up names (the index invariant). Once the node is back, its
