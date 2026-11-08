@@ -8633,6 +8633,46 @@ func TestMailboxBudgetSpentDayStillFindsAnOff(t *testing.T) {
 	}
 }
 
+// So does a spent day for a person whose slot went unnamed, its phone registered again:
+// the phone may still hold their copy, so the build at the pace finds the app's refusal
+// and the off goes the same day.
+func TestMailboxBudgetSpentDayStillFindsAnOffOverAnUnnamedSlot(t *testing.T) {
+	s, _, phones, _ := shortDay(t, 60, "Sam")
+	sam := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG0", DeviceName: "guest-0-iphone"}
+	slot := slotOf(t, phones[0].device)
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != sam.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: Sam's slot isn't unnamed: %+v", got)
+	}
+	day := s.clock.now().UTC().Truncate(24 * time.Hour)
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[day]
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(0)
+	if got := s.d.pilotView().Copies; got != copiesWaiting {
+		t.Fatalf("setup: copies %q after the day's writes were spent", got)
+	}
+	if rec := s.send("coach", sam, http.MethodPost, pushPath, phones[0].device.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: registering again: %d", rec.Code)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(2*mailboxPace + 5*time.Minute)
+	if s.relay.object(slot) == nil {
+		t.Fatal("the app refused Sam on a spent day, but the slot whose phone may hold Sam's copy holds nothing")
+	}
+	if got := s.manifest(phones[0]).Kind; got != mailbox.KindOff {
+		t.Errorf("Sam's unnamed slot once the app refused Sam on a spent day: %s", got)
+	}
+}
+
 // A copy whose bodies upload slowly counts in its phone's pace from when it lands, not
 // from its round's start, so the next waits a full pace from the landing.
 func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
