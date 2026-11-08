@@ -126,8 +126,9 @@ names carry no version, so the latest release keeps the same URLs. It builds wit
 version on `connector/go.mod`'s `go` line (through `GOTOOLCHAIN`), as CI does, and with
 the tags in `connector/build-tags`, which the install scripts build from source with too.
 Unless `--unsigned`, it builds only a clean `HEAD` (no changes or untracked files) that is
-on `origin/master`, and checks with `go version -m` that each binary carries that commit.
-Run it in a clone: go1.26 stamps no commit in a git worktree.
+on `origin/master`, checks with `go version -m` that each binary carries that commit, and
+refuses one that `govulncheck` finds calling vulnerable code. Run it in a clone: go1.26
+stamps no commit in a git worktree.
 
 Notarization uses an App Store Connect API key, named by the environment variables
 `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_PATH`. Over SSH, unlock the login keychain
