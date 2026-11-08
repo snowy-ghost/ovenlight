@@ -75,7 +75,7 @@ type sim struct {
 	did     []string           // each step, for a failure's report
 	failing map[string][]byte  // state files that can't be saved, each with what it held as last saved
 	denied  map[string]*device // the slots of phones whose registration was answered with an error
-	mode    string             // the relay's failure: "", "down", "cut", "lose", "full" or "spent"
+	mode    string             // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
 	keep    string             // the app's Keep Warm
 	refused string             // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration      // how far the clock was set back in all: real time is the clock's plus this
@@ -219,7 +219,7 @@ func (m *sim) step() {
 	case k == 11:
 		m.disk("push.json")
 	case k < 14:
-		m.setRelay([]string{"", "", "down", "cut", "lose", "full", "spent"}[m.rng.IntN(7)])
+		m.setRelay([]string{"", "", "down", "cut", "lose", "full", "spent", "busy"}[m.rng.IntN(8)])
 	case k == 14:
 		m.restart(m.rng.IntN(3) == 0)
 	case k == 15:
@@ -1608,14 +1608,18 @@ func (m *sim) paced() {
 	}
 }
 
-// gate is the relay's refuseFor in mode: a cut breaks every request, and an index the
-// relay would apply must keep every body a manifest it keeps names and, while the ledger
-// rebuilds, every live slot that landed since (the index invariant).
-// It runs under the relay's lock, with the request last in its log.
+// gate is the relay's refuseFor in mode: a cut breaks every request, busy answers each
+// manifest and starter PUT 503 busy and writes nothing, as when the relay holds its name
+// mid-write, and an index the relay would apply must keep every body a manifest it keeps
+// names and, while the ledger rebuilds, every live slot that landed since (the index
+// invariant). It runs under the relay's lock, with the request last in its log.
 func (m *sim) gate(mode string) func(string) *push.Error {
 	return func(path string) *push.Error {
 		if mode == "cut" {
 			return errCut
+		}
+		if kind, _, _ := strings.Cut(strings.TrimPrefix(path, "/v1/box/"), "/"); mode == "busy" && (kind == push.BoxManifest || kind == push.BoxStarter) {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
 		}
 		f := m.relay
 		c := f.requests[len(f.requests)-1]
