@@ -119,6 +119,25 @@ enum PushKeys {
         key.publicKey.rawRepresentation.base64EncodedString()
     }
 
+    /// The host's key made anew in one step, as a fresh invite to its app makes it, so the
+    /// host is never left without one. Nil when the Keychain didn't take it.
+    static func replace(host: String, owner: Bool, muted: Bool) -> Curve25519.KeyAgreement.PrivateKey? {
+        #if DEBUG
+        if replacing?(normalized(host)) == false { return nil }
+        #endif
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let status = SecItemUpdate(query(account(host)) as CFDictionary, [kSecValueData as String: key.rawRepresentation,
+                                                                         kSecAttrLabel as String: owner ? ownerLabel : "",
+                                                                         kSecAttrComment as String: muted ? mutedComment : ""] as CFDictionary)
+        return status == errSecSuccess ? key : nil
+    }
+
+    #if DEBUG
+    /// For tests: runs as a host's key is about to be made anew (`replace`), which fails when
+    /// it returns false.
+    nonisolated(unsafe) static var replacing: ((String) -> Bool)?
+    #endif
+
     /// An app removed from Ovenlight: what its connector still sends no longer opens.
     static func delete(host: String) { delete(account: account(host)) }
 

@@ -738,17 +738,22 @@ final class GuestManager: ObservableObject {
     }
 
     /// The connector took the claim: its app is added, and the claim goes once the app is saved.
-    /// Until then it stays for Try Again, which the connector takes again from this device.
+    /// Until then it stays for Try Again, which the connector takes again from this device. An
+    /// app already here, not a starter, gets a fresh push key before the claim goes, so a stop
+    /// before its key was made anew leaves the claim to make it (`renewKey`).
     func claimed(_ inviteID: String, in membershipID: String, _ response: ClaimResponse, node: MembershipNode) async {
         guard let invite = pendingInvite(inviteID, in: membershipID) else { return }
         let (owner, appName, slug) = response.names(for: invite)
         guard let registry, !registry.isShared(invite.host, outside: membershipID) else {
             return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
         }
+        let host = Discovery.normalizedHost(invite.host)
+        let here = registry.apps.contains { !$0.isStarter && $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host }
         // A starter app for the host, whichever invite opened it, is the one returned.
         guard let app = registry.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner) else {
             return await fail(inviteID, in: membershipID, .network, node: node)
         }
+        if here { await renewKey(of: app, among: registry.apps) }
         store.update(membershipID) {
             $0.pendingClaims.removeAll { $0.invite.invite == inviteID }
             $0.ownerName = owner
@@ -757,6 +762,16 @@ final class GuestManager: ObservableObject {
         log.notice("claimed \(invite.host, privacy: .private(mask: .hash))")
         phases[inviteID] = .joined(app.id)
         await node.rediscover()
+    }
+
+    /// Makes the push key of `app`'s host anew (`PushRegistration.renewKey`) once the copies of
+    /// every app at the host are gone, since the key is the host's (`KeepWarmSession.wipe`).
+    private func renewKey(of app: WebApp, among apps: [WebApp]) async {
+        let host = Discovery.normalizedHost(app.host)
+        let sharing = apps.filter { !$0.isStarter && Discovery.normalizedHost($0.host) == host }
+        await PushRegistration.shared.renewKey(of: app) { rekey in
+            await KeepWarmSession.wipe(sharing, in: mailbox, close: { _ = closePages(of: $0) }, makeSession: nodes.copySession(for:), rekey: rekey)
+        }
     }
 
     /// Adds the app from the invite's starter copy, when its connector left one in the

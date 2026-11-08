@@ -219,15 +219,19 @@ final class PushRegistration: NSObject, ObservableObject {
         syncRelay()
     }
 
-    /// A fresh invite to an app already listed (`AppRegistry.addShared`): its key is made
-    /// anew in one step, so the relay's set trades the old grant for the new one in one PUT,
-    /// never passing through an empty set, and the registration after the claim takes the new
-    /// key to the connector.
-    func renewKey(of app: WebApp) {
+    /// A fresh invite to an app already listed (`GuestManager.claimed`): a record sealed to its
+    /// key, from before the owner removed this person and invited them back, then opens
+    /// nowhere. The key is made anew in one step, inside `wipe`, which first deletes the copies
+    /// sealed to the old one (`KeepWarmSession.wipe`), so the relay's set trades the old grant
+    /// for the new one in one PUT, never passing through an empty set, and the registration
+    /// after the claim takes the new key to the connector. A key the Keychain didn't take goes,
+    /// and the next registration makes one (`due`). Nothing for a host with no key here.
+    func renewKey(of app: WebApp, wipe: (_ rekey: () -> Void) async -> Void) async {
         let host = PushKeys.normalized(app.host)
         guard PushKeys.key(for: host, owner: !app.isShared, create: false) != nil else { return }
-        PushKeys.delete(host: host)
-        _ = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true)
+        await wipe {
+            if PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
+        }
         syncRelay()
     }
 
@@ -520,7 +524,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// answer said it has Pilot Light: it's one for the whole iPhone, so owners comparing what
     /// their computers keep could otherwise tie its apps together. It goes with the app's grant,
     /// once the relay holds that (`address(for:)`), which it's sent if it doesn't, as for a key
-    /// made anew under a host already known (`AppRegistry.addShared`). Due each time Ovenlight
+    /// made anew under a host already known (`renewKey`). Due each time Ovenlight
     /// comes to the front and again whenever it changes, as when the relay takes the grant.
     /// Nil while none is due.
     /// None while the binding can't be trusted, as one without its address would clear the
