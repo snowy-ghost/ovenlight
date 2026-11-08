@@ -13,12 +13,16 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
+// command is where a command starts: a line or a separator, then any variables set for
+// it and the words that run what follows.
+const command = `(?:^|[|&;(]\s*)(?:(?:\w+=\S*|time|env|exec|nohup)\s+)*`
+
 var (
 	shells      = map[string]bool{"sh": true, "bash": true, "zsh": true, "shell": true, "console": true, "powershell": true}
 	placeholder = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9 _.:/-]*>`)
 	heredoc     = regexp.MustCompile(`(^|[^<])<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
-	sudo        = regexp.MustCompile(`(^|[|&;(]\s*)sudo\b`)
-	ssh         = regexp.MustCompile(`(^|[|&;(]\s*)ssh\s+(.*)`)
+	sudo        = regexp.MustCompile(command + `sudo\b`)
+	ssh         = regexp.MustCompile(command + `ssh\s+(.*)`)
 	signIn      = regexp.MustCompile(`\b(codex|claude) login\b|^/login\b|\btailscale up\b`)
 )
 
@@ -75,7 +79,7 @@ func pasteProblems(block []string, lang string, first int) []string {
 			continue
 		}
 		if t == "" || strings.HasSuffix(t, `\`) || strings.HasSuffix(t, "&&") || strings.HasSuffix(t, "||") ||
-			strings.HasSuffix(t, "|") || openQuote(strings.Join(cur, "\n")) {
+			strings.HasSuffix(t, "|") || openQuote(strings.Join(cur, "\n"), lang != "powershell") {
 			continue
 		}
 		cmds = append(cmds, command{i + 1 - len(cur), len(cur)})
@@ -111,7 +115,7 @@ func sshReadsInput(line string) bool {
 	if m == nil {
 		return false
 	}
-	f, n := strings.Fields(m[2]), false
+	f, n := strings.Fields(m[1]), false
 	for len(f) > 0 && strings.HasPrefix(f[0], "-") {
 		flags := f[0][1:]
 		f = f[1:]
@@ -128,15 +132,16 @@ func sshReadsInput(line string) bool {
 	return !n && len(f) > 1 // a host, then a command
 }
 
-// openQuote reports whether s ends inside a quoted string.
-func openQuote(s string) bool {
+// openQuote reports whether s ends inside a quoted string, with backslash an escape
+// character or, as in PowerShell, not.
+func openQuote(s string, backslash bool) bool {
 	var q rune
 	escaped := false
 	for _, r := range s {
 		switch {
 		case escaped:
 			escaped = false
-		case r == '\\' && q != '\'':
+		case backslash && r == '\\' && q != '\'':
 			escaped = true
 		case q == 0 && (r == '\'' || r == '"'):
 			q = r
@@ -156,6 +161,8 @@ func TestPasteProblems(t *testing.T) {
 		"ssh pi@oven 'mkdir a'\nls":             1,
 		"ssh pi@oven mkdir a\nls":               1,
 		"ssh -p 22 -o X=Y -i key pi@oven a\nls": 1,
+		"X=1 ssh h 'ls'\nls":                    1,
+		"time ssh h ls\nls":                     1,
 		"codex login --device-auth\ncodex":      1,
 		"tailscale up\nls":                      1,
 		"sudo -v":                               0,
@@ -176,6 +183,10 @@ func TestPasteProblems(t *testing.T) {
 		if got := pasteProblems(strings.Split(block, "\n"), "sh", 1); len(got) != want {
 			t.Errorf("%q: %q, want %d problems", block, got, want)
 		}
+	}
+	// PowerShell takes a backslash as it is, so the quote ends and the sign-in has a line after it.
+	if got := shellBlockProblems([]byte("```powershell\ncd \"C:\\x\\\"\ntailscale up\nls\n```\n")); len(got) != 1 {
+		t.Errorf("powershell: %q", got)
 	}
 	for _, lang := range []string{"bash", "zsh", "shell", "console"} {
 		if got := shellBlockProblems([]byte("```" + lang + "\nsudo a\nls\n```\n")); len(got) != 1 {
