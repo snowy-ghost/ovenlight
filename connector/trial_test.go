@@ -1079,12 +1079,11 @@ func TestVerifyIndexLeavesRollbackUnderWay(t *testing.T) {
 			tr.mu.Lock()
 			tr.rollingBack = true // tick's rollback is putting .prev back
 			tr.mu.Unlock()
-			verified := make(chan bool, 1)
-			go func() { verified <- tr.verifyIndex() }() // parked for good once it's right
-			select {
-			case <-verified:
+			parked := false
+			defer func(f func()) { leaveToRollback = f }(leaveToRollback)
+			leaveToRollback = func() { parked = true }
+			if tr.verifyIndex(); !parked {
 				t.Error("verifyIndex returned while another rollback was under way")
-			case <-time.After(100 * time.Millisecond):
 			}
 			if readFile(t, installed) != "new" || !exists(filepath.Join(dir, updateTrialFile)) {
 				t.Error("touched the trial")

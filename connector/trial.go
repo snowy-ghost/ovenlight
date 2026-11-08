@@ -216,10 +216,14 @@ func (t *trial) verifyIndex() bool {
 	held := t.rollingBack
 	t.mu.Unlock()
 	if held {
-		select {}
+		leaveToRollback()
 	}
 	return err != nil
 }
+
+// leaveToRollback parks verifyIndex for good while another rollback ends the connector, for
+// a test to see it get there and let it go.
+var leaveToRollback = func() { select {} }
 
 // attach gives the trial the daemon once it's up, serving its control socket.
 func (t *trial) attach(d *daemon) {
