@@ -37,6 +37,9 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # StoreKit's test session buys only for an app with get-task-allow, which a simulator
+        # build signed to run locally (xcodebuild without an Xcode account) doesn't get.
+        CODE_SIGN_ENTITLEMENTS_CONTENTS[sdk=iphonesimulator*]: <dict><key>get-task-allow</key><true/></dict>
     # Universal links: https://ovenlight.app/join opens invites (the site's
     # apple-app-site-association lists this app for that path only).
     entitlements:

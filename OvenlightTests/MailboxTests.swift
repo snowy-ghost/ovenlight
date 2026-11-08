@@ -2621,18 +2621,21 @@ final class PilotLightStoreKitTests: XCTestCase {
         addTeardownBlock { session.clearTransactions() }
         let product = "com.snowyghost.ovenlight.pilotlight.monthly"
         // Bought through the session itself, never the App Store sandbox, which asks for a sign-in.
-        // Under xcodebuild on the command line the session can be refused, and this throws.
-        let transaction: Transaction
-        do {
-            transaction = try await session.buyProduct(identifier: product)
-        } catch {
-            throw XCTSkip("the StoreKit test session isn't in effect in this run: \(error)")
-        }
+        // The session refuses an app without get-task-allow (notEntitled): see project.yml.
+        let transaction = try await session.buyProduct(identifier: product)
         await transaction.finish()
         let expires = try XCTUnwrap(transaction.expirationDate)
         XCTAssertEqual(TrialReminder.date(for: transaction), expires - 2 * 24 * 3600, "two days before the trial ends")
 
         let store = PilotLightStore.shared
+        // A change through the session shows in StoreKit's reads a moment after it returns.
+        func refresh(until done: () -> Bool) async throws {
+            for _ in 0..<50 {
+                await store.refresh()
+                if done() { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
         await store.refresh()
         XCTAssertTrue(store.isActive)
         XCTAssertEqual(store.ended, [])
@@ -2644,18 +2647,18 @@ final class PilotLightStoreKitTests: XCTestCase {
                        Int((expires - 2 * 24 * 3600).timeIntervalSince1970))
 
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
-        await store.refresh()
+        try await refresh { !store.willAutoRenew }
         XCTAssertFalse(store.willAutoRenew, "the mail link goes to the top")
         let removed = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
         XCTAssertFalse(removed, "no reminder for a trial that won't renew")
 
         try session.expireSubscription(productIdentifier: product)
-        await store.refresh()
+        try await refresh { !store.isActive }
         XCTAssertFalse(store.isActive)
         XCTAssertEqual(store.ended, [], "expired, not refunded")
 
         try session.refundTransaction(identifier: UInt(transaction.id))
-        await store.refresh()
+        try await refresh { !store.ended.isEmpty }
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
 }
