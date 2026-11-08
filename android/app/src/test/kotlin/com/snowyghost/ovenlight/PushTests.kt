@@ -640,17 +640,6 @@ class PushTests {
         return OwnerRig(clients, preferences, nodes, push, address, apps)
     }
 
-    /** Lets the test dispatcher and the threads it hands work to (the keys' file) run until [done]. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun TestScope.until(what: String, done: () -> Boolean) {
-        repeat(400) {
-            runCurrent()
-            if (done()) return
-            Thread.sleep(5)
-        }
-        fail("never $what")
-    }
-
     private fun gone(app: WebApp) = keys.key(app.host, owner = true, create = false) == null
 
     /**
@@ -2625,10 +2614,22 @@ class PushTests {
     }
 }
 
-/** A seal whose open fails with [failure] for the names [failing] picks, and whose seal with [sealFailure], while each is set. */
-private class FlakySeal : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
+/** Lets the test dispatcher and the threads it hands work to (the keys' file) run until [done]. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun TestScope.until(what: String, done: () -> Boolean) {
+    repeat(400) {
+        runCurrent()
+        if (done()) return
+        Thread.sleep(5)
+    }
+    fail("never $what")
+}
+
+/** A seal whose open fails with [failure] for the names [failing] picks, and whose seal runs [sealing], then fails with [sealFailure], while each is set. */
+internal class FlakySeal : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
     var failure: Exception? = null
     var failing: (name: String) -> Boolean = { true }
+    var sealing: () -> Unit = {}
     var sealFailure: GeneralSecurityException? = null
 
     override fun open(sealed: ByteArray, name: String): ByteArray {
@@ -2637,6 +2638,7 @@ private class FlakySeal : KeySeal(KeyGenerator.getInstance("AES").apply { init(2
     }
 
     override fun seal(plain: ByteArray, name: String): ByteArray {
+        sealing()
         sealFailure?.let { throw it }
         return super.seal(plain, name)
     }

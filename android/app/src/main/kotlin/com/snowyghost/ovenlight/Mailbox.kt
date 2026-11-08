@@ -548,27 +548,25 @@ class MailboxRefresh(
     suspend fun wipe(app: WebApp, rekey: suspend () -> Unit) {
         val host = Discovery.normalizedHost(app.host)
         val sharing = apps().filter { !it.isStarter && Discovery.normalizedHost(it.host) == host }
-        KeepWarmSession.wipe(sharing, { it.forEach(closePages) }, ::removeCopy, copySession, scope, rekey)
+        KeepWarmSession.wipe(sharing, { it.forEach(closePages) }, ::deleteCopy, copySession, scope, rekey)
     }
 
     /**
      * The push keys of [hosts] are broken for good (PushKeys.lost): their apps' copies go at once,
      * before a new key takes the place of one, since no revocation could reach them. A copy on
      * screen closes, and a fetch already under way, as another host's while the key sealing them
-     * all was made anew, ends before they go again: a broken key builds no [target], so no other
-     * fetch brings one back. Any thread.
+     * all was made anew, ends before they go again, and each app then asks its computer for a new
+     * copy (KeepWarmSession.wipe): a broken key builds no [target], so no mailbox fetch brings
+     * one back. Any thread.
      */
     fun lost(hosts: Set<String>) {
-        val gone = apps().filter { !it.isStarter && Discovery.normalizedHost(it.host) in hosts }.map { it.dataStoreID }
+        val gone = apps().filter { !it.isStarter && Discovery.normalizedHost(it.host) in hosts }
         if (gone.isEmpty()) return
-        gone.forEach(::removeCopy)
-        scope.launch {
-            apps().filter { it.dataStoreID in gone && KeepWarmSession.isShowing(it.dataStoreID) }.forEach(closePages)
-            KeepWarmSession.removing(gone) { withContext(Dispatchers.IO) { gone.forEach(::removeCopy) } }
-        }
+        gone.forEach { deleteCopy(it.dataStoreID) }
+        scope.launch { KeepWarmSession.wipe(gone, { it.forEach(closePages) }, ::deleteCopy, copySession, scope) {} }
     }
 
-    private fun removeCopy(storeID: UUID) {
+    private fun deleteCopy(storeID: UUID) {
         store.remove(storeID)
         mailbox.removeStaged(storeID)
     }
@@ -579,8 +577,9 @@ class MailboxRefresh(
         for (app in apps()) {
             if (!currentCoroutineContext().isActive) return
             if (!mailbox.hasStaged(app.dataStoreID)) continue
-            val target = withContext(Dispatchers.IO) { target(app) } ?: continue
-            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.finishStaged(target) }?.let { handle(it, app, target) }
+            // The key is read in the fetch, as fetch's is.
+            val (outcome, target) = KeepWarmSession.fetch(app.dataStoreID, scope) { target(app)?.let { t -> mailbox.finishStaged(t)?.let { it to t } } } ?: continue
+            handle(outcome, app, target)
         }
     }
 

@@ -124,6 +124,10 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         return if (create) made(saved, name, owner) else null
     }
 
+    /** Whether a key is saved for [host], whether or not it opens just now. */
+    @Synchronized
+    fun has(host: String): Boolean = read()?.containsKey(Discovery.normalizedHost(host)) == true
+
     /** A new key for [host] in place of the one it had, in one write, so it's never without one: null while one can't be kept, and the old one stays. */
     @Synchronized
     fun replace(host: String, owner: Boolean): ByteArray? = made(read() ?: return null, Discovery.normalizedHost(host), owner)

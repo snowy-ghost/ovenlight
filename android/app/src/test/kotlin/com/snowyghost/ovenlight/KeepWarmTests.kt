@@ -2095,25 +2095,6 @@ class KeepWarmTests {
         assertEquals("the claim didn't land", JoinPhase.Joined(phone.app.id), phone.guests.phases.value[invite])
     }
 
-    /** Runs the test's work, and waits for what runs off its thread, until [done], for up to five seconds. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun TestScope.until(done: () -> Boolean) {
-        repeat(500) {
-            if (done()) return
-            advanceTimeBy(10)
-            withContext(Dispatchers.Default) { kotlinx.coroutines.delay(10) }
-        }
-        assertTrue("still waiting", done())
-    }
-
-    /** A seal over a key of its own that runs [sealing] as each key is sealed. */
-    private open class WatchedSeal(private val sealing: () -> Unit = {}) : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
-        override fun seal(plain: ByteArray, name: String): ByteArray {
-            sealing()
-            return super.seal(plain, name)
-        }
-    }
-
     /**
      * A claim of an app already here makes its push key anew, which its next registration
      * carries, once its copy and what the mailbox staged for it are gone: from then on the
@@ -2125,7 +2106,7 @@ class KeepWarmTests {
         var watching = false
         var left: Boolean? = null
         lateinit var c: Claiming
-        c = claiming(WatchedSeal { if (watching) left = shared.exists(c.app.dataStoreID) || c.mailbox.hasStaged(c.app.dataStoreID) })
+        c = claiming(FlakySeal().apply { sealing = { if (watching) left = shared.exists(c.app.dataStoreID) || c.mailbox.hasStaged(c.app.dataStoreID) } })
         val id = c.app.dataStoreID
         val old = c.keys.key(appHost, owner = false, create = true)!!
         c.serve(old, seq = 1)
@@ -2163,12 +2144,12 @@ class KeepWarmTests {
             release.await(5, java.util.concurrent.TimeUnit.SECONDS)
         }
         val fetching = backgroundScope.async { c.refresh.fetch(c.app) }
-        until { read.count == 0L }
+        until("the fetch read its key") { read.count == 0L }
         val registered = KeepWarmSession.fetches[id] != null
         val claim = backgroundScope.async { claimAgain(c.phone) }
-        until { claim.isCompleted || registered && KeepWarmSession.fetches[id] == null }
+        until("the claim stopped the fetch") { claim.isCompleted || registered && KeepWarmSession.fetches[id] == null }
         release.countDown()
-        until { claim.isCompleted && fetching.isCompleted }
+        until("the claim and the fetch ended") { claim.isCompleted && fetching.isCompleted }
         claim.await()
         assertNull("a fetch began under the old key", fetching.await())
         assertFalse("the old copy came back", shared.exists(id))
@@ -2195,11 +2176,11 @@ class KeepWarmTests {
                 }
             }
             val fetching = backgroundScope.async { KeepWarmSession.fetch(id, backgroundScope) { c.mailbox.refresh(target, unlocked) } }
-            until { asked.isCompleted }
+            until("the fetch under way asked for its body") { asked.isCompleted }
             val claim = backgroundScope.async { claimAgain(c.phone) }
-            until { claim.isCompleted || KeepWarmSession.fetches[id] == null }
+            until("the claim stopped the fetch") { claim.isCompleted || KeepWarmSession.fetches[id] == null }
             release.complete(Unit)
-            until { claim.isCompleted && fetching.isCompleted }
+            until("the claim and the fetch ended") { claim.isCompleted && fetching.isCompleted }
             claim.await()
             assertFalse("unlocked $unlocked: a copy came in after the wipe", shared.exists(id))
             assertEquals("unlocked $unlocked: something was staged after the wipe", emptyList<String>(), File(c.folder, "staged").list().orEmpty().toList())
@@ -2255,7 +2236,7 @@ class KeepWarmTests {
         var watching = false
         var person: String? = null
         lateinit var c: Claiming
-        c = claiming(WatchedSeal { if (watching) person = shared.person(c.app.dataStoreID) })
+        c = claiming(FlakySeal().apply { sealing = { if (watching) person = shared.person(c.app.dataStoreID) } })
         val id = c.app.dataStoreID
         c.keys.key(appHost, owner = false, create = true)!!
         saveCopy(recipeBox, shared, id)
@@ -2283,16 +2264,31 @@ class KeepWarmTests {
     /** A new key that can't be kept leaves no key: the old one goes with the copies, and the next registration makes one (PushRegistration.due). */
     @Test
     fun testANewKeyThatCantBeKeptLeavesNoCopyUnderAnyKey() = runTest {
-        var refusing = false
-        val c = claiming(WatchedSeal { if (refusing) throw passingRefusal() })
+        val seal = FlakySeal()
+        val c = claiming(seal)
         val old = c.keys.key(appHost, owner = false, create = true)!!
         saveCopy(recipeBox, shared, c.app.dataStoreID)
-        refusing = true
+        seal.sealFailure = passingRefusal()
         claimAgain(c.phone)
         assertFalse(shared.exists(c.app.dataStoreID))
         assertNull("the old key stayed", c.keys.key(appHost, owner = false, create = false))
-        refusing = false
+        seal.sealFailure = null
         assertFalse(c.keys.key(appHost, owner = false, create = true)!!.contentEquals(old))
+    }
+
+    /** A saved key that won't open as a claim makes it anew, even in a way that may pass, still goes with the copies, as a key that opens does. */
+    @Test
+    fun testAKeyThatCantBeReadAtTheClaimStillGoesWithTheCopies() = runTest {
+        val seal = FlakySeal()
+        val c = claiming(seal)
+        c.keys.key(appHost, owner = false, create = true)!!
+        saveCopy(recipeBox, shared, c.app.dataStoreID)
+        seal.failure = passingRefusal()
+        seal.sealFailure = passingRefusal()
+        assertNull("the key still opens", c.keys.key(appHost, owner = false, create = false))
+        claimAgain(c.phone)
+        assertFalse("the copy outlived its key", shared.exists(c.app.dataStoreID))
+        assertFalse("the key that won't open stayed", c.keys.has(appHost))
     }
 
     /**
@@ -2353,20 +2349,21 @@ class KeepWarmTests {
         val old = c.keys.key(appHost, owner = false, create = true)!!
         saveCopy(recipeBox, shared, id)
         var left: Boolean? = null
-        val replaced = PushKeys(file, WatchedSeal { left = shared.exists(id) }, c.sealing).also { it.lost = c.refresh::lost }
+        val replaced = PushKeys(file, FlakySeal().apply { sealing = { left = shared.exists(id) } }, c.sealing).also { it.lost = c.refresh::lost }
             .key(appHost, owner = false, create = true)!!
         assertEquals("the copy was still here as its key was replaced", false, left)
         assertFalse(shared.exists(id))
         assertFalse(replaced.contentEquals(old))
 
-        val broken = PushKeys(file, KeySeal.random(), c.sealing).also { it.lost = c.refresh::lost }
+        val wiped = mutableListOf<Set<String>>()
+        val broken = PushKeys(file, KeySeal.random(), c.sealing).also { it.lost = { hosts -> wiped += hosts; c.refresh.lost(hosts) } }
         saveCopy(recipeBox, shared, id)
         assertNull(broken.key(appHost, owner = false, create = false))
         assertFalse("a mailbox read left the copy", shared.exists(id))
-        saveCopy(recipeBox, shared, id)
+        until("the app asked its computer for a new copy") { KeepWarmSession.fetches[id] != null }
         assertNull(broken.key(appHost, owner = false, create = false))
-        testScheduler.advanceUntilIdle()
-        assertTrue("the broken key was found again", shared.exists(id))
+        assertEquals("the broken key was found again", listOf(setOf(appHost)), wiped)
+        KeepWarmSession.removing(id) {}
     }
 
     /**
