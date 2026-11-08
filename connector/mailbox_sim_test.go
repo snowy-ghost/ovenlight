@@ -167,7 +167,7 @@ type sim struct {
 	short        time.Time            // the day whose writes ran short of the copies due, until it ends
 	dawn         time.Time            // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
 	paceAt       time.Time            // the pace watch is in
-	top          time.Time            // the latest pace watch reached
+	top          time.Time            // the latest pace watch or an answer's Date reached
 	reentered    bool                 // whether paceAt is one the relay's clock drifted back into
 	landed       bool                 // whether a copy or starter landed in it
 	first        *simSlot             // a slot stale and free to take a copy as the pace began
@@ -1755,6 +1755,14 @@ func (m *sim) watch() {
 	back := now.Before(m.seen1)
 	m.seen1 = now
 	day := now.UTC().Truncate(24 * time.Hour)
+	// The connector reaches a pace by any answer's Date, between watches too, so a clock now
+	// back within a pace of one an answer dated is in the pace the connector reached there.
+	m.relay.mu.Lock()
+	dated := m.relay.dated.Truncate(mailboxPace)
+	m.relay.mu.Unlock()
+	if now.Before(dated) && !now.Before(dated.Add(-mailboxPace)) && dated.After(m.top) {
+		m.top = dated
+	}
 	if pace := now.Truncate(mailboxPace); !pace.Equal(m.paceAt) {
 		// No hold while there is room (invariant 1).
 		if s := m.first; s != nil && !jumped && !back && !m.reentered && !m.landed && s.since.Equal(m.firstAt) {

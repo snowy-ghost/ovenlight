@@ -115,8 +115,10 @@ type fakeRelay struct {
 	alertedAt   int64
 	lostAnswers int
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
-	// none, answers carry no Date, so the connector goes by its own clock.
-	date func() time.Time
+	// none, answers carry no Date, so the connector goes by its own clock. dated is the
+	// latest Date an answer that reached the connector carried.
+	date  func() time.Time
+	dated time.Time
 	// answers, when set, is what a box PUT's answer leaves out, as an older relay does:
 	// "computers" answers writes and day alone, "writes" answers {}.
 	answers string
@@ -378,13 +380,18 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		date := f.date
 		f.mu.Unlock()
 		w.Header()["Date"] = nil // the server's own, on the real clock
+		var dated time.Time
 		if date != nil {
-			w.Header().Set("Date", date().UTC().Format(http.TimeFormat))
+			dated = date().UTC().Truncate(time.Second)
+			w.Header().Set("Date", dated.Format(http.TimeFormat))
 		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
 		f.mu.Lock()
 		f.delivered++
+		if dated.After(f.dated) {
+			f.dated = dated
+		}
 		f.mu.Unlock()
 	}))
 	t.Cleanup(f.Close)
