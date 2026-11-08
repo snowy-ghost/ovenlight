@@ -1353,7 +1353,7 @@ func TestPublishWaitsForAPortAppThatAnswersLate(t *testing.T) {
 		id, fix  string        // the failing check, none for an app that answers
 	}{
 		{"late", time.Second, "", ""},
-		{"never", time.Hour, "upstream", "closed it without answering, as Docker does for a container whose app isn't listening yet. If it's starting, run ovenlight check coach in a moment"},
+		{"never", time.Hour, "upstream", "It accepted the connection and closed it without answering, as Docker's port forwarding does while a container's app isn't listening yet. If it's starting, run `ovenlight check coach` in a moment. Otherwise check the app's own log."},
 		{"refused", 0, "port-listening", "Start Coach"},
 	} {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")

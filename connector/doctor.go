@@ -412,8 +412,8 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
 		if closedUnanswered(err) {
-			c.Fix = fmt.Sprintf("It accepted the connection and closed it without answering, as Docker does for a container whose app isn't listening yet. "+
-				"If it's starting, run ovenlight check %s in a moment. Otherwise check the app's own log.", app.Slug)
+			c.Fix = fmt.Sprintf("It accepted the connection and closed it without answering, as Docker's port forwarding does while a container's app isn't listening yet. "+
+				"If it's starting, run `ovenlight check %s` in a moment. Otherwise check the app's own log.", app.Slug)
 		}
 		c.unanswered = "GET / (" + noAnswer(err, quote) + ")"
 		return c
