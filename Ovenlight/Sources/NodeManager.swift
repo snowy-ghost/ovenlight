@@ -901,7 +901,7 @@ final class MembershipNode: ObservableObject {
     /// computer's relay and last handshake, names and relays hashed. A refused restart takes no
     /// turn.
     private func restartStale() async {
-        let data = try? await node?.statusJSON()
+        let data = try? await node?.statusJSON(), read = Date.now
         let signs = data.flatMap { try? JSONDecoder().decode(StaleSigns.self, from: $0.shallowJSON()) }
         let hosts = probeHosts
         guard await restart() else { return }
@@ -909,7 +909,7 @@ final class MembershipNode: ObservableObject {
         log.notice("\(self.id, privacy: .private(mask: .hash)): stale, out of its map poll, restarted the node. In its map poll: \(signs?.me?.online ?? false, privacy: .public), health warnings: \(signs?.health?.count ?? 0, privacy: .public)")
         for host in hosts {
             let peer = signs?.peers?.values.first { Discovery.normalizedHost($0.dnsName ?? "") == host }
-            let handshake = StaleSigns.age(of: peer?.lastHandshake, now: .now).map { "\($0) s ago" } ?? "none"
+            let handshake = StaleSigns.age(of: peer?.lastHandshake, now: read).map { "\($0) s ago" } ?? "none"
             log.notice("\(self.id, privacy: .private(mask: .hash)): computer \(host, privacy: .private(mask: .hash)): relay \(peer?.relay ?? "-", privacy: .private(mask: .hash)), handshake \(handshake, privacy: .public)")
         }
     }
