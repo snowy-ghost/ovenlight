@@ -109,8 +109,16 @@
           <li><a class="btn secondary" data-idea="iou" href="https://claude.ai/new">Our IOU ledger</a></li>
           <li><a class="btn secondary" data-idea="else" href="https://claude.ai/new">Something else</a></li>
         </ul>
+        <p>The first time, Claude shows a link to finish connecting. Tap it, then tap Open your box in Ovenlight, and paste the code there.</p>
         <p class="note">The box can't reach other online services, so pick an idea that doesn't need one.</p>
-        <p class="note">The first time, Claude shows a code to finish connecting. Type it on your box page in Ovenlight, then tell Claude it's done.</p>
+      </div>
+
+      <div id="bind" hidden>
+        <p>Use this page only if you just tapped Connect Claude in Ovenlight. If you didn't, close it.</p>
+        <a class="btn primary" id="open-box" href="#">Open your box in Ovenlight</a>
+        <p id="bind-steps">If your phone asks, tap Open. Your box page opens with a code field. Tap it, tap Paste, then tap Finish connecting. Claude carries on by itself.</p>
+        <p class="note" id="bind-typed">The code is <strong class="code" data-bind></strong>, if you'd rather type it.</p>
+        <p id="bind-elsewhere" hidden>Open your box page in Ovenlight on your phone and type this code there: <strong class="code" data-bind></strong></p>
       </div>
 
       <div id="fix" hidden>
