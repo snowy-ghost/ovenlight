@@ -7288,6 +7288,51 @@ func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(
 	}
 }
 
+// The owner's own job builds a copy, and then a starter's build of the owner's copy in the
+// same round finds none: the copy built in the round still goes, since decide desires a
+// slot again only for a person whose copy it didn't build.
+func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltOneLeavesTheOwner(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.live(time.Hour)
+	a, n := s.apps["coach"], s.d.nodes["coach"]
+	s.write("coach")
+	r := s.d.mailboxPlan(s.clock.now())
+	var o *job
+	if r != nil {
+		o = r.jobs["coach"][slices.IndexFunc(r.jobs["coach"], func(j *job) bool { return j.inv == nil && j.userID == ownerID.Login })]
+	}
+	if o == nil {
+		t.Fatal("no round with the owner's job")
+	}
+	if r.build(t.Context(), o); o.man == nil {
+		t.Fatalf("the owner's job built no copy: %v", o.err)
+	}
+	a.mu.Lock()
+	a.refuses = "Alex"
+	a.mu.Unlock()
+	s.write("coach")
+	inv := Invite{ID: "i1", To: "Sam", App: "coach", Expires: s.clock.now().Add(time.Hour)}
+	starter := func() *job {
+		st := &job{n: o.n, host: o.host, key: starterKey(inv, o.host), userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv}
+		r.build(t.Context(), st)
+		return st
+	}
+	starter() // the start page's first refusal
+	s.clock.step(11 * time.Minute)
+	st := starter()
+	if !errors.Is(st.err, copies.ErrNoCopy) || n.copies.Keeps(ownerID.Login, n.DNSName()) {
+		t.Fatalf("the starter's build of Alex's copy: %v", st.err)
+	}
+	st.tried, o.tried = true, true
+	r.decide("coach", []*job{o, st})
+	key := slotOf(t, owner.device)
+	copied := slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.key == key && t.man.Kind == mailbox.KindCopy })
+	if r.owes(key) != "" || !copied {
+		t.Errorf("the owner's slot owes %q and gets a copy %v", r.owes(key), copied)
+	}
+}
+
 // Once an invite's starter landed, its name stays held, with an empty starter, until 30
 // days past the invite's end, whatever closes it: a phone whose claim waits still looks
 // there. The content leaves at once. A move's new person gets their starter after it.
