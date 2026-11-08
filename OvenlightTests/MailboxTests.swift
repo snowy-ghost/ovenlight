@@ -2628,9 +2628,10 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(TrialReminder.date(for: transaction), expires - 2 * 24 * 3600, "two days before the trial ends")
 
         let store = PilotLightStore.shared
-        // A change through the session shows in StoreKit's reads a moment after it returns.
+        // A change through the session shows in StoreKit's reads a moment after it returns: up
+        // to 30 s for a loaded run.
         func refresh(until done: () -> Bool) async throws {
-            for _ in 0..<50 {
+            for _ in 0..<300 {
                 await store.refresh()
                 if done() { return }
                 try await Task.sleep(for: .milliseconds(100))
