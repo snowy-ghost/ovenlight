@@ -9682,6 +9682,50 @@ func TestMailboxOffInDoubtOverAnUnnamedSlotStaysWhenItsGuestRegistersAgain(t *te
 	}
 }
 
+// Rule 8's off lands on Sam's phone, then the app serves Sam again and Sam's own job builds
+// a copy, which the pace holds back for guests: the off is no longer owed, so no second
+// off goes over the copy written ahead, and the copy lands once the pace allows.
+func TestMailboxOffNotSentAgainOverACopyThePaceHolds(t *testing.T) {
+	s, _, phones, _ := shortDay(t, 60, "Sam")
+	sam := phones[0]
+	samID := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG0", DeviceName: "guest-0-iphone"}
+	slot := slotOf(t, sam.device)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	s.live(mailboxPace)
+	if k := s.manifest(sam).Kind; k != mailbox.KindOff {
+		t.Fatalf("setup: rule 8's off: %q", k)
+	}
+	a.mu.Lock()
+	a.private = ""
+	a.mu.Unlock()
+	s.send("coach", samID, http.MethodGet, "/", "")
+	s.live(mailboxPace) // past the off's pace
+	box, now := s.d.pilot.box, s.d.pilot.relayTime(s.clock.now())
+	box.mu.Lock() // the pace's share spent, and its guest floor taken
+	box.writes.PaceAt, box.writes.PaceLeft, box.writes.GuestAt = paceOf(now), box.writes.Left+1000, paceOf(now)
+	box.mu.Unlock()
+	from := s.requests()
+	s.write("coach")
+	s.round(0)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.As == "" {
+		t.Fatalf("setup: Sam's copy written ahead and held: %+v", got)
+	}
+	for range 3 {
+		s.round(10 * time.Second)
+	}
+	if n := len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot })); n > 0 {
+		t.Errorf("%d PUTs to Sam's slot while the pace holds Sam's copy: an off went again over it (relay holds %q)", n, s.manifest(sam).Kind)
+	}
+	s.live(2 * mailboxPace)
+	if k := s.manifest(sam).Kind; k != mailbox.KindCopy {
+		t.Errorf("after the pace, Sam's slot holds %q, not Sam's copy", k)
+	}
+}
+
 // An invite's name closed while its starter waits out a failure gets its empty starter at
 // once, and a starter for an invite open again goes over its empty starter's failure: a
 // failure holds back only what failed.

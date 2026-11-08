@@ -1128,6 +1128,11 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		case j.man == nil: // rule 8, above
 		case j.spent: // its copy waits for the relay's next day, and so does its wait
 		default:
+			if r.d.pilot.box.waits[j.key].off {
+				// Their own job built a copy since rule 8's off: the off is no longer owed, though
+				// the copy may wait for the pace.
+				delete(r.d.pilot.box.waits, j.key)
+			}
 			for _, key := range j.to {
 				reg := j.reg(key)
 				objs = append(objs, &boxTarget{key: key, app: app, job: j, as: j.as, to: recipient(reg.Registration),
