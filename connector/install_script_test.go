@@ -423,3 +423,18 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 		t.Error("e2e has no buildConnector building with the tags it reads from build-tags")
 	}
 }
+
+// build-tags holds the tags release-connector.sh says the connector needs, which checkstamp
+// then holds every release binary to.
+func TestBuildTagsHoldTheReleaseTags(t *testing.T) {
+	b, err := os.ReadFile("build-tags")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := "," + strings.TrimRight(string(b), "\r\n") + ","
+	for _, tag := range []string{"ts_omit_webclient", "ts_omit_cachenetmap", "ts_omit_debug", "ts_omit_peerapiserver"} {
+		if !strings.Contains(tags, ","+tag+",") {
+			t.Errorf("build-tags (%q) has no %s", b, tag)
+		}
+	}
+}
