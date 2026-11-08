@@ -6,10 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +46,8 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
     // Any app can send a share, so while the picker shows, an overlay can't tap a row: Android 12 and up hide overlays, and below that a row drops a tap through one.
     GuardedFromOverlays()
     val guard = rememberOverlayGuard()
+    // Nor can a tap meant for the app that sent the share land on a row as the picker shows.
+    val counts = rememberGoAhead(item)
     val apps by model.registry.appsFlow.collectAsState()
     val iconRevisions by model.registry.iconRevisions.collectAsState()
     val scope = rememberCoroutineScope()
@@ -102,7 +102,7 @@ internal fun SharePicker(model: AppModel, onClose: () -> Unit) {
                 row(row.app.id) { shape ->
                     val icon = rememberIcon(row.app, iconRevisions[row.app.id] ?: 0) { IconDecoder.load(model.registry.iconFile(it)) }
                     Box(guard.modifier) {
-                        ShareAppRow(shape, row, icon, isSending = sending == row.app.id, onClick = if (row.isUnreachable || sending != null) null else guard.tap { tapped(row.app) })
+                        ShareAppRow(shape, row, icon, isSending = sending == row.app.id, onClick = if (row.isUnreachable || sending != null) null else guard.tap { if (counts()) tapped(row.app) })
                     }
                 }
             }
@@ -189,12 +189,12 @@ internal fun ShareConfirmation(app: WebApp, onDismiss: () -> Unit, onSend: () ->
         onDismissRequest = onDismiss,
         title = { Text(ShareCopy.confirmTitle(app)) },
         text = {
-            // Any app can send the share, so while the question asks, an overlay can't tap Send.
+            // Any app can send the share, so while the question asks, an overlay can't tap Send, nor can a tap meant for that app as it shows.
             GuardedFromOverlays()
             DialogText(ShareCopy.confirmMessage(app))
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(ShareCopy.dontSend) } },
-        confirmButton = { UnobscuredButton(ShareCopy.send, onSend) },
+        confirmButton = { GoAheadButton(app, ShareCopy.send, onSend) },
     )
 }
 
@@ -213,7 +213,7 @@ private fun ShareAppRow(shape: Shape, row: ShareRow, icon: Bitmap?, isSending: B
         color = if (row.isUnreachable) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
         leading = { AppIconView(row.app, icon, 36.dp) },
         trailing = when {
-            isSending -> ({ CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) })
+            isSending -> ({ LabeledProgress(stringResource(R.string.feedback_sending)) })
             row.isUnreachable -> ({ Text(stringResource(R.string.share_cant_be_reached), style = MaterialTheme.typography.bodySmall) })
             else -> null
         },

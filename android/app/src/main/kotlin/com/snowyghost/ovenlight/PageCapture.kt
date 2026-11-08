@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
 import com.snowyghost.ovenlight.MediaCapturePolicy.PermissionDecision
@@ -56,6 +57,8 @@ class PageCapture(
     private val isOnScreen: () -> Boolean,
     /** What a page may raise now ([PageEdges.mayRaise]): a page's first request is refused otherwise, as when Ovenlight is away or one of its own sheets is over the page. */
     private val mayRaise: () -> Boolean,
+    /** One of Ovenlight's own surfaces is over the page ([OvenlightCovers]): a question due once Android has answered is answered no then, as [takenAway] answers one that's up. */
+    private val covered: () -> Boolean,
     private val scope: CoroutineScope,
     /**
      * Asks Android for these runtime permissions as needed ([RuntimePermissions.request]): those it
@@ -123,7 +126,11 @@ class PageCapture(
         pending = request
         val refusedForGood = { denied: List<String> ->
             offInSettings += denied
-            refused.value = if (Manifest.permission.CAMERA in denied) MediaCaptureType.Camera else MediaCaptureType.Microphone
+            refused.value = when {
+                Manifest.permission.CAMERA in denied && Manifest.permission.RECORD_AUDIO in denied -> MediaCaptureType.CameraAndMicrophone
+                Manifest.permission.CAMERA in denied -> MediaCaptureType.Camera
+                else -> MediaCaptureType.Microphone
+            }
         }
         permissions(androidPermissions(resources), refusedForGood) { held ->
             if (pending !== request) return@permissions
@@ -133,7 +140,7 @@ class PageCapture(
                 return@permissions finish(request, null)
             }
             if (asked) return@permissions finish(request, grant)
-            mutablePrompt.value = Prompt(type, otherHost(from), DialogAnswer(false) { allow ->
+            val prompt = Prompt(type, otherHost(from), DialogAnswer(false) { allow ->
                 mutablePrompt.value = null
                 if (pending !== request) return@DialogAnswer
                 when {
@@ -148,6 +155,7 @@ class PageCapture(
                     }
                 }
             })
+            if (covered()) prompt.answer.dropped() else mutablePrompt.value = prompt
         }
     }
 
@@ -158,6 +166,12 @@ class PageCapture(
         if (pending !== request) return
         pending = null
         mutablePrompt.value?.answer?.dropped()
+    }
+
+    /** Ovenlight's own screen or surface came over the page, or it left ([PageEdges.takenAway]): the question is answered no, and the notice of a refusal goes. */
+    fun takenAway() {
+        mutablePrompt.value?.answer?.dropped()
+        refused.value = null
     }
 
     /** A frame called getUserMedia; [stop] reaches its page script (see [PageBridge]). */
@@ -351,7 +365,17 @@ fun CapturePrompt(capture: PageCapture, edges: PageEdges, appName: String) {
         val done = { capture.refused.value = null }
         AlertDialog(
             onDismissRequest = done,
-            title = { Text(stringResource(if (type == MediaCaptureType.Camera) R.string.capture_refused_camera else R.string.capture_refused_microphone)) },
+            title = {
+                Text(
+                    stringResource(
+                        when (type) {
+                            MediaCaptureType.Camera -> R.string.capture_refused_camera
+                            MediaCaptureType.Microphone -> R.string.capture_refused_microphone
+                            MediaCaptureType.CameraAndMicrophone -> R.string.capture_refused_both
+                        },
+                    ),
+                )
+            },
             text = { DialogText(stringResource(R.string.capture_refused_body, appName)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -398,5 +422,7 @@ internal fun CapturePromptDialog(title: String, quiet: (@Composable () -> Unit)?
         text = quiet,
         confirmButton = { GoAheadButton(answer, stringResource(R.string.capture_allow)) { answer(true) } },
         dismissButton = { TextButton(onClick = { answer(false) }) { Text(stringResource(R.string.capture_dont_allow)) } },
+        // Back still answers no, but a tap outside, where a page's double tap can land its second, does nothing.
+        properties = DialogProperties(dismissOnClickOutside = false),
     )
 }

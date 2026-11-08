@@ -63,12 +63,16 @@ class PageCaptureTests {
     /** What Android refuses without asking, turned off for Ovenlight for good. */
     private var refusedForGood = emptyList<String>()
 
+    /** Android's answer, held until the test gives it, when the test asks to hold it. */
+    private var holdAndroidsAnswer = false
+    private var androidsAnswer: (() -> Unit)? = null
+
     private fun TestScope.capture() = PageCapture(
-        app, ownersHosts = { setOf("coach.tailabc123.ts.net") }, isLocked = { locked }, isOnScreen = { onScreen }, mayRaise = { onScreen && !covered }, scope = this,
+        app, ownersHosts = { setOf("coach.tailabc123.ts.net") }, isLocked = { locked }, isOnScreen = { onScreen }, mayRaise = { onScreen && !covered }, covered = { covered }, scope = this,
         permissions = { needed, refused, done ->
             asked += needed
             needed.filter { it in refusedForGood }.takeIf { it.isNotEmpty() }?.let(refused)
-            done(held)
+            if (holdAndroidsAnswer) androidsAnswer = { done(held) } else done(held)
         },
         holds = { held },
         stillCapturing = { camera -> capturing || (camera && cameraHeld) },
@@ -85,7 +89,7 @@ class PageCaptureTests {
         assertEquals("Android's own permission first", listOf(listOf(Manifest.permission.RECORD_AUDIO)), asked)
     }
 
-    /** Android refused for good, without asking: Ovenlight says which, and where to allow it. The camera counts first. */
+    /** Android refused for good, without asking: Ovenlight says which, both when both, and where to allow it. */
     @Test
     fun testARefusedCameraOrMicrophoneSaysWhereToAllowIt() = runTest {
         val capture = capture()
@@ -102,7 +106,7 @@ class PageCaptureTests {
         assertNull("the camera isn't asked for", refused(video))
         refusedForGood = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         assertEquals(MediaCaptureType.Camera, refused(video))
-        assertEquals(MediaCaptureType.Camera, refused(video, audio))
+        assertEquals(MediaCaptureType.CameraAndMicrophone, refused(video, audio))
         refusedForGood = emptyList()
         assertNull("Android still asks", refused(video, audio))
         capture.refused.value = MediaCaptureType.Camera
@@ -373,6 +377,19 @@ class PageCaptureTests {
         covered = true
         prompt.answer(true)
         assertEquals(listOf(video), asking.granted)
+    }
+
+    /** A question due once Android answers, with a sheet of Ovenlight's own come over the page meanwhile, is answered no, not shown over the sheet. */
+    @Test
+    fun testAQuestionDueUnderASheetOfOvenlightsOwnIsAnsweredNo() = runTest {
+        val capture = capture()
+        holdAndroidsAnswer = true
+        val camera = Request(own, video)
+        capture.onPermissionRequest(camera)
+        covered = true
+        androidsAnswer!!()
+        assertNull("no question over the sheet", capture.prompt.value)
+        assertTrue(camera.denied)
     }
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

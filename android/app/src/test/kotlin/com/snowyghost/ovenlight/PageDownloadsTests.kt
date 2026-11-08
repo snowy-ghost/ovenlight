@@ -221,6 +221,47 @@ class PageDownloadsTests {
         assertEquals(0, folder.listFiles()!!.size)
     }
 
+    /** Cancel ends a download whose body stalls after its headers at once, not at the read timeout. */
+    @Test
+    fun testCancelInterruptsAStalledBody() {
+        val socket = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())
+        val release = java.util.concurrent.CountDownLatch(1)
+        Thread {
+            socket.accept().use { connection ->
+                val input = connection.getInputStream().bufferedReader()
+                while (input.readLine()?.isNotEmpty() == true) continue
+                connection.getOutputStream().apply {
+                    write("HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"export.csv\"\r\nContent-Length: 100\r\n\r\nflour,".toByteArray())
+                    flush()
+                }
+                release.await(60, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }.apply { isDaemon = true }.start()
+        // The app's host, reached at the local socket, with the timeouts a download has.
+        val stalling = PageDownloads.client(OkHttpClient.Builder().addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().url("http://127.0.0.1:${socket.localPort}/export.csv").build())
+        }, CookieJar.NO_COOKIES)
+        var busy = false
+        val downloads = PageDownloads(
+            app, URI("https://$host/"), folder, scope, mayStart = { true },
+            client = { stalling }, freeBytes = { free }, busy = { busy = it }, now = { clock },
+        )
+        try {
+            downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
+            repeat(300) { if (folder.walkTopDown().none { it.isFile && it.length() > 0 }) Thread.sleep(10) }
+            assertTrue("the body started", folder.walkTopDown().any { it.isFile && it.length() > 0 })
+            downloads.cancel()
+            val deadline = System.nanoTime() + 3_000_000_000L
+            while (busy && System.nanoTime() < deadline) Thread.sleep(10)
+            assertFalse("the page no longer counts as downloading, well before the read timeout", busy)
+            assertEquals("and the partial file went", 0, folder.listFiles()!!.size)
+            assertTrue(shelf().isEmpty())
+        } finally {
+            release.countDown()
+            socket.close()
+        }
+    }
+
     /**
      * Android only: a download keeps Ovenlight's window on until it ends, wherever its page is:
      * one whose view left the screen, as the person went back to the apps, would die at the

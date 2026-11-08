@@ -874,6 +874,37 @@ class KeepWarmTests {
         assertNull(store.copy(id))
     }
 
+    /**
+     * A fetch that fails leaves at most its own copy's bodies beside the copy here, for its
+     * retry: those of one that failed before, of a copy since changed, go, as Mailbox.stage
+     * keeps only its own.
+     */
+    @Test
+    fun testFailedFetchesLeaveOnlyTheLastOnesBodies() {
+        for (committed in listOf(true, false)) {
+            val store = temporaryStore()
+            val id = UUID.randomUUID()
+            val stub = Stub()
+            if (committed) {
+                stub.serve(recipeBox)
+                assertEquals(CopyFetcher.Outcome.Updated, refresh(stub, store, id))
+            }
+            val tries = (1..3).map { n ->
+                val changed = recipeBox.map { Answer(it.path, it.status, it.headers, it.body + " ($n)") }
+                stub.serve(changed)
+                // The last body never comes, as over a connection that drops.
+                stub.answers.remove("/__ovenlight/copy/" + sha(changed[3].body))
+                assertEquals(CopyFetcher.Outcome.Failed, refresh(stub, store, id))
+                changed
+            }
+            for (earlier in tries.dropLast(1)) {
+                for (answer in earlier) assertFalse("an earlier failed fetch's body stayed (committed: $committed)", store.hasBody(sha(answer.body), id))
+            }
+            assertTrue("the last fetch's bodies stay for its retry", store.hasBody(sha(tries.last()[0].body), id))
+            if (committed) assertEquals(recipeBox.size, store.copy(id)?.manifest?.entries?.size)
+        }
+    }
+
     // What a copy answers
 
     private fun responder(answers: List<Answer> = recipeBox): CopyResponder {

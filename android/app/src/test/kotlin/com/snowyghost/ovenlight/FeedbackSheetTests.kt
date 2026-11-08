@@ -11,6 +11,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -107,7 +111,9 @@ class FeedbackSheetTests {
         sendButton.assertIsEnabled().performClick()
         composeRule.waitUntil { sent.isNotEmpty() }
         inEveryLook {
+            // Announced, as the Send it replaced had TalkBack's focus.
             composeRule.onNodeWithContentDescription("Sending").assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             sendButton.assertDoesNotExist()
         }
         assertEquals(FeedbackPayload(note = "The soup page overlaps", pageUrl = "https://recipe-box.tail1.ts.net/soup"), sent.single())
@@ -124,13 +130,17 @@ class FeedbackSheetTests {
         assertEquals("closes 1.4 s after", 1, dismissed)
     }
 
-    /** Sent stays up as long as the person's accessibility timeout asks, so TalkBack reads it before the sheet goes. */
+    /**
+     * Sent stays up as long as the person's accessibility timeout asks, so TalkBack reads it
+     * before the sheet goes. TalkBack asks only for screens with controls, as Sent has Close.
+     */
     @Test
     fun testSentStaysForTheAccessibilityTimeout() {
         show(
             recipes,
             accessibility = object : AccessibilityManager {
-                override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 10_000L
+                override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) =
+                    if (containsControls) 10_000L else originalTimeoutMillis
             },
         )
         field.performTextInput("The soup page overlaps")

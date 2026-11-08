@@ -48,6 +48,7 @@ object CopyFetcher {
         val manifest = CopyManifest.decode(answer.body)
         if (answer.status != 200 || manifest?.entry(start) == null) return Outcome.Failed
         return store.fetching(storeID) {
+            store.collect(storeID, manifest)
             // Each body once, read up to the size its manifest gives it.
             val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
                 .filterKeys { !store.hasBody(it, storeID) }

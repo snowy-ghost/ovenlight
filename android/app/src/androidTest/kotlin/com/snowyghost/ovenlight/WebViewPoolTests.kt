@@ -6,9 +6,11 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -1931,6 +1933,57 @@ class WebViewPoolTests {
     }
 
     /**
+     * A touch that comes as the copy gets ready, after the check found the page untouched, keeps
+     * the live page all the same, even one that comes while the page is still answering whether
+     * the person is acting in it.
+     */
+    @Test
+    fun testATouchWhileTheCopyOpensKeepsTheLivePage() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        evaluate(page.view, "window.kept = 'yes'")
+        // The store's lock, held so the copy's opening waits as it counts its fetch.
+        @Suppress("UNCHECKED_CAST")
+        val locks = CopyStore::class.java.getDeclaredField("locks").apply { isAccessible = true }.get(CopyStore.shared) as ConcurrentHashMap<UUID, Any>
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        thread {
+            synchronized(locks.computeIfAbsent(app.dataStoreID) { Any() }) {
+                held.countDown()
+                release.await(60, TimeUnit.SECONDS)
+            }
+        }
+        held.await()
+        try {
+            reachable.set(false)
+            onMain { page.appeared() }
+            waitFor("the copy's opening, held", 20_000) {
+                Thread.getAllStackTraces().any { (blocked, stack) ->
+                    blocked.state == Thread.State.BLOCKED && stack.any { it.className == CopyStore::class.java.name && it.methodName == "fetching" }
+                }
+            }
+            // Busy past the last check's question to the page (two seconds at most), so that's still waiting as the touch comes.
+            onMain { page.view.evaluateJavascript("{ const end = Date.now() + 2500; while (Date.now() < end); }", null) }
+        } finally {
+            release.countDown()
+        }
+        Thread.sleep(1_000)
+        onMain {
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                page.view.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+        }
+        waitFor("the check's end", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
+        assertEquals("yes", evaluate(page.view, "String(window.kept)"))
+    }
+
+    /**
      * A live page of the app at /notes, [body] with [script], after its start page, marked kept.
      * Its computer goes while it's on screen, so it gives way to its copy, at the copy's start
      * page. [answer] answers each request the copy would once it's open.
@@ -2311,6 +2364,70 @@ class WebViewPoolTests {
         }
         composeRule.waitForIdle()
         assertTrue("the page under the node's screen takes keys", onMain { !page.view.isFocusable && !page.view.hasFocus() })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * The node's screen, here its sign-in, is Ovenlight's own: as it comes over a page, the
+     * page's dialog is answered once with its fallback and full screen ends, under it the page
+     * raises neither and a dialog it asks for is answered at once, and once the screen goes the
+     * page raises again.
+     */
+    @Test
+    fun testThePageUnderTheNodesScreenRaisesNothing() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://raises.tail0000.ts.net/")) }
+        val page = onMain { model.pool.page(listed) }
+        // The bare page, the app's screen with the node's over it, or nothing between the two.
+        var hosted by mutableStateOf<Boolean?>(false)
+        composeRule.setContent {
+            when (hosted) {
+                true -> OvenlightTheme { AppHostView(model, listed, onClose = {}) }
+                false -> AndroidView({ context -> page.attach(context); page.view.also { (it.parent as? ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
+                null -> {}
+            }
+        }
+        onMain { model.pool.onScreen = listed.id }
+        val address = listed.startURL.toString()
+        onMain { page.view.loadDataWithBaseURL(address, "<!doctype html><title>Raises</title><script>var answers = []</script><p>A page", "text/html", "utf-8", address) }
+        waitFor("the page") { evaluate(page.view, "document.title") == "Raises" }
+        val hidden = AtomicInteger()
+        val callback = WebChromeClient.CustomViewCallback { hidden.incrementAndGet() }
+        // Each confirm's answer, in order, false being its fallback.
+        fun raise() = onMain {
+            page.view.webChromeClient!!.onShowCustomView(View(page.view.context), callback)
+            page.view.evaluateJavascript("setTimeout(() => answers.push(confirm('Delete?')))", null)
+        }
+        raise()
+        waitFor("the page's full screen and dialog") { onMain { page.edges.fullscreen.value != null && page.edges.dialog.value != null } }
+
+        hosted = true
+        waitFor("the node's sign-in", 30_000) {
+            onMain { NodeActionOverlay.action(model.nodes.owner.state.value, listed, model.nodes.ownerEnabled.value) } == NodeActionOverlay.Action.SignIn
+        }
+        composeRule.waitForIdle()
+        waitFor("both taken away") { onMain { page.edges.fullscreen.value == null && page.edges.dialog.value == null } }
+        assertEquals("full screen ended", 1, hidden.get())
+        waitFor("the dialog answered with its fallback") { evaluate(page.view, "answers.join()") == "false" }
+        assertTrue("the page is in front, so only the node's screen can stop it", onMain { page.edges.mayAct })
+        assertFalse(onMain { page.edges.mayRaise })
+        raise()
+        waitFor("the dialog asked for under the screen answered with its fallback") { evaluate(page.view, "answers.join()") == "false,false" }
+        assertNull("full screen over the node's screen", onMain { page.edges.fullscreen.value })
+        assertNull("a dialog over the node's screen", onMain { page.edges.dialog.value })
+
+        // Gone before the bare page is back, since the app's screen lets the page's view go as it goes.
+        hosted = null
+        composeRule.waitForIdle()
+        hosted = false
+        composeRule.waitForIdle()
+        onMain { model.pool.onScreen = listed.id }
+        waitFor("the page in front again") { onMain { page.edges.mayRaise } }
+        raise()
+        waitFor("the page's full screen and dialog once the screen goes") { onMain { page.edges.fullscreen.value != null && page.edges.dialog.value is PageEdges.Dialog.Confirm } }
+        onMain { page.edges.dismiss(page.edges.dialog.value!!) }
+        waitFor("that dialog answered") { evaluate(page.view, "answers.join()") == "false,false,false" }
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }

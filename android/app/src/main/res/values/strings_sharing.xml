@@ -91,9 +91,11 @@
         <item quantity="other">Remove %1$d people</item>
     </plurals>
     <string name="people_removing">Removing</string>
+    <string name="sharing_canceling">Canceling</string>
     <string name="people_moving">Moving</string>
 
     <string name="person_not_shared">Not shared anymore</string>
+    <string name="sharing_person">Person</string>
     <string name="person_devices">Devices</string>
     <string name="person_joined">Joined %1$s</string>
     <string name="person_devices_footer">Remove a device they no longer use, such as an old phone. It leaves your Tailscale network.</string>
@@ -113,4 +115,5 @@
     <string name="feedback_inbox_from_guest">From %1$s (guest)</string>
     <string name="feedback_inbox_screenshot">Screenshot</string>
     <string name="feedback_inbox_screenshot_failed">Couldn’t load the screenshot.</string>
+    <string name="feedback_inbox_not_found">Feedback not found</string>
 </resources>

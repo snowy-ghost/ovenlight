@@ -209,9 +209,9 @@ class PageEdges(
     /**
      * What the page itself starts (a dialog, a tab, another app, a file pick, full screen) needs
      * [mayAct] and nothing of Ovenlight's own over the page, such as the invite composer, the
-     * feedback sheet or a menu: a prompt or a tab raised over one could pass for Ovenlight's. The
-     * page's own dialogs, sheets and capture question don't count, so a page can ask again once
-     * the person has answered. The person's answers to the page's questions ([open], [start])
+     * feedback sheet, a menu or the node's screen: a prompt or a tab raised over one could pass
+     * for Ovenlight's. The page's own dialogs, sheets and capture question don't count, so a page
+     * can ask again once the person has answered. The person's answers to the page's questions ([open], [start])
      * check [mayAct] alone.
      */
     val mayRaise: Boolean
@@ -509,11 +509,18 @@ class PageEdges(
         takenAway()
     }
 
-    /** The page left the screen (closed, covered, locked) or went: its dialog is answered and full screen ends. A file pick under way stays. */
-    fun takenAway() {
-        mutableDialog.value?.let(::dismiss)
-        exitFullscreen()
-    }
+    /**
+     * The page left the screen (closed, covered, locked) or went: each of [raised] is answered
+     * with its fallback or ends. A file pick under way stays.
+     */
+    fun takenAway() = raised.forEach { it() }
+
+    /**
+     * What the page raises that stays up over it, of all that [mayRaise] guards: its dialog, its
+     * capture question (with the notice of a refusal) and its full screen. Tabs, other apps and
+     * file picks leave Ovenlight instead, and a download's sheet is Ovenlight's own.
+     */
+    private val raised: List<() -> Unit> = listOf({ mutableDialog.value?.let(::dismiss) }, capture::takenAway, ::exitFullscreen)
 
     /** A full screen the page asked for while it couldn't act, ended once it's in front again. */
     private var refusedFullscreen: WebChromeClient.CustomViewCallback? = null
@@ -906,11 +913,11 @@ class CaptureFileProvider : FileProvider() {
 }
 
 /**
- * Ovenlight's own dialogs, sheets and menus that are up, each counted while it is composed
- * ([CoversPage]). They are windows of their own, over whatever page shows, so while one is up a
- * page raises nothing ([PageEdges.mayRaise]): what it raised would sit over Ovenlight's and
- * could pass for it. The page's own dialogs, sheets and capture question never count, nor do
- * WebView's own popups. Main thread only.
+ * Ovenlight's own dialogs, sheets and menus that are up, and the node's screen over a page, each
+ * counted while it is composed ([CoversPage]). While one is up a page raises nothing
+ * ([PageEdges.mayRaise]): what it raised would sit over Ovenlight's and could pass for it. The
+ * page's own dialogs, sheets and capture question never count, nor do WebView's own popups.
+ * Main thread only.
  */
 object OvenlightCovers {
     internal var count = 0
@@ -918,7 +925,7 @@ object OvenlightCovers {
     val up: Boolean get() = count > 0
 }
 
-/** Marks the dialog, sheet or menu it is composed in as one of Ovenlight's own, over the page ([OvenlightCovers]). */
+/** Marks the dialog, sheet, menu or screen it is composed in as one of Ovenlight's own, over the page ([OvenlightCovers]). */
 @Composable
 fun CoversPage() {
     DisposableEffect(Unit) {
@@ -1138,9 +1145,16 @@ internal fun goAheadCounts(focused: Boolean, sinceMillis: Long, nowMillis: Long)
  */
 @Composable
 internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
+    val counts = rememberGoAhead(prompt)
+    UnobscuredButton(label) { if (counts()) onClick() }
+}
+
+/** Whether a go-ahead for [prompt] counts as it's tapped ([goAheadCounts]), the wait starting as [prompt] shows or its window takes focus. */
+@Composable
+internal fun rememberGoAhead(prompt: Any): () -> Boolean {
     val focused = LocalWindowInfo.current.isWindowFocused
     val since = remember(prompt, focused) { SystemClock.uptimeMillis() }
-    UnobscuredButton(label) { if (goAheadCounts(focused, since, SystemClock.uptimeMillis())) onClick() }
+    return { goAheadCounts(focused, since, SystemClock.uptimeMillis()) }
 }
 
 /**

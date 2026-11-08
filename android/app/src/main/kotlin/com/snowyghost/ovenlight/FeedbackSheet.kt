@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -153,7 +152,7 @@ fun FeedbackSheet(
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(result) {
         if (result == FeedbackResult.Sent) {
-            delay(accessibility?.calculateRecommendedTimeoutMillis(1_400, containsText = true) ?: 1_400)
+            delay(accessibility?.calculateRecommendedTimeoutMillis(1_400, containsText = true, containsControls = true) ?: 1_400)
             onDismiss()
         }
     }
@@ -183,10 +182,7 @@ fun FeedbackSheet(
                     },
                     actions = {
                         if (sending) {
-                            val label = stringResource(R.string.feedback_sending)
-                            Box(Modifier.size(48.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                            }
+                            LabeledProgress(stringResource(R.string.feedback_sending))
                         } else {
                             TextButton(onClick = { submit() }, enabled = canSend) { Text(stringResource(R.string.feedback_send)) }
                         }

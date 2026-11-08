@@ -36,6 +36,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -59,7 +60,7 @@ class PageLoopTests {
     private val app = WebApp(name = "Recipe Box", startURL = URI("https://recipes.e2e.ts.net/"))
     private val lifecycle = AppLifecycle(scope, { 0L }, setAway = {}, stopCapture = {}, closeNodes = {}, cameToFront = {})
     private val capture = PageCapture(
-        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, mayRaise = { edges.mayRaise }, scope = scope,
+        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, mayRaise = { edges.mayRaise }, covered = OvenlightCovers::up, scope = scope,
         permissions = { _, _, done -> done(true) }, holds = { true }, stillCapturing = { _ -> false }, destroy = {},
     )
     private var downloadsStopped = 0
@@ -105,11 +106,13 @@ class PageLoopTests {
     /** The app's own page asking for the camera. */
     private class AskForCamera : PermissionRequest() {
         var denied = false
+        var denials = 0
         override fun getOrigin(): Uri = Uri.parse("https://recipes.e2e.ts.net")
         override fun getResources() = arrayOf(RESOURCE_VIDEO_CAPTURE)
         override fun grant(resources: Array<out String>) = Unit
         override fun deny() {
             denied = true
+            denials += 1
         }
     }
 
@@ -501,6 +504,21 @@ class PageLoopTests {
         val started = shadowOf(activity).nextStartedActivity
         assertEquals("https://example.com/", started.dataString)
         assertNull("in Ovenlight's tab, not the app the link named", started.`package`)
+    }
+
+    /**
+     * The capture question is one of the page's surfaces: as the page is taken away, the node's
+     * screen coming over it say, it's answered no, once.
+     */
+    @Test
+    fun testTheCaptureQuestionIsAnsweredNoOnceAsThePageIsTakenAway() {
+        val request = AskForCamera()
+        edges.chrome.onPermissionRequest(request)
+        assertNotNull("asked", capture.prompt.value)
+        edges.takenAway()
+        assertNull("the question goes", capture.prompt.value)
+        edges.takenAway()
+        assertEquals("answered no, once", 1, request.denials)
     }
 
     /**

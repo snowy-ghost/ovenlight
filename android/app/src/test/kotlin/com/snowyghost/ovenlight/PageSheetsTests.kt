@@ -32,6 +32,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowViewRootImpl
 import org.robolectric.util.ReflectionHelpers
@@ -103,7 +104,7 @@ class PageSheetsTests {
         var prompt by mutableStateOf(PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it }))
         val window = showPrompt { prompt }
         inEveryLook { assertShows("Allow Recipe Box to use the camera?", "Allow", "Don’t allow") }
-        focus(window(), true)
+        composeRule.focus(window(), true)
         composeRule.onNodeWithText("Allow").performClick()
         assertEquals("Allow does nothing at first, so a page's double tap can't land on it", emptyList<Boolean>(), answers)
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
@@ -149,7 +150,7 @@ class PageSheetsTests {
         val answers = mutableListOf<Boolean>()
         var prompt by mutableStateOf(PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it }))
         val window = showPrompt { prompt }
-        focus(window(), true)
+        composeRule.focus(window(), true)
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
         composeRule.tap(window(), "Allow", obscured = true)
         assertEquals("a tap through an overlay doesn't allow", emptyList<Boolean>(), answers)
@@ -160,6 +161,25 @@ class PageSheetsTests {
         composeRule.waitForIdle()
         composeRule.tap(window(), "Don’t allow", obscured = true)
         assertEquals(listOf(true, false), answers)
+    }
+
+    /** A tap outside the capture question, where a double tap's second can land, leaves it up and unanswered. */
+    @Test
+    fun testATapOutsideTheCaptureQuestionLeavesItUp() {
+        val answers = mutableListOf<Boolean>()
+        val prompt = PageCapture.Prompt(MediaCaptureType.Camera, null, DialogAnswer(false) { answers += it })
+        showPrompt { prompt }
+        val dialog = ShadowDialog.getLatestDialog()
+        val start = SystemClock.uptimeMillis()
+        // Above and left of the question, wherever its window ends.
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, -1f, -1f, 0)
+            composeRule.runOnUiThread { dialog.dispatchTouchEvent(event) }
+            event.recycle()
+        }
+        composeRule.waitForIdle()
+        assertEquals(emptyList<Boolean>(), answers)
+        composeRule.onNodeWithText("Allow").assertIsDisplayed()
     }
 
     /** Android only: a go-ahead counts once its window has focus and has waited since it showed or last took focus. */
@@ -184,12 +204,12 @@ class PageSheetsTests {
         composeRule.onNodeWithText("Allow").performClick()
         assertEquals("Allow does nothing while its window has no focus", emptyList<Boolean>(), answers)
 
-        focus(window(), true)
+        composeRule.focus(window(), true)
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
-        focus(window(), false)
+        composeRule.focus(window(), false)
         composeRule.onNodeWithText("Allow").performClick()
         assertEquals("Allow does nothing while a page's alert has the focus", emptyList<Boolean>(), answers)
-        focus(window(), true)
+        composeRule.focus(window(), true)
         composeRule.onNodeWithText("Allow").performClick()
         assertEquals("The window just took focus back", emptyList<Boolean>(), answers)
         ShadowSystemClock.advanceBy(Duration.ofMillis(PROMPT_DELAY_MILLIS))
@@ -207,15 +227,15 @@ class PageSheetsTests {
         composeRule.waitForIdle()
         return { window!! }
     }
+}
 
-    /** Robolectric has no window manager to move focus, so ViewRootImpl is told what it would be told. */
-    private fun focus(window: View, focused: Boolean) {
-        composeRule.runOnUiThread {
-            val root = ReflectionHelpers.callInstanceMethod<Any>(window, "getViewRootImpl")
-            (Shadow.extract<Any>(root) as ShadowViewRootImpl).callWindowFocusChanged(focused)
-        }
-        composeRule.waitForIdle()
+/** Robolectric has no window manager to move focus, so [window]'s ViewRootImpl is told what it would be told. */
+internal fun ComposeTestRule.focus(window: View, focused: Boolean) {
+    runOnUiThread {
+        val root = ReflectionHelpers.callInstanceMethod<Any>(window, "getViewRootImpl")
+        (Shadow.extract<Any>(root) as ShadowViewRootImpl).callWindowFocusChanged(focused)
     }
+    waitForIdle()
 }
 
 /** A finger's tap at [label]'s middle, sent to [root] as Android sends one, through another app's overlay when [obscured]. */

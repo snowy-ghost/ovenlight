@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -133,16 +131,17 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
 
     val title = if (selecting && selection.isNotEmpty()) englishPluralResource(R.plurals.people_selected, selection.size, selection.size) else stringResource(R.string.sharing_people)
     GroupedScreen(
-        title, onBack = if (selecting) stopSelecting else back, scroll = scroll, refresh = state.refresh,
+        title, onBack = if (selecting) stopSelecting else back, scroll = scroll,
+        refresh = {
+            error = null
+            state.refresh()
+        },
         navigationIcon = if (selecting) R.drawable.ic_close else R.drawable.ic_arrow_back,
         navigationLabel = stringResource(if (selecting) R.string.people_done_selecting else R.string.back),
         actions = { refresh ->
             when {
                 working -> {
-                    val label = stringResource(R.string.people_removing)
-                    Box(Modifier.size(48.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                    }
+                    LabeledProgress(stringResource(R.string.people_removing))
                 }
                 selecting -> IconButton(onClick = { removing = selection.toList() }, enabled = selection.isNotEmpty()) {
                     Icon(painterResource(R.drawable.ic_person_remove), contentDescription = stringResource(R.string.sharing_remove))
@@ -297,7 +296,13 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
         if (person(state.machines.value) == null && error == null) back()
     }
 
-    GroupedScreen(person?.name.orEmpty(), onBack = back, scroll = scroll, refresh = state.refresh) {
+    GroupedScreen(
+        person?.name ?: stringResource(R.string.sharing_person), onBack = back, scroll = scroll,
+        refresh = {
+            error = null
+            state.refresh()
+        },
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             (error ?: machine?.problem)?.let { SharingError(it) }
             if (machine == null || person == null) {
@@ -355,9 +360,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
                 row { shape ->
                     if (working) {
                         // In the row's place, its size and on its background.
-                        Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(LocalOvenColors.current.groupedRow), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                        }
+                        LabeledProgress(stringResource(R.string.people_removing), Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(LocalOvenColors.current.groupedRow))
                     } else {
                         SettingsRow(shape, stringResource(R.string.sharing_remove_person, person.name), color = MaterialTheme.colorScheme.error, onClick = { removing = Removal.Everything })
                     }
@@ -466,10 +469,7 @@ private fun MoveDeviceSheet(
             navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close),
             actions = {
                 if (working) {
-                    val label = stringResource(R.string.people_moving)
-                    Box(Modifier.size(48.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                    }
+                    LabeledProgress(stringResource(R.string.people_moving))
                 } else if (done) {
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.join_done)) }
                 } else {
@@ -507,10 +507,10 @@ private fun MoveDeviceSheet(
                         label = { Text(stringResource(R.string.sharing_their_name)) },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         isError = problem != null || namesake != null,
-                        // A failed move is announced: the connector's words, such as a name already taken.
+                        // A failed move is announced, the connector's words such as a name already taken, and so is a name someone has.
                         supportingText = {
                             if (problem != null) FieldWarning(problem)
-                            else if (namesake != null) Text(
+                            else if (namesake != null) FieldWarning(
                                 if (namesake.id == person.id) SharingCopy.ownNameWarning(person) else SharingCopy.namesakeWarning(namesake, listed = choices.any { it.id == namesake.id }, place = "above"),
                             )
                             else Text(SharingCopy.moveFooter(device, moving.deviceID, person, chosen, machine.guests))

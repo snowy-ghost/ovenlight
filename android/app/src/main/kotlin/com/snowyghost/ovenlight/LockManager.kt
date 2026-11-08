@@ -28,6 +28,8 @@ interface KeyValueStore {
     fun getBoolean(key: String): Boolean
     fun putBoolean(key: String, value: Boolean)
     fun remove(key: String)
+    /** Blocks until every write so far is on disk, for a store that otherwise writes in the background. */
+    fun flush() {}
 }
 
 /** Ovenlight's settings, kept in SharedPreferences under iOS's UserDefaults key names. */
@@ -40,6 +42,8 @@ class PreferencesStore(context: Context) : KeyValueStore {
     override fun getBoolean(key: String) = preferences.getBoolean(key, false)
     override fun putBoolean(key: String, value: Boolean) = preferences.edit { putBoolean(key, value) }
     override fun remove(key: String) = preferences.edit { remove(key) }
+    // A commit writes the whole of what's in memory, so an empty one lands every apply before it.
+    override fun flush() = preferences.edit(commit = true) {}
 }
 
 /**

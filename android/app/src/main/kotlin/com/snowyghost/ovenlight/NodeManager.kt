@@ -977,6 +977,8 @@ class NodeManager(
         // Owner mode goes first: a force quit between the two writes leaves the node's login with neither key, which a launch finishes (finishSignOut).
         preferences.remove(OWNER_ENABLED_KEY)
         preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
+        // On disk before the node's login goes, so a launch after a death meanwhile finishes the Sign Out.
+        withContext(io) { preferences.flush() }
         forgetOwner()
     }
 

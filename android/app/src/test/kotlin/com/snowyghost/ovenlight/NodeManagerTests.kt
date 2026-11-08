@@ -792,6 +792,55 @@ class NodeManagerTests {
 
     private class ForceQuit : RuntimeException()
 
+    /**
+     * A Sign Out's mark is on disk before its cleanup goes on: a process that dies before the
+     * store's background writes land still finishes it at the next launch.
+     */
+    @Test
+    fun testASignOutSurvivesADeathBeforeTheStoreWrites() = runTest {
+        val clients = FakeClients()
+        val preferences = QueuedStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        preferences.flush()
+        nodes.onOwnerSigningOut = { throw ForceQuit() }
+        assertTrue("cut short", runCatching { nodes.disableOwner() }.exceptionOrNull() is ForceQuit)
+
+        // The launch after it, with only what reached the disk.
+        val relaunched = FakeClients().apply { status[Membership.ownerID] = status("Running", self = ownerSelf) }
+        val after = manager(relaunched, preferences.saved)
+        after.finishSignOut()
+        assertFalse("the old login doesn't come back", after.ownerEnabled.value)
+        assertFalse(preferences.saved.getBoolean(NodeManager.OWNER_ENABLED_KEY))
+        assertFalse(preferences.saved.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+        assertFalse(after.stateDirectory(Membership.ownerID).exists())
+    }
+
+    /** Settings written as SharedPreferences' apply does: read back at once, [saved] only at a [flush]. */
+    private class QueuedStore(val saved: MemoryStore = MemoryStore()) : KeyValueStore {
+        private val memory = MemoryStore()
+        private val queued = mutableListOf<(KeyValueStore) -> Unit>()
+
+        private fun write(change: (KeyValueStore) -> Unit) {
+            change(memory)
+            queued += change
+        }
+
+        override fun getInt(key: String, default: Int) = memory.getInt(key, default)
+        override fun getString(key: String) = memory.getString(key)
+        override fun getBoolean(key: String) = memory.getBoolean(key)
+        override fun putInt(key: String, value: Int) = write { it.putInt(key, value) }
+        override fun putString(key: String, value: String) = write { it.putString(key, value) }
+        override fun putBoolean(key: String, value: Boolean) = write { it.putBoolean(key, value) }
+        override fun remove(key: String) = write { it.remove(key) }
+        override fun flush() {
+            queued.forEach { it(saved) }
+            queued.clear()
+        }
+    }
+
     /** A Sign Out after the owner's node closed, as a minute after Ovenlight leaves, logs out its saved login, and offline still forgets it. */
     @Test
     fun testSigningOutWithTheNodeClosedLogsOutItsSavedLogin() = runTest {

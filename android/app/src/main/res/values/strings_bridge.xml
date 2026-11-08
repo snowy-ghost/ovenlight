@@ -18,7 +18,8 @@
     <!-- When Android refuses without asking: turned off for Ovenlight in Settings. -->
     <string name="capture_refused_camera">Ovenlight can’t use the camera</string>
     <string name="capture_refused_microphone">Ovenlight can’t use the microphone</string>
-    <string name="capture_refused_body">Allow it in Settings, then try again in %1$s.</string>
+    <string name="capture_refused_both">Ovenlight can’t use the camera and microphone</string>
+    <string name="capture_refused_body">Allow access in Settings, then try again in %1$s.</string>
 
     <!-- A finished download's sheet. -->
     <string name="download_share">Share</string>

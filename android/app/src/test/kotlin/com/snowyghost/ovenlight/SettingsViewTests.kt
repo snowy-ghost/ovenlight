@@ -24,6 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -117,6 +121,22 @@ class SettingsViewTests {
         val field = composeRule.onNodeWithTag("field").performScrollTo().getUnclippedBoundsInRoot()
         val root = composeRule.onRoot().getUnclippedBoundsInRoot()
         assertTrue("the field ends at ${field.bottom}, the keyboard starts at ${root.bottom - keyboard.dp}", field.bottom <= root.bottom - keyboard.dp)
+    }
+
+    /** A screen's title stays on its bar's one line at the largest font, cut short rather than clipped: TalkBack reads it whole from the pane title. */
+    @Test
+    fun testALongTitleStaysOnOneLineAtTheLargestFont() {
+        val title = "Share Weekly Meal Planner and Shopping List"
+        composeRule.setContent {
+            Looked(Look.Light) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    GroupedScreen(title, onBack = {}, scroll = rememberScrollState()) { Text("Ann") }
+                }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(title, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertEquals(1, layouts.single().lineCount)
     }
 
     /**
