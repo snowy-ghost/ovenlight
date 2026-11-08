@@ -358,28 +358,28 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 	return req, nil
 }
 
-// askHome asks the app for / (see appRequest), reading up to limit bytes of the answer.
-func askHome(app App, host string, limit int64) (*http.Response, string, error) {
-	req, err := appRequest(app, host, "/")
+// probeHome writes a bare GET / to the app at 127.0.0.1 and reads one byte of the
+// answer, returning nil when the app sends one and otherwise what ended the try.
+func probeHome(port int) error {
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), appClient.Timeout)
 	if err != nil {
-		return nil, "", err
+		return err
 	}
-	resp, err := appClient.Do(req)
-	if err != nil {
-		return nil, "", err
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(appClient.Timeout))
+	if _, err = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port); err == nil {
+		_, err = conn.Read(make([]byte, 1))
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
-	return resp, string(body), nil
+	return err
 }
 
-// closedUnanswered reports whether err is a connection the app accepted and closed
-// without an answer, as Docker's port forward does while the container's app isn't
-// listening yet.
+// closedUnanswered reports whether a probeHome error is a connection the app accepted
+// and ended without a byte of answer, as Docker's port forward does while the
+// container's app isn't listening yet. A refusal or a timeout isn't.
 func closedUnanswered(err error) bool {
 	var errno syscall.Errno
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.As(err, &errno) && (errno == syscall.ECONNRESET || runtime.GOOS == "windows" && errno == 10054) // WSAECONNRESET
+	return errors.Is(err, io.EOF) || errors.As(err, &errno) && (errno == syscall.ECONNRESET || errno == syscall.EPIPE ||
+		runtime.GOOS == "windows" && (errno == 10054 || errno == 10053)) // WSAECONNRESET, WSAECONNABORTED
 }
 
 // answerWait bounds how long publish and restart wait for an app that accepts
@@ -395,7 +395,7 @@ var answerWait = 60 * time.Second
 // checks to judge.
 func waitAnswering(app App, waiting func(string)) {
 	for deadline := time.Now().Add(answerWait); ; time.Sleep(250 * time.Millisecond) {
-		if _, _, err := askHome(app, "", 0); !closedUnanswered(err) || !time.Now().Before(deadline) {
+		if !closedUnanswered(probeHome(app.Port)) || !time.Now().Before(deadline) {
 			return
 		}
 		if waiting != nil {
@@ -407,11 +407,24 @@ func waitAnswering(app App, waiting func(string)) {
 
 func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
-	resp, body, err := askHome(app, host, copies.MaxBody+1) // all a copy keeps, to tell one too long
+	answer := func(host string, limit int64) (*http.Response, string, error) {
+		req, err := appRequest(app, host, "/")
+		if err != nil {
+			return nil, "", err
+		}
+		resp, err := appClient.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+		return resp, string(body), nil
+	}
+	resp, body, err := answer(host, copies.MaxBody+1) // all a copy keeps, to tell one too long
 	if err != nil {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
-		if closedUnanswered(err) {
+		if closedUnanswered(probeHome(app.Port)) {
 			c.Fix = fmt.Sprintf("It accepted the connection and closed it without answering, as Docker's port forwarding does while a container's app isn't listening yet. "+
 				"If it's starting, run `ovenlight check %s` in a moment. Otherwise check the app's own log.", app.Slug)
 		}
@@ -436,7 +449,7 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	if server, fix := hostRejection(resp.StatusCode, body); fix != "" {
 		c.Message = fmt.Sprintf("%s refuses the app's tailnet name, %s, with %s, so Ovenlight shows that error", server, host, status)
 		c.Fix = fix
-	} else if local, _, err := askHome(app, "", 0); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
+	} else if local, _, err := answer("", 0); err == nil && local.StatusCode >= 200 && local.StatusCode < 400 {
 		c.Message = fmt.Sprintf("GET / returned %s for the app's tailnet name, %s, though %s for 127.0.0.1: the app answers only host names it knows", status, host, quote(clip(local.Status, 80)))
 		c.Fix = `Allow every .ts.net name in the app's allowed hosts setting, such as ALLOWED_HOSTS = [".ts.net", "127.0.0.1"] in Django or config.hosts in Rails, then restart it.`
 		if app.owner == "" {

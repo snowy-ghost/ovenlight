@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -281,6 +282,68 @@ func TestCheckWarnsOfARedirectedStartPageThatNeverEnds(t *testing.T) {
 	})
 	if c := findCheck(t, appChecks(app, "", plain), "keep-warm"); !strings.Contains(c.Message, "redirects to /live, which answers with a stream") {
 		t.Errorf("check = %+v", c)
+	}
+}
+
+// probeHome's try reads as closed unanswered only when the app accepted the connection
+// and ended it without a byte: closed or reset, before or after the request. A refusal,
+// a timeout or any byte ends publish's wait, a TLS-only server's 400 included.
+func TestProbeHome(t *testing.T) {
+	defer func(c *http.Client) { appClient = c }(appClient)
+	appClient = &http.Client{Timeout: 300 * time.Millisecond}
+	accepting := func(handle func(*net.TCPConn)) int {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go handle(c.(*net.TCPConn))
+			}
+		}()
+		return ln.Addr().(*net.TCPAddr).Port
+	}
+	refused, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused.Close()
+	tlsOnly := httptest.NewTLSServer(goodApp(t))
+	defer tlsOnly.Close()
+	for _, tc := range []struct {
+		name   string
+		port   int
+		closed bool
+	}{
+		{"closed before the request", accepting(func(c *net.TCPConn) { c.Close() }), true},
+		{"reset", accepting(func(c *net.TCPConn) { c.SetLinger(0); c.Close() }), true},
+		{"closed after the request", accepting(func(c *net.TCPConn) { c.Read(make([]byte, 1024)); c.Close() }), true},
+		{"refused", refused.Addr().(*net.TCPAddr).Port, false},
+		{"silent", accepting(func(c *net.TCPConn) { time.Sleep(time.Second); c.Close() }), false},
+		{"a byte", appServer(t, goodApp(t)).Port, false},
+		{"TLS only", tlsOnly.Listener.Addr().(*net.TCPAddr).Port, false},
+	} {
+		err := probeHome(tc.port)
+		t.Logf("%s: %v", tc.name, err)
+		if closedUnanswered(err) != tc.closed {
+			t.Errorf("%s: %v reads as closed unanswered: %v", tc.name, err, !tc.closed)
+		}
+	}
+	// A write after the app reset the connection fails with EPIPE, and Windows has two
+	// errors of its own for an ended connection.
+	ended := []syscall.Errno{syscall.EPIPE, syscall.ECONNRESET}
+	if runtime.GOOS == "windows" {
+		ended = append(ended, 10054, 10053) // WSAECONNRESET, WSAECONNABORTED
+	}
+	for _, errno := range ended {
+		if err := (&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", errno)}); !closedUnanswered(err) {
+			t.Errorf("%v doesn't read as closed unanswered", err)
+		}
 	}
 }
 
