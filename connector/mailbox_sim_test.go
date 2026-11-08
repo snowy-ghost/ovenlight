@@ -1523,9 +1523,13 @@ func (m *sim) checkHeld() {
 }
 
 // costs checks the cost property: a device's revocations the relay took number at most 2 in
-// any hour in which neither its access nor its person's keep changed.
+// any hour in which neither its access nor its person's keep changed. Like invariants 6 and
+// 7 it holds between restarts, here those without the ledger, which forget what landed.
 func (m *sim) costs() {
-	now, regs := m.clock.now().Add(m.back), m.d.pilot.reg.All()
+	now, regs, from := m.clock.now().Add(m.back), m.d.pilot.reg.All(), 0
+	if len(m.restarts) > 0 {
+		from = m.restarts[len(m.restarts)-1].puts
+	}
 	seen := map[string]bool{}
 	for _, p := range m.phones {
 		state := fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name, slotOf(m.t, p.device),
@@ -1541,7 +1545,7 @@ func (m *sim) costs() {
 		}
 	}
 	took := map[string]int{}
-	for _, w := range slices.Backward(m.puts) {
+	for _, w := range slices.Backward(m.puts[from:]) {
 		if w.clock.Add(w.back).Before(now.Add(-time.Hour)) {
 			break
 		}
