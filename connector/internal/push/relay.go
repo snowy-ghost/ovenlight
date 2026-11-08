@@ -105,7 +105,8 @@ type Relay struct {
 	Hold func(proof string) error
 	// Done, when set, takes how each request under proof that Hold let go ended.
 	Done func(proof string, err error)
-	// Dated, when set, takes the relay's time as each answer's Date header puts it.
+	// Dated, when set, takes the relay's time as each answer's Date header puts it, zero
+	// when it carries none.
 	Dated func(time.Time)
 	// Pass, when set, gives the pass a check-in or stop under proof carries, "" for none:
 	// the one the relay last answered for its purchase (Beat.Pass), which counts it in that
@@ -265,7 +266,8 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		return err
 	}
 	defer resp.Body.Close()
-	if date, err := http.ParseTime(resp.Header.Get("Date")); err == nil && r.Dated != nil {
+	if r.Dated != nil {
+		date, _ := http.ParseTime(resp.Header.Get("Date")) // zero when it carries none
 		r.Dated(date)
 	}
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, max))

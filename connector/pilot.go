@@ -1503,6 +1503,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 type relayClock struct {
 	date, wall time.Time
 	boot       time.Duration
+	answered   bool // whether the relay has answered since the start, with a Date or none
 }
 
 // dated notes the relay's time an answer carried.
@@ -1514,7 +1515,11 @@ func (p *pilot) dated(date time.Time) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.clock = relayClock{date: date, wall: now, boot: boot}
+	if date.IsZero() {
+		p.clock.answered = true // an answer with no Date: the computer's clock stands in
+		return
+	}
+	p.clock = relayClock{date: date, wall: now, boot: boot, answered: true}
 }
 
 // relayNowLocked is the relay's time at now, the computer's, as the last answer put it,

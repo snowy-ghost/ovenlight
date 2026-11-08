@@ -6149,6 +6149,37 @@ func TestMailboxRebuildDayFollowsTheClockBack(t *testing.T) {
 	}
 }
 
+// A restart while a lost ledger rebuilds, with the relay's clock 18 minutes ahead of the
+// computer's: no index goes while it rebuilds, so nothing yet dates the relay's clock, and
+// the box places neither the relay's pace nor a hold's release by the computer's clock.
+// When the relay's own clock reaches the next pace, that pace's owner floor lets the
+// owner's copy go.
+func TestMailboxRebuildRestartPacesByTheRelaysClock(t *testing.T) {
+	s, owner, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	relay := func() time.Time { return s.clock.now().Add(18 * time.Minute) }
+	s.relay.mu.Lock()
+	s.relay.date = relay
+	s.relay.mu.Unlock()
+	pace := paceOf(relay()).Add(2 * mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(relay()))
+	s.loseLedger()
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if !s.current(owner) || s.current(guests[0]) == s.current(guests[1]) {
+		t.Fatalf("setup: the rebuild's pace, the owner's copy went %v, Sam's %v, Kim's %v, want the owner's and one guest's", s.current(owner), s.current(guests[0]), s.current(guests[1]))
+	}
+	s.clock.add(pace.Add(10 * time.Minute).Sub(relay()))
+	s.d.pilot.mu.Lock()
+	s.d.pilot.clock = relayClock{} // a restart, the ledger still rebuilding: no answer yet dates the relay's clock
+	s.d.pilot.mu.Unlock()
+	s.write("coach")
+	next := pace.Add(mailboxPace)
+	s.live(next.Add(3 * time.Minute).Sub(relay()))
+	if !s.current(owner) {
+		t.Errorf("3 minutes into the relay's pace of %s, the owner's copy didn't go", next.UTC().Format("15:04"))
+	}
+}
+
 // A lost ledger's rebuild into a box its old objects fill, every new body refused
 // over_quota, ends at its day: the index frees the room and the copies land after it. So
 // does one with an app whose server stopped, once the server answers again.

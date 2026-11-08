@@ -1546,7 +1546,14 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			now = p.relayTime(at)
 			// The rule is send's. A copy may overdraw the pace's budget, which the paces
 			// after it take up.
-			budget, left, floors, known := p.box.budget(now, r.proof)
+			p.mu.Lock()
+			answered := p.clock.answered
+			p.mu.Unlock()
+			var budget, left int
+			var floors, known bool
+			if answered { // before the relay's first answer since the start, its pace is a guess: the copy goes as the probe
+				budget, left, floors, known = p.box.budget(now, r.proof)
+			}
 			asGuest = guest(t) == 1
 			goes := known && writes(t) <= left && (budget > 0 || floors && p.box.floor(now, asGuest))
 			if !known && !probing {
