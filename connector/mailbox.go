@@ -1574,7 +1574,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		lane := t.revocation() || t.placeholder()
 		if !lane {
 			at := p.now()
-			now = p.relayTime(at)
+			// As the ledger reads it (see nowLocked), while a hold waits out that pace on the
+			// relay's own clock.
+			relayNow := p.relayTime(at)
+			p.box.mu.Lock()
+			now = p.box.nowLocked(relayNow)
+			p.box.mu.Unlock()
 			// The rule is send's. A copy may overdraw the pace's budget, which the paces
 			// after it take up.
 			p.mu.Lock()
@@ -1600,7 +1605,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				if known {
 					p.box.short(now)
 				}
-				r.hold(t, at.Add(paceOf(now).Add(mailboxPace).Sub(now)))
+				r.hold(t, at.Add(paceOf(now).Add(mailboxPace).Sub(relayNow)))
 				continue
 			}
 		}

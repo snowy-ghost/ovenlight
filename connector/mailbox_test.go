@@ -10129,3 +10129,34 @@ func TestMailboxLateIndex(t *testing.T) {
 		t.Fatalf("after a late index, the owner's copy names bodies the relay doesn't hold: %v", gone)
 	}
 }
+
+// A copy held while the relay's clock is back in the pace before the one the budget began
+// is held to the end of that pace, the connector's, so it's built and held once there.
+func TestMailboxHoldInARepeatedPaceLastsToItsEnd(t *testing.T) {
+	s, _, _, _ := shortDay(t, 60, "Sam")
+	now := s.clock.now()
+	pace := paceOf(now).Add(2 * mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.write("coach")
+	s.live(2 * time.Minute)
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-5 * time.Minute) } // back into the pace before
+	s.relay.mu.Unlock()
+	a := s.apps["coach"]
+	builds := func() (n int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, asked := range a.asked {
+			if asked == "Alex /" {
+				n++
+			}
+		}
+		return n
+	}
+	from := builds()
+	s.write("coach")
+	s.live(mailboxPace + time.Minute) // to a minute before the pace's end, by the relay's clock
+	if got := builds() - from; got != 1 {
+		t.Errorf("the owner's copy was built %d times in the pace the relay's clock repeated, want once", got)
+	}
+}
