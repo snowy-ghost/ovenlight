@@ -7253,10 +7253,13 @@ func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(
 	a, n := s.apps["coach"], s.d.nodes["coach"]
 	s.write("coach")
 	r := s.d.mailboxPlan(s.clock.now())
-	if r == nil || r.owners["coach"] == nil {
+	var o *job
+	if r != nil {
+		o = r.jobs["coach"][slices.IndexFunc(r.jobs["coach"], func(j *job) bool { return j.inv == nil && j.userID == ownerID.Login })]
+	}
+	if o == nil {
 		t.Fatal("no round with the owner's job")
 	}
-	o := r.owners["coach"]
 	a.mu.Lock()
 	a.refuses = "Alex"
 	a.mu.Unlock()
@@ -7280,8 +7283,8 @@ func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(
 	r.decide("coach", []*job{st, o})
 	key := slotOf(t, owner.device)
 	copied := slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.key == key && t.man.Kind == mailbox.KindCopy })
-	if r.owing[key] != "" || r.outcome[o.key] == jobNoCopy || !copied {
-		t.Errorf("the owner's slot owes %q, gets a copy %v, and the owner's job fared %d", r.owing[key], copied, r.outcome[o.key])
+	if r.owes(key) != "" || r.outcome[o.key] == jobLasting || !copied {
+		t.Errorf("the owner's slot owes %q, gets a copy %v, and the owner's job fared %d", r.owes(key), copied, r.outcome[o.key])
 	}
 }
 
@@ -7608,7 +7611,7 @@ func TestMailboxFitMakesRoomForARevocation(t *testing.T) {
 	was := maxBoxObjects
 	t.Cleanup(func() { maxBoxObjects = was })
 	maxBoxObjects = 1
-	r := &boxRound{tooLarge: map[string]bool{}, outcome: map[string]int{}, drop: map[string]bool{}, unname: map[string]bool{},
+	r := &boxRound{tooLarge: map[string]bool{}, outcome: map[string]int{}, want: map[string]string{},
 		rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}}
 	r.targets = []*boxTarget{
 		{key: push.BoxManifest + "/alex", app: "coach", man: mailbox.Manifest{Kind: mailbox.KindCopy}},
@@ -7640,11 +7643,11 @@ func TestMailboxFitCountsOnlyWhatTheIndexNames(t *testing.T) {
 		"a body only a dropped slot held": {&boxRound{
 			rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{"shared": {Name: "b1"}},
 				Slots: map[string]mailbox.Slot{push.BoxManifest + "/old": {App: "other", Kind: mailbox.KindCopy, Bodies: []string{"shared"}}}},
-			drop: map[string]bool{push.BoxManifest + "/old": true}, unname: map[string]bool{}}, target("new", "shared"), 1}, // a slot and a body
+			want: map[string]string{push.BoxManifest + "/old": wantGone}}, target("new", "shared"), 1}, // a slot and a body
 		"a target on an unnamed slot": {&boxRound{
 			rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{},
 				Slots: map[string]mailbox.Slot{push.BoxManifest + "/x": {App: "coach"}}},
-			drop: map[string]bool{}, unname: map[string]bool{}}, target("x"), 0}, // the slot is listed again
+			want: map[string]string{}}, target("x"), 0}, // the slot is listed again
 	} {
 		maxBoxObjects = c.limit
 		c.r.tooLarge, c.r.outcome, c.r.targets = map[string]bool{}, map[string]int{}, []*boxTarget{c.target}
@@ -9430,6 +9433,48 @@ func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
 	s.live(mailboxRetry + time.Minute)
 	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
 		t.Fatalf("with the node down and the relay taking it, Sam's slot: %s", got)
+	}
+	nodeUp(s.d.nodes["coach"], host)
+	tablet.want = mailbox.KindOff
+	s.converged()
+}
+
+// A restart while the app's node is down keeps the off a person with no copy is owed: the
+// copies store says the app keeps them none, not a wait the restart forgot.
+func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	for range 2 {
+		s.write("coach")
+		s.round(mailboxPace)
+	}
+	if owed := s.d.pilot.box.ledger.Read().Slots[slot].Owed; owed.IsZero() || s.manifest(tablet).Kind != mailbox.KindCopy {
+		t.Fatalf("before the node went down: owed since %v, Sam's slot %s", owed, s.manifest(tablet).Kind)
+	}
+	host := nodeDown(s.d.nodes["coach"])
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.refusePut(nil)
+	s.live(mailboxRetry + time.Minute)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
+		t.Fatalf("after a restart with the node down, Sam's slot: %s", got)
 	}
 	nodeUp(s.d.nodes["coach"], host)
 	tablet.want = mailbox.KindOff
