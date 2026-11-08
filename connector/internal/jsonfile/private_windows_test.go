@@ -85,18 +85,25 @@ func TestLabelPrivateSkipsWhenSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	labelOf := func() string {
-		sd, err := windows.GetNamedSecurityInfo(file, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+	labelOf := func(path string) string {
+		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return sd.String()
 	}
-	before := labelOf()
+	// Else labeling the directory again wouldn't show on the file.
+	if l := labelOf(dir); !strings.Contains(l, "(ML;") {
+		t.Fatalf("the directory has no label: %q", l)
+	}
+	before := labelOf(file)
+	if strings.Contains(before, "(ML;") {
+		t.Fatalf("the file kept a label: %q", before)
+	}
 	if err := LabelPrivate(dir); err != nil {
 		t.Fatal(err)
 	}
-	if after := labelOf(); after != before {
+	if after := labelOf(file); after != before {
 		t.Errorf("the file's label went from %q to %q: the directory was labeled again", before, after)
 	}
 }
