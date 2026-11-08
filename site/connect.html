@@ -72,10 +72,6 @@
   .primary { background: var(--ember); border-color: var(--ember); color: var(--on-ember); box-shadow: 0 .5rem 1.5rem -.5rem rgba(var(--glow), .7); }
   .secondary { background: var(--paper); color: var(--ink); border-color: var(--line-strong); }
   .btn:active { transform: translateY(1px); }
-  /* The code shows as two groups of three by spacing alone, so a copy of it has no space
-     in it for the sign-in field to refuse. */
-  .code { color: var(--ink); font-weight: 600; letter-spacing: 0.1em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .code span + span { margin-left: 0.4em; }
   .ideas { list-style: none; margin: 1.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.625rem; }
   .ideas .btn { margin: 0; }
   footer.site { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 0.875rem; }
@@ -100,7 +96,7 @@
           <a class="btn primary" id="add" href="https://claude.ai/">Add to Claude</a>
           <p>In Claude's app, tap Add, then Connect. If your phone asks, tap Continue. Claude then connects to your box.</p>
         </div>
-        <p class="note" id="code-note" aria-live="polite"><span id="code-line">You have 5 minutes from tapping Connect Claude. If the sign-in page asks for a code, it's <strong class="code" id="code"></strong>. Add to Claude copies it for you.</span><span id="code-gone" hidden>That code ran out. If Claude didn't connect, tap Connect Claude on your box page in Ovenlight for a new one.</span></p>
+        <p class="note" id="time-note" aria-live="polite"><span id="time-line">This works for 5 minutes after you tap Connect Claude.</span><span id="time-gone" hidden>Those 5 minutes ran out. If Claude didn't connect, tap Connect Claude on your box page in Ovenlight to start again.</span></p>
         <p class="note">Added Ovenlight to Claude before? Remove it there first.</p>
         <p class="note">No Claude app yet? Get it and sign in, then tap Connect Claude on your box page again.</p>
         <p class="note">When Claude asks to use a tool, you can choose Always allow for guide, read, status, logs and feedback_list, which only look. For the rest, choose Allow once.</p>

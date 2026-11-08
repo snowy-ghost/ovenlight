@@ -2,8 +2,8 @@
 // #u=<the box's MCP URL>&k=<six-digit sign-in code>, and its Fix with Claude opens
 // #fix=<the app's name>. The page reads the fragment once, then clears
 // it, so a reload or the history shows none of it, and sends it nowhere but Add to
-// Claude's link and the clipboard: no requests, no storage (the page's
-// Content-Security-Policy blocks them too). Its links go to claude.ai paths that Claude's
+// Claude's link: no requests, no storage (the page's Content-Security-Policy blocks
+// them too). Its links go to claude.ai paths that Claude's
 // apps claim (/customize/connectors with modal=add-custom-connector, and /new): a
 // universal link on iPhone, and on Android an intent: link naming Claude's package.
 (function () {
@@ -58,21 +58,11 @@
   var app = label(params.get("fix"));
 
   if (mcp && /^[0-9]{6}$/.test(code)) {
-    // The code rides in the connector's URL, so Claude signs in with no sign-in page. The
-    // tap copies it too, for a sign-in page that asks for it anyway.
+    // The code rides in the connector's URL, so Claude signs in with no sign-in page.
     var withCode = new URL(mcp);
     withCode.pathname = "/mcp/" + code;
     var add = document.getElementById("add");
     add.href = claude("/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + encodeURIComponent(withCode.href));
-    add.addEventListener("click", function () {
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).catch(function () {});
-    });
-    var shown = document.getElementById("code");
-    [code.slice(0, 3), code.slice(3)].forEach(function (group) {
-      var span = document.createElement("span");
-      span.textContent = group;
-      shown.appendChild(span);
-    });
     Array.prototype.forEach.call(document.querySelectorAll("[data-idea]"), function (link) {
       link.href = message(IDEAS[link.getAttribute("data-idea")]);
     });
@@ -83,10 +73,9 @@
     var expire = function () {
       if (Date.now() < ends) return;
       document.getElementById("add-step").hidden = true; // a dead code can't be added
-      document.getElementById("code-note").className = ""; // and its line is no longer a footnote
-      document.getElementById("code-line").hidden = true;
-      document.getElementById("code-gone").hidden = false;
-      shown.textContent = "";
+      document.getElementById("time-note").className = ""; // and its line is no longer a footnote
+      document.getElementById("time-line").hidden = true;
+      document.getElementById("time-gone").hidden = false;
     };
     setTimeout(expire, CODE_LIFE + 1000);
     document.addEventListener("visibilitychange", expire);
