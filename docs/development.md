@@ -126,8 +126,9 @@ names carry no version, so the latest release keeps the same URLs. It builds wit
 version on `connector/go.mod`'s `go` line (through `GOTOOLCHAIN`), as CI does, and with
 the tags in `connector/build-tags`, which the install scripts build from source with too.
 Unless `--unsigned`, it builds only a clean `HEAD` (no changes or untracked files) that is
-on `origin/master`, and checks with `go version -m` that each binary carries that commit.
-Run it in a clone: go1.26 stamps no commit in a git worktree.
+on `origin/master`, checks with `go version -m` that each binary carries that commit, and
+refuses one that `govulncheck` finds calling vulnerable code. Run it in a clone: go1.26
+stamps no commit in a git worktree.
 
 Notarization uses an App Store Connect API key, named by the environment variables
 `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_PATH`. Over SSH, unlock the login keychain
@@ -815,14 +816,13 @@ android/gradlew -p android :app:assembleDebug
 `go.mod`. It runs one node per network, as the iPhone app does, and the local proxy that
 every page and every native request goes through.
 `scripts/build-android-core.sh` binds it with gomobile into
-`android/app/libs/ovenlight-core.aar`, gitignored and cached (`--force` rebuilds), with
-the licenses of what it links beside it for Acknowledgements. Gradle runs the script
-before every build: for arm64-v8a only in a debug build, and for arm64-v8a, armeabi-v7a
-and x86_64 when a release or bundle task is asked for, so a debug build runs only on an
-arm64 phone or emulator (such as one on an Apple silicon computer). It builds with the
-`ts_omit_debug`, `ts_omit_peerapiserver` and `ts_omit_cachenetmap` tags, links for 16 KB
-pages, and turns off log upload, and the log files tsnet would keep for it, for every
-node.
+`android/app/libs/ovenlight-core.aar`, gitignored and cached (`--force` rebuilds), with the
+licenses of what it links beside it for Acknowledgements. Gradle runs the script before
+every build: for arm64-v8a only in a debug build, and for arm64-v8a, armeabi-v7a and x86_64
+when a release or bundle task is asked for, so a debug build runs only on an arm64 phone or
+emulator (such as one on an Apple silicon computer). It builds with the tags in
+`android/core/build-tags`, links for 16 KB pages, and turns off log upload, and the log
+files tsnet would keep for it, for every node.
 
 ### Android tests
 
@@ -912,12 +912,13 @@ folder, which `e2e.sh` makes, or else a throwaway one.
 release bundle, for all three ABIs, signed with the upload key (PKCS12, alias `upload`)
 when `PLAY_UPLOAD_KEYSTORE` names its file and `PLAY_UPLOAD_PASSWORD` holds its password.
 `android/scripts/verify-bundle.sh` checks the bundle: the target SDK, every native library
-aligned for 16 KB pages, the license notices, no advertising ID or media permissions, the
-camera and microphone not required, WebView's metrics and Safe Browsing off, and nothing
-backed up or moved to a new phone. Play signs what reaches phones with Play App Signing,
-and gives every upload its `versionCode`: the Gradle Play Publisher plugin, on only when
-`PLAY_CREDENTIALS` names a service account's key, asks Play for one past the highest on
-any track.
+aligned for 16 KB pages, `govulncheck` on the Go core at the Go release, architecture and
+tags each ABI's library names in its build info, the license notices, no advertising ID or
+media permissions, the camera and microphone not required, WebView's metrics and Safe
+Browsing off, and nothing backed up or moved to a new phone. Play signs what reaches phones
+with Play App Signing, and gives every upload its `versionCode`: the Gradle Play Publisher
+plugin, on only when `PLAY_CREDENTIALS` names a service account's key, asks Play for one
+past the highest on any track.
 
 ### Forking the Android app
 

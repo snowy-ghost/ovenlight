@@ -1,9 +1,10 @@
 #!/bin/bash
 # Checks a release bundle against what Play and the plan require: the SDK level, the
-# Go core's three ABIs aligned to 16 KB pages and built without its debug handlers, peerAPI
-# server and saved netmap, the license notices, no permission beyond those allowed here, the
-# camera and microphone not required, WebView metrics and Safe Browsing off, Firebase asleep
-# at launch and drawing no notification itself, and nothing backed up or transferred.
+# Go core's three ABIs aligned to 16 KB pages, built without its debug handlers, peerAPI
+# server and saved netmap, and with no Go code govulncheck finds vulnerable and reachable that
+# day, the license notices, no permission beyond those allowed here, the camera and
+# microphone not required, WebView metrics and Safe Browsing off, Firebase asleep at launch
+# and drawing no notification itself, and nothing backed up or transferred.
 # ship-play runs it as VERIFY_CMD, against the exact file it then uploads.
 #
 #   android/scripts/verify-bundle.sh <app-release.aab>
@@ -42,20 +43,33 @@ for so in "$work"/libs/base/lib/*/*.so; do
     [ $((align)) -ge 16384 ] || fail "${so#"$work"/libs/} has a LOAD segment aligned to $align"
   done
 done
-# The Go core's build tags (scripts/build-android-core.sh): no debug LocalAPI handlers, no
-# peerAPI server (its DNS endpoint would answer an inviter from the phone's own networks) and
-# no saved netmap (a removed guest would stay hidden by an old one). Each ABI by name:
-# AndroidX's own libraries fill all three folders even when the core is in one only.
+# The Go core's build tags, every one in android/core/build-tags (scripts/build-android-core.sh
+# says why). Each ABI by name: AndroidX's own libraries fill all three folders even when the
+# core is in one only. Then govulncheck on android/core as each ABI was built: the Go release,
+# GOARCH and tags its build info names. Not -mode=binary: the library's symbols are stripped
+# (-s), so govulncheck would read only its module list and flag every advisory in any module it
+# links. govulncheck itself is built with the Go on android/core's go line: one built with an
+# older Go refuses packages that need a newer one.
+core_tags="$(cat "$android/core/build-tags")"
+[ -n "$core_tags" ] || fail "no tags in android/core/build-tags"
+GOTOOLCHAIN="go$(awk '$1 == "go" { print $2 }' "$android/core/go.mod")" GOBIN="$work/bin" \
+  go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 for abi in arm64-v8a armeabi-v7a x86_64; do
   so="$work/libs/base/lib/$abi/libgojni.so"
   [ -f "$so" ] || fail "no Go core for $abi"
-  tags="$(go version -m "$so" | awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }')"
-  for tag in ts_omit_debug ts_omit_peerapiserver ts_omit_cachenetmap; do
+  info="$(go version -m "$so")"
+  tags="$(awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }' <<<"$info")"
+  for tag in ${core_tags//,/ }; do
     case ",${tags#-tags=}," in
       *,"$tag",*) ;;
       *) fail "${so#"$work"/libs/} was built without $tag (tags: ${tags:-none})" ;;
     esac
   done
+  release="$(awk 'NR == 1 { print $2 }' <<<"$info")"
+  arch="$(awk '$1 == "build" && $2 ~ /^GOARCH=/ { print substr($2, 8) }' <<<"$info")"
+  (cd "$android/core" && GOTOOLCHAIN="$release" GOOS=android GOARCH="$arch" CGO_ENABLED=0 \
+    "$work/bin/govulncheck" -tags "${tags#-tags=}" ./...) ||
+    fail "govulncheck refuses the Go core in ${so#"$work"/libs/} ($release, $arch)"
 done
 # The APKs Play makes from the bundle, as bundletool makes them (signed with the debug key).
 bundletool build-apks --bundle="$aab" --output="$work/app.apks" > /dev/null

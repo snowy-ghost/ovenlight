@@ -5,6 +5,10 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../core"
+# The Go that builds the core (scripts/build-android-core.sh), not this computer's: govulncheck
+# judges the standard library of the Go it runs with.
+GOTOOLCHAIN="go$(awk '$1 == "go" { print $2 }' go.mod)"
+export GOTOOLCHAIN
 
 unformatted="$(gofmt -l .)"
 if [ -n "$unformatted" ]; then
@@ -15,6 +19,9 @@ fi
 go vet ./...
 GOOS=android GOARCH=arm64 CGO_ENABLED=0 go vet ./...
 go test -race -count=1 ./...
-go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
-"$(go env GOPATH)/bin/govulncheck" ./...
-GOOS=android GOARCH=arm64 CGO_ENABLED=0 "$(go env GOPATH)/bin/govulncheck" ./...
+# govulncheck built with the same Go, in a folder of this run's own.
+bin="$(mktemp -d)"
+trap 'rm -r "$bin"' EXIT
+GOBIN="$bin" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+"$bin/govulncheck" ./...
+GOOS=android GOARCH=arm64 CGO_ENABLED=0 "$bin/govulncheck" ./...

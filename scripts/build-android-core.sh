@@ -14,9 +14,6 @@ set -euo pipefail
 # below). The build info still names android/core's folder, which gomobile's module replaces it
 # with, so a library built elsewhere differs in that one path.
 GO_FLAGS=-trimpath
-# As iOS: no debug LocalAPI handlers, no peerAPI server, and no saved netmap, so a removed
-# guest isn't hidden by an old one.
-BUILD_TAGS=ts_omit_debug,ts_omit_peerapiserver,ts_omit_cachenetmap
 RELEASE_TARGETS=android/arm64,android/arm,android/amd64
 DEV_TARGETS=android/arm64
 # gomobile links with the NDK's clang. Ask for 16 KB pages whatever its default.
@@ -25,6 +22,10 @@ JAVA_PACKAGE=com.snowyghost.ovenlight
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 core="$root/android/core"
+# The core's build tags, which android/scripts/verify-bundle.sh checks the bundle for. As iOS:
+# no debug LocalAPI handlers, no peerAPI server (its DNS endpoint would answer an inviter from
+# the phone's own networks) and no saved netmap (a removed guest would stay hidden by an old one).
+BUILD_TAGS="$(cat "$core/build-tags")"
 # Go is the release on core/go.mod's go line, which also pins tailscale.com, and iOS builds
 # with both (scripts/build-tailscalekit.sh). Keep it at the latest 1.27 patch release: it
 # carries the standard library's security fixes.

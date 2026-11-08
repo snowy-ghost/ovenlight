@@ -158,6 +158,7 @@ for v in $({ GOARCH=amd64 go env -json; GOARCH=arm64 go env -json; } |
   *) unset_go+=(-u "$v") ;;
   esac
 done
+$unsigned || env "${unset_go[@]}" GOBIN="$tmp/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 
 # Check the tree and the credentials before minutes of building. A dry run's tree is clean
 # too, since sign-connector.sh checks the keys at its commit.
@@ -214,7 +215,8 @@ pack() {
 }
 
 # checkstamp <binary>: refuses a binary that go didn't stamp as built from HEAD unchanged,
-# or without every tag in build-tags.
+# without every tag in build-tags, or with code govulncheck finds vulnerable and reachable
+# (it reads the binary's own Go release, modules and symbols).
 checkstamp() {
   local info tags tag
   info="$(go version -m "$1")"
@@ -233,6 +235,7 @@ tree alone while it builds.
 EOF
     exit 1
   fi
+  "$tmp/bin/govulncheck" -mode=binary "$1" || refuse "govulncheck refuses $1"
 }
 
 # build <binary> <env>...: go build in that environment and no other. A dry run writes a
