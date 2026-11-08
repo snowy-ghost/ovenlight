@@ -452,6 +452,8 @@ since a database written to mid-copy may not restore:
 ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight' > oven-backup.tar.gz
 ```
 
+It may print `socket ignored`, which is fine.
+
 To restore it to a new server:
 
 1. Turn the old server off if it still runs, and delete only `oven` on the
@@ -466,8 +468,8 @@ To restore it to a new server:
 
 3. Set up the new server through [step 4](#4-turn-on-automatic-updates), with the same
    username as the old one, since each app runs from its folder's full path.
-4. Type `exit`. Then, on your laptop, in the folder that holds `oven-backup.tar.gz`,
-   unpack the copy on the new server:
+4. Type `exit`. Then, on your laptop (in Git Bash on Windows), in the folder that holds
+   `oven-backup.tar.gz`, unpack the copy on the new server:
 
    ```sh
    ssh pi@oven 'tar xzf -' < oven-backup.tar.gz

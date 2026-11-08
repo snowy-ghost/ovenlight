@@ -54,7 +54,8 @@ in `connector/go.mod`.
   can embed. After editing the doc, run `go generate` in `connector/`; a test fails
   while the two differ.
 - `ovenlight version` prints the build: a release's version, else the module version,
-  else `devel-<commit>`, with `-modified` when the tree had changes.
+  else `devel-<commit>` (or plain `devel` outside a git checkout), with `-modified` when
+  the tree had changes.
 
 ### Tests
 

@@ -24,25 +24,82 @@ var (
 	sudo        = regexp.MustCompile(command + `sudo\b`)
 	ssh         = regexp.MustCompile(command + `ssh\s+(.*)`)
 	signIn      = regexp.MustCompile(`\b(codex|claude) login\b|^/login\b|\btailscale up\b`)
+
+	// A page whose laptop terminal is PowerShell on Windows, and where prose says a block runs.
+	powershellLaptop = regexp.MustCompile(`PowerShell\s+on\s+Windows`)
+	gitBash          = regexp.MustCompile(`Git\s+Bash`)
+	onLaptop         = regexp.MustCompile(`(?i)\bon\s+your\s+laptop\b`)
+	onServer         = regexp.MustCompile(`(?i)\bon\s+the\s+server\b`)
+	quoted           = regexp.MustCompile(`'[^']*'|"(?:[^"\\]|\\.)*"`)
+	fdCopy           = regexp.MustCompile(`\d>&\d`)
+	pipe             = regexp.MustCompile(`(?:^|[^|])\|(?:[^|]|$)`)
+	tarStream        = regexp.MustCompile(`\btar\s+-?[a-z]*f\s+-(?:[\s'"]|$)`)
 )
 
 // shellBlockProblems lists, by line, what breaks when a shell block in a Markdown file
-// is pasted into a terminal (see pasteProblems).
+// is pasted into a terminal (see pasteProblems). On a page whose laptop terminal is
+// PowerShell on Windows, that includes a block only Git Bash runs (see gitBashOnly) whose
+// lead-in doesn't name Git Bash. The lead-in is the nearest prose since the last heading
+// that names where to run: Git Bash, on your laptop, or on the server, which needs neither.
 func shellBlockProblems(src []byte) []string {
-	var problems []string
+	var problems, windows []string
+	powershell, place := false, ""
 	ast.Walk(md.Parser().Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if b, ok := n.(*ast.FencedCodeBlock); entering && ok && b.Lines().Len() > 0 && shells[string(b.Language(src))] {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch b := n.(type) {
+		case *ast.Heading:
+			place = ""
+		case *ast.Paragraph, *ast.TextBlock:
+			s := string(n.Lines().Value(src))
+			powershell = powershell || powershellLaptop.MatchString(s)
+			switch {
+			case gitBash.MatchString(s):
+				place = "Git Bash"
+			case onLaptop.MatchString(s):
+				place = "laptop"
+			case onServer.MatchString(s):
+				place = "server"
+			}
+		case *ast.FencedCodeBlock:
+			lang := string(b.Language(src))
+			if b.Lines().Len() == 0 || !shells[lang] {
+				break
+			}
 			var lines []string
 			for i := range b.Lines().Len() {
 				seg := b.Lines().At(i)
 				lines = append(lines, string(seg.Value(src)))
 			}
 			first := bytes.Count(src[:b.Lines().At(0).Start], []byte("\n")) + 1
-			problems = append(problems, pasteProblems(lines, string(b.Language(src)), first)...)
+			problems = append(problems, pasteProblems(lines, lang, first)...)
+			if why := gitBashOnly(lines); why != "" && lang != "powershell" && place != "Git Bash" && place != "server" {
+				windows = append(windows, fmt.Sprintf("%d: %s, which PowerShell breaks, and no Git Bash in its lead-in", first, why))
+			}
 		}
 		return ast.WalkContinue, nil
 	})
+	if powershell {
+		problems = append(problems, windows...)
+	}
 	return problems
+}
+
+// gitBashOnly names what in a shell block Git Bash runs but PowerShell breaks: a < or >
+// redirection outside quotes (PowerShell reserves <, and 5.1 writes > as text), other
+// than copying one output to another as in 2>&1, or a pipe that carries tar's archive,
+// which 5.1 turns into text too.
+func gitBashOnly(block []string) string {
+	all := strings.Join(block, "\n")
+	bare := fdCopy.ReplaceAllString(quoted.ReplaceAllString(all, ""), "")
+	switch {
+	case strings.ContainsAny(bare, "<>"):
+		return "a redirection"
+	case pipe.MatchString(bare) && tarStream.MatchString(all):
+		return "a pipe carrying an archive"
+	}
+	return ""
 }
 
 // pasteProblems lists what breaks when a shell block is pasted into a terminal, by the
@@ -191,6 +248,24 @@ func TestPasteProblems(t *testing.T) {
 	for _, lang := range []string{"bash", "zsh", "shell", "console"} {
 		if got := shellBlockProblems([]byte("```" + lang + "\nsudo a\nls\n```\n")); len(got) != 1 {
 			t.Errorf("%s: %q", lang, got)
+		}
+	}
+}
+
+func TestGitBashBlocks(t *testing.T) {
+	const page = "In Terminal (PowerShell on Windows):\n\n"
+	for doc, want := range map[string]int{
+		page + "```sh\nssh h 'tar xzf -' < f.tgz\n```\n":                                             1,
+		page + "```sh\nssh h 'tar czf - a' > f.tgz\n```\n":                                           1,
+		page + "```sh\nssh h 'tar czf - a' | tar xzf -\n```\n":                                       1,
+		page + "In Git Bash:\n\n```sh\nls > a\n```\n\nThen:\n\n```sh\ntar czf - a | ssh h x\n```\n":  0,
+		page + "In Git Bash:\n\n```sh\nls > a\n```\n\nThen, on your laptop:\n\n```sh\nls < a\n```\n": 1,
+		page + "On the server:\n\n```sh\nls > a\n```\n":                                              0,
+		page + "```sh\nssh h 'ls > a' 2>&1 | grep a\n```\n":                                          0,
+		"```sh\nssh h 'tar xzf -' < f.tgz\n```\n":                                                    0,
+	} {
+		if got := shellBlockProblems([]byte(doc)); len(got) != want {
+			t.Errorf("%q: %q, want %d problems", doc, got, want)
 		}
 	}
 }
