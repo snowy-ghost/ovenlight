@@ -1761,8 +1761,8 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		var e *push.Error
 		if errors.As(err, &e) && e.WroteNothing() {
 			t.sent = false // the relay still holds what it held
-			if t.job != nil && (e.Code == push.CodeBusy || e.Code == push.CodeOverQuota) && r.d.pilot.now().Sub(r.d.pilot.box.paced[t.job.paced(t.key)].copied) < mailboxPace {
-				r.pace(t, false) // charged all the same (see store): a second write within the pace holds the next to the pace after
+			if t.job != nil && (e.Code == push.CodeBusy || e.Code == push.CodeOverQuota) {
+				r.charge(t)
 			}
 		} else if t.job != nil {
 			r.pace(t, false) // no answer, or one in doubt: it may have landed
@@ -1794,12 +1794,32 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 // counts as early, so the next try waits the pace out. An answer is never stamped before
 // its round: after a clock set back mid-round, the next round's setBack moves the stamp.
 func (r *boxRound) pace(t *boxTarget, refused bool) {
-	box, paced, now := r.d.pilot.box, t.job.paced(t.key), r.d.pilot.now().Round(0)
-	if now.Before(r.now) {
-		now = r.now
-	}
+	box, paced, now := r.d.pilot.box, t.job.paced(t.key), r.answeredAt()
 	last := box.paced[paced]
 	box.paced[paced] = pace{stamp: stamp{now, r.gen}, copied: now, early: refused || now.Sub(last.copied) < mailboxPace}
+}
+
+// charge counts a copy the relay answered busy or over quota, which landed nothing but
+// spent a write all the same (see store), as one that went for the next copy's pace: a
+// second within the pace holds the next to the pace after (see pace), while a first leaves
+// its job's wait to bring the next try.
+func (r *boxRound) charge(t *boxTarget) {
+	box, paced, now := r.d.pilot.box, t.job.paced(t.key), r.answeredAt()
+	last := box.paced[paced]
+	if now.Sub(last.copied) < mailboxPace {
+		r.pace(t, false)
+		return
+	}
+	last.copied = now
+	box.paced[paced] = last
+}
+
+// answeredAt is when an answer in the round came, never before the round began.
+func (r *boxRound) answeredAt() time.Time {
+	if now := r.d.pilot.now().Round(0); now.After(r.now) {
+		return now
+	}
+	return r.now
 }
 
 func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk) error {

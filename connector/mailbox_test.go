@@ -8279,6 +8279,37 @@ func TestMailboxBusyBodyTakesThePacesFloor(t *testing.T) {
 	}
 }
 
+// A busy copy spent a write even as its phone's first of the pace (see the test above), so
+// a second that comes back busy within that pace holds the next to the pace after, whatever
+// ends the job's failure wait sooner.
+func TestMailboxBusyFirstCopyCountsAgainstItsPace(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	dv := newDevice(t, "a1")
+	slot := slotOf(t, dv)
+	busy := 0
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error {
+		if name != slot {
+			return nil
+		}
+		busy++
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.phoneWith("coach", ownerID, "Alex", dv, dv.body(true))
+	s.round(0)
+	s.round(mailboxRetry)
+	s.relay.mu.Lock()
+	b := busy
+	s.relay.mu.Unlock()
+	if b != 2 {
+		t.Fatalf("setup: %d copies came back busy, want 2", b)
+	}
+	if s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", s.clock.now().Add(mailboxPace-time.Minute)) {
+		t.Error("after two busy copies within a pace, the phone's pace lets a third go before it ends")
+	}
+}
+
 // Once the owner's copies spend a pace's budget, a guest's copy still goes in it, the
 // one whose last copy is oldest, so a short day goes round the guests.
 func TestMailboxBudgetGoesRoundTheGuests(t *testing.T) {
