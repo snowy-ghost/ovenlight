@@ -181,7 +181,7 @@ class AppPage(
 
     /** Its microphone and camera (PageCapture.kt). */
     val capture = PageCapture(
-        app, ownersHosts = { nodes.ownersHosts }, isLocked = { pool.isLocked.value }, isOnScreen = { shown }, mayRaise = { edges.mayRaise }, scope = scope,
+        app, ownersHosts = { nodes.ownersHosts }, isLocked = { pool.isLocked.value }, isOnScreen = { shown }, mayRaise = { edges.mayRaise }, covered = OvenlightCovers::up, scope = scope,
         permissions = { needed, refusedForGood, done ->
             CaptureMonitor.watch(this.context) { OvenlightApp.model.lifecycle.started }
             RuntimePermissions.request(this.context, needed, refusedForGood, done)

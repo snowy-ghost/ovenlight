@@ -509,11 +509,18 @@ class PageEdges(
         takenAway()
     }
 
-    /** The page left the screen (closed, covered, locked) or went: its dialog is answered and full screen ends. A file pick under way stays. */
-    fun takenAway() {
-        mutableDialog.value?.let(::dismiss)
-        exitFullscreen()
-    }
+    /**
+     * The page left the screen (closed, covered, locked) or went: each of [raised] is answered
+     * with its fallback or ends. A file pick under way stays.
+     */
+    fun takenAway() = raised.forEach { it() }
+
+    /**
+     * What the page raises that stays up over it, of all that [mayRaise] guards: its dialog, its
+     * capture question (with the notice of a refusal) and its full screen. Tabs, other apps and
+     * file picks leave Ovenlight instead, and a download's sheet is Ovenlight's own.
+     */
+    private val raised: List<() -> Unit> = listOf({ mutableDialog.value?.let(::dismiss) }, capture::takenAway, ::exitFullscreen)
 
     /** A full screen the page asked for while it couldn't act, ended once it's in front again. */
     private var refusedFullscreen: WebChromeClient.CustomViewCallback? = null

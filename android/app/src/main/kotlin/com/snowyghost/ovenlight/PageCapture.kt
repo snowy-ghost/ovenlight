@@ -57,6 +57,8 @@ class PageCapture(
     private val isOnScreen: () -> Boolean,
     /** What a page may raise now ([PageEdges.mayRaise]): a page's first request is refused otherwise, as when Ovenlight is away or one of its own sheets is over the page. */
     private val mayRaise: () -> Boolean,
+    /** One of Ovenlight's own surfaces is over the page ([OvenlightCovers]): a question due once Android has answered is answered no then, as [takenAway] answers one that's up. */
+    private val covered: () -> Boolean,
     private val scope: CoroutineScope,
     /**
      * Asks Android for these runtime permissions as needed ([RuntimePermissions.request]): those it
@@ -138,7 +140,7 @@ class PageCapture(
                 return@permissions finish(request, null)
             }
             if (asked) return@permissions finish(request, grant)
-            mutablePrompt.value = Prompt(type, otherHost(from), DialogAnswer(false) { allow ->
+            val prompt = Prompt(type, otherHost(from), DialogAnswer(false) { allow ->
                 mutablePrompt.value = null
                 if (pending !== request) return@DialogAnswer
                 when {
@@ -153,6 +155,7 @@ class PageCapture(
                     }
                 }
             })
+            if (covered()) prompt.answer.dropped() else mutablePrompt.value = prompt
         }
     }
 
@@ -163,6 +166,12 @@ class PageCapture(
         if (pending !== request) return
         pending = null
         mutablePrompt.value?.answer?.dropped()
+    }
+
+    /** Ovenlight's own screen or surface came over the page, or it left ([PageEdges.takenAway]): the question is answered no, and the notice of a refusal goes. */
+    fun takenAway() {
+        mutablePrompt.value?.answer?.dropped()
+        refused.value = null
     }
 
     /** A frame called getUserMedia; [stop] reaches its page script (see [PageBridge]). */
