@@ -336,6 +336,24 @@ class OpenPageTests {
         }
     }
 
+    /**
+     * Downloads keep coming while the first one's sheet shows, since that sheet answers the page
+     * and isn't one of Ovenlight's own covers. The app's removal in [tearDown] takes the files.
+     */
+    @Test
+    fun testDownloadsKeepComingWhileTheFirstSheetShows() {
+        fun download(n: Int) = onMain {
+            page.downloads.clicked("data:text/plain,$n", "$n.txt")
+            page.downloads.onDownloadStart("data:text/plain,$n", "agent", null, "text/plain", 0)
+        }
+        download(1)
+        waitFor("the first file's sheet") { find("1.txt") != null && find("Save") != null }
+        assertFalse("the page's own download sheet counts as Ovenlight's", onMain { OvenlightCovers.up })
+        download(2)
+        download(3)
+        waitFor("the files after the first") { onMain { DownloadShelf.waiting.value[app.id].orEmpty().size } == 3 }
+    }
+
     /** An open page's text follows the phone's font size, as in Chrome. */
     @Test
     fun testAPagesTextFollowsTheFontSize() {
