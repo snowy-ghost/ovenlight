@@ -1648,11 +1648,17 @@ final class NodeManager: ObservableObject {
     /// that closed the page on screen.
     @discardableResult
     func dropCopy(of app: WebApp) -> Bool {
-        guard KeepWarm.isAvailable(for: app), let node = node(for: app) else { return false }
+        guard let makeSession = copySession(for: app) else { return false }
         var closedOnScreen = false
         KeepWarmSession.dropCopy(of: app, close: { closedOnScreen = GuestManager.shared.closePages(of: [app]) },
-                                 makeSession: copySession(for: app, through: node))
+                                 makeSession: makeSession)
         return closedOnScreen
+    }
+
+    /// A session for `app`'s copy through its node, nil for an app Keep Warm can't serve or one with no node.
+    func copySession(for app: WebApp) -> (@MainActor () -> URLSession?)? {
+        guard KeepWarm.isAvailable(for: app), let node = node(for: app) else { return nil }
+        return copySession(for: app, through: node)
     }
 
     /// A session for `app`'s copy through `node`, none for the app open or opening: its page brings its own.

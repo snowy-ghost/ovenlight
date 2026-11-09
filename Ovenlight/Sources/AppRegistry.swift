@@ -122,9 +122,8 @@ final class AppRegistry: ObservableObject {
     /// Adds an app someone shared, once its invite is claimed, or, as a starter opening until
     /// `starterExpires`, from the starter copy in `dataStoreID` that invite `starterInvite`
     /// opened while its claim waits. An app already listed for that host in that membership is
-    /// returned with its storage kept, and a claim of it gives it a fresh push key: a record
-    /// sealed to the old one, from before the owner removed this person and invited them back,
-    /// then opens nowhere. A starter listed there, whichever of the host's invites
+    /// returned with its storage kept (its claim then makes its push key anew, see
+    /// `GuestManager.claimed`). A starter listed there, whichever of the host's invites
     /// opened it, becomes the claimed app: it takes the claim's names in place of the link's,
     /// stops being a starter, and starts in a fresh data store, since whoever relayed the link
     /// could have signed the starter. Every app of the membership takes the owner's name as
@@ -151,8 +150,6 @@ final class AppRegistry: ObservableObject {
                 WebViewPool.shared.dropWaitingDownloads(of: apps[index].id)
                 apps[index].dataStoreID = UUID()
                 Task { await Self.removeDataStore(starterStore) }
-            } else if starterExpires == nil {
-                PushRegistration.shared.renewKey(of: apps[index])
             }
             return save() ? apps[index] : nil
         }
@@ -261,11 +258,12 @@ final class AppRegistry: ObservableObject {
     private static func removeDataStore(_ id: UUID) async {
         // A Keep Warm copy is part of what the store keeps, and so is what the mailbox staged
         // for it: a fetch under way ends first.
-        await KeepWarmSession.stopFetching(id)
-        CopyStore.shared.remove(id)
-        // Its record goes with the app, though the copy's own removal keeps it.
-        CopyStore.shared.removePerson(of: id)
-        Mailbox.shared.removeStaged(id)
+        await KeepWarmSession.removing([id]) {
+            CopyStore.shared.remove(id)
+            // Its record goes with the app, though the copy's own removal keeps it.
+            CopyStore.shared.removePerson(of: id)
+            Mailbox.shared.removeStaged(id)
+        }
         _ = WKWebsiteDataStore.default()
         await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         for delay in [0.0, 1, 2, 4, 8] {

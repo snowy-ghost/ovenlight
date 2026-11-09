@@ -2211,7 +2211,7 @@ final class PushGrantTests: XCTestCase {
         try await hearPilotLight(app, at: registration)
         await registration.answer("c1").value
         let old = try grantHash(app.host, at: registration), before = relay.requests.count
-        registration.renewKey(of: app)
+        await registration.renewKey(of: app) { $0() }
         registration.cameToFront()
         await settle(registration)
         let sent = Array(relay.requests.dropFirst(before))
@@ -2255,7 +2255,7 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(puts.last?.body["grants"] as? [String], [try grantHash(key, at: registration), try grantHash(Self.chores.host, at: registration)])
     }
 
-    /// A fresh invite to an app already listed replaces its key (`AppRegistry.addShared`),
+    /// A fresh invite to an app already listed replaces its key (`PushRegistration.renewKey`),
     /// with its host still known to have Pilot Light: the new key's grant goes to the relay.
     func testANewKeyUnderAKnownHostIsPut() async throws {
         let registration = try registration()

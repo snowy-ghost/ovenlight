@@ -373,54 +373,47 @@ final class MailboxFetchTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
-    /// A fetch that set out under an app's old key, before a fresh invite's claim of the app
-    /// already here made its key anew (`AppRegistry.addShared`), answers a `removed` sealed to
-    /// that old key only after the claim landed: it ends nothing, and the app and its new key stay.
+    /// A wake's `removed` sealed to an app's old key, waiting on a copy still opening while a
+    /// fresh invite's claim of the app makes the key anew (`GuestManager.claimed`), lands only
+    /// after the claim: it ends nothing, and the app and its new key stay.
     @MainActor
     func testARemovedFetchedUnderTheOldKeyAfterAClaimEndsNothing() async throws {
-        let guests = GuestManager.shared
-        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
-        let host = "rejoin-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
-        NetworkPath.shared.pretend(satisfied: false)
-        defer { NetworkPath.shared.pretend(satisfied: true) }
-        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
-                                invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
-        await guests.accept(invite)
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
-        let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley"))
-        await guests.cancel(invite.invite)
-        XCTAssertFalse(guests.isClaiming(app))
-        let old = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
-        PushRegistration.shared.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
-        defer { PushRegistration.shared.answered(.registered(notifies: false), for: host, body: Data(), misses: nil) }
-        let path = "/v1/box/m/\(MailboxSeal.slot(for: old.publicKey))"
-        StubProtocol.answers[path] = (200, [:], try sealedRecord("removed", host: host, seq: 7, made: "2026-10-23T18:45:00Z", to: old.publicKey))
-        // The relay holds the ask until the claim has landed.
-        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
-        StubProtocol.onRequest = { if $0.url?.path == path { asked.signal(); release.wait() } }
-        defer { StubProtocol.onRequest = nil }
-        let fetching = Task { await MailboxRefresh.fetch(app, mailbox: mailbox) }
-        var waited = 0
-        while asked.wait(timeout: .now()) == .timedOut, waited < 50 {
-            waited += 1
-            try await Task.sleep(for: .milliseconds(100))
+        let (app, node) = try await guestPhone()
+        let guests = GuestManager.shared, registry = try XCTUnwrap(guests.registry), id = app.dataStoreID
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            guests.notice = nil
         }
-        XCTAssertLessThan(waited, 50, "the fetch asks the old key's slot")
-
-        // The claim landing, as GuestManager's join ends it: the app already here, with a key made anew, and no claim waiting.
-        XCTAssertEqual(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley")?.id, app.id)
-        let fresh = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: false))
-        XCTAssertNotEqual(fresh.publicKey.rawRepresentation, old.publicKey.rawRepresentation, "the claim made the key anew")
-
+        let old = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        // The open waits at the store's fetch count, so the copy stays opening through the claim.
+        let holding = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            CopyStore.shared.holdingFetchCount { holding.signal(); _ = release.wait(timeout: .now() + 20) }
+        }
+        holding.wait()
+        let opening = Task { await page.open(appName: app.name) }
+        while KeepWarmSession.showing[id] == nil { await Task.yield() }
+        let record = try sealedRecord("removed", host: app.host, seq: 7, made: "2026-10-23T18:45:00Z", to: old.publicKey)
+        let mailbox: Mailbox = mailbox, closing = FirstResult<Void>()
+        let revoking = Task { await MailboxRefresh.revoke(record, mailbox: mailbox) { _ in page.close(); closing.offer(()) } }
+        await closing.value
+        try await claimAgain(app, through: node)
         release.signal()
-        _ = await fetching.value
+        let made = await opening.value, revoked = await revoking.value
+        XCTAssertNil(made)
+        XCTAssertEqual(revoked, .removed, "the record sealed to the old key wasn't taken")
         for _ in 0..<10 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "the app just claimed again stays")
-        XCTAssertNil(guests.notice, "and nothing says access ended")
-        XCTAssertEqual(PushKeys.key(for: host, owner: false, create: false)?.publicKey.rawRepresentation, fresh.publicKey.rawRepresentation)
-        guests.notice = nil
-        await NodeManager.shared.removeGuest(membershipID)
-        PushKeys.delete(host: host)
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "the app just claimed again went")
+        XCTAssertNil(guests.notice, "something says access ended")
+        let fresh = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: false))
+        XCTAssertNotEqual(fresh.publicKey.rawRepresentation, old.publicKey.rawRepresentation, "the claim kept the old key")
     }
 
     /// A wake's revocation is taken whatever this iPhone remembers of its computer's Pilot
@@ -817,31 +810,280 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
-    /// A claim of an app already here gives it a fresh push key, which its next registration
-    /// carries, and keeps its data: a record sealed to the old key, as a wake held back since
-    /// the owner removed the person, or a relay's replay, brings it, opens nowhere.
+    /// A claim of an app already here makes its push key anew, which its next registration
+    /// carries, once its copy and what the mailbox staged for it are gone: from then on the
+    /// connector's revocations reach only the new key's slot. A record sealed to the old key,
+    /// as a wake held back since the owner removed the person brings, opens nowhere.
     @MainActor
-    func testAClaimOfAnAppAlreadyHereMakesAFreshPushKey() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
+    func testAClaimOfAnAppAlreadyHereWipesItsCopyBeforeItsNewKey() async throws {
+        let (app, node) = try await guestPhone()
+        let id = app.dataStoreID, copies: CopyStore = store, mailbox: Mailbox = mailbox
+        let old = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        let oldTarget = try XCTUnwrap(MailboxRefresh.target(for: app))
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: old.publicKey)
+        let fetched = await mailbox.refresh(oldTarget, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        try serveCopy(made: "2026-10-23T18:40:00Z", seq: 1761244200001, etag: "\"2\"", to: old.publicKey)
+        let staged = await mailbox.refresh(oldTarget, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        var left: Bool?
+        PushKeys.replacing = { _ in
+            left = copies.exists(id) || mailbox.hasStaged(oldTarget)
+            return true
+        }
+        defer { PushKeys.replacing = nil }
+
+        try await claimAgain(app, through: node)
+        XCTAssertEqual(left, false, "the copy was still here as its key was made anew")
+        let fresh = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: false))
+        XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
+        XCTAssertFalse(store.exists(id))
+        XCTAssertFalse(mailbox.hasStaged(oldTarget))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let registry = AppRegistry(directory: dir, session: { _ in nil })
-        let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: "m1", sharedBy: "Riley"))
-        defer { PushKeys.delete(host: host) }
-        let old = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
-        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
-
-        let claimed = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: "m1", sharedBy: "Riley"))
-        XCTAssertEqual(claimed.dataStoreID, app.dataStoreID)
-        let body = try XCTUnwrap(PushRegistration(defaults: defaults).due(claimed)?.body)
-        let fresh = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: false))
-        XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
+        let body = try XCTUnwrap(PushRegistration(defaults: defaults).due(app)?.body)
         XCTAssertEqual((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String, PushKeys.publicKey(of: fresh))
-        let record = try sealedRecord("removed", host: host, seq: 1, made: "2026-10-23T18:31:00Z", to: old.publicKey)
-        let revoked = await mailbox.revoke(record, for: try XCTUnwrap(MailboxRefresh.target(for: claimed)), now: now)
+        let record = try sealedRecord("removed", host: app.host, seq: 1761244200002, made: "2026-10-23T18:45:00Z", to: old.publicKey)
+        let revoked = await mailbox.revoke(record, for: try XCTUnwrap(MailboxRefresh.target(for: app)), now: now)
         XCTAssertEqual(revoked, .failed, "sealed to the old key")
-        XCTAssertNotNil(store.copy(for: claimed.dataStoreID, now: now))
+    }
+
+    /// A mailbox fetch under the old key that would begin while a claim makes the key anew, as
+    /// a look's would, never begins: the claim's wipe waits there for the fetch already under
+    /// way, and one let in meanwhile would bring the old copy back after it.
+    @MainActor
+    func testAMailboxFetchUnderTheOldKeyBringsNoCopyBackAfterAClaim() async throws {
+        let (app, node) = try await guestPhone()
+        let id = app.dataStoreID
+        let fetch = try heldFetch(of: app, unlocked: true)
+        // A fetch under way that ends only once let go, so the claim waits inside its block.
+        let holding = DispatchSemaphore(value: 0)
+        let under = Task {
+            await KeepWarmSession.fetch(for: id) {
+                await withCheckedContinuation { done in DispatchQueue.global().async { _ = holding.wait(timeout: .now() + 20); done.resume() } }
+            }
+        }
+        for _ in 0..<50 where KeepWarmSession.fetches[id] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let claiming = Task { try await self.claimAgain(app, through: node) }
+        for _ in 0..<50 where KeepWarmSession.fetches[id] != nil { try await Task.sleep(for: .milliseconds(20)) }
+        let late = fetch.start()
+        try await Task.sleep(for: .milliseconds(200))
+        holding.signal()
+        try await claiming.value
+        // Its body, had it begun, comes only after the wipe.
+        fetch.release.signal()
+        let outcome = await late.value
+        _ = await under.value
+        XCTAssertNil(outcome, "a fetch began while the claim made the key anew")
+        XCTAssertFalse(store.exists(id), "the old copy came back")
+    }
+
+    /// A mailbox fetch under the old key, already under way when a claim makes the key anew and
+    /// past its last check for cancellation, ends before the claim deletes the copies: nothing
+    /// it brings, the copy or, while locked, what it stages, comes after the wipe.
+    @MainActor
+    func testAMailboxFetchStartedBeforeTheBlockWritesNoCopyAfterTheWipe() async throws {
+        for unlocked in [true, false] {
+            try setUpWithError()
+            let (app, node) = try await guestPhone()
+            let id = app.dataStoreID, mailbox: Mailbox = mailbox, now = now
+            let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+            try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key.publicKey)
+            let target = try XCTUnwrap(MailboxRefresh.target(for: app))
+            // Once let go it brings its copy, canceled or not.
+            let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            let task = Task {
+                await KeepWarmSession.fetch(for: id) {
+                    await withCheckedContinuation { done in
+                        DispatchQueue.global().async { asked.signal(); _ = release.wait(timeout: .now() + 20); done.resume() }
+                    }
+                    return await Task.detached { await mailbox.refresh(target, unlocked: unlocked, now: now) }.value
+                }
+            }
+            try await waitFor(asked, "the fetch under way began")
+            let claiming = Task { try await self.claimAgain(app, through: node) }
+            let ended = await FirstResult<Bool>.ended(Task { _ = try? await claiming.value }) { try? await Task.sleep(for: .seconds(1)) }
+            XCTAssertFalse(ended, "unlocked \(unlocked): the claim didn't wait for the fetch under way")
+            release.signal()
+            try await claiming.value
+            let outcome = await task.value
+            XCTAssertEqual(outcome, unlocked ? .updated : .staged, "unlocked \(unlocked): the fetch under way brought nothing")
+            XCTAssertFalse(store.exists(id), "unlocked \(unlocked): a copy came in after the wipe")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: mailbox.staging.appendingPathComponent(id.uuidString).path),
+                           "unlocked \(unlocked): something was staged after the wipe")
+        }
+    }
+
+    /// A copy that would open while a claim's wipe waits for the fetch under way shows nothing:
+    /// the copy is about to go under it.
+    @MainActor
+    func testACopyThatWouldOpenWhileAWipeWaitsShowsNothing() async throws {
+        let (app, node) = try await guestPhone()
+        let id = app.dataStoreID
+        _ = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        // A fetch under way that ends only once let go, so the claim's wipe waits for it.
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let under = Task {
+            await KeepWarmSession.fetch(for: id) {
+                await withCheckedContinuation { done in
+                    DispatchQueue.global().async { asked.signal(); _ = release.wait(timeout: .now() + 20); done.resume() }
+                }
+            }
+        }
+        try await waitFor(asked, "the fetch under way began")
+        let claiming = Task { try await self.claimAgain(app, through: node) }
+        for _ in 0..<50 where KeepWarmSession.fetches[id] != nil { try await Task.sleep(for: .milliseconds(20)) }
+        let made = await page.open(appName: app.name)
+        XCTAssertNil(made, "a copy opened while the wipe waited")
+        page.close()
+        release.signal()
+        try await claiming.value
+        _ = await under.value
+    }
+
+    /// A copy on screen closes before a key made anew takes it, and only then, so the live
+    /// page stays, and the app asks its computer for a new copy at once, as after a move
+    /// (`KeepWarmSession.dropCopy`).
+    @MainActor
+    func testAWipeForANewKeyClosesTheCopyOnScreenAndBringsANewOne() async throws {
+        let (app, node) = try await guestPhone()
+        let id = app.dataStoreID
+        var closed: [[UUID]] = []
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        await KeepWarmSession.wipe([app], in: mailbox, close: { closed.append($0.map(\.id)) },
+                                   makeSession: NodeManager.shared.copySession(for:)) {}
+        XCTAssertEqual(closed, [], "the live page closed")
+        XCTAssertFalse(store.exists(id))
+        XCTAssertNotNil(KeepWarmSession.fetches[id], "no new copy was asked for")
+        await KeepWarmSession.stopFetching(id)
+
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: id)
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let made = await page.open(appName: app.name)
+        XCTAssertNotNil(made)
+        await KeepWarmSession.wipe([app], in: mailbox, close: { apps in
+            closed.append(apps.map(\.id))
+            page.close()
+        }, makeSession: NodeManager.shared.copySession(for:)) {}
+        XCTAssertEqual(closed, [[app.id]], "the copy on screen stayed")
+        XCTAssertFalse(store.exists(id))
+        XCTAssertNotNil(KeepWarmSession.fetches[id], "no new copy was asked for once the copy closed")
+    }
+
+    /// A key made anew takes only the copies: the app keeps its data store, where its page keeps
+    /// what it saved, and whom this iPhone was last taken for, which keeps anyone else's copy out.
+    @MainActor
+    func testANewKeyKeepsTheAppsDataStoreAndPerson() async throws {
+        let (app, node) = try await guestPhone()
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        _ = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+        _ = store.see(try vectors.person(), for: app.dataStoreID)
+        try await claimAgain(app, through: node)
+        XCTAssertFalse(store.exists(app.dataStoreID))
+        XCTAssertEqual(registry.apps.first { $0.id == app.id }?.dataStoreID, app.dataStoreID)
+        XCTAssertEqual(store.person(of: app.dataStoreID), try vectors.person())
+    }
+
+    /// Every app at a host shares its push key, so a key made anew takes the copy of each, not
+    /// only the one claimed.
+    @MainActor
+    func testEveryAppAtTheHostLosesItsCopyWithTheHostsKey() async throws {
+        let (app, node) = try await guestPhone()
+        var twin = app
+        twin.id = UUID()
+        twin.dataStoreID = UUID()
+        twin.slug = "pantry-two"
+        addTeardownBlock { CopyStore.shared.remove(twin.dataStoreID) }
+        addTeardownBlock { @MainActor in await KeepWarmSession.stopFetching(twin.dataStoreID) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try SavedJSON.encode([app, twin], keeping: []).write(to: dir.appendingPathComponent("apps.json"))
+        // The manager holds its registry weakly.
+        let guests = GuestManager.shared, launcher = guests.registry, seeded = AppRegistry(directory: dir, session: { _ in nil })
+        XCTAssertEqual(seeded.apps.count, 2)
+        guests.registry = seeded
+        defer { withExtendedLifetime(seeded) { guests.registry = launcher } }
+        _ = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        for id in [app.dataStoreID, twin.dataStoreID] { try await commitDirect(made: "2026-10-23T18:00:00Z", into: id) }
+        try await claimAgain(app, through: node)
+        XCTAssertFalse(store.exists(app.dataStoreID))
+        XCTAssertFalse(store.exists(twin.dataStoreID), "the other app's copy outlived the host's key")
+    }
+
+    /// A new key the Keychain won't take leaves no key: the old one goes with the copies, and
+    /// the next registration makes one (`PushRegistration.due`).
+    @MainActor
+    func testANewKeyThatCantBeKeptLeavesNoCopyUnderAnyKey() async throws {
+        let (app, node) = try await guestPhone()
+        let old = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+        PushKeys.replacing = { _ in false }
+        defer { PushKeys.replacing = nil }
+        try await claimAgain(app, through: node)
+        XCTAssertFalse(store.exists(app.dataStoreID))
+        XCTAssertNil(PushKeys.key(for: app.host, owner: false, create: false), "the old key stayed")
+        let made = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        XCTAssertNotEqual(made.rawRepresentation, old.rawRepresentation)
+    }
+
+    /// A saved key that won't open as a claim makes it anew still goes with the copies, as a
+    /// key that opens does.
+    @MainActor
+    func testAKeyThatCantBeReadAtTheClaimStillGoesWithTheCopies() async throws {
+        let (app, node) = try await guestPhone()
+        _ = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+        var item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: PushKeys.service,
+                                   kSecAttrAccount as String: PushKeys.account(app.host)]
+        if let group = PushKeys.accessGroup { item[kSecAttrAccessGroup as String] = group }
+        XCTAssertEqual(SecItemUpdate(item as CFDictionary, [kSecValueData as String: Data([1])] as CFDictionary), errSecSuccess)
+        XCTAssertNil(PushKeys.key(for: app.host, owner: false, create: false), "the key still opens")
+        PushKeys.replacing = { _ in false }
+        defer { PushKeys.replacing = nil }
+        try await claimAgain(app, through: node)
+        XCTAssertFalse(store.exists(app.dataStoreID), "the copy outlived its key")
+        XCTAssertFalse(PushKeys.saved(host: app.host), "the key that won't open stayed")
+    }
+
+    /// Only a key made anew wipes: none goes as a key is first made, as it's relabeled (muted,
+    /// or an owner's), at a registration that finds it, as at each launch, or as a starter's
+    /// app registers. iOS's Keychain has no refusal that may pass: a read that fails finds no key.
+    @MainActor
+    func testARegistrationThatFindsItsKeyMakesNoWipe() async throws {
+        let (app, _) = try await guestPhone()
+        let registry = try XCTUnwrap(GuestManager.shared.registry)
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let registration = PushRegistration(defaults: defaults)
+        PushKeys.delete(host: app.host)
+        XCTAssertNotNil(registration.due(app), "the key's first registration")
+        _ = PushKeys.key(for: app.host, owner: true, muted: true, create: false)
+        _ = PushKeys.key(for: app.host, owner: false, muted: false, create: false)
+        XCTAssertNotNil(registration.due(app), "a registration that finds the key")
+        let starterHost = "starter-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        addTeardownBlock { PushKeys.delete(host: starterHost) }
+        let starter = try XCTUnwrap(registry.addShared(name: "Notes", host: starterHost, slug: "notes", membershipID: try XCTUnwrap(app.membershipID),
+                                                       sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i1"))
+        addTeardownBlock { @MainActor in
+            await registry.remove(starter.id)
+            CopyStore.shared.remove(starter.dataStoreID)
+        }
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: starter.dataStoreID)
+        XCTAssertNotNil(registration.due(starter), "the starter's registration")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(store.exists(app.dataStoreID), "a registration took the copy")
+        XCTAssertTrue(store.exists(starter.dataStoreID), "a registration took the starter's copy")
     }
 
     /// A copy from the computer for the phone's person replaces the one here though made
@@ -1065,6 +1307,47 @@ final class MailboxFetchTests: XCTestCase {
         return (app, node)
     }
 
+    /// A fresh invite's claim of `app`, already here, landing as its join ends
+    /// (`GuestManager.claimed`), with the mailbox over the app's store.
+    @MainActor
+    private func claimAgain(_ app: WebApp, through node: MembershipNode) async throws {
+        let guests = GuestManager.shared, membershipID = try XCTUnwrap(app.membershipID)
+        let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-2", owner: "Riley",
+                                app: "pantry", invite: UUID().uuidString, host: app.host, name: "Pantry", to: "Sam")
+        NodeManager.shared.memberships.update(membershipID) { $0.pendingClaims.append(PendingClaim(invite: invite, accepted: .now)) }
+        let launcher = guests.mailbox
+        guests.mailbox = mailbox
+        defer { guests.mailbox = launcher }
+        await guests.claimed(invite.invite, in: membershipID, ClaimResponse(app: "pantry", appName: "Pantry", owner: "Riley"), node: node)
+        XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.pendingClaims, [], "the claim is still waiting")
+    }
+
+    /// Mailbox fetches of `app`'s copy, sealed to its key as it is now, as `MailboxRefresh.fetch`
+    /// runs one, each started by `start` and held at its body until `release`: `asked` says
+    /// when one is asked for.
+    @MainActor
+    private func heldFetch(of app: WebApp, unlocked: Bool) throws
+        -> (start: () -> Task<Mailbox.Outcome?, Never>, asked: DispatchSemaphore, release: DispatchSemaphore) {
+        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", to: key.publicKey)
+        let target = try XCTUnwrap(MailboxRefresh.target(for: app))
+        let asked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        StubProtocol.onRequest = { if $0.url?.path.hasPrefix("/v1/box/c/") == true { asked.signal(); _ = release.wait(timeout: .now() + 20) } }
+        addTeardownBlock { StubProtocol.onRequest = nil }
+        let mailbox: Mailbox = mailbox, now = now
+        return ({ Task { await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.refresh(target, unlocked: unlocked, now: now) } } }, asked, release)
+    }
+
+    /// Waits up to five seconds for `semaphore`.
+    private func waitFor(_ semaphore: DispatchSemaphore, _ message: String) async throws {
+        var waited = 0
+        while semaphore.wait(timeout: .now()) == .timedOut, waited < 50 {
+            waited += 1
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertLessThan(waited, 50, message)
+    }
+
     /// The computer's whoami takes this iPhone for `person`.
     private func answer(as person: String) {
         StubProtocol.answers["/__ovenlight/whoami"] = (200, [:], Data(#"{"role":"guest","user":"Sam","userId":"\#(person)"}"#.utf8))
@@ -1084,8 +1367,10 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// Serves the vectors' copy as its computer would make it at `made`, under `seq`, sealed
-    /// to this iPhone's key, built for `person` (the vectors' unless given).
-    private func serveCopy(made: String, seq: Int, etag: String, person: String? = nil) throws {
+    /// to `recipient` (this iPhone's key in the vectors unless given), built for `person` (the
+    /// vectors' unless given).
+    private func serveCopy(made: String, seq: Int, etag: String, person: String? = nil,
+                           to recipient: Curve25519.KeyAgreement.PublicKey? = nil) throws {
         let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
         var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
         plain["host"] = target.host
@@ -1095,8 +1380,9 @@ final class MailboxFetchTests: XCTestCase {
             whoami["userId"] = person
             plain["whoami"] = whoami
         }
-        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag],
-                                                                     try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
+        let recipient = try recipient ?? vectors.key().publicKey
+        StubProtocol.answers["/v1/box/m/\(MailboxSeal.slot(for: recipient))"] = (200, ["ETag": etag],
+                                                                                 try seal(JSONSerialization.data(withJSONObject: plain), to: recipient))
     }
 
     /// A copy brought from the computer (`CopyFetcher`), made at `made`, which came at `fetched`
