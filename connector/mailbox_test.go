@@ -5314,6 +5314,9 @@ func (s *scene) forgetRelay() {
 	s.d.pilot.mu.Lock()
 	s.d.pilot.clock = relayClock{}
 	s.d.pilot.mu.Unlock()
+	s.d.pilot.box.mu.Lock()
+	s.d.pilot.box.heard = false
+	s.d.pilot.box.mu.Unlock()
 }
 
 // restart is the connector starting again with its saved state: the box read back from
@@ -8022,6 +8025,8 @@ func TestMailboxBudgetKeepsTheOtherComputersFloors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The relay has answered since the start (see knowsLocked).
+	box.heard = true
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC) // 48 paces to 00:00
 	for _, c := range []struct {
 		computers, left, budget int
@@ -8212,6 +8217,8 @@ func TestMailboxBudgetHoldsItsPaceOnlyForTheOneBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The relay has answered since the start (see knowsLocked).
+	box.heard = true
 	noon := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC) // 48 paces to 00:00
 	midnight := noon.Add(12 * time.Hour)
 	for _, c := range []struct {
@@ -9344,6 +9351,7 @@ func TestMailboxBudgetSavesTheDaysWordAsItHearsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	box.heard = true // the restart's index, which goes first, answered (see knowsLocked)
 	proof, _ := s.d.pilot.current()
 	now := s.d.pilot.relayTime(s.clock.now())
 	if _, _, _, known := box.budget(now, proof); !known {

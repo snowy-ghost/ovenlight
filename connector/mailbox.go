@@ -125,6 +125,7 @@ type mailboxState struct {
 	revoked  bool           // a revocation's own 429 brought it (see send)
 	seen     time.Time      // the wall clock as last read (see setBack)
 	writes   mailbox.Writes // the relay's last word on the day's writes (see budget and saveWrites)
+	heard    bool           // whether the relay has answered since the start, which dates its clock (see knowsLocked)
 	shortAt  time.Time      // when a round last held a copy or starter back for the budget
 	tooLarge map[string]bool
 	gen      uint64                 // counts writes and pokes, so a round knows which came after it began
@@ -1596,15 +1597,9 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			now = p.box.nowLocked(relayNow)
 			p.box.mu.Unlock()
 			// The rule is send's. A copy may overdraw the pace's budget, which the paces
-			// after it take up.
-			p.mu.Lock()
-			answered := p.clock.answered
-			p.mu.Unlock()
-			var budget, left int
-			var floors, known bool
-			if answered { // before the relay's first answer since the start, its pace is a guess: the copy goes as the probe
-				budget, left, floors, known = p.box.budget(now, r.proof)
-			}
+			// after it take up. Before the relay's first answer since the start there's no
+			// word (see knowsLocked): the copy goes as the probe.
+			budget, left, floors, known := p.box.budget(now, r.proof)
 			asGuest = guest(t) == 1
 			goes := known && writes(t) <= left && (budget > 0 || floors && p.box.floor(now, asGuest))
 			if !known && !probing {
@@ -1968,9 +1963,10 @@ func (b *mailboxState) nowLocked(now time.Time) time.Time {
 }
 
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
-// at now. b.mu is held.
+// at now. Before the relay's first answer since the start, the computer's clock stands in
+// for the relay's, so which day now falls in is a guess and there's no word. b.mu is held.
 func (b *mailboxState) knowsLocked(now time.Time, proof string) bool {
-	return b.writes.For == proofSum(proof) && b.writes.Day == now.Unix()/86_400
+	return b.heard && b.writes.For == proofSum(proof) && b.writes.Day == now.Unix()/86_400
 }
 
 // forgetUnnamed drops the bodies no slot names, and returns their object names.
