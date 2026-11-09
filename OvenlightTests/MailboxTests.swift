@@ -2675,16 +2675,22 @@ final class PilotLightStoreKitTests: XCTestCase {
         session.resetToDefaultState()
         session.disableDialogs = true
         session.clearTransactions()
-        addTeardownBlock {
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
             session.clearTransactions()
             UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            // The next test finds the store holding no purchase, as it was.
+            for _ in 0..<300 {
+                await store.refresh(handingOff: false)
+                if store.transaction == nil { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
         }
         let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
         await transaction.finish()
         XCTAssertNotNil(TrialReminder.date(for: transaction), "a trial's")
         // A change through the session shows a moment after it returns.
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
-        let store = PilotLightStore.shared
         for _ in 0..<300 {
             await store.refresh()
             if !store.willAutoRenew { break }
