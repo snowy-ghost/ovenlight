@@ -31,6 +31,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -9755,28 +9756,137 @@ func TestMailboxOwnersNewTileAfterARenameEndsTheOldTilesCopy(t *testing.T) {
 	}
 }
 
-// DC-RENAME-M1: a registration that passed the Host check under the old name, while the
-// node is renamed before it's recorded, is refused as the check refuses it, so no slot
-// takes the new name for a key the phone holds at the old one.
-func TestMailboxRegistrationRacingARenameIsRefused(t *testing.T) {
+// renamingBody renames the node to host as the handler first reads the request's body,
+// which is after checkRequest and before anything is recorded.
+type renamingBody struct {
+	io.Reader
+	once sync.Once
+	n    *appNode
+	host string
+}
+
+func (b *renamingBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { nodeUp(b.n, b.host) })
+	return b.Reader.Read(p)
+}
+
+// DC-RENAME-M1: a registration through the old name, with the node renamed while it's read,
+// is recorded under the name it came through, which the phone holds the app at, and never
+// under the new one, which would send copies to a slot the phone refuses.
+func TestMailboxRegistrationRenamedMidRequestKeepsTheNameItCameThrough(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	s.phone("coach", ownerID, "Alex", "a1", true)
 	s.guest("coach", "Sam", samDev)
 	n, dv := s.d.nodes["coach"], newDevice(t, "b2")
 	whoIsAs(n, samDev)
-	req := httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath, strings.NewReader(dv.body(true)))
-	c, ok := n.identify(req)
-	if !ok || c.Role != RoleGuest {
-		t.Fatalf("setup: Sam calls as %q", c.Role)
-	}
-	nodeUp(n, "coach-2.tail1.ts.net") // renamed once the Host check has passed
+	body := &renamingBody{Reader: strings.NewReader(dv.body(true)), n: n, host: "coach-2.tail1.ts.net"}
 	rec := httptest.NewRecorder()
-	n.handlePush(rec, req, c)
-	if rec.Code != http.StatusMisdirectedRequest {
-		t.Errorf("a registration through the old name after the rename: %d %s", rec.Code, rec.Body)
+	n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath, body))
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: the node is still %s", n.DNSName())
 	}
-	if regs := s.d.pilot.reg.For("coach", func(reg push.Registration) bool { return reg.Key == dv.key }); len(regs) != 0 {
-		t.Errorf("Sam's key is registered under %q", regs[0].Host)
+	regs := s.d.pilot.reg.For("coach", func(reg push.Registration) bool { return reg.Key == dv.key })
+	if len(regs) != 1 || regs[0].Host != "coach.tail1.ts.net" {
+		hosts := []string{}
+		for _, reg := range regs {
+			hosts = append(hosts, reg.Host)
+		}
+		t.Errorf("Sam's key through coach, renamed mid-request, is registered under %q (answered %d %s)", hosts, rec.Code, rec.Body)
+	}
+}
+
+// deletesCopy is whether a phone deletes the copy it holds on this answer to /copy: both
+// do on 404 not_found (iPhone CopyFetcher.swift, Android CopyFetcher.kt).
+func deletesCopy(rec *httptest.ResponseRecorder) bool {
+	return rec.Code == http.StatusNotFound && rec.Header().Get(errorHeader) == codeNotFound
+}
+
+// DC-RENAME-M1: a copy asked for through the old name, with the node renamed while it's
+// built, is the copy at the name it was asked through, though the start page redirects to
+// its own full address: the phone keeps a copy that opens offline, rather than being told
+// it has none and deleting the one it holds.
+func TestCopyRenamedDuringItsBuildLandsOnTheNameAskedThrough(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.apps["coach"]
+	a.ownHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	n := s.d.nodes["coach"]
+	a.mu.Lock()
+	a.afterCopy = func(path string) {
+		if path == "/" {
+			nodeUp(n, "coach-2.tail1.ts.net")
+		}
+	}
+	a.mu.Unlock()
+	rec := s.send("coach", ownerID, http.MethodGet, copyPath, "")
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: the node is still %s", n.DNSName())
+	}
+	if rec.Code != http.StatusOK || deletesCopy(rec) {
+		t.Fatalf("Alex's copy through coach, renamed mid-build: %d %s", rec.Code, rec.Body)
+	}
+	if man := manifestOf(t, rec); !copies.LandsInCopy(man.Entries, "coach.tail1.ts.net") {
+		t.Errorf("Alex's copy through coach doesn't land on coach: %+v", man.Entries)
+	}
+}
+
+// DC-RENAME-M1: a copy asked for through the old name, with the node renamed after the Host
+// check and before the build, is the copy at the name it was asked through, or an answer
+// that deletes nothing: never a copy whose start page sends the phone to the other name.
+func TestCopyRenamedAfterTheHostCheckLandsOnTheNameAskedThrough(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.apps["coach"].ownHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	n := s.d.nodes["coach"]
+	whoIsAs(n, ownerID)
+	who := n.whoIs
+	n.whoIs = func(ctx context.Context, addr string) (*apitype.WhoIsResponse, error) {
+		nodeUp(n, "coach-2.tail1.ts.net") // checkRequest has passed coach
+		return who(ctx, addr)
+	}
+	rec := httptest.NewRecorder()
+	n.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://coach.tail1.ts.net"+copyPath, nil))
+	switch {
+	case rec.Code != http.StatusOK:
+		if deletesCopy(rec) {
+			t.Errorf("Alex's copy through coach, renamed after the check, is answered as none: %d %s", rec.Code, rec.Body)
+		}
+	case !copies.LandsInCopy(manifestOf(t, rec).Entries, "coach.tail1.ts.net"):
+		t.Errorf("Alex's copy through coach, renamed after the check, doesn't land on coach: %+v", manifestOf(t, rec).Entries)
+	}
+}
+
+// DC-RENAME-M1: an invite minted while the node is renamed carries the name its starter was
+// reserved at, so the phone looks for the starter where the relay holds it.
+func TestInviteLinkNamesTheHostItsStarterIsReservedAt(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	n := s.d.nodes["coach"]
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxStarter+"/") {
+			nodeUp(n, "coach-2.tail1.ts.net")
+		}
+	}
+	s.relay.mu.Unlock()
+	res, err := s.d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: no starter was reserved, the node is still %s", n.DNSName())
+	}
+	link, _ := parseInviteLink(res.Link)
+	var reserved []string
+	for _, slot := range s.d.pilot.box.ledger.Read().Slots {
+		if slot.Kind == mailbox.KindStarter {
+			reserved = append(reserved, slot.Host)
+		}
+	}
+	if sign := linkField(t, res.Link, "sign"); sign == "" || len(reserved) != 1 || reserved[0] != link.Host {
+		t.Errorf("the link names %q with sign %q, the starter is reserved at %q", link.Host, sign, reserved)
 	}
 }
 
