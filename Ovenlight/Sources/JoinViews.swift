@@ -607,7 +607,7 @@ struct LauncherWelcome: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.secondaryText)
             VStack(spacing: 14) {
-                Button(ConnectionCopy.joinWithInvite, action: join)
+                Button(action: join) { Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity) }
                     .font(.headline)
                     .buttonStyle(.ovenlightProminent)
                     .buttonBorderShape(.capsule)
