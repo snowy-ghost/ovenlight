@@ -168,10 +168,12 @@ data class AppChromeActions(
  * only.
  */
 @Stable
-class ChromeController(private val store: KeyValueStore) {
+class ChromeController(private val store: KeyValueStore, teachesHandle: Boolean = true) {
     var isShown by mutableStateOf(false)
         private set
-    var tipShowing by mutableStateOf(!store.getBoolean(TIP_CLOSED_KEY))
+
+    /** A trial app ([teachesHandle] false) never shows the tip, and leaves it due for the next app: nothing closes it then. */
+    var tipShowing by mutableStateOf(teachesHandle && !store.getBoolean(TIP_CLOSED_KEY))
         private set
 
     /** Hides on its own once the app loads, until the person takes charge of the chrome. */
@@ -849,7 +851,8 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     val scope = rememberCoroutineScope()
     val loaded by page.hasLoadedOnce.collectAsState()
     val memberships by model.nodes.memberships.membershipsFlow.collectAsState()
-    val controller = remember(page) { ChromeController(PreferencesStore(context)) }
+    val trial = app.isTrial(memberships)
+    val controller = remember(page, trial) { ChromeController(PreferencesStore(context), teachesHandle = !trial) }
     val feedback by page.feedback.collectAsState()
     // Whether Share applies comes from the owner's connector.
     val machines by model.sharing.machines.collectAsState()
