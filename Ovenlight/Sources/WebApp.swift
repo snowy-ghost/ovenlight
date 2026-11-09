@@ -299,16 +299,16 @@ enum NavigationPolicy {
     /// Claude's Add custom connector, prefilled with a box's MCP address, as a box's Add to Claude
     /// answers its tap: opened in Claude's own app the same way, where the person still taps Add.
     /// Only that path, with exactly `modal=add-custom-connector`, `connectorName=Ovenlight` and a
-    /// `connectorUrl`, each once and nothing else, and only an address `boxConnectorURLPattern`
-    /// takes whole, as written once the link's escapes are undone.
+    /// `connectorUrl`, each once and nothing else, as written, and only an address
+    /// `boxConnectorURLPattern` takes whole once its escapes are undone, once.
     static func isClaudeConnectorAdd(_ url: URL) -> Bool {
         guard url.scheme == "https", url.host == "claude.ai", url.port == nil, url.user == nil, url.password == nil,
               url.path(percentEncoded: true) == "/customize/connectors", url.fragment == nil,
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems,
               items.count == 3, Set(items.map(\.name)).count == 3 else { return false }
         let value = { (name: String) in items.first { $0.name == name }?.value }
         guard value("modal") == "add-custom-connector", value("connectorName") == "Ovenlight",
-              let box = value("connectorUrl") else { return false }
+              let box = value("connectorUrl")?.removingPercentEncoding else { return false }
         // The whole text: ICU's `$` also matches before a final line break, and Go's doesn't.
         let whole = NSRange(box.startIndex..., in: box)
         return boxConnectorURL.firstMatch(in: box, options: .anchored, range: whole)?.range == whole

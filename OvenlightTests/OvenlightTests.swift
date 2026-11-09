@@ -134,6 +134,9 @@ final class NavigationPolicyTests: XCTestCase {
         connectorAdd(query: "modal=add-custom-connector&connectorName=Ovenlight&x=1&connectorUrl="),
         connectorAdd(query: "modal=add-custom-connector&modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
         connectorAdd(query: "modal=add-custom-connector&connectorName=Evil&connectorUrl="),
+        connectorAdd(query: "mod%61l=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Ovenl%69ght&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Ovenlight&connector%55rl="),
         "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight",
         "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&url=https%3A%2F%2Fbox.example.ts.net%2Fmcp",
     ]
@@ -183,6 +186,17 @@ final class NavigationPolicyTests: XCTestCase {
         ("", false),
     ]
 
+    /// The phones' own cases beside the box table, the same on both phones, none taken: a
+    /// connectorUrl value as the link carries it, escaped twice to leave the host or path once
+    /// undone, an empty label, a query or fragment, or an escaped line break.
+    private static let phoneOnlyConnectorURLs = [
+        "https%3A%2F%2Fevil.com%2523.ts.net%2Fmcp", "https%3A%2F%2Fevil.com%2540.ts.net%2Fmcp",
+        "https%3A%2F%2Fevil.com%252F.ts.net%2Fmcp", "https%3A%2F%2Fevil.com%253F.ts.net%2Fmcp",
+        "https%3A%2F%2Fevil.com%255C.ts.net%2Fmcp", "https%3A%2F%2F.ts.net%2Fmcp",
+        "https%3A%2F%2Fbox.example.ts.net%2Fmcp%3Fx%3D1", "https%3A%2F%2Fbox.example.ts.net%2Fmcp%23x",
+        "https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456%0A",
+    ]
+
     func testOnlyOurConnectorAddOpensInClaude() {
         // connector/box_signin.go line 44, as written.
         XCTAssertEqual(NavigationPolicy.boxConnectorURLPattern, #"^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$"#)
@@ -190,7 +204,8 @@ final class NavigationPolicyTests: XCTestCase {
         for (box, takes) in Self.boxConnectorURLs {
             XCTAssertEqual(NavigationPolicy.isClaudeConnectorAdd(URL(string: Self.connectorAdd(box))!), takes, box.debugDescription)
         }
-        for text in Self.notConnectorAdd {
+        let phoneOnly = Self.phoneOnlyConnectorURLs.map { Self.connectorAdd("", query: "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + $0) }
+        for text in Self.notConnectorAdd + phoneOnly {
             XCTAssertFalse(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!), text)
         }
     }
