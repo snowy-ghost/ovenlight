@@ -812,8 +812,7 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		if !strings.HasPrefix(key, push.BoxStarter+"/") {
 			continue
 		}
-		n := nodes[slot.App]
-		if _, ok := keeps(slot.App); ok && (n == nil || n.DNSName() == "" || n.DNSName() == slot.Host) && slices.ContainsFunc(invites, func(inv Invite) bool {
+		if _, ok := keeps(slot.App); ok && (r.hosts[slot.App] == "" || r.hosts[slot.App] == slot.Host) && slices.ContainsFunc(invites, func(inv Invite) bool {
 			return inv.App == slot.App && starterKey(inv, slot.Host) == key && (slot.As == "" || Guest{Person: inv.Person}.UserID() == slot.As)
 		}) {
 			continue
@@ -822,13 +821,15 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		r.holdName(key, slot, all)
 	}
 	for _, inv := range invites {
-		n := nodes[inv.App]
+		// Under the snapshot's name, as the slots above were matched: one with a name has
+		// its node in nodes.
+		n, host := nodes[inv.App], r.hosts[inv.App]
 		// A starter is built after the owner's copy, as the computer's one owner.
-		if _, ok := keeps(inv.App); !ok || n == nil || n.DNSName() == "" || !r.owner.is(n.ownerLogin()) {
+		if _, ok := keeps(inv.App); !ok || host == "" || !r.owner.is(n.ownerLogin()) {
 			continue
 		}
-		if key := starterKey(inv, n.DNSName()); key != "" && !held[key] {
-			r.consider(&job{n: n, host: n.DNSName(), key: key, userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv})
+		if key := starterKey(inv, host); key != "" && !held[key] {
+			r.consider(&job{n: n, host: host, key: key, userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv})
 		}
 	}
 }
