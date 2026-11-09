@@ -374,6 +374,12 @@ describe("/connect", () => {
     await context.close();
   });
 
+  test("Trouble connecting? says Claude Free takes one custom connector", async () => {
+    const { page, context } = await open(IPHONE, "https://ovenlight.app/connect#" + new URLSearchParams({ u: MCP, k: CODE }));
+    assert.match(await page.locator("#trouble").textContent(), /Claude Free takes one custom connector, so remove any other in Claude first\./);
+    await context.close();
+  });
+
   test("Fix with Claude names the app and writes its message", async () => {
     const { page, context } = await open(IPHONE, "https://ovenlight.app/connect#fix=Pick%20for%20Us");
     assert.equal(await page.locator("h1").textContent(), "Fix Pick for Us with Claude");
