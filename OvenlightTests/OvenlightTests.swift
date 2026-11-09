@@ -589,6 +589,10 @@ final class PageOverSheetsTests: XCTestCase {
         for _ in 0..<100 where top.presentedViewController == nil { try await Task.sleep(for: .milliseconds(50)) }
         let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, "and the same ask opens once it finishes")
         await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
+        // Its close starts clears of its own, finished here so none is left under way.
+        XCTAssertGreaterThan(finish.count, 1, "the Safari view's close started no clear")
+        finish.dropFirst().forEach { $0() }
+        XCTAssertTrue(SafariData.isClean, "a clear left under way")
     }
 
     /// A page's alert, confirm and prompt name the frame of another site that raised them, as
@@ -669,8 +673,6 @@ final class PageOverSheetsTests: XCTestCase {
         let savedClear = SafariData.clearData
         SafariData.clearData = { $0() }
         defer { WebCoordinator.openInApp = saved; SafariData.clearData = savedClear }
-        // Clean data to start, whatever clear an earlier test left under way.
-        SafariData.clear()
         // A touch on the page, through the watcher on its web view.
         let touch = { webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first?.touchesBegan([], with: UIEvent()) }
         func open(_ url: URL, tapped: Bool) {
