@@ -591,12 +591,19 @@ enum TrialReminder {
         return expires - before
     }
 
-    /// `held`: for tests, a wait between the decision and its request, as a busy moment can
-    /// hold a request up.
-    static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
-                       center: UNUserNotificationCenter = .current(), held: () async -> Void = {}) async {
+    /// The latest decision's number.
+    @MainActor private static var decisions = 0
+
+    /// Decided and requested on the main actor, so the reminder follows the latest refresh's
+    /// decision: one held up past a later decision requests nothing. `held`: for tests, a wait
+    /// between the decision and its request.
+    @MainActor static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
+                                  center: UNUserNotificationCenter = .current(), held: @MainActor () async -> Void = {}) async {
         guard let transaction else { return }
+        decisions += 1
+        let decision = decisions
         await held()
+        guard decision == decisions else { return }
         guard willAutoRenew, let date = date(for: transaction), date > now else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
