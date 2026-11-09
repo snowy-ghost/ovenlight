@@ -1325,24 +1325,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// within 2 seconds, held by a long task or a dialog, counts as not typing.
     static func isTyping(in webView: WKWebView?) async -> Bool {
         guard let webView else { return false }
-        return await withCheckedContinuation { continuation in
-            let reply = Reply(continuation)
-            Task { reply.give((try? await webView.callAsyncJavaScript(typingScript, contentWorld: .defaultClient)) as? Bool ?? false) }
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                reply.give(false)
-            }
+        let first = FirstResult<Bool>()
+        Task { first.offer((try? await webView.callAsyncJavaScript(typingScript, contentWorld: .defaultClient)) as? Bool ?? false) }
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(2))
+            first.offer(false)
         }
-    }
-
-    /// The first of two answers.
-    @MainActor private final class Reply {
-        private var waiting: CheckedContinuation<Bool, Never>?
-        init(_ waiting: CheckedContinuation<Bool, Never>) { self.waiting = waiting }
-        func give(_ answer: Bool) {
-            waiting?.resume(returning: answer)
-            waiting = nil
-        }
+        defer { timer.cancel() }
+        return await first.value
     }
 
     /// Whether a field that takes text has focus, in the page, a web component or a frame

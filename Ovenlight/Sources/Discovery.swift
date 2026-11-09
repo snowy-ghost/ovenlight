@@ -122,11 +122,7 @@ enum Discovery {
         return hosts.filter { offline.contains(normalizedHost($0)) }
     }
 
-    static func normalizedHost(_ host: String) -> String {
-        var host = host.lowercased().trimmingCharacters(in: .whitespaces)
-        while host.hasSuffix(".") { host.removeLast() }
-        return host
-    }
+    static func normalizedHost(_ host: String) -> String { PushKeys.normalized(host) }
 
     struct Outcome {
         var apps: [DiscoveredApp] = []

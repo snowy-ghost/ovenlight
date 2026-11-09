@@ -40,7 +40,7 @@ enum PushKeys {
 
     /// A host as the keys are stored under it and as messages are checked against it.
     static func normalized(_ host: String) -> String {
-        var host = host.lowercased()
+        var host = host.lowercased().trimmingCharacters(in: .whitespaces)
         while host.hasSuffix(".") { host.removeLast() }
         return host
     }

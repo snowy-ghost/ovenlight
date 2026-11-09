@@ -782,20 +782,20 @@ struct PilotLightStatus: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
         refused = (try? c.decodeIfPresent(Bool.self, forKey: .refused)) ?? false
-        proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
-        expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
-        alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)).flatMap { $0 }
-        alertsDefault = (try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)).flatMap { $0 } ?? false
-        quiet = (try? c.decodeIfPresent(QuietHours.self, forKey: .quiet)).flatMap { $0 }
+        expires = try? c.decodeIfPresent(Date.self, forKey: .expires)
+        alerts = try? c.decodeIfPresent(Bool.self, forKey: .alerts)
+        alertsDefault = (try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)) ?? false
+        quiet = try? c.decodeIfPresent(QuietHours.self, forKey: .quiet)
         // Within a day either way, in minutes: another can't be a zone, and `zone` multiplies it.
-        utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
-        computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
-        checkedIn = (try? c.decodeIfPresent(Date.self, forKey: .checkedIn)).flatMap { $0 }
-        watchedElsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .sleepWatchedElsewhere)).flatMap { $0 } ?? false
-        sleepPhoneLimit = (try? c.decodeIfPresent(Int.self, forKey: .sleepPhoneLimit)).flatMap { $0 } ?? 0
-        mailboxHeldUntil = (try? c.decodeIfPresent(Date.self, forKey: .mailboxHeldUntil)).flatMap { $0 }
-        mailboxHeldFor = (try? c.decodeIfPresent(String.self, forKey: .mailboxHeldFor)).flatMap { $0 }
+        utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { (-1440...1440).contains($0) ? $0 : nil }
+        computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0.isEmpty ? nil : $0 }
+        checkedIn = try? c.decodeIfPresent(Date.self, forKey: .checkedIn)
+        watchedElsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .sleepWatchedElsewhere)) ?? false
+        sleepPhoneLimit = (try? c.decodeIfPresent(Int.self, forKey: .sleepPhoneLimit)) ?? 0
+        mailboxHeldUntil = try? c.decodeIfPresent(Date.self, forKey: .mailboxHeldUntil)
+        mailboxHeldFor = try? c.decodeIfPresent(String.self, forKey: .mailboxHeldFor)
         answered = .now
     }
 
@@ -1131,11 +1131,10 @@ struct PilotLightComputers: View {
         return nil
     }
 
-    /// The sleep alert's row: while Pilot Light is on, for a computer that said how it's set.
-    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alerts != nil }
-    /// The computers that show the row, by admin host: with more than one, each is named.
+    /// The computers that show the sleep alert's row, by admin host: while Pilot Light is on,
+    /// each that said how it's set. With more than one, each is named.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
-        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { showsSleepAlert(status, covered: covered) } else { false } }
+        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil } else { false } }
     }
 
     /// With several computers, a header names the one it's for.
