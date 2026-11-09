@@ -62,8 +62,8 @@ const (
 	// minutes of wall time, and the relay's push fetches carry no timeout of their own.
 	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
-	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
-	// which bypasses hold. A day after the first look at a held alert the relay forgets
+	// every minute while the relay may hold a watch, or else askRenewal's hourly ask
+	// (which bypasses hold, see there). A day after the first look at a held alert the relay forgets
 	// it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
 	// relayAhead is how far ahead of the computer's clock the relay's time is taken for a
@@ -537,8 +537,7 @@ func (p *pilot) current() (proof string, held bool) {
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
 // nothing past refusedWhile. The heartbeat holds its own requests (see heartbeat): its
 // check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
-// bypasses it too, asking hourly within refusedWhile so a relay fault that's fixed lifts
-// the hold.
+// bypasses it too (see there).
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -660,7 +659,8 @@ const recheckEvery = 7 * 24 * time.Hour
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
 // hands it on again (see setProof), as a Play purchase back from account hold keeps its
 // token, or hourly while its run of refusals is under refusedWhile old and no check-in
-// asks, so a relay fault that's fixed lifts the hold within the hour.
+// asks, so a relay fault that's fixed lifts the hold within the hour. That is why it
+// sends with no push.Relay.Hold, which would answer a refused purchase in the relay's place.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
