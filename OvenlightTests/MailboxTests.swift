@@ -2710,22 +2710,25 @@ final class PilotLightStoreKitTests: XCTestCase {
         defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
         let (entered, enter) = AsyncStream<Void>.makeStream()
         let (released, release) = AsyncStream<Void>.makeStream()
-        var held = false, holding = false, overlapped = false
+        var holding = false, overlapped = false
+        // Only this test's refreshes are held or watched, never one the app's listeners start.
         store.readsRenewal = { @MainActor transaction in
-            guard !held else {
+            switch Refreshing.by {
+            case "older":
+                holding = true
+                enter.yield()
+                for await _ in released { break }
+                holding = false
+                return true
+            case "newer":
                 if holding { overlapped = true }
-                return await PilotLightStore.renews(transaction)
+            default: break
             }
-            held = true
-            holding = true
-            enter.yield()
-            for await _ in released { break }
-            holding = false
-            return true
+            return await PilotLightStore.renews(transaction)
         }
-        let older = Task { await store.refresh(handingOff: false); return store.willAutoRenew }
+        let older = Task { await Refreshing.$by.withValue("older") { await store.refresh(handingOff: false) }; return store.willAutoRenew }
         for await _ in entered { break }
-        let newer = Task { await store.refresh(handingOff: false); return store.willAutoRenew }
+        let newer = Task { await Refreshing.$by.withValue("newer") { await store.refresh(handingOff: false) }; return store.willAutoRenew }
         // Let go once the newer refresh is done, or after a while if it waits its turn.
         Task { _ = await newer.value; release.yield() }
         Task { try? await Task.sleep(for: .seconds(5)); release.yield() }
@@ -2748,17 +2751,16 @@ final class PilotLightStoreKitTests: XCTestCase {
         defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
         let (entered, enter) = AsyncStream<Void>.makeStream()
         let (released, release) = AsyncStream<Void>.makeStream()
-        var held = false, sectionCancelled = false
+        var sectionCancelled = false
         store.readsRenewal = { @MainActor transaction in
-            if !held {
-                held = true
+            if Refreshing.by == "cancelled" {
                 enter.yield()
                 for await _ in released { break }
                 sectionCancelled = Task.isCancelled
             }
             return await PilotLightStore.renews(transaction)
         }
-        let cancelled = Task { await store.refresh(handingOff: false) }
+        let cancelled = Task { await Refreshing.$by.withValue("cancelled") { await store.refresh(handingOff: false) } }
         for await _ in entered { break }
         cancelled.cancel()
         let ran = expectation(description: "the next refresh ran")
@@ -2769,6 +2771,11 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertFalse(sectionCancelled, "the caller's cancel reached its refresh's reads")
         XCTAssertFalse(store.willAutoRenew)
     }
+}
+
+/// Which of a test's refreshes is reading, carried into the task each refresh reads in.
+private enum Refreshing {
+    @TaskLocal static var by: String?
 }
 
 /// `plain` sealed to `recipient` as a connector seals a manifest object.
