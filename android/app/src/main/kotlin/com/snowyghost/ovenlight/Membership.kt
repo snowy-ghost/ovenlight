@@ -71,7 +71,7 @@ data class Membership(
      * screen, and its node kept only until that word goes (see GuestManager.collectOrphans).
      */
     val leaving: Boolean = false,
-    /** A trial server's network, from an invite's unsigned mark ([InviteLink.isTrial]): it changes words only. Once set, it stays. */
+    /** A trial server's network, from an invite's mark ([InviteLink.isTrial]). Once set, it stays. */
     val trial: Boolean = false,
 ) {
     constructor(invite: InviteLink, id: String = UUID.randomUUID().toString().uppercase(), created: Instant = savedNow()) : this(

@@ -205,10 +205,7 @@ class NodeDeadline(private val clock: TimeSource = TimeSource.Monotonic) {
     }
 }
 
-/**
- * A trial server's words on the join screen, from the invite's unsigned mark ([InviteLink.isTrial]),
- * which changes words only. They name no lender and promise nothing a faked link could misuse.
- */
+/** A trial server's words on the join screen ([InviteLink.isTrial]). They name no lender and promise nothing a faked link could misuse. */
 object TrialWords {
     const val joinTitle = "Join your trial server?"
     const val joinDetail = "It’s yours for 7 days."

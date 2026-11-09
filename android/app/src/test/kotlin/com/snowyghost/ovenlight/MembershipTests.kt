@@ -76,6 +76,18 @@ class MembershipTests {
         assertTrue("the same invite again", trial.awaiting(invite(id = "inv2")).trial)
     }
 
+    /** Every app of a trial membership is a trial's, and an app with no membership isn't. */
+    @Test
+    fun testEveryAppOfATrialMembershipIsATrials() {
+        val trial = Membership(invite().copy(isTrial = true))
+        val memberships = listOf(Membership(invite()), trial)
+        val app = WebApp(name = "Echo Board", startURL = URI("https://echo-board.taildef456.ts.net/"))
+        assertTrue(app.copy(membershipID = trial.id).isTrial(memberships))
+        assertTrue(app.copy(name = "Notes", startURL = URI("https://notes.taildef456.ts.net/"), membershipID = trial.id).isTrial(memberships))
+        assertFalse("another membership's", app.copy(membershipID = memberships[0].id).isTrial(memberships))
+        assertFalse("no membership", app.isTrial(memberships))
+    }
+
     @Test
     fun testJoinKeyOnlyUntilJoined() {
         var membership = Membership(invite())
