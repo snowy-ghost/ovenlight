@@ -2130,18 +2130,23 @@ func (m *sim) watch() {
 // landing came in the earlier round first (invariant 3 within a round). Rounds go by the
 // indexes put before each landing, as each round's index goes before its copies, so send's
 // order by each slot's Sent, the round its last landing went in, is read by event order and
-// never by a clock. It weighs only guests' phones the simulator follows, and landings the
-// connector learned since the ledger started over, with no clock set back between the two.
+// never by a clock. It weighs only guests' phones the simulator follows, and an earlier
+// landing the connector learned since the ledger started over, with no clock set back
+// between the two.
 func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
 	m.lasts[w.slot] = simLast{round: w.round, back: w.back}
-	if w.kind != mailbox.KindCopy || !w.guest || w.who == w.slot || !ok || w.round < 0 || last.round < 0 || m.unlearned[w.slot] || m.unsettled[w.slot] {
+	if w.kind != mailbox.KindCopy || !w.guest || w.who == w.slot || !ok || w.round < 0 || last.round < 0 {
 		return
 	}
 	if p := m.prevGuest; p != nil && p.round == w.round && p.prev.back == last.back && p.prev.round > last.round {
 		m.fail("pace %s, slot %s: its copy landed after %s's in the round, though its own last landed rounds before that one's (invariant 3)", paceName(now), w.who, p.who)
 	}
-	m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}
+	// A landing the connector never learned leaves its slot's Sent older than last says, so
+	// it may go ahead of the one after it: it is no one to compare the next with.
+	if !m.unlearned[w.slot] && !m.unsettled[w.slot] {
+		m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}
+	}
 }
 
 // holdsKey is whether regs hold a registration with p's key.
