@@ -63,8 +63,8 @@ const (
 	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
 	// every minute while the relay may hold a watch, or else askRenewal's hourly ask
-	// (which bypasses hold, see there). A day after the first look at a held alert the relay forgets
-	// it, and that look comes at most every and a minute after the refusal.
+	// (which bypasses hold: see askRenewal). A day after the first look at a held alert the
+	// relay forgets it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
 	// relayAhead is how far ahead of the computer's clock the relay's time is taken for a
 	// stamp, and stampAhead how far ahead of the relay's time a stamp goes on from the last
@@ -537,7 +537,7 @@ func (p *pilot) current() (proof string, held bool) {
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
 // nothing past refusedWhile. The heartbeat holds its own requests (see heartbeat): its
 // check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
-// bypasses it too (see there).
+// bypasses it too (see askRenewal).
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

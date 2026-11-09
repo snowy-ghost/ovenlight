@@ -63,10 +63,11 @@ func apiContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), apiTimeout)
 }
 
-// opContext is for an API call that may run under opMu: it ends after timeout, or as the
-// connector stops, so shutdown, which takes opMu, waits only for the call to return. It ends
-// when also closes (nil for none): the heartbeat loop passes its uninstall, so it goes on
-// to its last request before the process exits.
+// opContext is a context for one call: it ends after timeout, as the connector stops, or as
+// also closes (nil for none). A call under opMu uses it so that shutdown, which takes opMu,
+// waits only for the call to return. The Pilot Light's requests to the relay pass
+// pilot.ending, so on an uninstall the heartbeat loop goes on to its last request before the
+// process exits.
 func (d *daemon) opContext(timeout time.Duration, also <-chan struct{}) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	stop := d.stopping()
