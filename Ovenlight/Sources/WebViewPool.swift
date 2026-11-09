@@ -1470,7 +1470,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             decisionHandler(.allow)
         case .openExternally(let external):
             decisionHandler(.cancel)
-            openExternally(external)
+            openExternally(external, tapped: Self.isTap(action))
         case .refuse:
             Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): refused a \(url.scheme ?? "schemeless", privacy: .public) link")
             decisionHandler(.cancel)
@@ -1802,7 +1802,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         case .allow, .refuse:
             break
         case .openExternally(let external):
-            openExternally(external)
+            openExternally(external, tapped: Self.isTap(action))
         }
         return nil
     }
@@ -2131,7 +2131,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
     /// kept off screen: a page's script can fake a link tap, and Safari would open over
     /// another app.
-    func openExternally(_ url: URL) {
+    /// `tapped`: a link tapped in the main frame (`isTap`).
+    func openExternally(_ url: URL, tapped: Bool = false) {
         guard isOnScreen else { return }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A page that kept leaving for another site brought a new Safari view the moment
@@ -2142,6 +2143,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             presentPageSheet(ask: "Open Another Website?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
                              goAhead: "Open") { [weak self] in
                 guard let self else { return }
+                // Claude's own app (`isClaudeComposer`), where it's installed. Without it iOS answers
+                // false, and the Safari view opens as for any site.
+                if tapped, NavigationPolicy.isClaudeComposer(url) {
+                    UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in
+                        self?.dialogs.closed()
+                        if !opened { self?.openExternally(url) }
+                    }
+                    return
+                }
                 let safari = safariView(for: url)
                 raised = safari
                 SafariData.whenClean { [weak self] clean in

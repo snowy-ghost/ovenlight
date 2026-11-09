@@ -100,6 +100,21 @@ final class NavigationPolicyTests: XCTestCase {
                                 controlHosts: InviteLink.tailscalePagesCantOpenHosts)
     }
 
+    /// Not Claude's composer: another scheme, host, port, user or path.
+    private static let notComposer = ["http://claude.ai/new?q=x", "https://claude.ai.evil.com/new?q=x", "https://claude.ai:444/new?q=x",
+                                      "https://user@claude.ai/new?q=x", "https://claude.ai/new/x", "https://claude.ai/new/", "https://claude.ai/",
+                                      "https://evil.com/new?q=x", "https://www.claude.ai/new?q=x", "claude://new?q=x"]
+
+    /// Fix with Claude's link opens in Claude's own app: only Claude's new chat, by its exact
+    /// host and path.
+    func testOnlyClaudesComposerOpensInClaude() {
+        XCTAssertTrue(NavigationPolicy.isClaudeComposer(URL(string: "https://claude.ai/new?q=x")!))
+        XCTAssertTrue(NavigationPolicy.isClaudeComposer(URL(string: "https://claude.ai/new")!))
+        for text in Self.notComposer {
+            XCTAssertFalse(NavigationPolicy.isClaudeComposer(URL(string: text)!), text)
+        }
+    }
+
     func testTheAppsOwnOriginStaysInApp() {
         XCTAssertEqual(decide("https://alex-mac.example.ts.net/cards"), .allow)
         XCTAssertEqual(decide("https://Alex-Mac.example.ts.net.:443/cards"), .allow)
@@ -1142,6 +1157,8 @@ final class SafariPathsTests: XCTestCase {
         "PilotLightStore.swift: if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
         "WebViewPool.swift: let answer = pageAnswer(fallback: false) { open in if open { UIApplication.shared.open(url) } }": "another app: http and https go to SafariController",
         "WebViewPool.swift: if isOnTop { UIApplication.shared.open(url) }": "a call: http and https go to SafariController",
+        "WebViewPool.swift: UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in":
+            "Claude's own app, by universal link only: where it isn't installed, the page goes to SafariController",
         "Support.swift: @Environment(\\.openURL) private var openURL": "mailto, below",
         "Support.swift: openURL(url)": "a mailto link, for Mail",
         "LauncherView.swift: Link(destination: AppLinks.writeReview) {": "the App Store app",
@@ -1477,6 +1494,7 @@ final class UserAgentTests: XCTestCase {
         XCTAssertEqual(WebViewPool.userAgentName(after: "Mobile/15E148", version: "1.2"), "Mobile/15E148 Ovenlight/1.2")
         XCTAssertEqual(WebViewPool.userAgentName(after: nil, version: "1.2"), "Ovenlight/1.2")
     }
+
 
     /// What a page sees, as Ovenlight's views are configured.
     @MainActor

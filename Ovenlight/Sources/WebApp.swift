@@ -284,6 +284,14 @@ enum NavigationPolicy {
         return b[0] & 0xfe == 0xfc || b[0] == 0xfe && b[1] & 0xc0 == 0x80
     }
 
+    /// Claude's new chat, `https://claude.ai/new`, where Fix with Claude sends its message: a tap
+    /// opens it in Claude's own app where it's installed (`WebCoordinator.openExternally`), which
+    /// only fills the composer. That host and path exactly, with no port or user.
+    static func isClaudeComposer(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "claude.ai" && url.port == nil && url.user == nil && url.password == nil
+            && url.path(percentEncoded: true) == "/new"
+    }
+
     /// localhost and its subdomains, which no app host is.
     static func isLocalhostName(_ host: String) -> Bool { host == "localhost" || host.hasSuffix(".localhost") }
 
