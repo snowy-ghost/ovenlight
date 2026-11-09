@@ -1130,8 +1130,10 @@ func (r *boxRound) buildAll(round context.Context) {
 // each waits until the app changes.
 func (r *boxRound) decide(app string, jobs []*job) {
 	// A person their own build found no copy for waits for the app to change. The builds
-	// may have changed what the copies store keeps, so each live slot the plan had take a
-	// copy wants again what it says (see desire), unless its person's copy was built.
+	// may have changed what the copies store keeps, so each slot of the app the plan left
+	// taking a copy or unnamed, live or not, wants again what it says (see desire), unless
+	// its person's copy was built. The others owe a revocation already, or their phones
+	// hold none of their person's copy, so all of one person's phones get off together.
 	built := map[string]bool{}
 	for _, j := range jobs {
 		switch {
@@ -1142,9 +1144,9 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			r.fare(j, jobLasting)
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(r.live)) {
-		if slot, ok := r.rec.Slots[key]; ok && slot.App == app && r.want[key] == mailbox.KindCopy {
-			if w, person := r.desire(key, slot); w != mailbox.KindCopy && !built[person] {
+	for _, key := range slices.Sorted(maps.Keys(r.want)) {
+		if slot, ok := r.rec.Slots[key]; ok && slot.App == app && (r.want[key] == mailbox.KindCopy || r.want[key] == wantUnnamed) {
+			if w, person := r.desire(key, slot); w != r.want[key] && !built[person] {
 				r.wants(key, slot, w)
 			}
 		}
