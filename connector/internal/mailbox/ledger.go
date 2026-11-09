@@ -79,7 +79,9 @@ type Chunk struct {
 
 // Slot is one manifest or starter the relay may hold.
 type Slot struct {
-	App  string `json:"app"`
+	App string `json:"app"`
+	// Host is the name a manifest slot's phone registered through, which its key is for and
+	// all its manifests go under, or the one a starter was built under.
 	Host string `json:"host"`
 	// For is the phone a manifest slot is for, nil for a starter.
 	For *Recipient `json:"for,omitempty"`

@@ -427,7 +427,7 @@ type boxRound struct {
 	// out of, so the relay may still hold what they name: they stay in the ledger.
 	unindexed bool
 	// live are the slots with a registration that reaches the app, and onDevice the devices
-	// registered for each app, by app and device (see plan).
+	// registered for each app, by app, device and host (see plan).
 	live     map[string]keyed
 	onDevice map[string]bool
 	// hosts is each app's node's name in the plan's snapshot, by app, none while its node is
@@ -653,7 +653,7 @@ func (r *boxRound) plan() {
 	for _, reg := range sealable(d.pilot.reg.All()) {
 		if _, ok := r.live[slotKey(reg)]; !ok && reaches(reg.Registration) {
 			r.live[slotKey(reg)] = reg
-			r.onDevice[reg.App+" "+reg.Device] = true
+			r.onDevice[reg.App+" "+reg.Device+" "+reg.Host] = true
 		}
 	}
 	keys := slices.Collect(maps.Keys(r.live))
@@ -673,11 +673,16 @@ func (r *boxRound) plan() {
 					r.rec.Slots[key], r.fresh[key] = slot, to
 				}
 			}
-			slot.App = reg.App
+			// A slot's host is the name its phone registered through, which its key is for:
+			// it never moves, so all its manifests go where the phone takes them.
+			slot.App, slot.Host = reg.App, reg.Host
 		}
 		w, person := r.desire(key, slot)
 		if r.wants(key, slot, w); w != mailbox.KindCopy {
 			continue
+		}
+		if host := r.hosts[slot.App]; host != "" && host != slot.Host {
+			continue // its node was renamed since: it holds what it holds, as while its node is down
 		}
 		if people[slot.App] == nil {
 			people[slot.App] = map[string][]keyed{}
@@ -686,11 +691,12 @@ func (r *boxRound) plan() {
 	}
 	for _, slug := range slices.Sorted(maps.Keys(people)) {
 		n := nodes[slug]
-		if n == nil || n.DNSName() == "" {
+		if n == nil || r.hosts[slug] == "" {
 			continue // its node is down: its slots hold what they hold
 		}
 		for _, person := range slices.Sorted(maps.Keys(people[slug])) {
-			r.consider(&job{n: n, host: n.DNSName(), key: slug + " " + person, userID: person, as: person, regs: people[slug][person]})
+			// Built under the snapshot's name, the one its slots were matched to above.
+			r.consider(&job{n: n, host: r.hosts[slug], key: slug + " " + person, userID: person, as: person, regs: people[slug][person]})
 		}
 	}
 	r.planStarters(nodes)
@@ -716,8 +722,8 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	byConfig := !app.keepsCopiesFor(role) || isLive && reg.Owner && !r.owner.is(reg.UserID)
 	landed := slot.Kind == mailbox.KindOff || slot.Revoked // the relay may hold a revocation there
 	switch {
-	case !isLive && slot.For != nil && r.onDevice[slot.App+" "+slot.For.Device]:
-		return wantGone, person // its phone took a new key, and reads only that one's slot
+	case !isLive && slot.For != nil && r.onDevice[slot.App+" "+slot.For.Device+" "+slot.Host]:
+		return wantGone, person // its phone took a new key at the same host, and reads only that one's slot
 	case person == "" || isLive && reg.Owner && slot.Kind == mailbox.KindRemoved && !reg.Updated.After(slot.Sent):
 		// An owner's phone reaches the app past its removal only by registering since: a
 		// registration from before it came back with a push.json a crash didn't save.

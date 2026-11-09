@@ -9592,6 +9592,7 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 // DC-MB11-1: once a node is renamed, a slot whose copy went under the old name keeps it
 // while the app keeps the person a copy at either name, though the start page redirects
 // to the name it was built under: no off goes before a build on the new name, or after.
+// Nor does a copy under the new name, which the phone would refuse (DC-MB11B-M1).
 func TestMailboxRenameKeepsTheCopyAPersonIsKept(t *testing.T) {
 	s := newScene(t, keepWarmEveryone)
 	s.apps["coach"].ownHost.Store(true)
@@ -9613,6 +9614,7 @@ func TestMailboxRenameKeepsTheCopyAPersonIsKept(t *testing.T) {
 		}
 	}
 	nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+	renamed := s.putsTo(slot)
 	kept("after the rename")
 	s.clock.add(copies.Fresh) // so the copy is built again, with no write to end the pace early
 	if rec := s.send("coach", samDev, http.MethodGet, copyPath, ""); rec.Code != 200 {
@@ -9621,8 +9623,8 @@ func TestMailboxRenameKeepsTheCopyAPersonIsKept(t *testing.T) {
 	kept("after a build on the new name")
 	s.write("coach")
 	s.round(mailboxPace)
-	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Host != "coach-2.tail1.ts.net" {
-		t.Errorf("after a write a pace on: Sam's slot holds %s under %q", got.Kind, got.Host)
+	if got := s.d.pilot.box.ledger.Read().Slots[slot]; got.Kind != mailbox.KindCopy || got.Host != "coach.tail1.ts.net" || s.putsTo(slot) != renamed {
+		t.Errorf("after a write a pace on: Sam's slot holds %s under %q, %d PUTs since the rename", got.Kind, got.Host, s.putsTo(slot)-renamed)
 	}
 }
 
