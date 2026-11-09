@@ -35,7 +35,7 @@ class NavigationPolicyTests {
 
     private val box = URLEncoder.encode("https://box.example.ts.net/mcp/123456", "UTF-8")
 
-    /** The box's TestBoxConnectorURL cases (connector/box_signin_test.go), in its order: a connectorUrl, and whether a box could have it. The iPhone runs the same table. */
+    /** The box's TestBoxConnectorURL cases (connector/box_signin_test.go): a connectorUrl, and whether a box could have it. The iPhone runs the same table. */
     private val boxConnectorURLs = listOf(
         "https://claude1.tail1234.ts.net/mcp" to true,
         "https://claude1.tail1234.ts.net/mcp/123456" to true,
@@ -79,6 +79,19 @@ class NavigationPolicyTests {
         "" to false,
     )
 
+    /**
+     * The phones' own cases beside the box table, the same on both phones, none taken: a
+     * connectorUrl value as the link carries it, escaped twice to leave the host or path once
+     * undone, an empty label, a query or fragment, or an escaped line break.
+     */
+    private val phoneOnlyConnectorURLs = listOf(
+        "https%3A%2F%2Fevil.com%2523.ts.net%2Fmcp", "https%3A%2F%2Fevil.com%2540.ts.net%2Fmcp",
+        "https%3A%2F%2Fevil.com%252F.ts.net%2Fmcp", "https%3A%2F%2Fevil.com%253F.ts.net%2Fmcp",
+        "https%3A%2F%2Fevil.com%255C.ts.net%2Fmcp", "https%3A%2F%2F.ts.net%2Fmcp",
+        "https%3A%2F%2Fbox.example.ts.net%2Fmcp%3Fx%3D1", "https%3A%2F%2Fbox.example.ts.net%2Fmcp%23x",
+        "https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456%0A",
+    )
+
     /** Links Add to Claude never hands to Claude's app: anywhere but the connectors page, any other query, any address a box couldn't have. */
     private val notOurConnectorAdd = listOf(
         connectorAdd(prefix = "http://claude.ai/customize/connectors?"), connectorAdd(prefix = "https://claude.ai.evil.com/customize/connectors?"),
@@ -116,11 +129,12 @@ class NavigationPolicyTests {
             """^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$""",
             NavigationPolicy.boxConnectorURL.pattern,
         )
-        assertEquals(listOf(4, 36), boxConnectorURLs.partition { it.second }.toList().map { it.size })
+        assertEquals(40, boxConnectorURLs.size)
         for ((raw, passes) in boxConnectorURLs) {
             assertEquals(raw, passes, takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd(raw)))
         }
-        for (text in notOurConnectorAdd) {
+        val phoneOnly = phoneOnlyConnectorURLs.map { connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=$it") }
+        for (text in notOurConnectorAdd + phoneOnly) {
             assertFalse(text, takes(NavigationPolicy::isClaudeConnectorAdd, text))
         }
     }
