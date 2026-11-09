@@ -669,6 +669,8 @@ final class PageOverSheetsTests: XCTestCase {
         let savedClear = SafariData.clearData
         SafariData.clearData = { $0() }
         defer { WebCoordinator.openInApp = saved; SafariData.clearData = savedClear }
+        // Clean data to start, whatever clear an earlier test left under way.
+        SafariData.clear()
         // A touch on the page, through the watcher on its web view.
         let touch = { webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first?.touchesBegan([], with: UIEvent()) }
         func open(_ url: URL, tapped: Bool) {
