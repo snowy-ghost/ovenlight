@@ -44,10 +44,13 @@
     return chars.slice(0, 64).join("");
   }
 
-  // Only a box's own address, so a crafted link can't point Add to Claude at another
-  // server, and only as the phones take it to hand Claude's add-connector link to Claude's
-  // app: https written lowercase, a name under .ts.net, /mcp or /mcp/<segment>, and no
-  // port, user, query, fragment, escape or dot segment. The box checks the same pattern.
+  // Only an address shaped like a box's, as the phones take it to hand Claude's
+  // add-connector link to Claude's app: https written lowercase, a name under .ts.net,
+  // /mcp or /mcp/<segment>, and no port, user, query, fragment, escape or dot segment.
+  // The box checks the same pattern. It keeps a crafted link off any server outside
+  // ts.net, but not off another tailnet's Funnel address: the page can't tell the
+  // visitor's box from any other. Claude's own add-connector prompt shows the address
+  // before anything is added.
   var BOX_URL = /^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$/;
   function boxURL(text) {
     return typeof text === "string" && BOX_URL.test(text) ? text : null;
