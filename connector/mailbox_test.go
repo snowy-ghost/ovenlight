@@ -6326,6 +6326,67 @@ func TestMailboxNewGuestSlotWaitsLongest(t *testing.T) {
 	}
 }
 
+// A slot the relay holds no copy of is ordered by the copy last tried for its phone: a
+// guest's first copy whose manifest the relay refused over_quota (charged, so the try is
+// stamped) sorts behind a guest whose last confirmed copy came before it.
+func TestMailboxRefusedFirstCopyWaitsBehindOlderOnes(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Bo")
+	bo := guests[0]
+	now := s.clock.now()
+	pace := paceOf(now).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG9", DeviceName: "guest-9-iphone"}
+	s.guest("coach", "Al", dev)
+	al := s.phone("coach", dev, "Al", "c009", true)
+	alSlot, tried := slotOf(t, al.device), new(atomic.Int32)
+	s.refusePut(func(name string, _ []byte) *push.Error { // under the relay's mu
+		if name == alSlot {
+			tried.Add(1)
+			return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+		}
+		return nil
+	})
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if tried.Load() == 0 || s.current(bo) {
+		t.Fatalf("setup: the pace whose guest floor Al's refused copy took, %d tries of it, Bo's copy went %v", tried.Load(), s.current(bo))
+	}
+	s.write("coach")
+	s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(s.clock.now()))
+	if !s.current(bo) {
+		t.Errorf("the next pace, Bo, whose last copy came before Al's refused try, went none (Al's slot tried %d times)", tried.Load())
+	}
+}
+
+// A slot the relay holds no copy of is ordered by the copy last tried for its phone, found
+// by the phone and not by the slot: a guest whose phone took a new key, so its slot is new
+// to the relay, sorts behind one that waited longer.
+func TestMailboxNewKeyGuestIsOrderedByItsPhonesLastCopy(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Al", "Bo")
+	now := s.clock.now()
+	pace := paceOf(now).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.write("coach")
+	s.live(2 * time.Minute)
+	var landed, waiting *phone
+	var gone int
+	switch a, b := s.current(guests[0]), s.current(guests[1]); {
+	case a && !b:
+		landed, waiting, gone = guests[0], guests[1], 0
+	case b && !a:
+		landed, waiting, gone = guests[1], guests[0], 1
+	default:
+		t.Fatalf("setup: the pace's guest floor, Al's copy went %v, Bo's %v, want one", a, b)
+	}
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", gone), DeviceName: fmt.Sprintf("guest-%d-iphone", gone)}
+	renewed := s.phone("coach", dev, landed.name, "c0ff", true)
+	s.write("coach")
+	s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(s.clock.now()))
+	if !s.current(waiting) {
+		t.Errorf("the next pace, %s, who waited longer, went none; %s's new slot, which the relay holds no copy of, went %v", waiting.name, landed.name, s.current(renewed))
+	}
+}
+
 // A lost ledger's rebuild into a box its old objects fill, every new body refused
 // over_quota, ends at its day: the index frees the room and the copies land after it. So
 // does one with an app whose server stopped, once the server answers again.
