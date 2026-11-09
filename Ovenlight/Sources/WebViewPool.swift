@@ -175,9 +175,11 @@ final class WebViewPool: ObservableObject {
 
     /// The end of every app view's user agent, so a page can tell it runs in Ovenlight.
     /// WebKit's own name (`Mobile/...`) stays before it, so pages still see mobile Safari.
+    /// `OvenlightClaude/1` tells a page that a tap on Claude's links opens Claude's own app
+    /// (`NavigationPolicy.opensInClaude`).
     nonisolated static func userAgentName(after webKitName: String?,
                                           version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) -> String {
-        [webKitName, "Ovenlight/\(version ?? "?")"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        [webKitName, "OvenlightClaude/1", "Ovenlight/\(version ?? "?")"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// Ends every microphone and camera stream, on screen or not, so none runs under the lock.
@@ -1470,7 +1472,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             decisionHandler(.allow)
         case .openExternally(let external):
             decisionHandler(.cancel)
-            openExternally(external, tapped: Self.isTap(action))
+            openExternally(external, tapped: Self.isTap(action, submit: true))
         case .refuse:
             Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): refused a \(url.scheme ?? "schemeless", privacy: .public) link")
             decisionHandler(.cancel)
@@ -1802,7 +1804,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         case .allow, .refuse:
             break
         case .openExternally(let external):
-            openExternally(external, tapped: Self.isTap(action))
+            openExternally(external, tapped: Self.isTap(action, submit: true))
         }
         return nil
     }
@@ -2131,7 +2133,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
     /// kept off screen: a page's script can fake a link tap, and Safari would open over
     /// another app.
-    /// `tapped`: a link tapped in the main frame (`isTap`).
+    /// `tapped`: a link tapped or a form submitted in the main frame (`isTap`), or the redirect
+    /// that answers one.
     func openExternally(_ url: URL, tapped: Bool = false) {
         guard isOnScreen else { return }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
@@ -2143,9 +2146,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             presentPageSheet(ask: "Open Another Website?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
                              goAhead: "Open") { [weak self] in
                 guard let self else { return }
-                // Claude's own app (`isClaudeComposer`), where it's installed. Without it iOS answers
+                // Claude's own app (`opensInClaude`), where it's installed. Without it iOS answers
                 // false, and the Safari view opens as for any site.
-                if tapped, NavigationPolicy.isClaudeComposer(url) {
+                if tapped, NavigationPolicy.opensInClaude(url) {
                     UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in
                         self?.dialogs.closed()
                         if !opened { self?.openExternally(url) }

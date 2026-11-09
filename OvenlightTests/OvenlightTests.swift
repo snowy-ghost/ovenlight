@@ -115,6 +115,55 @@ final class NavigationPolicyTests: XCTestCase {
         }
     }
 
+    /// Claude's Add custom connector for a box's MCP address, escaped as the bridge escapes it
+    /// (encodeURIComponent, site/connect.js 67).
+    private static func connectorAdd(_ box: String = "https://box.example.ts.net/mcp/123456",
+                                     base: String = "https://claude.ai/customize/connectors",
+                                     query: String = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=") -> String {
+        base + "?" + query + box.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "-_.!~*'()").union(.alphanumerics))!
+    }
+
+    /// Not a box's Add custom connector: another scheme, host, port, user, path or query, or an
+    /// address no box could have.
+    private static let notConnectorAdd = [
+        connectorAdd(base: "http://claude.ai/customize/connectors"), connectorAdd(base: "https://claude.ai.evil.com/customize/connectors"),
+        connectorAdd(base: "https://claude.ai:444/customize/connectors"), connectorAdd(base: "https://user@claude.ai/customize/connectors"),
+        connectorAdd(base: "https://claude.ai/customize/connectors/x"), connectorAdd() + "#x",
+        connectorAdd(query: "modal=other&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "step=1&modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Ovenlight&x=1&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Evil&connectorUrl="),
+        "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight",
+        "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&url=https%3A%2F%2Fbox.example.ts.net%2Fmcp",
+        connectorAdd("http://box.example.ts.net/mcp/123456"), connectorAdd("https://box.example.com/mcp/123456"),
+        connectorAdd("https://box.ts.net.evil.com/mcp/123456"), connectorAdd("https://box.example.ts.net:8443/mcp/123456"),
+        connectorAdd("https://user@box.example.ts.net/mcp/123456"), connectorAdd("https://box.example.ts.net/mcpx"),
+        connectorAdd("https://box.example.ts.net/"), connectorAdd("https://box.example.ts.net/mcp/../evil"),
+        connectorAdd("https://box.example.ts.net/mcp/%2e%2e/evil"),
+    ]
+
+    func testOnlyOurConnectorAddOpensInClaude() {
+        // As the bridge builds it from a box's address and a code (site/connect.js 64-66).
+        var withCode = URLComponents(string: "https://box.example.ts.net/mcp")!
+        withCode.path = "/mcp/" + "123456"
+        for text in [Self.connectorAdd(withCode.string!), Self.connectorAdd("https://box.example.ts.net/mcp")] {
+            XCTAssertTrue(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!), text)
+        }
+        for text in Self.notConnectorAdd {
+            XCTAssertFalse(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!), text)
+        }
+    }
+
+    func testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
+        for text in ["https://claude.ai/new?q=x", "https://claude.ai/new", Self.connectorAdd()] {
+            XCTAssertTrue(NavigationPolicy.opensInClaude(URL(string: text)!), text)
+        }
+        for text in Self.notComposer + Self.notConnectorAdd {
+            XCTAssertFalse(NavigationPolicy.opensInClaude(URL(string: text)!), text)
+        }
+    }
+
     func testTheAppsOwnOriginStaysInApp() {
         XCTAssertEqual(decide("https://alex-mac.example.ts.net/cards"), .allow)
         XCTAssertEqual(decide("https://Alex-Mac.example.ts.net.:443/cards"), .allow)
@@ -1491,10 +1540,15 @@ final class DownloadPolicyTests: XCTestCase {
 
 final class UserAgentTests: XCTestCase {
     func testEndsWithOvenlightAndItsVersion() {
-        XCTAssertEqual(WebViewPool.userAgentName(after: "Mobile/15E148", version: "1.2"), "Mobile/15E148 Ovenlight/1.2")
-        XCTAssertEqual(WebViewPool.userAgentName(after: nil, version: "1.2"), "Ovenlight/1.2")
+        XCTAssertEqual(WebViewPool.userAgentName(after: "Mobile/15E148", version: "1.2"), "Mobile/15E148 OvenlightClaude/1 Ovenlight/1.2")
+        XCTAssertEqual(WebViewPool.userAgentName(after: nil, version: "1.2"), "OvenlightClaude/1 Ovenlight/1.2")
     }
 
+    /// A page offers Claude's links only to an app that opens them in Claude's own app.
+    func testTheUserAgentCarriesTheClaudeHandOff() {
+        let words = WebViewPool.userAgentName(after: "Mobile/15E148", version: "1.2").split(separator: " ")
+        XCTAssertTrue(words.contains("OvenlightClaude/1"), words.joined(separator: " "))
+    }
 
     /// What a page sees, as Ovenlight's views are configured.
     @MainActor
@@ -1507,7 +1561,7 @@ final class UserAgentTests: XCTestCase {
         let agent = try XCTUnwrap(result as? String)
         let version = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         XCTAssertTrue(agent.hasPrefix("Mozilla/5.0 (iPhone;"), agent)
-        let ending = #" Mobile/\S+ Ovenlight/"# + NSRegularExpression.escapedPattern(for: version) + "$"
+        let ending = #" Mobile/\S+ OvenlightClaude/1 Ovenlight/"# + NSRegularExpression.escapedPattern(for: version) + "$"
         XCTAssertNotNil(agent.range(of: ending, options: .regularExpression), agent)
     }
 }
