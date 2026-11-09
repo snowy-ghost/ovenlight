@@ -413,3 +413,19 @@ jobs:
       - name: site worker tests
         working-directory: .
         run: node --test scripts/siteworker/*.test.js
+
+  # /connect, and /try where site/try.html is, in Playwright's own Chromium.
+  site-pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: scripts/sitetest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm test

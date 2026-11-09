@@ -9,6 +9,7 @@ Frameworks/
 
 # The pinned release tools, installed with npm ci
 /node_modules/
+/scripts/sitetest/node_modules/
 
 # The docs pages, which scripts/sitedocs renders from docs/
 /site/docs/
