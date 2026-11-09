@@ -2710,30 +2710,37 @@ final class PilotLightStoreKitTests: XCTestCase {
         defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
         let (entered, enter) = AsyncStream<Void>.makeStream()
         let (released, release) = AsyncStream<Void>.makeStream()
-        var held = false
+        var held = false, holding = false, overlapped = false
         store.readsRenewal = { @MainActor transaction in
-            guard !held else { return await PilotLightStore.renews(transaction) }
+            guard !held else {
+                if holding { overlapped = true }
+                return await PilotLightStore.renews(transaction)
+            }
             held = true
+            holding = true
             enter.yield()
             for await _ in released { break }
+            holding = false
             return true
         }
-        let older = Task { await store.refresh(handingOff: false); return store.transaction != nil }
+        let older = Task { await store.refresh(handingOff: false); return store.willAutoRenew }
         for await _ in entered { break }
         let newer = Task { await store.refresh(handingOff: false); return store.willAutoRenew }
-        // Let go once the newer refresh is done, or after a moment if it waits its turn.
+        // Let go once the newer refresh is done, or after a while if it waits its turn.
         Task { _ = await newer.value; release.yield() }
-        Task { try? await Task.sleep(for: .seconds(1)); release.yield() }
+        Task { try? await Task.sleep(for: .seconds(5)); release.yield() }
         let newerRenews = await newer.value
-        let olderApplied = await older.value
-        XCTAssertTrue(olderApplied, "the older refresh's read applied when its wait returned")
-        XCTAssertFalse(newerRenews, "the newer refresh's read applied when its wait returned")
+        let olderRenews = await older.value
+        XCTAssertFalse(overlapped, "the newer refresh read while the older one's read was out")
+        XCTAssertTrue(olderRenews, "the older refresh's own read when its wait returned")
+        XCTAssertFalse(newerRenews, "the newer refresh's own read when its wait returned")
         XCTAssertFalse(store.willAutoRenew, "the older refresh's stale read came last")
         let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
         XCTAssertFalse(pending, "no reminder for a trial that won't renew")
     }
 
-    /// A refresh whose caller is cancelled partway still lets the next one run.
+    /// A refresh whose caller is cancelled partway still reads to the end and lets the next one
+    /// run.
     @MainActor
     func testACancelledRefreshLetsTheNextOneRun() async throws {
         try await cancelledTrial()
@@ -2741,12 +2748,13 @@ final class PilotLightStoreKitTests: XCTestCase {
         defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
         let (entered, enter) = AsyncStream<Void>.makeStream()
         let (released, release) = AsyncStream<Void>.makeStream()
-        var held = false
+        var held = false, sectionCancelled = false
         store.readsRenewal = { @MainActor transaction in
             if !held {
                 held = true
                 enter.yield()
                 for await _ in released { break }
+                sectionCancelled = Task.isCancelled
             }
             return await PilotLightStore.renews(transaction)
         }
@@ -2758,6 +2766,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         release.yield()
         await cancelled.value
         await fulfillment(of: [ran], timeout: 30)
+        XCTAssertFalse(sectionCancelled, "the caller's cancel reached its refresh's reads")
         XCTAssertFalse(store.willAutoRenew)
     }
 }
