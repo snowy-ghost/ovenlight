@@ -313,6 +313,12 @@ struct Mailbox: Sendable {
         try? FileManager.default.removeItem(at: stagingFolder(storeID))
     }
 
+    /// Deletes the store's copy and what was staged for it.
+    func deleteCopy(_ storeID: UUID) {
+        store.remove(storeID)
+        removeStaged(storeID)
+    }
+
     /// Deletes what was staged for stores no app uses, as a removal cut short leaves it.
     func sweepStaged(keeping storeIDs: Set<UUID>) {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? []
@@ -351,8 +357,7 @@ struct Mailbox: Sendable {
         switch manifest.kind {
         case "removed", "off":
             if let outcome = untaken(manifest, record: record, for: target) { return outcome }
-            store.remove(target.storeID)
-            removeStaged(target.storeID)
+            deleteCopy(target.storeID)
             // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
             ledger.set(.init(seq: manifest.seq, etag: manifest.kind == "removed" ? nil : etag, store: nil), for: slot)
             return manifest.kind == "removed" ? .removed : .off
@@ -376,8 +381,7 @@ struct Mailbox: Sendable {
             // Only the copies of the person the computer last took this iPhone for come in, and
             // another's takes the copy here with it (`CopyStore.person(of:)`). The ledger stays.
             if let person = store.person(of: target.storeID), person != copy.person {
-                store.remove(target.storeID)
-                removeStaged(target.storeID)
+                deleteCopy(target.storeID)
                 return .refused
             }
             if !unlocked {

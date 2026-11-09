@@ -354,10 +354,7 @@ final class KeepWarmSession {
         await removing(apps.map(\.dataStoreID)) {
             let shown = apps.filter { showing[$0.dataStoreID] != nil }
             if !shown.isEmpty { close(shown) }
-            for app in apps {
-                mailbox.store.remove(app.dataStoreID)
-                mailbox.removeStaged(app.dataStoreID)
-            }
+            for app in apps { mailbox.deleteCopy(app.dataStoreID) }
             rekey()
         }
         for app in apps {
