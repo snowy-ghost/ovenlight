@@ -1392,7 +1392,7 @@ class NodeManagerTests {
         repeat(5) { assertFalse(poll()) }
         assertFalse(poll(canHear = false))
         repeat(5) { assertFalse(poll()) }
-        stale.cameToFront()
+        stale.reset()
         repeat(5) { assertFalse(poll()) }
         assertTrue(poll())
 

@@ -522,7 +522,7 @@ class MembershipNode(
         cachedFetch = null
         loginLostPolls = 0
         absence = PeerAbsence()
-        stale.nodeStarted()
+        stale.reset()
         log("$id: node started")
         if (polls) pollJob = scope.launch { poll(current) }
     }
@@ -805,7 +805,7 @@ class MembershipNode(
     }
 
     /** Each time Ovenlight comes back to the front (see [StaleNode]). */
-    fun cameToFront() = stale.cameToFront()
+    fun cameToFront() = stale.reset()
 
     /**
      * Restarts a stale node (see [StaleNode]), and logs what its status said as the restart
@@ -1431,11 +1431,8 @@ class StaleNode {
         lastRestart = now
     }
 
-    fun cameToFront() {
-        outOfPoll = 0
-    }
-
-    fun nodeStarted() {
+    /** Ovenlight came back to the front, or the node started: the polls out of the map poll count again from none. */
+    fun reset() {
         outOfPoll = 0
     }
 

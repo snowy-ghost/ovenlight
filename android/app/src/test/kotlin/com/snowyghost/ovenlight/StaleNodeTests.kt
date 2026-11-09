@@ -33,7 +33,7 @@ class StaleNodeTests {
         for (second in 10L..50L step 10) assertFalse(stale.poll(at = second))
         assertTrue(stale.poll(at = 60))
         stale.restarted(now = 60_000)
-        stale.nodeStarted()
+        stale.reset()
         for (second in 70L..650L step 10) assertFalse("out of its poll again at $second s", stale.poll(at = second))
         assertFalse(stale.poll(at = 659))
         assertTrue(stale.poll(at = 660))
