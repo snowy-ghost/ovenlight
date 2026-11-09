@@ -12,16 +12,18 @@
   var onAndroid = /Android/.test(navigator.userAgent);
   var CODE_LIFE = 5 * 60 * 1000; // the box's sign-in window, from the tap that opened this page
 
+  // Each idea's message is the words /try shows for it, then what Claude needs to know.
   // Spaces are %20, never +: Claude's app shows + signs as typed.
   var GUIDE = "Read the Ovenlight guide first. ";
-  var RULES = "Keep everything on the box. Ovenlight already tells the app who's using it, so no sign-up or login.";
+  var RULES = "Read the Ovenlight guide first, and keep everything on my trial server. Ovenlight already tells the app who's using it, so no sign-up or login.";
   var IDEAS = {
-    daily: GUIDE + "Make an app that asks my friend and me one question a day, from a list built into the app. Neither of us sees the other's answer until we've both answered, and it keeps our history. " + RULES,
-    pick: GUIDE + "Make an app where my friend and I each add places to eat (or movies), swipe yes or no on each other's picks, and see only our matches. " + RULES,
-    score: GUIDE + "Make a scoreboard for my friend and me: either of us logs who won each game, and it shows our all-time record, the current streak and a line of trash talk from the winner. " + RULES,
-    iou: GUIDE + "Make a ledger of who owes whom between my friend and me for a trip or a week of groceries: either of us adds what we paid and how to split it, it keeps a running balance on the box, and Settle up clears it. " + RULES,
-    else: GUIDE + "Keep everything on the box, and Ovenlight already tells the app who's using it, so no sign-up or login. Make an app for my friend and me that ",
+    daily: "Make a daily question app for my friend and me, with the questions built in. Neither of us sees the other's answer until we've both replied, and it keeps our history. " + RULES,
+    pick: "Make an app where my friend and I each add places to eat or movies to watch, then swipe on each other's picks and see only our matches. " + RULES,
+    score: "Make a scoreboard for my friend and me. Either of us logs who won each game, and it shows our record, our streak and a line of trash talk from the winner. " + RULES,
+    else: RULES + " Make an app for my friend and me that ",
   };
+  // What's private, said once on the page.
+  var PRIVATE = "Ovenlight connects Claude to your trial server through Tailscale Funnel, which gives it one address on the public internet. Its tools work only after the one-time sign-in, and they work only on your trial server.";
 
   function claude(pathAndQuery) {
     return onAndroid
@@ -66,19 +68,42 @@
     Array.prototype.forEach.call(document.querySelectorAll("[data-idea]"), function (link) {
       link.href = message(IDEAS[link.getAttribute("data-idea")]);
     });
+    document.getElementById("private").textContent = PRIVATE;
     document.getElementById("connect").hidden = false;
+
+    // Back from Claude after Add to Claude, step 1 folds to one line and step 2 comes into
+    // view. Show Add to Claude unfolds it, since a reload finds no box in the address.
+    var tapped = false;
+    var folded = function (fold) {
+      document.getElementById("add-step").hidden = fold;
+      document.getElementById("added").hidden = !fold;
+    };
+    document.getElementById("add").addEventListener("click", function () { tapped = true; });
+    document.getElementById("show-add").addEventListener("click", function () {
+      folded(false);
+      document.getElementById("add").focus();
+    });
 
     // A timer can sleep while the page is in the background, so the clock decides.
     var ends = Date.now() + CODE_LIFE;
+    var expired = false;
     var expire = function () {
-      if (Date.now() < ends) return;
-      document.getElementById("add-step").hidden = true; // a dead code can't be added
-      document.getElementById("time-note").className = ""; // and its line is no longer a footnote
-      document.getElementById("time-line").hidden = true;
+      if (expired || Date.now() < ends) return;
+      expired = true;
+      folded(true); // a dead code can't be added
+      document.getElementById("added").hidden = true;
       document.getElementById("time-gone").hidden = false;
     };
     setTimeout(expire, CODE_LIFE + 1000);
-    document.addEventListener("visibilitychange", expire);
+    document.addEventListener("visibilitychange", function () {
+      expire();
+      if (document.visibilityState !== "visible" || !tapped || expired) return;
+      tapped = false;
+      folded(true);
+      var step2 = document.getElementById("step-2");
+      step2.scrollIntoView({ block: "start" });
+      step2.focus({ preventScroll: true });
+    });
   } else if (app) {
     var title = "Fix " + app + " with Claude";
     document.getElementById("title").textContent = title;

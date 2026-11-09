@@ -32,6 +32,7 @@
   }
 
   var inviteLink = "";
+  var about = document.getElementById("about").textContent;
 
   // Copies the invite link, with the clipboard API or else the selection copy older in-app
   // browsers have. The button says Copied only when one worked.
@@ -63,11 +64,15 @@
     var isInvite = (params.get("v") === "1" || isGroup) && required.every(function (name) { return params.get(name); });
     var title = "You're invited to an app on Ovenlight";
     var guest = "";
+    var aboutText = about;
     if (isInvite) {
       var owner = label(params.get("owner")) || "Someone";
       var app = label(params.get("name")) || label(params.get("app"));
       title = isGroup ? owner + " shared " + app + " with a group" : owner + " invited you to " + app;
       guest = isGroup ? "" : label(params.get("to"));
+      // A trial's share link adds trial=1, which anyone can add to a link: it changes the
+      // words only, and they promise nothing a faked link could misuse.
+      if (!isGroup && params.get("trial") === "1") aboutText = app + " runs on a 7-day trial server. Ovenlight opens it full screen on your phone, behind its lock. There's no account to create.";
       // Rebuilt from the parsed fields, so a "#" or anything else in a crafted link stays
       // inside a field's value. On Android, an intent: link names Ovenlight's package, since
       // any app can claim the ovenlight: scheme, and carries the fields in its fragment,
@@ -85,6 +90,7 @@
     document.getElementById("copy").textContent = "Copy Invite";
     document.getElementById("paste").hidden = !onIPhone;
     document.getElementById("title").textContent = title;
+    document.getElementById("about").textContent = aboutText;
     document.title = isInvite ? title + " · Ovenlight" : title;
     // Ovenlight is for iPhone and Android; elsewhere the button would do nothing.
     var onPhone = onIPhone || onAndroid;
