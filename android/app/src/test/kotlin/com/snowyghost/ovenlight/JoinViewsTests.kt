@@ -261,6 +261,27 @@ class JoinViewsTests {
         assertEquals(1, closed)
     }
 
+    /** A trial invite asks in the trial's words: the holder's with no `to`, a friend's with one. Join, Not now and the icon stay. */
+    @Test
+    fun testATrialInviteAsksInTrialWords() {
+        val accepted = mutableListOf<InviteLink>()
+        state = JoinState(accept = { invite, _ -> accepted += invite })
+        val holder = InviteLink.parse(URI(link.replace("&to=Sam", "&trial=1&v=1")))
+        var request by mutableStateOf(JoinRequest(Result.success(holder)))
+        composeRule.setContent { Looked(look.value) { JoinFlowScreen(request, state, onClose = { closed += 1 }) } }
+        inEveryLook(TrialWords.joinTitle, TrialWords.joinDetail, "Join", "Not now")
+        composeRule.onNodeWithText(ConnectionCopy.joinTitle("Riley", "Echo Board")).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("${TrialWords.joinDetail} ${ConnectionCopy.appAddress("echo-board.taildef456.ts.net")}").assertIsDisplayed()
+        tap("Join")
+        assertEquals(listOf(holder), accepted)
+
+        val friend = InviteLink.parse(URI("$link&trial=1&v=1"))
+        request = JoinRequest(Result.success(friend))
+        inEveryLook(ConnectionCopy.joinTitle("Riley", "Echo Board"), TrialWords.friendDetail("Riley", "Echo Board"), "Join", "Not now")
+        composeRule.onNodeWithText(TrialWords.joinTitle).assertDoesNotExist()
+        composeRule.onNodeWithText(ConnectionCopy.joinDetail("Riley", "Echo Board", "Sam")).assertDoesNotExist()
+    }
+
     /** Below 12 the window takes taps through another app's overlay, so Join, Join on a taken name and Join again drop such a tap and say why. */
     @Test
     @Config(sdk = [30])
@@ -376,11 +397,42 @@ class JoinViewsTests {
         composeRule.onNodeWithText("Join").assertDoesNotExist()
         state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
         inEveryLook(ConnectionCopy.joined("Echo Board"), "It’s with your apps now, shared by Riley.", "Open Echo Board")
-        tap("Open Echo Board")
+        // The join landing opens the app by itself. Here the screen stays, so Open opens it again.
         assertEquals(listOf(echo), opened)
+        tap("Open Echo Board")
+        assertEquals(listOf(echo, echo), opened)
         // Gone since, however it went (Remove app, or its access ended), the same invite asks again.
         state = state.copy(apps = emptyList())
         inEveryLook(ConnectionCopy.joinTitle("Riley", "Echo Board"), "Join")
+    }
+
+    /** The join landing while the screen shows opens the app once, for every invite (a group link's: testAGroupLinkAsksANameAndAgainWhenItsTaken). */
+    @Test
+    fun testJoiningOpensTheApp() {
+        val opened = mutableListOf<WebApp>()
+        state = JoinState(phases = mapOf("i1" to JoinPhase.Claiming), open = { opened += it })
+        show()
+        composeRule.waitForIdle()
+        assertEquals(emptyList<WebApp>(), opened)
+        state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
+        composeRule.waitForIdle()
+        assertEquals(listOf(echo), opened)
+        // Anything else changing while it shows opens nothing more.
+        state = state.copy(iconRevisions = mapOf(echo.id to 1))
+        composeRule.waitForIdle()
+        assertEquals(listOf(echo), opened)
+    }
+
+    /** An invite already joined when the screen appears keeps its Open button, and opens nothing by itself. */
+    @Test
+    fun testAnInviteAlreadyJoinedKeepsItsOpenButton() {
+        val opened = mutableListOf<WebApp>()
+        state = JoinState(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo), open = { opened += it })
+        show()
+        inEveryLook(ConnectionCopy.joined("Echo Board"), "Open Echo Board")
+        assertEquals(emptyList<WebApp>(), opened)
+        tap("Open Echo Board")
+        assertEquals(listOf(echo), opened)
     }
 
     /** A label that wraps, at twice the text size, grows its button rather than losing its second line. */
@@ -437,8 +489,11 @@ class JoinViewsTests {
         val group = invite.copy(to = "", group = true)
         val accepted = mutableListOf<Pair<InviteLink, String?>>()
         val renamed = mutableListOf<String>()
+        val opened = mutableListOf<WebApp>()
         var known: String? = null
-        state = JoinState(accept = { invite, name -> accepted += invite to name }, rename = { _, name -> renamed += name }, knownName = { known })
+        state = JoinState(
+            accept = { invite, name -> accepted += invite to name }, rename = { _, name -> renamed += name }, knownName = { known }, open = { opened += it },
+        )
         show(JoinRequest(Result.success(group)))
         inEveryLook(ConnectionCopy.groupJoinDetail("Riley", "Echo Board"), ConnectionCopy.yourName, "Join")
         node("Join").assertIsNotEnabled()
@@ -456,6 +511,8 @@ class JoinViewsTests {
         state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
         inEveryLook(ConnectionCopy.joinedDetail("Riley", "Annie B"))
         composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
+        // Joined after its name step, it opens the app once, as every invite does.
+        assertEquals(listOf(echo), opened)
     }
 
     /** As on the iPhone: why a typed name waits is said to TalkBack as it shows, as the errors beside it are. */

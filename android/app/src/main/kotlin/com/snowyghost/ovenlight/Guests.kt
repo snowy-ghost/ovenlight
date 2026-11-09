@@ -387,10 +387,13 @@ fun GuestCleanup.stranded(apps: List<WebApp>, membership: (String) -> Membership
 
 /**
  * The membership with [invite] waiting, added unless it already is (`GuestManager.accept` on
- * iOS). [name] is the one typed for a group invite, kept with the claim until it lands.
+ * iOS). [name] is the one typed for a group invite, kept with the claim until it lands. A trial
+ * invite marks the membership a trial's, and a plain one never clears the mark.
  */
-fun Membership.awaiting(invite: InviteLink, accepted: Instant = savedNow(), name: String? = null): Membership =
-    if (pendingClaims.any { it.invite.invite == invite.invite }) this else copy(pendingClaims = pendingClaims + PendingClaim(invite, accepted, name = name))
+fun Membership.awaiting(invite: InviteLink, accepted: Instant = savedNow(), name: String? = null): Membership {
+    val marked = if (invite.isTrial && !trial) copy(trial = true) else this
+    return if (pendingClaims.any { it.invite.invite == invite.invite }) marked else marked.copy(pendingClaims = pendingClaims + PendingClaim(invite, accepted, name = name))
+}
 
 /** The membership with [inviteID]'s claim sending [name] next, after the one typed was taken. */
 fun Membership.renaming(inviteID: String, name: String): Membership =

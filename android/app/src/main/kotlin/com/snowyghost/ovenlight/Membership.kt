@@ -71,10 +71,12 @@ data class Membership(
      * screen, and its node kept only until that word goes (see GuestManager.collectOrphans).
      */
     val leaving: Boolean = false,
+    /** A trial server's network, from an invite's mark ([InviteLink.isTrial]). Once set, it stays. */
+    val trial: Boolean = false,
 ) {
     constructor(invite: InviteLink, id: String = UUID.randomUUID().toString().uppercase(), created: Instant = savedNow()) : this(
         id = id, ownerName = invite.owner, controlURL = invite.control, networkDomain = invite.networkDomain,
-        guestName = "", created = created, joined = false, pendingClaims = emptyList(), hostName = randomHostName(),
+        guestName = "", created = created, joined = false, pendingClaims = emptyList(), hostName = randomHostName(), trial = invite.isTrial,
     )
 
     fun matches(invite: InviteLink): Boolean =
@@ -123,6 +125,7 @@ data class Membership(
                 created = fields["created"]?.let(SavedDate::decode) ?: SavedDate.distantPast,
                 pendingClaims = claims ?: emptyList(),
                 leaving = fields.boolean("leaving") ?: false,
+                trial = fields.boolean("trial") ?: false,
             )
         }
 
@@ -140,6 +143,7 @@ data class Membership(
                     put("pendingClaims", json.encodeToJsonElement(ListSerializer(PendingClaim.serializer()), value.pendingClaims))
                     put("hostName", value.hostName)
                     put("leaving", value.leaving)
+                    put("trial", value.trial)
                 },
             )
         }

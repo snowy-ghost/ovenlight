@@ -2,9 +2,14 @@ package com.snowyghost.ovenlight
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -71,11 +76,15 @@ class PageLoopTests {
 
     /** The page is the one on screen; a pool page kept off screen runs its script all the same. */
     @Volatile private var onScreen = true
-    private val edges: PageEdges = PageEdges(
-        app, WebView(activity), activity, scope, locked, lifecycle, capture, isShown = { onScreen }, covered = OvenlightCovers::up,
+    private val view = PageWebView(activity)
+
+    private fun pageEdges(context: Context = activity) = PageEdges(
+        app, view, context, scope, locked, lifecycle, capture, isShown = { onScreen }, covered = OvenlightCovers::up,
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
         inStarter = { false },
     )
+
+    private val edges: PageEdges = pageEdges()
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -91,11 +100,11 @@ class PageLoopTests {
 
     private fun pass(millis: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(millis))
 
-    /** The page's main frame going to [to], by a tap or by itself. */
-    private class Trip(private val to: String, private val tapped: Boolean = false) : WebResourceRequest {
+    /** The page's main frame going to [to], by a tap or by itself, or as a redirect. */
+    private class Trip(private val to: String, private val tapped: Boolean = false, private val redirect: Boolean = false) : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(to)
         override fun isForMainFrame() = true
-        override fun isRedirect() = false
+        override fun isRedirect() = redirect
         override fun hasGesture() = tapped
         override fun getMethod() = "GET"
         override fun getRequestHeaders(): Map<String, String> = emptyMap()
@@ -504,6 +513,139 @@ class PageLoopTests {
         val started = shadowOf(activity).nextStartedActivity
         assertEquals("https://example.com/", started.dataString)
         assertNull("in Ovenlight's tab, not the app the link named", started.`package`)
+    }
+
+    /** The person's touch on the page, as WebView takes it. */
+    private fun touch() {
+        val now = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 1f, 1f, 0))
+    }
+
+    private val composer = "https://claude.ai/new?q=hi"
+    private val connectorAdd = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456"
+
+    /** The app the last start named: Claude's, or none for the tab, since Robolectric has no browser to name. */
+    private fun startedPackage(): String? = shadowOf(activity).nextStartedActivity.`package`
+
+    /**
+     * A link for Claude goes to Claude's app only on a tap with the person's touch: a page's trip
+     * by itself, or a script's click with no touch, takes the tab. Claude's is an explicit,
+     * browsable intent in a task of its own.
+     */
+    @Test
+    fun testOnlyATouchedTapHandsToClaude() {
+        go(composer)
+        assertNull("by itself: the tab", startedPackage())
+        edges.inFront()
+        pass(2_000)
+        go(composer, tapped = true)
+        assertNull("a script's click with no touch: the tab", startedPackage())
+        edges.inFront()
+        pass(2_000)
+        touch()
+        go(composer)
+        assertNull("a script's timer after a touch: the tab", startedPackage())
+        edges.inFront()
+        pass(2_000)
+        touch()
+        go(composer, tapped = true)
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals("com.anthropic.claude", started.`package`)
+        assertEquals(composer, started.dataString)
+        assertTrue(started.hasCategory(Intent.CATEGORY_BROWSABLE))
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
+
+    /** A redirect carries no gesture even after a tap: Claude's app within the person's touch, the tab with none. */
+    @Test
+    fun testARedirectHandsToClaudeOnlyAfterATouch() {
+        edges.shouldOverrideUrlLoading(Trip(connectorAdd, redirect = true))
+        assertNull("no touch: the tab", startedPackage())
+        edges.inFront()
+        pass(2_000)
+        touch()
+        edges.shouldOverrideUrlLoading(Trip(connectorAdd, redirect = true))
+        assertEquals("com.anthropic.claude", startedPackage())
+    }
+
+    /** A touch just before the phone slept is hours old once it wakes, though uptime stood still: the page's tap then takes the tab. */
+    @Test
+    fun testATouchBeforeThePhoneSleptHandsNothingToClaude() {
+        touch()
+        ShadowSystemClock.simulateDeepSleep(Duration.ofHours(3))
+        go(connectorAdd, tapped = true)
+        assertNull(startedPackage())
+    }
+
+    /** A box page's form POST, whose redirect reaches PageEdges only as the page starts: Claude's app within the touch that sent it, the tab with none. */
+    @Test
+    fun testAPostsRedirectHandsToClaudeOnlyAfterATouch() {
+        edges.pageStarted(connectorAdd)
+        assertNull("no touch: the tab", startedPackage())
+        edges.inFront()
+        pass(5_000)
+        touch()
+        pass(2_000)
+        edges.pageStarted(connectorAdd)
+        assertEquals("com.anthropic.claude", startedPackage())
+    }
+
+    /** "Open" on a trip that asked first earns no touch of its own: Claude's app only when the trip itself would have gone there. */
+    @Test
+    fun testOpenSiteHandsToClaudeOnlyAsItsTripWould() {
+        composeRule.setContent { Cover() }
+        repeat(3) {
+            go("https://example.com/?$it", tapped = true)
+            assertEquals(1, opened())
+            edges.inFront()
+        }
+        touch()
+        go(composer)
+        edges.open(edges.dialog.value as PageEdges.Dialog.OpenSite)
+        assertNull("a trip by itself: the tab", startedPackage())
+        edges.inFront()
+        touch()
+        go(composer, tapped = true)
+        edges.open(edges.dialog.value as PageEdges.Dialog.OpenSite)
+        assertEquals("a touched tap: Claude's app", "com.anthropic.claude", startedPackage())
+        edges.inFront()
+        touch()
+        go(composer, tapped = true)
+        val asked = edges.dialog.value as PageEdges.Dialog.OpenSite
+        cover(true)
+        edges.open(asked)
+        assertNull("one of Ovenlight's own over the page: the tab", startedPackage())
+        cover(false)
+    }
+
+    /** A touch while one of Ovenlight's own surfaces is over the page isn't the person's on the page, so it hands nothing to Claude once the surface goes. */
+    @Test
+    fun testATouchUnderOvenlightsOwnIsntOnThePage() {
+        composeRule.setContent { Cover() }
+        cover(true)
+        touch()
+        assertNull(view.lastTouch)
+        cover(false)
+        go(composer, tapped = true)
+        assertNull(startedPackage())
+    }
+
+    /** Without Claude's app, or with one that turns Ovenlight away, the link opens in the tab as any site's does. */
+    @Test
+    fun testClaudesAppMissingOrRefusingTakesTheTab() {
+        for (error in listOf(ActivityNotFoundException(), SecurityException())) {
+            val refusing = object : ContextWrapper(activity) {
+                override fun startActivity(intent: Intent) {
+                    if (intent.`package` == "com.anthropic.claude") throw error
+                    super.startActivity(intent)
+                }
+            }
+            touch()
+            pageEdges(refusing).shouldOverrideUrlLoading(Trip(composer, tapped = true))
+            val started = shadowOf(activity).nextStartedActivity
+            assertNull(error.toString(), started.`package`)
+            assertEquals(composer, started.dataString)
+        }
     }
 
     /**

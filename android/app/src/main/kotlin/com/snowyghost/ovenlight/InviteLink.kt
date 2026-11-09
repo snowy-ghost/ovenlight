@@ -49,6 +49,11 @@ data class InviteLink(
     val sign: String? = null,
     /** A group invite. Null for a person's, and in what builds before group invites saved. */
     val group: Boolean? = null,
+    /**
+     * A trial server's invite (`trial=1`). Unsigned, since anyone can add it, so it changes only
+     * words and what presentation hides, never a check, a consent step or the flow.
+     */
+    val isTrial: Boolean = false,
 ) {
     /** Why a link can't be used, with what Ovenlight says about it. Neutral: anyone can see it. */
     sealed class ParseError(override val message: String) : Exception(message) {
@@ -202,7 +207,7 @@ data class InviteLink(
             val link = InviteLink(
                 control = control, key = key, owner = label(value("owner")) ?: "Someone", app = app, invite = invite,
                 host = host, name = label(value("name")) ?: app, to = if (group) "" else label(value("to")) ?: "", sign = sign,
-                group = if (group) true else null,
+                group = if (group) true else null, isTrial = value("trial") == "1",
             )
             // Only Tailscale's own control server names networks under ts.net, or in development
             // the local one. Another's invite there would hold a real Tailscale app's host with a

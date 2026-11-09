@@ -121,6 +121,25 @@ class AppChromeTests {
         assertShown(recipes)
     }
 
+    /** A trial app shows no tip, and the chrome tucks away once loaded. The tip stays due for the next app. */
+    @Test
+    fun testATrialAppShowsNoTipAndLeavesItDue() {
+        val store = MemoryStore()
+        val trial = ChromeController(store, teachesHandle = false)
+        assertFalse(trial.tipShowing)
+        show(guide, trial)
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        loaded = true
+        composeRule.waitForIdle()
+        assertTucked()
+        // Using the handle it would teach writes nothing either.
+        node("Show app menu").performClick()
+        composeRule.waitForIdle()
+        assertShown(guide)
+        assertFalse(store.getBoolean(ChromeController.TIP_CLOSED_KEY))
+        assertTrue("the next app's tip is still due", ChromeController(store).tipShowing)
+    }
+
     @Test
     fun testTheTipShowsThePillUntilItIsClosed() {
         val store = MemoryStore()
