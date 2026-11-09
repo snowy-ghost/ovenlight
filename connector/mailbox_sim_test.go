@@ -1058,9 +1058,15 @@ func (m *sim) restart(lost bool) {
 		m.restarts = append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
 		m.unsaved = true
 		// Its slots go with it: the relay keeps what a slot held until the index drops it, and
-		// a phone owes its removed record only once a copy lands in its slot again.
+		// a phone owes its removed record only once a copy lands in its slot again. A ledger
+		// that only fails to save starts from its last save, so a slot that save names whose
+		// it was keeps its phone owed.
+		var saved mailbox.Record
+		if data, failing := m.failing["mailbox.json"]; failing && !lost {
+			json.Unmarshal(data, &saved)
+		}
 		for _, p := range m.phones {
-			p.had = false
+			p.had = p.had && saved.Slots[slotOf(m.t, p.device)].As != ""
 		}
 		m.lostLedger()
 		clear(m.deniedHad)
