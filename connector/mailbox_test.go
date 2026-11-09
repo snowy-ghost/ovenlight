@@ -6292,6 +6292,40 @@ func TestMailboxRebuildOrdersGuestsByTheirLastCopy(t *testing.T) {
 	}
 }
 
+// A guest's slot with no copy yet waits longest (seed 917112). Its first copy's write-ahead
+// stamps the slot's Sent, which must not sort it behind a guest whose copy landed earlier in
+// the pace before.
+func TestMailboxNewGuestSlotWaitsLongest(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Al", "Bo")
+	has := func(p *phone) bool { return s.relay.object(slotOf(t, p.device)) != nil && s.current(p) }
+	now := s.clock.now()
+	pace := paceOf(now).Add(mailboxPace)
+	s.clock.add(pace.Add(time.Minute).Sub(now))
+	s.write("coach")
+	s.live(2 * time.Minute)
+	var landed, waiting *phone
+	switch a, b := s.current(guests[0]), s.current(guests[1]); {
+	case a && !b:
+		landed, waiting = guests[0], guests[1]
+	case b && !a:
+		landed, waiting = guests[1], guests[0]
+	default:
+		t.Fatalf("setup: the pace's guest floor, Al's copy went %v, Bo's %v, want one", a, b)
+	}
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nG9", DeviceName: "guest-9-iphone"}
+	s.guest("coach", "Cy", dev)
+	cy := s.phone("coach", dev, "Cy", "c009", true)
+	s.live(2 * time.Minute)
+	if has(cy) {
+		t.Fatalf("setup: Cy's first copy went in the pace whose guest floor was spent")
+	}
+	s.write("coach")
+	s.live(pace.Add(2*mailboxPace + 2*time.Minute).Sub(s.clock.now()))
+	if !has(cy) {
+		t.Errorf("two paces on, Cy, who has no copy yet, still has none; %s's went (%v), %s's (%v)", waiting.name, s.current(waiting), landed.name, s.current(landed))
+	}
+}
+
 // A lost ledger's rebuild into a box its old objects fill, every new body refused
 // over_quota, ends at its day: the index frees the room and the copies land after it. So
 // does one with an app whose server stopped, once the server answers again.
