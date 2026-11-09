@@ -18,6 +18,23 @@ class NavigationPolicyTests {
     private fun decide(text: String, mainFrame: Boolean = true, tapped: Boolean = false): NavigationPolicy.Decision =
         NavigationPolicy.decide(URI(text), appURL = appURL, isMainFrame = mainFrame, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
 
+    /** Links Fix with Claude never hands to Claude's app. */
+    private val notTheComposer = listOf(
+        "http://claude.ai/new?q=x", "https://claude.ai.evil.com/new?q=x", "https://claude.ai:444/new?q=x", "https://claude.ai:443/new?q=x",
+        "https://user@claude.ai/new?q=x", "https://claude.ai/new/x?q=x", "https://claude.ai/?q=x", "https://www.claude.ai/new?q=x",
+        "https://evil.com/new?q=x", "intent://claude.ai/new?q=x",
+    )
+
+    /** Fix with Claude goes to Claude's app only for Claude's own composer: https, claude.ai exactly, /new exactly, no port or user. */
+    @Test
+    fun testOnlyClaudesComposerOpensInClaude() {
+        assertTrue(NavigationPolicy.isClaudeComposer(URI("https://claude.ai/new?q=x")))
+        assertTrue(NavigationPolicy.isClaudeComposer(URI("https://claude.ai/new")))
+        for (text in notTheComposer) {
+            assertFalse(text, NavigationPolicy.isClaudeComposer(URI(text)))
+        }
+    }
+
     @Test
     fun testTheAppsOwnOriginStaysInApp() {
         assertEquals(NavigationPolicy.Decision.Allow, decide("https://alex-mac.example.ts.net/cards"))

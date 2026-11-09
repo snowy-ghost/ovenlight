@@ -313,6 +313,15 @@ object NavigationPolicy {
     fun asksBeforeOpening(url: URI): Boolean = url.scheme?.lowercase() !in systemConfirms
 
     /**
+     * Claude's new chat, which Fix with Claude fills: https, claude.ai exactly, /new exactly, and
+     * no port or user. A page can at most fill Claude's composer through it, and the person sends,
+     * so PageEdges opens it in Claude's app when the phone has it.
+     */
+    fun isClaudeComposer(url: URI): Boolean =
+        url.scheme.equals("https", ignoreCase = true) && url.host.equals("claude.ai", ignoreCase = true) &&
+            url.port == -1 && url.rawUserInfo == null && url.rawPath == "/new"
+
+    /**
      * Ovenlight's own links: its scheme, and every address its App Link takes (the join page,
      * in any letter case and on any port). A page never hands one to Ovenlight, since it could
      * pick the invite: the scheme is refused everywhere, and the join page opens only in a

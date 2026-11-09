@@ -375,9 +375,20 @@ class PageEdges(
         show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent, app, offersQuiet))
     }
 
-    /** A web page in a Custom Tab, an excursion; true when it opened. */
+    /** A web page in a Custom Tab, an excursion, or Claude's composer in Claude's app when the phone has it; true when it opened. */
     private fun openSite(url: URI): Boolean =
-        CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle)
+        openInClaude(url) || CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle)
+
+    /**
+     * Fix with Claude's composer ([NavigationPolicy.isClaudeComposer]) straight to Claude's app, in
+     * a task of its own, as other apps open. Without the app (ActivityNotFoundException) it's
+     * false, and the tab opens as for any site. An explicit package needs no `<queries>` entry.
+     */
+    private fun openInClaude(url: URI): Boolean = NavigationPolicy.isClaudeComposer(url) &&
+        context.startOrFalse(
+            Intent(Intent.ACTION_VIEW, url.toString().toUri()).setPackage(CLAUDE_PACKAGE).addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
 
     /** A trip's tab is open: the person's return from it closes the trip ([inFront]). */
     private var onTrip = false
@@ -726,6 +737,9 @@ class PageEdges(
 
         /** Chrome's rule: past three dialogs in a row, the page's dialogs can be stopped. */
         private const val DIALOG_LOOP_COUNT = 3
+
+        /** Claude's Android app, which takes Fix with Claude's composer ([openInClaude]). */
+        private const val CLAUDE_PACKAGE = "com.anthropic.claude"
 
         /** A page's dialog that comes this soon after the last one closed is the next in a row. */
         private const val DIALOG_RUN_GAP_MILLIS = 1_000L
