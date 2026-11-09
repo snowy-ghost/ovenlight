@@ -860,15 +860,9 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	} else {
 		body.Grant = ""
 	}
-	// The name the phone registers through is the one its key is for. Read once, so a
-	// rename since checkRequest is refused as checkRequest refuses it, and the phone
-	// registers again at its next start, rather than recorded under a name it refuses.
-	host := n.DNSName()
-	if !sameHost(r.Host, host) {
-		writeError(w, http.StatusMisdirectedRequest, codeBadRequest, "Use this app's tailnet name.")
-		return
-	}
-	reg := push.Registration{App: slug, Host: host, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Grant: body.Grant, Key: body.Key,
+	// The name the phone registers through, which it holds the app at, is the one its key
+	// is for.
+	reg := push.Registration{App: slug, Host: c.host, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Grant: body.Grant, Key: body.Key,
 		Alerts: body.Alerts, Wakes: body.Wakes, Sleep: body.Sleep && c.Role == RoleOwner, Updated: p.now()}
 	// A phone registers again each time Ovenlight starts: an unchanged registration
 	// written in the last day isn't written again, unless the last save failed.

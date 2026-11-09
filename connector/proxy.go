@@ -23,6 +23,10 @@ type caller struct {
 	Role  Role
 	Guest *Guest // set for RoleGuest
 	share bool   // this request is a phone's share (see recordForCopy)
+	// host is the node's name the request came through, as checkRequest read it. What a
+	// request stores, builds or sends for a name uses it, never the name read again, so a
+	// rename mid-request can't key it to a name the phone doesn't hold the app at.
+	host string
 }
 
 // logName is who the access logs name: a login, or a tagged device and its guest.
@@ -103,16 +107,17 @@ func (n *appNode) decide(c *caller) {
 // checkRequest refuses, before asking who is calling, a Host that isn't this node's
 // name (DNS rebinding, Host poisoning) and requests a browser makes on another site's
 // behalf. Identity comes from the device, not a cookie, so any page open on an
-// admitted device could otherwise act as that device and read the answers.
-func (n *appNode) checkRequest(r *http.Request) (int, string) {
+// admitted device could otherwise act as that device and read the answers. It returns
+// the name it matched, the caller's host.
+func (n *appNode) checkRequest(r *http.Request) (string, int, string) {
 	name := n.DNSName()
 	switch {
 	case !sameHost(r.Host, name):
-		return http.StatusMisdirectedRequest, "Use this app's tailnet name."
+		return "", http.StatusMisdirectedRequest, "Use this app's tailnet name."
 	case !fromThisSite(r, name):
-		return http.StatusForbidden, "Cross-site requests are refused."
+		return "", http.StatusForbidden, "Cross-site requests are refused."
 	}
-	return 0, ""
+	return name, 0, ""
 }
 
 // fromThisSite is a Fetch Metadata resource isolation policy. It admits requests from
@@ -160,7 +165,8 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			time.Since(start).Round(time.Millisecond), orDash(user), orDash(string(c.Role)))
 	}()
 
-	if status, msg := n.checkRequest(r); status != 0 {
+	host, status, msg := n.checkRequest(r)
+	if status != 0 {
 		textError(rec, status, codeBadRequest, msg)
 		return
 	}
@@ -169,6 +175,7 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		textError(rec, http.StatusForbidden, codeUnknownCaller, "Unknown caller.")
 		return
 	}
+	c.host = host
 	// Track a guest device's request before its role is decided: a revoke that races it
 	// either removes the guest first (the request is refused) or finds this request and
 	// ends it.

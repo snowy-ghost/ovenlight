@@ -263,27 +263,32 @@ func validGuestName(name string) (string, error) {
 
 // shareableApp checks the app exists, is shareable, sharing is set up, and its running
 // node carries the app's tag, the only node a guest's tag reaches. publish --shareable
-// marks the app shareable before it turns the node into a tagged one, which can fail.
-func (d *daemon) shareableApp(slug string) (App, Config, *appNode, error) {
+// marks the app shareable before it turns the node into a tagged one, which can fail. It
+// returns the node's name as it checked it, the one an invite reserves and links to.
+func (d *daemon) shareableApp(slug string) (App, Config, string, error) {
 	cfg := d.config()
 	app, err := cfg.Published(slug)
 	if err != nil {
-		return App{}, cfg, nil, err
+		return App{}, cfg, "", err
 	}
 	if !app.Shareable {
-		return App{}, cfg, nil, fmt.Errorf("%s isn't shareable yet: run `ovenlight publish --slug %s --shareable`", app.Name, slug)
+		return App{}, cfg, "", fmt.Errorf("%s isn't shareable yet: run `ovenlight publish --slug %s --shareable`", app.Name, slug)
 	}
 	if cfg.Owner == "" {
-		return App{}, cfg, nil, errors.New("no owner is recorded: run `ovenlight setup-sharing --owner <your Tailscale login>`")
+		return App{}, cfg, "", errors.New("no owner is recorded: run `ovenlight setup-sharing --owner <your Tailscale login>`")
 	}
 	n := d.node(slug)
-	if n == nil || n.DNSName() == "" {
-		return App{}, cfg, nil, fmt.Errorf("%s's node isn't up yet; check `ovenlight status`", app.Name)
+	var host string
+	if n != nil {
+		host = n.DNSName()
+	}
+	if host == "" {
+		return App{}, cfg, "", fmt.Errorf("%s's node isn't up yet; check `ovenlight status`", app.Name)
 	}
 	if !n.isTagged(policy.AppTag(slug)) {
-		return App{}, cfg, nil, fmt.Errorf("%s's node isn't tagged %s yet, so a guest couldn't reach it: run `ovenlight publish --slug %s --shareable` again", app.Name, policy.AppTag(slug), slug)
+		return App{}, cfg, "", fmt.Errorf("%s's node isn't tagged %s yet, so a guest couldn't reach it: run `ovenlight publish --slug %s --shareable` again", app.Name, policy.AppTag(slug), slug)
 	}
-	return app, cfg, n, nil
+	return app, cfg, host, nil
 }
 
 // guestRef says who an invite is for: someone new called To, or someone already shared
@@ -381,7 +386,7 @@ func (d *daemon) inviteSign(inv Invite, app App, host string) string {
 // preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
 func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
-	app, cfg, n, err := d.shareableApp(inv.App)
+	app, cfg, host, err := d.shareableApp(inv.App)
 	if err != nil {
 		return shareResult{}, err
 	}
@@ -427,7 +432,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	if inv.Expires.IsZero() {
 		inv.Expires = time.Now().Add(ttl)
 	}
-	sign := d.inviteSign(inv, app, n.DNSName())
+	sign := d.inviteSign(inv, app, host)
 	inv.Signed = sign != ""
 	d.sh.mu.Lock()
 	// Ovenlight reuses a device the person already has in this tailnet (for another of your
@@ -473,7 +478,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		res.TagErrors = errs
 	}
 	link := InviteLink{Control: d.controlURL(), Key: key.Key, Owner: cfg.OwnerLabel, App: app.Slug, Invite: inv.ID,
-		Host: n.DNSName(), Name: app.Name, To: inv.To, Group: inv.Group}
+		Host: host, Name: app.Name, To: inv.To, Group: inv.Group}
 	link.Sign = sign
 	if inv.Signed {
 		d.pilot.pokeMailbox() // its starter copy

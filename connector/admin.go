@@ -149,7 +149,7 @@ func (n *appNode) adminHandler() http.Handler {
 				orDash(c.logName()), orDash(string(c.Role)))
 		}()
 		// Before asking who is calling, so another site's page learns nothing of it.
-		if status, msg := n.checkRequest(r); status != 0 {
+		if _, status, msg := n.checkRequest(r); status != 0 {
 			writeError(rec, status, codeBadRequest, msg)
 			return
 		}

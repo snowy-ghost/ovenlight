@@ -185,12 +185,12 @@ func FuzzCheckRequest(f *testing.F) {
 				r.Header.Set(k, v)
 			}
 		}
-		status, _ := n.checkRequest(r)
+		got, status, _ := n.checkRequest(r)
 		if status != 0 {
 			return
 		}
-		if !sameHost(host, name) {
-			t.Errorf("Host %q passed for %s", host, name)
+		if !sameHost(host, name) || got != name {
+			t.Errorf("Host %q passed for %s as %q", host, name, got)
 		}
 		switch site {
 		case "cross-site", "same-site":
