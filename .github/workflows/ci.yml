@@ -414,7 +414,7 @@ jobs:
         working-directory: .
         run: node --test scripts/siteworker/*.test.js
 
-  # /connect, and /try where site/try.html is, in Playwright's own Chromium.
+  # /connect in Playwright's own headless Chromium.
   site-pages:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -427,5 +427,5 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npx playwright-core install --with-deps chromium
+      - run: npx playwright-core install --with-deps --only-shell chromium
       - run: npm test
