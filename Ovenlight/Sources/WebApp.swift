@@ -48,8 +48,7 @@ struct WebApp: Codable, Identifiable, Hashable {
     /// Shared with this iPhone by someone else, as a guest.
     var isShared: Bool { membershipID != nil }
 
-    /// Shared from a trial server (`Membership.trial`). It changes words, and hides only the
-    /// first-open tip.
+    /// Shared from a trial server (`Membership.trial`). What that may change: `InviteLink.trial`.
     @MainActor var isTrial: Bool { membershipID.flatMap { NodeManager.shared.memberships[$0] }?.trial == true }
 
     var isStarter: Bool { starterExpires != nil }

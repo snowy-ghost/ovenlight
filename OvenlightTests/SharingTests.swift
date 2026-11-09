@@ -2728,8 +2728,8 @@ final class GuestCopyTests: XCTestCase {
         for text in copy { CopyRules.assertNeutral(text) }
     }
 
-    /// A trial server's join sheet, the holder's and a friend's. The mark is unsigned, so the
-    /// words name no computer and no lender.
+    /// A trial server's join sheet, the holder's and a friend's, within what the mark may
+    /// change (`InviteLink.trial`).
     func testTheTrialWordsAreExact() {
         XCTAssertEqual(TrialWords.joinTitle, "Join your trial server?")
         XCTAssertEqual(TrialWords.joinDetail, "It\u{2019}s yours for 7 days.")

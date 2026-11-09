@@ -30,8 +30,9 @@ struct InviteLink: Codable, Equatable, Hashable {
     /// A group invite. Nil for a person's, and in what builds before group invites saved.
     var group: Bool?
     /// A trial server's invite (`trial=1`). Nil for any other, and in what builds before
-    /// trials saved. Unsigned, as the owner's name is: it changes words, and hides only the
-    /// first-open tip, never a check, a step or the flow.
+    /// trials saved. Unsigned, as the owner's name is: it changes words only, and hides only
+    /// the first-open tip, never a check, a step or the flow. So the words claim nothing a
+    /// faked link could misuse: no lender, no computer, and no promise about the data.
     var trial: Bool?
 
     static let version = "1"

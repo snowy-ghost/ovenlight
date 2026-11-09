@@ -305,9 +305,8 @@ enum ConnectionCopy {
     }
 }
 
-/// The join sheet's words for a trial server's invite (`InviteLink.isTrial`): "trial" for the
-/// offer, "server" for the thing. The mark is unsigned, so they claim nothing a faked link
-/// could misuse: no lender, and no promise about the data.
+/// The join sheet's words for a trial server's invite: "trial" for the offer, "server" for the
+/// thing, within what the mark may change (`InviteLink.trial`).
 enum TrialWords {
     /// The holder's own invite, with no `to`.
     static let joinTitle = "Join your trial server?"
