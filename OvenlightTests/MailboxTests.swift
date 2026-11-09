@@ -2674,6 +2674,116 @@ final class PilotLightStoreKitTests: XCTestCase {
         try await refresh { !store.ended.isEmpty }
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
+
+    /// A trial bought through the test session and set not to renew, once the store reads it
+    /// so: the store's own refreshes in the test host then read as a fresh refresh does.
+    @MainActor
+    private func cancelledTrial() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            // The next test finds the store holding no purchase, as it was.
+            for _ in 0..<300 {
+                await store.refresh(handingOff: false)
+                if store.transaction == nil { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
+        await transaction.finish()
+        XCTAssertNotNil(TrialReminder.date(for: transaction), "a trial's")
+        // A change through the session shows a moment after it returns.
+        try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
+        for _ in 0..<300 {
+            await store.refresh()
+            if !store.willAutoRenew { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertFalse(store.willAutoRenew)
+    }
+
+    /// Two refreshes can overlap, as a return to the front and a status update do. One that
+    /// read "renews" just before a cancel and finishes after the refresh begun next leaves the
+    /// newer read: the subscription won't renew and no reminder is pending. Each caller finds
+    /// its refresh applied once its wait returns.
+    @MainActor
+    func testAnOlderRefreshFinishingLastLeavesTheNewerRenewalRead() async throws {
+        try await cancelledTrial()
+        let store = PilotLightStore.shared
+        defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        var holding = false, overlapped = false
+        // Only this test's refreshes are held or watched, never one the app's listeners start.
+        store.readsRenewal = { @MainActor transaction in
+            switch Refreshing.by {
+            case "older":
+                holding = true
+                enter.yield()
+                for await _ in released { break }
+                holding = false
+                return true
+            case "newer":
+                if holding { overlapped = true }
+            default: break
+            }
+            return await PilotLightStore.renews(transaction)
+        }
+        let older = Task { await Refreshing.$by.withValue("older") { await store.refresh(handingOff: false) }; return store.willAutoRenew }
+        for await _ in entered { break }
+        let newer = Task { await Refreshing.$by.withValue("newer") { await store.refresh(handingOff: false) }; return store.willAutoRenew }
+        // Let go once the newer refresh is done, or after a while if it waits its turn.
+        Task { _ = await newer.value; release.yield() }
+        Task { try? await Task.sleep(for: .seconds(5)); release.yield() }
+        let newerRenews = await newer.value
+        let olderRenews = await older.value
+        XCTAssertFalse(overlapped, "the newer refresh read while the older one's read was out")
+        XCTAssertTrue(olderRenews, "the older refresh's own read when its wait returned")
+        XCTAssertFalse(newerRenews, "the newer refresh's own read when its wait returned")
+        XCTAssertFalse(store.willAutoRenew, "the older refresh's stale read came last")
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        XCTAssertFalse(pending, "no reminder for a trial that won't renew")
+    }
+
+    /// A refresh whose caller is cancelled partway still reads to the end and lets the next one
+    /// run.
+    @MainActor
+    func testACancelledRefreshLetsTheNextOneRun() async throws {
+        try await cancelledTrial()
+        let store = PilotLightStore.shared
+        defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        var sectionCancelled = false
+        store.readsRenewal = { @MainActor transaction in
+            if Refreshing.by == "cancelled" {
+                enter.yield()
+                for await _ in released { break }
+                sectionCancelled = Task.isCancelled
+            }
+            return await PilotLightStore.renews(transaction)
+        }
+        let cancelled = Task { await Refreshing.$by.withValue("cancelled") { await store.refresh(handingOff: false) } }
+        for await _ in entered { break }
+        cancelled.cancel()
+        let ran = expectation(description: "the next refresh ran")
+        Task { await store.refresh(handingOff: false); ran.fulfill() }
+        release.yield()
+        await cancelled.value
+        await fulfillment(of: [ran], timeout: 30)
+        XCTAssertFalse(sectionCancelled, "the caller's cancel reached its refresh's reads")
+        XCTAssertFalse(store.willAutoRenew)
+    }
+}
+
+/// Which of a test's refreshes is reading, carried into the task each refresh reads in.
+private enum Refreshing {
+    @TaskLocal static var by: String?
 }
 
 /// `plain` sealed to `recipient` as a connector seals a manifest object.

@@ -335,6 +335,27 @@ final class PilotLightStore: ObservableObject {
     /// Reads the purchase that covers now, and sends it on unless `handingOff` is false, as in
     /// background refresh, where a computer that doesn't answer would use up the task.
     func refresh(handingOff: Bool = true) async {
+        // A task of its own, which a cancelled caller doesn't cancel, so the next refresh
+        // never waits on one left partway.
+        let section = Task { [previous = refreshing] in
+            await previous?.value
+            await readAndApply()
+        }
+        refreshing = section
+        await section.value
+        if handingOff { await forward() }
+        coverageChanged()
+        // Owed until the relay says it reached this phone: tried at each refresh, which every
+        // return to the front brings, once the question has been asked (else after it).
+        if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+    }
+
+    /// The latest refresh's reads and applies, which the next refresh waits for: reads never
+    /// overlap, and an older read can't land after a newer one.
+    private var refreshing: Task<Void, Never>?
+
+    /// What `refresh` reads from StoreKit, and the state it applies from it.
+    private func readAndApply() async {
         if remembered.isEmpty { remembered = Self.saved() }
         var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
         var live: Set<String> = [], bought: [Bought] = []
@@ -357,15 +378,14 @@ final class PilotLightStore: ObservableObject {
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
         if transaction != nil { purchaseAwaitingApproval = false }
-        willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
+        willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
-        if handingOff { await forward() }
-        coverageChanged()
-        // Owed until the relay says it reached this phone: tried at each refresh, which every
-        // return to the front brings, once the question has been asked (else after it).
-        if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
     }
+
+    /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
+    /// second refresh starts.
+    var readsRenewal: (StoreKit.Transaction) async -> Bool = { await PilotLightStore.renews($0) }
 
     /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
     struct Bought {
@@ -591,8 +611,9 @@ enum TrialReminder {
         return expires - before
     }
 
-    static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
-                       center: UNUserNotificationCenter = .current()) async {
+    /// Decided and requested on the main actor, as part of `refresh`.
+    @MainActor static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
+                                  center: UNUserNotificationCenter = .current()) async {
         guard let transaction else { return }
         guard willAutoRenew, let date = date(for: transaction), date > now else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
