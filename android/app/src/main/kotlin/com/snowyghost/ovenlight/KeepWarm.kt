@@ -146,13 +146,13 @@ class KeepWarmSession(
      * there's none to show: no copy, one without the app's start page, one built for someone
      * other than the person the app's computer takes this phone for, as after a move the copy's
      * drop hasn't caught up with (CopyStore.copy), one the page on screen didn't make way
-     * for, or one whose revocation is under way ([revoking]). The copy's own words name the app [appName], as it's named now. [clear] makes way
+     * for, or one whose revocation is under way ([revoking]) or that is going ([removing]). The copy's own words name the app [appName], as it's named now. [clear] makes way
      * (AppPage.clearPage), with the copy read and not yet answering.
      * [refused] runs for each change the copy turns down, off the main thread. One open at a
      * time: the page's own open runs once for every call meanwhile (AppPage.showCopy).
      */
     suspend fun open(appName: String, refused: () -> Unit = {}, clear: suspend (CopyServer) -> Boolean = { true }): Instant? {
-        if (server != null || revoking.containsKey(app.dataStoreID)) return null
+        if (server != null || revoking.containsKey(app.dataStoreID) || going.containsKey(app.dataStoreID)) return null
         // From here no new copy may replace the copy's files under the page, and a fetch under
         // way ends first.
         abandoned = false
@@ -415,20 +415,44 @@ class KeepWarmSession(
         /** A time ahead of [now], as when the phone's clock was set back since, counts as due, as the lock counts one. */
         fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() in 0 until KeepWarm.refreshInterval.inWholeMilliseconds
 
-        /** Stores whose data is going, with how many removals each: no fetch starts for them (see [removing]). */
+        /** Stores whose copy is going, with how many removals each: no fetch starts and no copy opens for them (see [removing]). */
         private val going = ConcurrentHashMap<UUID, Int>()
 
         /**
-         * Runs [remove], which deletes a store's copy, once the fetch under way has ended, and
-         * with none starting meanwhile: a fetch could bring the copy back.
+         * Runs [remove], which deletes stores' copies, once the fetches under way have ended, and
+         * with none starting meanwhile: a fetch could bring a copy back.
          */
-        suspend fun removing(storeID: UUID, remove: suspend () -> Unit) {
-            going.merge(storeID, 1, Int::plus)
+        suspend fun removing(storeIDs: List<UUID>, remove: suspend () -> Unit) {
+            for (id in storeIDs) going.merge(id, 1, Int::plus)
             try {
-                stopFetching(storeID)
+                for (id in storeIDs) stopFetching(id)
                 remove()
             } finally {
-                going.computeIfPresent(storeID) { _, n -> (n - 1).takeIf { it > 0 } }
+                for (id in storeIDs) going.computeIfPresent(id) { _, n -> (n - 1).takeIf { it > 0 } }
+            }
+        }
+
+        suspend fun removing(storeID: UUID, remove: suspend () -> Unit) = removing(listOf(storeID), remove)
+
+        /**
+         * Deletes [apps]' copies, which a new push key for their host is about to make useless,
+         * through [remove], then makes the key with [rekey], with no fetch under way or starting
+         * meanwhile: one under the old key would bring its copy back after it. A copy on screen
+         * closes first through [close], never the live page, and each app asks for a new copy at
+         * once through [makeSession], as after a move ([dropCopy]).
+         */
+        suspend fun wipe(
+            apps: List<WebApp>, close: (List<WebApp>) -> Unit, remove: (UUID) -> Unit, makeSession: (WebApp) -> (() -> Send?)?, scope: CoroutineScope,
+            rekey: suspend () -> Unit,
+        ) {
+            removing(apps.map { it.dataStoreID }) {
+                apps.filter { showing[it.dataStoreID] != null }.takeIf { it.isNotEmpty() }?.let(close)
+                withContext(Dispatchers.IO) { for (app in apps) remove(app.dataStoreID) }
+                rekey()
+            }
+            for (app in apps) {
+                asked -= app.dataStoreID
+                makeSession(app)?.let { refreshIfDue(app, it, scope, afterLook = true) }
             }
         }
 
