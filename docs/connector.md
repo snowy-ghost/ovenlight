@@ -818,8 +818,9 @@ the installed connector's ([What it installs](#what-it-installs)).
 ### Sharing
 
 - `ovenlight auth set [--oauth-client-id <id>]`: stores a Tailscale API access token,
-  asking for it with input hidden ([Share an app](#share-an-app)). An OAuth client's
-  secret can't share apps ([why](security.md#the-api-credential)).
+  asking for it with input hidden ([Share an app](#share-an-app)). With
+  `--oauth-client-id` it stores an OAuth client's secret instead, which can't share apps
+  ([why](security.md#the-api-credential)).
 - `ovenlight auth status [--check]`: which credential is stored, and with `--check`,
   whether Tailscale's API still accepts it.
 - `ovenlight auth remove`: deletes the stored credential. Revoke it in the admin console
