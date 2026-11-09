@@ -28,6 +28,9 @@ struct Membership: Codable, Identifiable, Equatable {
     /// This iPhone's name in the owner's network, its own per membership so owners who
     /// compare notes can't tell it's the same phone.
     var hostName: String
+    /// Joined with a trial server's invite (`InviteLink.isTrial`), kept so its words hold
+    /// after a restart.
+    var trial: Bool
 
     init(id: String = UUID().uuidString, invite: InviteLink, created: Date = .now) {
         self.id = id
@@ -39,6 +42,7 @@ struct Membership: Codable, Identifiable, Equatable {
         joined = false
         pendingClaims = []
         hostName = Self.randomHostName()
+        trial = invite.isTrial
     }
 
     /// `ovenlight-` plus a short random suffix.
@@ -69,6 +73,7 @@ extension Membership {
         guestName = (try? c.decodeIfPresent(String.self, forKey: .guestName)) ?? ""
         created = (try? c.decodeIfPresent(Date.self, forKey: .created)) ?? .distantPast
         pendingClaims = (try? c.decodeIfPresent(EachDecoded<PendingClaim>.self, forKey: .pendingClaims))?.elements ?? []
+        trial = (try? c.decodeIfPresent(Bool.self, forKey: .trial)) ?? false
     }
 }
 

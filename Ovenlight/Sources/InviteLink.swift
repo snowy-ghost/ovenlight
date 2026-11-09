@@ -29,6 +29,10 @@ struct InviteLink: Codable, Equatable, Hashable {
     var sign: String?
     /// A group invite. Nil for a person's, and in what builds before group invites saved.
     var group: Bool?
+    /// A trial server's invite (`trial=1`). Nil for any other, and in what builds before
+    /// trials saved. Unsigned, as the owner's name is: it changes words, and hides only the
+    /// first-open tip, never a check, a step or the flow.
+    var trial: Bool?
 
     static let version = "1"
     static let groupVersion = "2"
@@ -45,6 +49,8 @@ struct InviteLink: Codable, Equatable, Hashable {
     var appURL: URL { URL(string: "https://\(host)/")! }
 
     var isGroup: Bool { group == true }
+
+    var isTrial: Bool { trial == true }
 
     /// The owner's network, as the part of the app's name after its first label. Two
     /// invites with the same control server and domain come from the same owner.
@@ -162,7 +168,7 @@ struct InviteLink: Codable, Equatable, Hashable {
         let sign = group ? nil : value("sign").flatMap { MailboxSeal.decodeBase64URL($0)?.count == 32 && !$0.contains("=") ? $0 : nil }
         let link = InviteLink(control: control, key: key, owner: label(value("owner")) ?? "Someone", app: app, invite: invite,
                               host: host, name: label(value("name")) ?? app, to: group ? "" : label(value("to")) ?? "", sign: sign,
-                              group: group ? true : nil)
+                              group: group ? true : nil, trial: value("trial") == "1" ? true : nil)
         // Only Tailscale's own control server names networks under ts.net, or in development
         // the local one. Another's invite there would hold a real Tailscale app's host with a
         // starter, and the real invite would be refused as the same app.

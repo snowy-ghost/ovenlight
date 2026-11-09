@@ -2510,6 +2510,47 @@ final class MembershipStoreLoadTests: XCTestCase {
         XCTAssertTrue(fresh.readInFull)
     }
 
+    /// A membership and its waiting claim saved before trials read as no trial.
+    func testAnOldMembershipIsNoTrial() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"""
+            [{"id":"old","controlURL":"https://c.example","networkDomain":"tail1.ts.net","joined":true,"hostName":"ovenlight-x",
+              "pendingClaims":[{"accepted":0,"invite":{"control":"https://c.example","key":"k","owner":"Riley","app":"notes",
+              "invite":"i1","host":"notes.tail1.ts.net","name":"Notes","to":""}}]}]
+            """#.utf8).write(to: dir.appendingPathComponent("memberships.json"))
+        let store = MembershipStore(directory: dir)
+        let old = try XCTUnwrap(store["old"])
+        XCTAssertFalse(old.trial)
+        XCTAssertEqual(old.pendingClaims.map(\.invite.isTrial), [false], "the claim reads too, as no trial")
+    }
+
+    /// A trial invite marks its network's membership, one already there too, and a later plain
+    /// invite to the same network leaves it marked, after a relaunch as well.
+    @MainActor
+    func testATrialAcceptMarksTheMembershipAndAPlainOneKeepsIt() async throws {
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let control = URL(string: "http://127.0.0.1:9")!
+        func invite(_ app: String, to: String, trial: Bool? = nil) -> InviteLink {
+            InviteLink(control: control, key: "tskey-\(app)", owner: "Riley", app: app, invite: UUID().uuidString,
+                       host: "\(app).tail7trial.example.net", name: app, to: to, trial: trial)
+        }
+        let first = invite("notes", to: "Sam"), trial = invite("box", to: "", trial: true), later = invite("chores", to: "Sam")
+        await guests.accept(first)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        XCTAssertEqual(MembershipStore()[membershipID]?.trial, false)
+        await guests.accept(trial)
+        XCTAssertEqual(guests.membershipID(for: trial.invite), membershipID, "the same network's membership")
+        XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the trial invite didn't mark it")
+        await guests.accept(later)
+        XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the plain invite cleared the mark")
+        for invite in [first, trial, later] { await guests.cancel(invite.invite) }
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
     func testAMembershipItCantReadIsKeptAndHoldsBackCleanup() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

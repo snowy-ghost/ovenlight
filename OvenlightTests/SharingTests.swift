@@ -14,6 +14,9 @@ private let universalLink = connectorLink.replacingOccurrences(of: "ovenlight://
 /// A group invite: version 2, no `to`, and `group=1`.
 private let groupLink = connectorLink.replacingOccurrences(of: "&to=Sam+Lee&v=1", with: "&group=1&v=2")
 
+/// A trial server's invite: `trial=1` before the version, which stays last.
+private let trialLink = connectorLink.replacingOccurrences(of: "&v=1", with: "&trial=1&v=1")
+
 final class InviteLinkTests: XCTestCase {
     private func parse(_ text: String, local: Bool = false) throws -> InviteLink {
         try InviteLink.parse(URL(string: text)!, allowLocalHTTP: local)
@@ -93,7 +96,26 @@ final class InviteLinkTests: XCTestCase {
             XCTAssertEqual(try InviteLink.parse(text: "Open this link (\(connectorLink)\(end) on your iPhone", allowLocalHTTP: false).invite,
                            "3f9a1c2b7e", end)
             XCTAssertEqual(try InviteLink.parse(text: "Open \(universalLink)\(end)", allowLocalHTTP: false).invite, "3f9a1c2b7e", end)
+            let trial = try InviteLink.parse(text: "Open \(trialLink)\(end)", allowLocalHTTP: false)
+            XCTAssertEqual(trial.invite, "3f9a1c2b7e", end)
+            XCTAssertTrue(trial.isTrial, end)
         }
+    }
+
+    /// A trial server's invite carries `trial=1`, as the pool and the connector write it. Only
+    /// that marks one, and the rest of the link reads as without it.
+    func testOnlyTrialOneMarksATrial() throws {
+        let trial = try parse(trialLink)
+        XCTAssertTrue(trial.isTrial)
+        var plain = trial
+        plain.trial = nil
+        XCTAssertEqual(plain, try parse(connectorLink), "every other field as without the mark")
+        XCTAssertTrue(try parse(trialLink.replacingOccurrences(of: "ovenlight://join?", with: "https://ovenlight.app/join#")).isTrial)
+        for value in ["0", "yes", "", "true", "11"] {
+            XCTAssertFalse(try parse(trialLink.replacingOccurrences(of: "trial=1", with: "trial=\(value)")).isTrial, value)
+        }
+        XCTAssertFalse(try parse(connectorLink).isTrial, "no mark")
+        XCTAssertFalse(try parse(groupLink).isTrial)
     }
 
     func testChecksVersionControlAndRequiredFields() {
@@ -2704,6 +2726,7 @@ final class GuestCopyTests: XCTestCase {
         copy += errors.flatMap { [$0.title(owner: "Riley", app: "Echo"), $0.message(owner: "Riley", app: "Echo")] }
         for text in copy { CopyRules.assertNeutral(text) }
     }
+
 }
 
 final class SupportMailTests: XCTestCase {
