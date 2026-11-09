@@ -124,6 +124,7 @@ type mailboxState struct {
 	copyOnly bool           // the hold keeps back only copies and starters (see failed)
 	revoked  bool           // a revocation's own 429 brought it (see send)
 	seen     time.Time      // the wall clock as last read (see setBack)
+	seenBoot time.Duration  // the time since boot as the wall clock was last read, or 0 for none
 	writes   mailbox.Writes // the relay's last word on the day's writes (see budget and saveWrites)
 	heard    bool           // whether the relay has answered since the start, which dates its clock (see knowsLocked)
 	shortAt  time.Time      // when a round last held a copy or starter back for the budget
@@ -207,16 +208,21 @@ func (p *pilot) pokeMailboxSoon(slug string) {
 
 // setBack takes each time noted after now as now, as after the wall clock was set back,
 // so nothing paced or waiting waits out the jump, and moves the relay's hold back as far
-// as the clock went since the last round, and so an early pace's stamp, which a hold to
-// the relay's next pace may have set: it releases there still. It's the loop's.
-func (b *mailboxState) setBack(now time.Time) {
+// as the clock went back since the last round, and so an early pace's stamp, which a hold
+// to the relay's next pace may have set: it releases there still. The jump is measured
+// with boot, the time since boot (0 where there's none), so the time that passed between
+// the jump and this look counts too. It's the loop's.
+func (b *mailboxState) setBack(now time.Time, boot time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	back := b.seen.Sub(now)
+	if boot > 0 && b.seenBoot > 0 && boot >= b.seenBoot {
+		back = b.seen.Add(boot - b.seenBoot).Sub(now) // as relayNowLocked does
+	}
 	if back > 0 {
 		b.hold = b.hold.Add(-back)
 	}
-	b.seen = now
+	b.seen, b.seenBoot = now, boot
 	asOf := func(at *time.Time) {
 		if at.After(now) {
 			*at = now
@@ -494,7 +500,11 @@ func (r *boxRound) leaves(unnamed bool) bool {
 func (d *daemon) mailboxRound() bool {
 	p, box := d.pilot, d.pilot.box
 	now := p.now().Round(0)
-	box.setBack(now)
+	var boot time.Duration
+	if p.wake.boot != nil {
+		boot = p.wake.boot()
+	}
+	box.setBack(now, boot)
 	r := d.mailboxPlan(now)
 	if r == nil {
 		return false

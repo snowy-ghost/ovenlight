@@ -9078,31 +9078,41 @@ func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 }
 
 // A guest's copy held to the next pace for the budget goes at that pace's start all the
-// same once the wall clock is set back, not a pace from the set back.
+// same once the wall clock is set back, not a pace from the set back, however long the
+// loop took to look after the jump: a tick, or the rest of a round still running.
 func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
-	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
-	var back atomic.Int64 // the relay's clock stays put
-	s.relay.mu.Lock()
-	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
-	s.relay.mu.Unlock()
-	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
-	from := s.requests()
-	s.write("coach")
-	s.round(mailboxAfterWrite)
-	went := func(g *phone) bool { return slices.Contains(s.manifestPuts(from), slotOf(t, g.device)) }
-	held := slices.IndexFunc(guests, func(g *phone) bool { return !went(g) })
-	if held < 0 {
-		t.Fatal("both guests' copies went in a short pace")
-	}
-	s.live(10 * time.Minute)
-	if went(guests[held]) {
-		t.Fatalf("%s's copy went in the pace it was held from", guests[held].name)
-	}
-	back.Store(int64(10 * time.Minute))
-	s.clock.step(-10 * time.Minute)
-	s.live(6 * time.Minute)
-	if !went(guests[held]) {
-		t.Errorf("%s's copy held to the next pace, a minute into it after the clock went back 10 minutes", guests[held].name)
+	for _, late := range []time.Duration{10 * time.Second, 3 * time.Minute} {
+		t.Run(late.String(), func(t *testing.T) {
+			s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+			var back atomic.Int64 // the relay's clock stays put
+			s.relay.mu.Lock()
+			s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+			s.relay.mu.Unlock()
+			s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+			from := s.requests()
+			s.write("coach")
+			s.round(mailboxAfterWrite)
+			went := func(g *phone) bool { return slices.Contains(s.manifestPuts(from), slotOf(t, g.device)) }
+			held := slices.IndexFunc(guests, func(g *phone) bool { return !went(g) })
+			if held < 0 {
+				t.Fatal("both guests' copies went in a short pace")
+			}
+			s.live(10 * time.Minute)
+			if went(guests[held]) {
+				t.Fatalf("%s's copy went in the pace it was held from", guests[held].name)
+			}
+			back.Store(int64(10 * time.Minute))
+			s.clock.step(-10 * time.Minute)
+			s.clock.add(late)
+			relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+			next := paceOf(relay()).Add(mailboxPace)
+			for relay().Before(next) {
+				s.tick(min(10*time.Second, next.Sub(relay())))
+			}
+			if !went(guests[held]) {
+				t.Errorf("%s's copy held to the relay's pace of %s didn't go as it began, the clock set back 10 minutes %v before the loop looked", guests[held].name, next.Format("15:04"), late)
+			}
+		})
 	}
 }
 
