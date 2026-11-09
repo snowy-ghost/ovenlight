@@ -678,7 +678,8 @@ If you installed from another folder, run the uninstall script beside the instal
 you ran (`connector/uninstall.sh`, or `connector\uninstall.ps1` on Windows, in a clone).
 
 `uninstall.ps1` also takes the bin folder out of your `PATH`. On Linux, linger stays on,
-since other services of yours may need it: `loginctl disable-linger` turns it off.
+since other services of yours may need it: `sudo loginctl disable-linger "$USER"` turns it
+off.
 
 `--purge` deletes node state, the config, the stored API credential, guest records, the
 feedback inbox, the policy backups, Pilot Light's records (your phones' notification
