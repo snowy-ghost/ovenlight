@@ -44,14 +44,13 @@
     return chars.slice(0, 64).join("");
   }
 
-  // Only a box's own address: https on a Tailscale Funnel host, at its MCP path, so a
-  // crafted link can't point Add to Claude at another server.
+  // Only a box's own address, so a crafted link can't point Add to Claude at another
+  // server, and only as the phones take it to hand Claude's add-connector link to Claude's
+  // app: https written lowercase, a name under .ts.net, /mcp or /mcp/<segment>, and no
+  // port, user, query, fragment, escape or dot segment. The box checks the same pattern.
+  var BOX_URL = /^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$/;
   function boxURL(text) {
-    var url;
-    try { url = new URL(text); } catch (e) { return null; }
-    var ok = url.protocol === "https:" && !url.username && !url.password && !url.port &&
-      /\.ts\.net$/.test(url.hostname) && /^\/mcp(\/|$)/.test(url.pathname);
-    return ok ? url.href : null;
+    return typeof text === "string" && BOX_URL.test(text) ? text : null;
   }
 
   var params = new URLSearchParams(location.hash.slice(1));
