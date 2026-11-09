@@ -2718,6 +2718,7 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.offline, ConnectionCopy.offlineDetail,
             NodeState.starting.summary, NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary,
             LauncherWelcome.title, LauncherWelcome.message,
+            TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes"),
         ]
         let report = MailDraft.problemReport(appName: "Echo", host: "echo.example.com", sharedBy: "Riley",
                                              connection: NodeState.ready.summary, version: "1.0 (3)", iOS: "26.5")
@@ -2727,6 +2728,19 @@ final class GuestCopyTests: XCTestCase {
         for text in copy { CopyRules.assertNeutral(text) }
     }
 
+    /// A trial server's join sheet, the holder's and a friend's. The mark is unsigned, so the
+    /// words name no computer and no lender.
+    func testTheTrialWordsAreExact() {
+        XCTAssertEqual(TrialWords.joinTitle, "Join your trial server?")
+        XCTAssertEqual(TrialWords.joinDetail, "It\u{2019}s yours for 7 days.")
+        XCTAssertEqual(TrialWords.friendDetail(owner: "Riley", app: "Notes"), "Riley shared Notes with you. It runs on a 7-day trial server.")
+        XCTAssertEqual(TrialWords.friendDetail(owner: "Trial holder", app: "Notes"),
+                       "Trial holder shared Notes with you. It runs on a 7-day trial server.")
+        for text in [TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes")] {
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("computer"), text)
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("Snowy Ghost"), text)
+        }
+    }
 }
 
 final class SupportMailTests: XCTestCase {

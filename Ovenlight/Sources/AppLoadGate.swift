@@ -304,3 +304,16 @@ enum ConnectionCopy {
         "This removes the app and everything it stored on this \(device). You’ll need a new invite from \(owner) to open it again."
     }
 }
+
+/// The join sheet's words for a trial server's invite (`InviteLink.isTrial`): "trial" for the
+/// offer, "server" for the thing. The mark is unsigned, so they claim nothing a faked link
+/// could misuse: no lender, and no promise about the data.
+enum TrialWords {
+    /// The holder's own invite, with no `to`.
+    static let joinTitle = "Join your trial server?"
+    static let joinDetail = "It’s yours for 7 days."
+    /// A friend's, under `ConnectionCopy.joinTitle`.
+    static func friendDetail(owner: String, app: String) -> String {
+        "\(owner) shared \(app) with you. It runs on a 7-day trial server."
+    }
+}

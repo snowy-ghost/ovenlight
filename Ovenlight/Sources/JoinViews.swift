@@ -305,9 +305,12 @@ private struct JoinInviteView: View {
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(error.message(owner: invite.owner, app: invite.name))
             case (nil, .ready):
-                title(ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
+                let holder = invite.isTrial && invite.to.isEmpty && !invite.isGroup
+                title(holder ? TrialWords.joinTitle : ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
                 // The address reads as code to a friend; VoiceOver still offers it.
-                detail(invite.isGroup ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
+                detail(holder ? TrialWords.joinDetail
+                       : invite.isTrial ? TrialWords.friendDetail(owner: invite.owner, app: invite.name)
+                       : invite.isGroup ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
                        : ConnectionCopy.joinDetail(owner: invite.owner, app: invite.name, to: invite.to))
                     .accessibilityHint(ConnectionCopy.appAddress(invite.host))
                 if invite.isGroup { nameField }
