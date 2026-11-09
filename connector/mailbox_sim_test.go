@@ -155,7 +155,6 @@ type sim struct {
 	probeDay     time.Time            // its relay day
 	probeGuessed bool                 // whether it went on the computer's day (see put)
 	crash        int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
-	cutN         int                  // the put it did at, by index
 	cutSeqs      map[string]int64     // the seqs the relay held then
 	unsettled    map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
 	cutPut       int                  // the first put of its round, whose revocations aren't written ahead
@@ -1180,12 +1179,12 @@ func (m *sim) loseSeqs(saved map[string]int64) {
 
 // cut restarts the connector from the ledger as the probe's answer left it, the round's
 // settle lost: it keeps the day's word, as conn-m saves it on the answer (the probe
-// invariant), and the copies that landed after it go again.
+// invariant), and the copies that landed in the round go again.
 func (m *sim) cut() {
 	m.crash = 0
 	m.note("the connector stops between the probe's answer and the round's settle")
 	for key, s := range m.slots {
-		if s.landedN > m.cutN {
+		if s.landedN > m.cutPut {
 			m.unsettled[key] = true
 		}
 	}
@@ -1257,7 +1256,7 @@ func (m *sim) put(name, proof string, object []byte) {
 	if m.crash == 1 && m.probing && m.heard {
 		path := filepath.Join(m.d.stateDir, "mailbox.json")
 		saved, _ := os.ReadFile(path)
-		m.crash, m.cutN, m.cutPut, m.failing["mailbox.json"], m.unsaved = 2, len(m.puts), m.watched, saved, true
+		m.crash, m.cutPut, m.failing["mailbox.json"], m.unsaved = 2, m.watched, saved, true
 		m.relay.mu.Lock()
 		m.cutSeqs = maps.Clone(m.relay.seqs)
 		m.relay.mu.Unlock()
