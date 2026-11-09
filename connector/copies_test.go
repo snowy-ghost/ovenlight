@@ -29,6 +29,7 @@ type copyApp struct {
 	noStore   atomic.Bool   // / answers with no-store
 	rootMoved atomic.Bool   // / redirects to /home, which greets
 	ownHost   atomic.Bool   // / redirects to /home at the host it was asked under, by its absolute URL
+	hopHost   atomic.Bool   // / redirects to /hop, which redirects as / does with ownHost
 	relRef    atomic.Value  // when set, / redirects to this relative Location, or the page holds it when it's markup, or names its script by it
 	down      atomic.Bool   // every path answers 503
 	refuses   string        // the user whose start page is 403
@@ -141,6 +142,11 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/home", http.StatusTemporaryRedirect)
 			return
 		}
+		if a.hopHost.Load() {
+			w.Header().Set("Location", "/hop")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		if a.ownHost.Load() {
 			http.Redirect(w, r, "https://"+r.Host+"/home", http.StatusFound)
 			return
@@ -164,6 +170,8 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.nonce.Load() {
 			fmt.Fprintf(w, "<!-- %d -->", a.answers.Add(1))
 		}
+	case "/hop":
+		http.Redirect(w, r, "https://"+r.Host+"/home", http.StatusFound)
 	case "/app":
 		w.Header().Set("Location", "/app/")
 		w.WriteHeader(http.StatusMovedPermanently)

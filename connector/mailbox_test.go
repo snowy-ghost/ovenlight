@@ -9831,6 +9831,55 @@ func TestCopyRenamedDuringItsBuildLandsOnTheNameAskedThrough(t *testing.T) {
 	}
 }
 
+// DC-RENAME-CLASS: a copy asked for through the old name, with the node renamed after its
+// start page is fetched, lands on the name it was asked through though the page that start
+// page redirects to redirects in turn to its own full address: every fetch of a build asks
+// under the build's one name.
+func TestCopyRenamedBetweenTwoHopsLandsOnTheNameAskedThrough(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.apps["coach"]
+	a.hopHost.Store(true)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/hop", "")
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	n := s.d.nodes["coach"]
+	a.mu.Lock()
+	a.afterCopy = func(path string) {
+		if path == "/" {
+			nodeUp(n, "coach-2.tail1.ts.net")
+		}
+	}
+	a.mu.Unlock()
+	rec := s.send("coach", ownerID, http.MethodGet, copyPath, "")
+	if n.DNSName() != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: the node is still %s", n.DNSName())
+	}
+	if rec.Code != http.StatusOK || deletesCopy(rec) {
+		t.Fatalf("Alex's copy through coach, renamed between its hops: %d %s", rec.Code, rec.Body)
+	}
+	if man := manifestOf(t, rec); !copies.LandsInCopy(man.Entries, "coach.tail1.ts.net") {
+		t.Errorf("Alex's copy through coach doesn't land on coach: %+v", man.Entries)
+	}
+}
+
+// DC-RENAME-CLASS: a mailbox build asks the app under its plan's name, so a start page that
+// redirects to its own full address is kept, and the copy sent opens on it.
+func TestMailboxCopyOfAnOwnHostStartPageKeepsIt(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.apps["coach"].ownHost.Store(true)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.send("coach", ownerID, http.MethodGet, "/home", "")
+	s.round(0)
+	man := s.manifest(owner)
+	var entries []copies.Entry
+	for _, e := range man.Entries {
+		entries = append(entries, e.Entry)
+	}
+	if man.Kind != mailbox.KindCopy || man.Host != "coach.tail1.ts.net" || len(entries) == 0 || entries[0].Path != "/" || !copies.LandsInCopy(entries, man.Host) {
+		t.Errorf("the owner's slot holds a %s under %q: %+v", man.Kind, man.Host, entries)
+	}
+}
+
 // DC-RENAME-M1: a copy asked for through the old name, with the node renamed after the Host
 // check and before the build, is the copy at the name it was asked through, or an answer
 // that deletes nothing: never a copy whose start page sends the phone to the other name.
