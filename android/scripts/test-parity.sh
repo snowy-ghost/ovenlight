@@ -105,6 +105,7 @@ testAPageUnderThePrivacyCoverIsNotOnTop        # iPhone only: on Android an inac
 testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload of a form's result never resends it, since WebViewClient.onFormResubmission, which Ovenlight leaves alone, answers dontResend
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver
 testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder  # StoreKit only, as above: Android has no trial reminder to leave
+testTheTrialReminderFollowsTheLatestDecision  # StoreKit only, as above: Android has no trial reminder to order
 testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custom Tabs have no Safari data to clear, since a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testASignInTakenAwayWithItsAppStillGoes  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
 testAPagesSafariViewAskedForDuringTheSignInsWaitWaitsForAClear  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs

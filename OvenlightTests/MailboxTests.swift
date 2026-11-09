@@ -2666,6 +2666,50 @@ final class PilotLightStoreKitTests: XCTestCase {
         try await refresh { !store.ended.isEmpty }
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
+
+    /// Two refreshes can overlap, as a return to the front and a status update do. The reminder
+    /// follows the latest one's decision, so a "renews" read just before a cancel, whose
+    /// request is held up past the "won't renew" read after it, leaves no reminder.
+    @MainActor
+    func testTheTrialReminderFollowsTheLatestDecision() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let center = UNUserNotificationCenter.current()
+        addTeardownBlock {
+            session.clearTransactions()
+            center.removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+        }
+        let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
+        await transaction.finish()
+        XCTAssertNotNil(TrialReminder.date(for: transaction), "a trial's")
+        // Cancelled for real, so the store's own refreshes in the test host decide as the fresh
+        // read does. A change through the session shows a moment after it returns.
+        try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
+        let store = PilotLightStore.shared
+        for _ in 0..<300 {
+            await store.refresh()
+            if !store.willAutoRenew { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertFalse(store.willAutoRenew)
+
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        let stale = Task {
+            await TrialReminder.update(for: transaction, willAutoRenew: true) {
+                enter.yield()
+                for await _ in released { break }
+            }
+        }
+        for await _ in entered { break }
+        await TrialReminder.update(for: transaction, willAutoRenew: false)
+        release.yield()
+        await stale.value
+        let pending = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        XCTAssertFalse(pending, "the stale decision's reminder landed after the cancel's")
+    }
 }
 
 /// `plain` sealed to `recipient` as a connector seals a manifest object.
