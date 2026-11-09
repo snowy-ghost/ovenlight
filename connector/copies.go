@@ -206,17 +206,17 @@ var copyClient = &http.Client{
 }
 
 // replayAs asks the app for a path as the caller would: with their identity headers, the
-// caller's host as Host and the Accept they sent, marked with copyHeader.
+// build's host as Host and the Accept they sent, marked with copyHeader.
 func (n *appNode) replayAs(c caller) copies.Fetch {
-	return func(ctx context.Context, path, accept string) (*http.Response, error) {
+	return func(ctx context.Context, host, path, accept string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.upstream().String()+path, nil)
 		if err != nil {
 			return nil, err
 		}
-		req.Host = c.host
+		req.Host = host
 		applyIdentity(req.Header, c)
 		req.Header.Set(copyHeader, "1")
-		req.Header.Set("X-Forwarded-Host", c.host)
+		req.Header.Set("X-Forwarded-Host", host)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		if accept != "" {
 			req.Header.Set("Accept", accept)

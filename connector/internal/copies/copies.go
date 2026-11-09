@@ -102,8 +102,9 @@ type Entry struct {
 	Size    int64             `json:"size"`
 }
 
-// Fetch asks the app for path as the member, with the Accept they sent.
-type Fetch func(ctx context.Context, path, accept string) (*http.Response, error)
+// Fetch asks the app for path as the member, under host, the name the copy is built under,
+// with the Accept they sent.
+type Fetch func(ctx context.Context, host, path, accept string) (*http.Response, error)
 
 // member is one person's file: who they are, the paths they used and their last copy.
 type member struct {
@@ -421,7 +422,7 @@ func trim(rs []Request, now time.Time) []Request {
 
 // Build returns the member's copy: the last one if it was made within Fresh, else one
 // made by asking the app, through fetch, for each path the member used. host is the
-// app's name, which a redirect must stay on, and whoami is what the member's whoami
+// app's name, which every fetch asks under and a redirect must stay on, and whoami is what the member's whoami
 // answers. A build runs on its own, so one whose caller gives up still finishes for the
 // next. One member's builds run one at a time, and a build that failed in the last
 // minute answers with its error rather than asking the app again.
@@ -629,8 +630,8 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	b := &budget{left: maxCopy, manifest: maxManifest - int64(len(whoami))}
 	var heard atomic.Bool
 	ask := fetch
-	fetch = func(ctx context.Context, path, accept string) (*http.Response, error) {
-		resp, err := ask(ctx, path, accept)
+	fetch = func(ctx context.Context, host, path, accept string) (*http.Response, error) {
+		resp, err := ask(ctx, host, path, accept)
 		if err == nil {
 			heard.Store(true)
 		}
@@ -772,7 +773,7 @@ func LandsInCopy(entries []Entry, host string) bool {
 func fetchOne(ctx context.Context, r Request, host string, fetch Fetch) (result, []byte) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	resp, err := fetch(ctx, r.Path, r.Accept)
+	resp, err := fetch(ctx, host, r.Path, r.Accept)
 	if err != nil {
 		return result{outcome: failed}, nil
 	}

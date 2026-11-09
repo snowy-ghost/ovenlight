@@ -187,7 +187,7 @@ func newApp(t *testing.T, handler http.HandlerFunc) *app {
 // fetchAs asks the app as userID, as the connector would.
 func (a *app) fetchAs(userID string) Fetch {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return func(ctx context.Context, path, accept string) (*http.Response, error) {
+	return func(ctx context.Context, _, path, accept string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.URL+path, nil)
 		if err != nil {
 			return nil, err
@@ -235,7 +235,7 @@ func TestBuildDuringWrites(t *testing.T) {
 	s, _ := storeIn(t)
 	opens(t, s, "sam", "/", "")
 	var builds atomic.Int32
-	fetch := func(ctx context.Context, path, accept string) (*http.Response, error) {
+	fetch := func(context.Context, string, string, string) (*http.Response, error) {
 		s.Wrote()
 		builds.Add(1)
 		rec := httptest.NewRecorder()
@@ -383,7 +383,7 @@ func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
 func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	s, c := storeIn(t)
 	opens(t, s, "sam", "/", "text/html")
-	down := func(context.Context, string, string) (*http.Response, error) {
+	down := func(context.Context, string, string, string) (*http.Response, error) {
 		return nil, errors.New("connection refused")
 	}
 	if _, err := s.Build(t.Context(), "sam", host, nil, down); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, ErrUnavailable) {

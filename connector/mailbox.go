@@ -2331,7 +2331,6 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		if !ok {
 			return nil, errors.New("no such member")
 		}
-		c.host = j.host
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
 		defer cancel()
 		man, err := n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
@@ -2370,7 +2369,7 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 	for _, req := range last {
 		asked[req.Path] = true
 	}
-	c := caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}, host: j.host}
+	c := caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}}
 	for range maxStarterDepth {
 		n.copies.SetRequests(j.userID, slices.DeleteFunc(slices.Clone(offered), func(req copies.Request) bool { return !asked[req.Path] }), opened)
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
