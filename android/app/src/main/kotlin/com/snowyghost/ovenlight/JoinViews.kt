@@ -729,8 +729,9 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
         Spacer(Modifier.height(10.dp))
         Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(24.dp))
-        Button(onClick = join, modifier = Modifier.heightIn(min = 56.dp)) {
-            Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 8.dp))
+        // The column's width, as the join screen's primary button, at most its 640 dp.
+        Button(onClick = join, modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+            Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(14.dp))
         TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
