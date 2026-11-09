@@ -406,7 +406,11 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     LaunchedEffect(phase) {
         if (phase != felt) {
             when (phase) {
-                is JoinPhase.Joined -> haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                is JoinPhase.Joined -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    // The join landed while the screen shows: the app opens, which closes the screen.
+                    added?.let(state.open)
+                }
                 is JoinPhase.Failed -> haptics.performHapticFeedback(HapticFeedbackType.Reject)
                 else -> Unit
             }
