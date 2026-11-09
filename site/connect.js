@@ -73,14 +73,20 @@
     document.getElementById("private").textContent = PRIVATE;
     document.getElementById("connect").hidden = false;
 
-    // Back from Claude after Add to Claude, step 1 folds to one line and step 2 comes into
-    // view. Show Add to Claude unfolds it, since a reload finds no box in the address.
-    var tapped = false;
+    // Back from Claude after Add to Claude or an idea, the top says how to leave this in-app
+    // browser: Done on iPhone, the Custom Tab's ✕ on Android. After Add to Claude, step 1
+    // also folds to one line and step 2 comes into view. Show Add to Claude unfolds it, since
+    // a reload finds no box in the address.
+    var tapped = ""; // "add" or "idea", the last tap that left for Claude
+    if (onAndroid) document.getElementById("close-word").textContent = "\u2715";
     var folded = function (fold) {
       document.getElementById("add-step").hidden = fold;
       document.getElementById("added").hidden = !fold;
     };
-    document.getElementById("add").addEventListener("click", function () { tapped = true; });
+    document.getElementById("add").addEventListener("click", function () { tapped = "add"; });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-idea]"), function (link) {
+      link.addEventListener("click", function () { tapped = "idea"; });
+    });
     document.getElementById("show-add").addEventListener("click", function () {
       folded(false);
       document.getElementById("add").focus();
@@ -99,12 +105,18 @@
     setTimeout(expire, CODE_LIFE + 1000);
     document.addEventListener("visibilitychange", function () {
       expire();
-      if (document.visibilityState !== "visible" || !tapped || expired) return;
-      tapped = false;
-      folded(true);
-      var step2 = document.getElementById("step-2");
-      step2.scrollIntoView({ block: "start" });
-      step2.focus({ preventScroll: true });
+      if (document.visibilityState !== "visible" || !tapped) return;
+      var was = tapped;
+      tapped = "";
+      var back = document.getElementById("back");
+      back.hidden = false;
+      var to = back;
+      if (was === "add" && !expired) {
+        folded(true);
+        to = document.getElementById("step-2");
+      }
+      to.scrollIntoView({ block: "start" });
+      to.focus({ preventScroll: true });
     });
   } else if (app) {
     var title = "Fix " + app + " with Claude";

@@ -77,7 +77,8 @@
   details .note { margin-top: 0.5rem; }
   .link { padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-decoration: underline; text-underline-offset: 0.18em; cursor: pointer; }
   #add { margin-top: 0.75rem; }
-  #step-2:focus { outline: none; }
+  #step-2:focus, #back:focus { outline: none; }
+  #back { margin: 0 0 1.25rem; padding: 0.875rem 1rem; border: 1px solid var(--line-strong); border-radius: 0.875rem; background: var(--paper); color: var(--ink); font-weight: 600; }
   .ideas { list-style: none; margin: 1.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.625rem; }
   .ideas .btn { margin: 0; }
   footer.site { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 0.875rem; }
@@ -94,6 +95,8 @@
 
 <main>
   <div class="wrap">
+      <!-- Back from Claude after an idea or Add to Claude: the way out of this in-app browser. -->
+      <p id="back" tabindex="-1" hidden>When Claude says your app is ready, tap <span id="close-word">Done</span> to see it in Ovenlight.</p>
       <h1 id="title">Connect Claude to your trial server</h1>
 
       <div id="connect" hidden>
