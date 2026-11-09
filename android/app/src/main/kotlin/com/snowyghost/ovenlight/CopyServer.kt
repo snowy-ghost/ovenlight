@@ -79,7 +79,7 @@ class CopyResponder(
             // Against the path alone: a query a copy names may hold what java.net.URI refuses.
             path = runCatching { URI("https://$host${path.substringBefore('?')}").resolve(location) }.getOrNull()
                 ?.let { KeepWarm.address(it.toString()) }
-                ?.takeIf { it.scheme == "https" && Discovery.normalizedHost(it.host) == host && it.port in setOf(-1, 443) }
+                ?.takeIf { CopyServer.ownAddress(it, host) }
                 ?.target ?: return notInCopy(navigation)
         }
         return notInCopy(navigation)
@@ -147,9 +147,8 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
     @Volatile
     var leaving = false
 
-    /** Whether the copy answers [url]: the app's own host, on 443, over https. */
-    fun serves(address: KeepWarm.Address): Boolean =
-        address.scheme == "https" && Discovery.normalizedHost(address.host) == responder.host && address.port in setOf(-1, 443)
+    /** Whether the copy answers [address]. */
+    fun serves(address: KeepWarm.Address): Boolean = ownAddress(address, responder.host)
 
     fun answer(request: CopyRequest): CopyReply? {
         if (!serves(KeepWarm.address(request.url) ?: return null)) return null
@@ -172,6 +171,10 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
     }
 
     companion object {
+        /** Whether [address] is the app's own: [host], on 443, over https. */
+        fun ownAddress(address: KeepWarm.Address, host: String) =
+            address.scheme == "https" && Discovery.normalizedHost(address.host) == host && address.port in setOf(-1, 443)
+
         /** An empty page, which sends nothing: the one a page gives way to (AppPage.clearPage). */
         fun emptyPage() = CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), ByteArray(0))
 
