@@ -428,8 +428,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// load of Ovenlight's own makes it moot (see `didFinish`).
     private var givenUp: WKNavigation?
     /// When the person last touched the page, for telling their changes from the page's own
-    /// requests (see `refused`).
-    private var lastTouch = Date.distantPast
+    /// requests (see `refused`) and their taps from a script's (`handsToClaude`). Only
+    /// `TouchWatcher` sets it, and a test.
+    var lastTouch = Date.distantPast
     /// This opening's missing or old copy is counted already (see `CopyMisses`).
     private var missCounted = false
     /// Navigations started and not yet ended, and those that were under way when Ovenlight
@@ -2137,6 +2138,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Claude's own app being asked to open a link (`handsToClaude`): no other website opens
     /// until iOS answers.
     private var openingClaude = false
+    /// Opens a link in the app that claims it, by universal link only, and answers whether one
+    /// did. A test swaps it to see which way a link went.
+    static var openInApp: @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void = { url, answer in
+        UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in answer(opened) }
+    }
 
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
     /// kept off screen: a page's script can fake a link tap, and Safari would open over
@@ -2161,7 +2167,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // Claude's own app, where it's installed. Without it iOS answers false, and the
                 // Safari view opens as for any site, counted once with the page's dialogs.
                 openingClaude = true
-                UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in
+                Self.openInApp(url) { [weak self] opened in
                     guard let self else { return }
                     openingClaude = false
                     if opened || !isOnScreen { dialogs.closed() } else { showSafariView(for: url) }

@@ -211,7 +211,7 @@ final class NavigationPolicyTests: XCTestCase {
     }
 
     /// A link goes to Claude's own app only on the person's tap within 10 seconds of their touch
-    /// on the page, with the page on top.
+    /// on the page, with the page on top (the call site: `testOnlyATouchedTapHandsToClaude`).
     func testOnlyAFreshTouchOnTopHandsToClaude() {
         let now = Date.now, link = URL(string: Self.connectorAdd())!
         func hands(_ url: URL = link, tapped: Bool = true, touched: TimeInterval, onTop: Bool = true) -> Bool {
@@ -653,6 +653,65 @@ final class PageOverSheetsTests: XCTestCase {
         let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask for a script's call links")
         XCTAssertEqual(ask.title, "Open in Another App?")
         ask.dismiss(animated: false)
+    }
+
+    /// A link for Claude goes to Claude's app only on a tap within 10 seconds of the person's
+    /// touch on the page, with the page on top: anything else takes the Safari view. No other
+    /// website opens while iOS answers, and where Claude's app isn't there the Safari view opens.
+    func testOnlyATouchedTapHandsToClaude() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let webView = try XCTUnwrap(coordinator.webView)
+        let link = URL(string: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp")!
+        let site = URL(string: "https://example.com/")!
+        var asked: [URL] = [], answers: [@MainActor (Bool) -> Void] = []
+        let saved = WebCoordinator.openInApp
+        WebCoordinator.openInApp = { url, answer in asked.append(url); answers.append(answer) }
+        let savedClear = SafariData.clearData
+        SafariData.clearData = { $0() }
+        defer { WebCoordinator.openInApp = saved; SafariData.clearData = savedClear }
+        // A touch on the page, through the watcher on its web view.
+        let touch = { webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first?.touchesBegan([], with: UIEvent()) }
+        func open(_ url: URL, tapped: Bool) {
+            coordinator.dialogs = PageDialogs()
+            coordinator.openExternally(url, tapped: tapped)
+        }
+        func safariView(_ why: String) async throws {
+            for _ in 0..<100 where !(top.presentedViewController is SFSafariViewController) { try await Task.sleep(for: .milliseconds(50)) }
+            let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, why)
+            await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+
+        touch()
+        XCTAssertGreaterThan(coordinator.lastTouch, .now - 1, "the touch didn't reach the page")
+        open(link, tapped: false)
+        try await safariView("a script's trip after a touch: the Safari view")
+        coordinator.lastTouch = .now - 11
+        open(link, tapped: true)
+        try await safariView("a tap with a stale touch: the Safari view")
+        touch()
+        let sheet = UIViewController()
+        top.present(sheet, animated: false)
+        open(link, tapped: true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(sheet.presentedViewController, "the page's Safari view went over the sheet")
+        await withCheckedContinuation { done in sheet.dismiss(animated: false) { done.resume() } }
+        XCTAssertEqual(asked, [], "Claude's app asked without a fresh touch on top")
+
+        touch()
+        open(link, tapped: true)
+        XCTAssertEqual(asked, [link], "a touched tap on top: Claude's app")
+        open(site, tapped: true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(top.presentedViewController, "another website opened while iOS answered")
+        answers[0](false)
+        try await safariView("Claude's app not there: the Safari view")
+        touch()
+        open(link, tapped: true)
+        XCTAssertEqual(asked, [link, link], "the answer let the next link through")
+        answers[1](true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(top.presentedViewController, "Claude's app opened, and a Safari view too")
     }
 }
 
@@ -1275,7 +1334,7 @@ final class SafariPathsTests: XCTestCase {
         "PilotLightStore.swift: if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
         "WebViewPool.swift: let answer = pageAnswer(fallback: false) { open in if open { UIApplication.shared.open(url) } }": "another app: http and https go to SafariController",
         "WebViewPool.swift: if isOnTop { UIApplication.shared.open(url) }": "a call: http and https go to SafariController",
-        "WebViewPool.swift: UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in":
+        "WebViewPool.swift: UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in answer(opened) }":
             "Claude's own app, by universal link only: where it isn't installed, the page goes to SafariController",
         "Support.swift: @Environment(\\.openURL) private var openURL": "mailto, below",
         "Support.swift: openURL(url)": "a mailto link, for Mail",
