@@ -383,8 +383,8 @@ final class PilotLightStore: ObservableObject {
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
     }
 
-    /// Whether the subscription renews, as `renews` reads it. Tests hold a read back to overlap
-    /// two refreshes.
+    /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
+    /// second refresh starts.
     var readsRenewal: (StoreKit.Transaction) async -> Bool = { await PilotLightStore.renews($0) }
 
     /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
@@ -611,8 +611,7 @@ enum TrialReminder {
         return expires - before
     }
 
-    /// Decided and requested on the main actor, in turn with each refresh's reads, so the
-    /// reminder follows the latest refresh.
+    /// Decided and requested on the main actor, as part of `refresh`.
     @MainActor static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
                                   center: UNUserNotificationCenter = .current()) async {
         guard let transaction else { return }
