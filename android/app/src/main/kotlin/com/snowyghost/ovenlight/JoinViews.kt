@@ -724,26 +724,29 @@ object LauncherWelcome {
 @Composable
 fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    CenteredScroll(modifier, contentPadding = 32.dp) {
-        Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(10.dp))
-        Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(24.dp))
-        // The column's width, as the join screen's primary button, at most its 640 dp.
-        Button(onClick = join, modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp)) {
-            Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
-        }
-        Spacer(Modifier.height(14.dp))
-        TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
-        Spacer(Modifier.height(24.dp))
-        val context = LocalContext.current
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
-            )
-            IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
-                Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = colors.primary)
+    CenteredScroll(modifier) {
+        // The join screen's column: at most 640 dp, less 28 dp a side.
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(24.dp))
+            // The column's width, as the join screen's primary button.
+            Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(14.dp))
+            TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
+            Spacer(Modifier.height(24.dp))
+            val context = LocalContext.current
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+                IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
+                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = colors.primary)
+                }
             }
         }
     }
