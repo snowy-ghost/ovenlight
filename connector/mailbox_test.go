@@ -2964,10 +2964,10 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Error("the starter built under the old name stayed")
 		}
 		st.gone = true
-		s.round(time.Hour) // the new one, written once the relay deleted the old
+		s.round(time.Hour) // none at the new name, which Eugene's link doesn't carry
 		now, _ := seal.Starter(sha256.Sum256([]byte(st.link.Key)), renamed)
-		if s.relay.object(push.BoxStarter+"/"+now) == nil {
-			t.Error("no starter under the new name")
+		if s.relay.object(push.BoxStarter+"/"+now) != nil {
+			t.Error("a starter under the new name, which the link doesn't carry")
 		}
 	}})
 	cases = append(cases, scenario{"20 a starter for the only phone a person had, renamed while its app's node is down", func(t *testing.T, s *scene) {
