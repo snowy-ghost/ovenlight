@@ -219,6 +219,7 @@ final class NavigationPolicyTests: XCTestCase {
         }
         XCTAssertTrue(hands(touched: 9.9))
         XCTAssertFalse(hands(touched: 10))
+        XCTAssertFalse(hands(touched: -60), "a touch the clock now puts in the future, set back since")
         XCTAssertFalse(hands(tapped: false, touched: 1))
         XCTAssertFalse(hands(touched: 1, onTop: false))
         XCTAssertFalse(hands(URL(string: "https://example.com/new?q=x")!, touched: 1))

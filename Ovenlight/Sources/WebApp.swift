@@ -325,9 +325,11 @@ enum NavigationPolicy {
     /// person's tap (`tapped`), within 10 seconds of their last touch on the page, as for "Not
     /// saved", with the page on top. A touch only counts on the page itself (`TouchWatcher` sits
     /// on its web view), and under Ovenlight's own sheet the page isn't on top. Anything else
-    /// goes to the Safari view, with its asks.
+    /// goes to the Safari view, with its asks. A touch the clock puts in the future, set back
+    /// since, is no touch.
     static func handsToClaude(url: URL, tapped: Bool, lastTouch: Date, now: Date, onTop: Bool) -> Bool {
-        tapped && onTop && now.timeIntervalSince(lastTouch) < 10 && opensInClaude(url)
+        let age = now.timeIntervalSince(lastTouch)
+        return tapped && onTop && 0 <= age && age < 10 && opensInClaude(url)
     }
 
     /// localhost and its subdomains, which no app host is.
