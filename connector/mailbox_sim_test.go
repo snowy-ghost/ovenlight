@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -547,7 +548,7 @@ func (m *sim) fail(format string, args ...any) {
 	m.t.Helper()
 	msg := fmt.Sprintf(format, args...)
 	check := "other"
-	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(P1)", "(P2)", "(P3)", "(cost property)"} {
+	for _, c := range []string{"(invariant 1)", "(invariant 2)", "(invariant 3)", "(invariant 4)", "(invariant 5)", "(invariant 6)", "(ruling 5)", "(probe invariant)", "(index invariant)", "(off invariant)", "(registry invariant)", "(P1)", "(P2)", "(P3)", "(cost property)"} {
 		if strings.Contains(msg, c) {
 			check = c
 		}
@@ -1090,9 +1091,16 @@ func (m *sim) restart(lost bool) {
 		m.restore(filepath.Join(m.d.stateDir, name), saved)
 	}
 	m.reread(ledger)
+	// A registry whose last save worked starts again from exactly what it held.
+	regPath, held := filepath.Join(m.d.stateDir, "push.json"), m.d.pilot.reg.All()
+	_, statErr := os.Stat(regPath)
+	saved := statErr == nil && !m.d.pilot.reg.Unsaved()
 	p, err := openPilot(m.d.stateDir)
 	if err != nil {
 		m.t.Fatal(err)
+	}
+	if loaded := p.reg.All(); saved && !reflect.DeepEqual(loaded, held) {
+		m.fail("a start loaded a registry that differs from the one the last save left: held %d registrations, loaded %d (registry invariant)", len(held), len(loaded))
 	}
 	m.t.Cleanup(p.counts.flush)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
