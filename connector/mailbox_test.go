@@ -10755,3 +10755,187 @@ func TestMailboxHoldInARepeatedPaceLastsToItsEnd(t *testing.T) {
 		t.Errorf("the owner's copy was built %d times in the pace the relay's clock repeated, want once", got)
 	}
 }
+
+// whoamiAs is the user ID a manifest's copy was built as, "" for a revocation.
+func whoamiAs(man mailbox.Manifest) string {
+	var who struct {
+		UserID string `json:"userId"`
+	}
+	json.Unmarshal(man.Whoami, &who)
+	return who.UserID
+}
+
+// slotHolds is what the relay holds at a phone's slot: its kind and whose copy, or "" for
+// no object.
+func (s *scene) slotHolds(p *phone) (kind, as string) {
+	s.t.Helper()
+	if s.relay.object(slotOf(s.t, p.device)) == nil {
+		return "", ""
+	}
+	man := s.manifest(p)
+	return man.Kind, whoamiAs(man)
+}
+
+// moveRenameScene is Sam's phone holding coach's copy as Sam at coach.tail1.ts.net, with
+// Annie a guest of her own phone. It returns the scene, Sam's and Annie's people and
+// Sam's old-name phone.
+func moveRenameScene(t *testing.T) (*scene, string, string, *heldAt) {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	annie := s.guest("coach", "Annie", leeDev)
+	s.phone("coach", leeDev, "Annie", "d4", true)
+	sam := s.guest("coach", "Sam", samDev)
+	old := &heldAt{p: s.phone("coach", samDev, "Sam", "b2", true), host: "coach.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.round(0)
+	s.fetch(old)
+	if kind, as := s.slotHolds(old.p); !old.opens() || kind != mailbox.KindCopy || as != "guest:"+sam {
+		t.Fatalf("setup: Sam's slot holds %s as %q, phone took %q", kind, as, old.kind)
+	}
+	return s, sam, annie, old
+}
+
+// newKeyAtNow has Sam's phone register a new key at the node's name now, coach-2, and
+// checks it replaced the old-name registration, so the old slot is no longer live.
+func newKeyAtNow(t *testing.T, s *scene, old *heldAt) *phone {
+	t.Helper()
+	p := s.phone("coach", samDev, "Sam", "c3", true)
+	var hosts []string
+	for _, reg := range s.d.pilot.reg.All() {
+		if reg.Device == samDev.DeviceID && reg.App == "coach" {
+			hosts = append(hosts, reg.Host)
+		}
+	}
+	if len(hosts) != 1 || hosts[0] != "coach-2.tail1.ts.net" {
+		t.Fatalf("setup: Sam's registrations of coach are at %v", hosts)
+	}
+	return p
+}
+
+// oldSlotNotSams checks the old-name slot, which the phone still reads, holds off,
+// or a copy that is not Sam's (Annie's, once it lands there), and the ledger agrees.
+func oldSlotNotSams(t *testing.T, s *scene, old *heldAt, sam, when string, offOnly bool) {
+	t.Helper()
+	kind, as := s.slotHolds(old.p)
+	slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, old.p.device)]
+	switch {
+	case kind == mailbox.KindOff && slot.Kind == mailbox.KindOff:
+	case !offOnly && kind == mailbox.KindCopy && as != "" && as != "guest:"+sam:
+	default:
+		t.Errorf("%s: the old-name slot holds %q as %q (ledger: %q, As %q); want off", when, kind, as, slot.Kind, slot.As)
+	}
+	s.fetch(old)
+	if old.opens() && as == "guest:"+sam {
+		t.Errorf("%s: Sam's phone at %s still opens Sam's copy after the move", when, old.host)
+	}
+}
+
+// renameBackKeepsOff renames the node back to coach and runs rounds, checking the old-name
+// slot after each never holds Sam's copy again.
+func renameBackKeepsOff(t *testing.T, s *scene, old *heldAt, sam string) {
+	t.Helper()
+	nodeUp(s.d.nodes["coach"], "coach.tail1.ts.net")
+	s.write("coach")
+	s.round(time.Minute)
+	oldSlotNotSams(t, s, old, sam, "a round after the rename back", false)
+	s.round(mailboxPace)
+	oldSlotNotSams(t, s, old, sam, "a pace after the rename back", false)
+	s.round(mailboxRefresh + time.Hour)
+	oldSlotNotSams(t, s, old, sam, "a refresh after the rename back", false)
+}
+
+// Rename, a new key at the new name, then a move to someone else: the old-name slot, no
+// longer live and still holding Sam's copy (or unnamed, with a round between), gets off
+// in the next round the relay answers, with the ledger intact, and keeps it after the
+// node takes its old name back.
+func TestMailboxRenamedNewKeyThenMovedOldSlotGetsOff(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		name := map[bool]string{false: "no round before the move", true: "a round before the move"}[between]
+		t.Run(name, func(t *testing.T) {
+			s, sam, annie, old := moveRenameScene(t)
+			nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+			newKeyAtNow(t, s, old)
+			if between {
+				s.round(time.Minute)
+				if kind, as := s.slotHolds(old.p); kind == mailbox.KindCopy && as != "guest:"+sam {
+					t.Fatalf("setup: before the move the old slot holds %s as %q", kind, as)
+				}
+				if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, old.p.device)]; slot.As != "guest:"+sam && slot.As != sam {
+					t.Logf("before the move the old slot's As is %q, kind %q", slot.As, slot.Kind)
+				}
+			}
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			oldSlotNotSams(t, s, old, sam, "a round after the move", true)
+			renameBackKeepsOff(t, s, old, sam)
+		})
+	}
+}
+
+// The same with the move first: moved to someone else, then the rename and the new key.
+// Without a round between, the first round after the move finds the old slot no longer
+// live; with rounds between, the off lands while it's live and must stay.
+func TestMailboxMovedThenRenamedNewKeyOldSlotGetsOff(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		name := map[bool]string{false: "no round before the rename", true: "rounds before the rename and the new key"}[between]
+		t.Run(name, func(t *testing.T) {
+			s, sam, annie, old := moveRenameScene(t)
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			if between {
+				s.round(time.Minute)
+				oldSlotNotSams(t, s, old, sam, "a round after the move, before the rename", true)
+				s.rename("coach", "coach-2.tail1.ts.net", old)
+			} else {
+				nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+			}
+			newKeyAtNow(t, s, old)
+			s.round(time.Minute)
+			oldSlotNotSams(t, s, old, sam, "a round after the new key", true)
+			s.round(mailboxPace)
+			oldSlotNotSams(t, s, old, sam, "a pace after the new key", true)
+			renameBackKeepsOff(t, s, old, sam)
+		})
+	}
+}
+
+// Moving a guest device pokes the mailbox, so the round that replaces what its
+// phone held as the old person comes now, for a move to someone else and for a rename
+// alike.
+func TestMailboxMoveDevicePokesTheMailbox(t *testing.T) {
+	for _, to := range []string{"Annie", "a new name"} {
+		t.Run(to, func(t *testing.T) {
+			s, _, annie, _ := moveRenameScene(t)
+			ref := guestRef{Person: annie}
+			if to != "Annie" {
+				ref = guestRef{To: "Kim"}
+			}
+			select {
+			case <-s.d.pilot.box.poke:
+			default:
+			}
+			box := s.d.pilot.box
+			box.mu.Lock()
+			before := box.poked
+			box.mu.Unlock()
+			if _, err := s.d.moveDevice(samDev.DeviceID, ref); err != nil {
+				t.Fatal(err)
+			}
+			box.mu.Lock()
+			after := box.poked
+			box.mu.Unlock()
+			select {
+			case <-box.poke:
+			default:
+				t.Errorf("moving Sam's phone to %s sent no poke", to)
+			}
+			if after <= before {
+				t.Errorf("moving Sam's phone to %s left the poke's gen at %d", to, after)
+			}
+		})
+	}
+}
