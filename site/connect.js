@@ -73,12 +73,12 @@
     document.getElementById("private").textContent = PRIVATE;
     document.getElementById("connect").hidden = false;
 
-    // Back from Claude after Add to Claude or an idea, the top says how to leave this in-app
-    // browser: Done on iPhone, the Custom Tab's ✕ on Android. After Add to Claude, step 1
-    // also folds to one line and step 2 comes into view. Show Add to Claude unfolds it, since
-    // a reload finds no box in the address.
+    // Back from Claude after Add to Claude or an idea, the top says to leave this in-app
+    // browser, naming no button: iOS 26 draws its Done as a circled ✕, and the user agent
+    // can't tell it from 18. After Add to Claude, step 1 also folds to one line and step 2
+    // comes into view. Show Add to Claude unfolds it, since a reload finds no box in the
+    // address.
     var tapped = ""; // "add" or "idea", the last tap that left for Claude
-    if (onAndroid) document.getElementById("close-word").textContent = "\u2715";
     var folded = function (fold) {
       document.getElementById("add-step").hidden = fold;
       document.getElementById("added").hidden = !fold;
