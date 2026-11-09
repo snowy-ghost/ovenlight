@@ -1764,6 +1764,41 @@ final class StatusBarSideTests: XCTestCase {
 }
 
 final class StatusBarTintTests: XCTestCase {
+    /// The band above a page with no theme color takes the page's background, in light and
+    /// dark: WebKit reports a transparent view's under-page color as its own default.
+    @MainActor
+    func testTheBandTakesThePagesBackgroundWithoutAThemeColor() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail7band.example.net/")!)
+            let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIViewController()
+            webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            window.rootViewController?.view.addSubview(webView)
+            window.isHidden = false
+            defer {
+                window.isHidden = true
+                WebViewPool.shared.discard(app.id)
+            }
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<style>body{background:#faf5ee}</style><p>Notes</p>")
+            func loaded() async -> Bool { (try? await webView.evaluateJavaScript("document.readyState") as? String) == "complete" }
+            for _ in 0..<100 where !(await loaded()) { try await Task.sleep(for: .milliseconds(100)) }
+            let ready = await loaded()
+            XCTAssertTrue(ready, "the page didn't load")
+            func hex() -> String? {
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                guard let color = coordinator.underPageColor?.resolvedColor(with: window.traitCollection),
+                      color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+                return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+            }
+            for _ in 0..<20 where hex() != "#faf5ee" { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(), "#faf5ee", "\(style == .dark ? "dark" : "light")")
+            XCTAssertEqual(coordinator.headerColor, coordinator.underPageColor, "the band's color with no theme color")
+        }
+    }
+
     /// A wide-gamut header color, past sRGB's range, is still remembered for the next launch.
     func testAWideGamutHeaderIsRemembered() {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)

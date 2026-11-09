@@ -79,7 +79,11 @@ final class WebViewPool: ObservableObject {
         // Short pages still rubber-band, so pulling down at the top can bring the chrome back.
         view.scrollView.alwaysBounceVertical = true
         view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.isOpaque = false
+        // Opaque, so WebKit reports the page's own background as its under-page color, which
+        // colors the band above it where the page names no theme color. A transparent view
+        // reports WebKit's default whatever the page paints. Nothing shows through it: the
+        // placeholder and covers sit over it.
+        view.isOpaque = true
         view.backgroundColor = .systemBackground
         #if DEBUG
         view.isInspectable = true
