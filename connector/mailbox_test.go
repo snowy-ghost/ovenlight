@@ -9755,6 +9755,31 @@ func TestMailboxOwnersNewTileAfterARenameEndsTheOldTilesCopy(t *testing.T) {
 	}
 }
 
+// DC-RENAME-M1: a registration that passed the Host check under the old name, while the
+// node is renamed before it's recorded, is refused as the check refuses it, so no slot
+// takes the new name for a key the phone holds at the old one.
+func TestMailboxRegistrationRacingARenameIsRefused(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	n, dv := s.d.nodes["coach"], newDevice(t, "b2")
+	whoIsAs(n, samDev)
+	req := httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath, strings.NewReader(dv.body(true)))
+	c, ok := n.identify(req)
+	if !ok || c.Role != RoleGuest {
+		t.Fatalf("setup: Sam calls as %q", c.Role)
+	}
+	nodeUp(n, "coach-2.tail1.ts.net") // renamed once the Host check has passed
+	rec := httptest.NewRecorder()
+	n.handlePush(rec, req, c)
+	if rec.Code != http.StatusMisdirectedRequest {
+		t.Errorf("a registration through the old name after the rename: %d %s", rec.Code, rec.Body)
+	}
+	if regs := s.d.pilot.reg.For("coach", func(reg push.Registration) bool { return reg.Key == dv.key }); len(regs) != 0 {
+		t.Errorf("Sam's key is registered under %q", regs[0].Host)
+	}
+}
+
 // A removal goes at once over an off whose answer was lost: the off's wait holds back only
 // the off, so a guest removed within it holds removed after the next round.
 func TestMailboxRemovalGoesOverAFailedOffAtOnce(t *testing.T) {
