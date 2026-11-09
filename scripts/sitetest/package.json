@@ -1,0 +1,12 @@
+{
+  "name": "ovenlight-sitetest",
+  "private": true,
+  "type": "module",
+  "description": "Headless checks of the site's script pages, in Playwright's own Chromium.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "playwright-core": "1.63.0"
+  }
+}
