@@ -364,7 +364,7 @@ class ShareTests {
     fun testALeftoverTemporaryFileGoesWithTheShare() {
         val handoff = handoff()
         handoff.write(ShareItem(text = "Soup"))
-        val leftover = File(handoff.directory, ".item.json.tmp").apply { writeText("{\"text\":\"Bread\"}") }
+        val leftover = File(handoff.directory, "item.json.${java.util.UUID.randomUUID()}.new").apply { writeText("{\"text\":\"Bread\"}") }
         handoff.delete()
         assertFalse(leftover.exists())
         assertEquals(emptyList<String>(), handoff.directory.list()?.toList())

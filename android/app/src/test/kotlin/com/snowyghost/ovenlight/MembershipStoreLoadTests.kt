@@ -50,7 +50,7 @@ class MembershipStoreLoadTests {
         val file = File(dir, "apps.json")
         SavedJSON.write("[1]", file)
         assertThrows(java.io.IOException::class.java) {
-            SavedJSON.write(file) { stream ->
+            CopyStore.write(file) { stream ->
                 stream.write("[1,".toByteArray())
                 throw java.io.IOException("no space left")
             }
