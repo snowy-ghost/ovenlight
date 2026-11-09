@@ -445,7 +445,8 @@ access at once. Know the limits first:
 - **Sharing needs a Tailscale admin's credential.** It edits your tailnet's access rules and
   deletes devices, so its API access token or OAuth client must come from the tailnet's
   [Owner or an Admin](https://tailscale.com/kb/1138/user-roles). A token lasts at most 90
-  days. An OAuth client lasts until revoked but needs each shared app's tags
+  days. An OAuth client lasts until revoked but has to be given each shareable app's
+  tags, since Ovenlight makes admins their owners
   ([details](docs/security.md#the-api-credential)).
 - **Everything on that computer is trusted.** Anything that runs as you there, including
   your apps and coding agents, can read every app's data and that admin credential. The
