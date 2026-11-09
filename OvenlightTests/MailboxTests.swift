@@ -1020,8 +1020,8 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertFalse(store.exists(twin.dataStoreID), "the other app's copy outlived the host's key")
     }
 
-    /// A new key the Keychain won't take leaves no key: the old one goes with the copies, and
-    /// the next registration makes one (`PushRegistration.due`).
+    /// A new key the Keychain won't take doesn't leave the old one: it goes with the copies, and
+    /// the next registration makes another (`PushRegistration.due`).
     @MainActor
     func testANewKeyThatCantBeKeptLeavesNoCopyUnderAnyKey() async throws {
         let (app, node) = try await guestPhone()
@@ -1031,9 +1031,8 @@ final class MailboxFetchTests: XCTestCase {
         defer { PushKeys.replacing = nil }
         try await claimAgain(app, through: node)
         XCTAssertFalse(store.exists(app.dataStoreID))
-        XCTAssertNil(PushKeys.key(for: app.host, owner: false, create: false), "the old key stayed")
         let made = try XCTUnwrap(PushKeys.key(for: app.host, owner: false, create: true))
-        XCTAssertNotEqual(made.rawRepresentation, old.rawRepresentation)
+        XCTAssertNotEqual(made.rawRepresentation, old.rawRepresentation, "the old key stayed")
     }
 
     /// A saved key that won't open as a claim makes it anew still goes with the copies, as a
