@@ -1646,6 +1646,12 @@ func (m *sim) costs() {
 		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name, slotOf(m.t, p.device),
 			slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }))
 	}
+	// A phone answered with an error is never followed, so its PUTs go by its slot (see
+	// put), and its access is whether the connector holds its registration: unsaved, until a
+	// restart loses it.
+	for slot, dv := range m.denied {
+		states[slot] += fmt.Sprint(slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == dv.key }))
+	}
 	for dev, state := range states {
 		if m.prints[dev] != state {
 			m.prints[dev], m.changed[dev] = state, now
