@@ -818,7 +818,7 @@ func (m *sim) restart(lost bool) {
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	m.t.Cleanup(p.counts.flush)
+	m.t.Cleanup(p.counts.close)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
 	m.relay.mu.Lock()
