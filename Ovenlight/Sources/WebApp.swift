@@ -299,8 +299,8 @@ enum NavigationPolicy {
     /// Claude's Add custom connector, prefilled with a box's MCP address, as a box's Add to Claude
     /// answers its tap: opened in Claude's own app the same way, where the person still taps Add.
     /// Only that path, with exactly `modal=add-custom-connector`, `connectorName=Ovenlight` and a
-    /// `connectorUrl`, each once and nothing else, and only a box's address as the bridge's
-    /// `boxURL` (site/connect.js) takes it: https on a `.ts.net` host, no port or user, at `/mcp`.
+    /// `connectorUrl`, each once and nothing else, and only an address `boxConnectorURLPattern`
+    /// takes whole, as written once the link's escapes are undone.
     static func isClaudeConnectorAdd(_ url: URL) -> Bool {
         guard url.scheme == "https", url.host == "claude.ai", url.port == nil, url.user == nil, url.password == nil,
               url.path(percentEncoded: true) == "/customize/connectors", url.fragment == nil,
@@ -308,13 +308,16 @@ enum NavigationPolicy {
               items.count == 3, Set(items.map(\.name)).count == 3 else { return false }
         let value = { (name: String) in items.first { $0.name == name }?.value }
         guard value("modal") == "add-custom-connector", value("connectorName") == "Ovenlight",
-              let box = value("connectorUrl").flatMap({ URL(string: $0) }), box.scheme == "https",
-              box.host?.lowercased().hasSuffix(".ts.net") == true, box.port == nil, box.user == nil, box.password == nil
-        else { return false }
-        // A dot segment would leave /mcp once Claude resolves it, as the bridge's URL does.
-        let path = box.path(percentEncoded: true)
-        return (path == "/mcp" || path.hasPrefix("/mcp/")) && !box.pathComponents.contains { $0 == "." || $0 == ".." }
+              let box = value("connectorUrl") else { return false }
+        // The whole text: ICU's `$` also matches before a final line break, and Go's doesn't.
+        let whole = NSRange(box.startIndex..., in: box)
+        return boxConnectorURL.firstMatch(in: box, options: .anchored, range: whole)?.range == whole
     }
+
+    /// A box's connector address, character for character the pattern the box and /connect
+    /// check it with (connector/box_signin.go's `boxConnectorURL`, site/connect.js's `BOX_URL`).
+    static let boxConnectorURLPattern = #"^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$"#
+    private static let boxConnectorURL = try! NSRegularExpression(pattern: boxConnectorURLPattern)
 
     /// What a tap hands to Claude's own app (`WebCoordinator.openExternally`).
     static func opensInClaude(_ url: URL) -> Bool { isClaudeComposer(url) || isClaudeConnectorAdd(url) }

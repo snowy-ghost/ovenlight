@@ -124,7 +124,7 @@ final class NavigationPolicyTests: XCTestCase {
     }
 
     /// Not a box's Add custom connector: another scheme, host, port, user, path or query, or an
-    /// address no box could have.
+    /// address no box could have (more in `boxConnectorURLs`).
     private static let notConnectorAdd = [
         connectorAdd(base: "http://claude.ai/customize/connectors"), connectorAdd(base: "https://claude.ai.evil.com/customize/connectors"),
         connectorAdd(base: "https://claude.ai:444/customize/connectors"), connectorAdd(base: "https://user@claude.ai/customize/connectors"),
@@ -136,19 +136,59 @@ final class NavigationPolicyTests: XCTestCase {
         connectorAdd(query: "modal=add-custom-connector&connectorName=Evil&connectorUrl="),
         "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight",
         "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&url=https%3A%2F%2Fbox.example.ts.net%2Fmcp",
-        connectorAdd("http://box.example.ts.net/mcp/123456"), connectorAdd("https://box.example.com/mcp/123456"),
-        connectorAdd("https://box.ts.net.evil.com/mcp/123456"), connectorAdd("https://box.example.ts.net:8443/mcp/123456"),
-        connectorAdd("https://user@box.example.ts.net/mcp/123456"), connectorAdd("https://box.example.ts.net/mcpx"),
-        connectorAdd("https://box.example.ts.net/"), connectorAdd("https://box.example.ts.net/mcp/../evil"),
-        connectorAdd("https://box.example.ts.net/mcp/%2e%2e/evil"),
+    ]
+
+    /// connector/box_signin_test.go's TestBoxConnectorURL table, in its order: the addresses the
+    /// box and /connect take are the ones the phones hand to Claude's app.
+    private static let boxConnectorURLs: [(String, Bool)] = [
+        ("https://claude1.tail1234.ts.net/mcp", true),
+        ("https://claude1.tail1234.ts.net/mcp/123456", true),
+        ("https://box.example.ts.net/mcp/k7q2_ab-c", true),
+        ("https://Claude1.Tail1234.TS.NET/mcp/123456", true),
+        ("HTTPS://claude1.tail1234.ts.net/mcp", false),
+        ("Https://claude1.tail1234.ts.net/mcp", false),
+        ("http://claude1.tail1234.ts.net/mcp", false),
+        ("https:claude1.tail1234.ts.net/mcp", false),
+        ("https:///mcp", false),
+        ("https://claude1.tail1234.ts.net:443/mcp", false),
+        ("https://claude1.tail1234.ts.net:8443/mcp", false),
+        ("https://claude1.tail1234.ts.net:/mcp", false),
+        ("https://user@claude1.tail1234.ts.net/mcp", false),
+        ("https://u:p@claude1.tail1234.ts.net/mcp", false),
+        ("https://ts.net/mcp", false),
+        ("https://.ts.net/mcp", false),
+        ("https://-x.tail1234.ts.net/mcp", false),
+        ("https://x-.tail1234.ts.net/mcp", false),
+        ("https://a..ts.net/mcp", false),
+        ("https://claude1.tail1234.ts.net.evil.com/mcp", false),
+        ("https://evil.example/mcp", false),
+        ("https://claude1.tail1234.ts.net", false),
+        ("https://claude1.tail1234.ts.net/", false),
+        ("https://claude1.tail1234.ts.net/mcpx", false),
+        ("https://claude1.tail1234.ts.net/MCP", false),
+        ("https://claude1.tail1234.ts.net/mcp/", false),
+        ("https://claude1.tail1234.ts.net/mcp/123456/", false),
+        ("https://claude1.tail1234.ts.net/mcp/a/b", false),
+        ("https://claude1.tail1234.ts.net/mcp/%31%32", false),
+        ("https://claude1.tail1234.ts.net/mcp/%2e%2e", false),
+        ("https://claude1.tail1234.ts.net/mcp/.", false),
+        ("https://claude1.tail1234.ts.net/mcp/..", false),
+        ("https://claude1.tail1234.ts.net/mcp/../x", false),
+        ("https://claude1.tail1234.ts.net/mcp?x=1", false),
+        ("https://claude1.tail1234.ts.net/mcp?", false),
+        ("https://claude1.tail1234.ts.net/mcp#x", false),
+        ("https://claude1.tail1234.ts.net/mcp#", false),
+        (" https://claude1.tail1234.ts.net/mcp", false),
+        ("https://claude1.tail1234.ts.net/mcp\n", false),
+        ("", false),
     ]
 
     func testOnlyOurConnectorAddOpensInClaude() {
-        // As the bridge builds it from a box's address and a code (site/connect.js 64-66).
-        var withCode = URLComponents(string: "https://box.example.ts.net/mcp")!
-        withCode.path = "/mcp/" + "123456"
-        for text in [Self.connectorAdd(withCode.string!), Self.connectorAdd("https://box.example.ts.net/mcp")] {
-            XCTAssertTrue(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!), text)
+        // connector/box_signin.go line 44, as written.
+        XCTAssertEqual(NavigationPolicy.boxConnectorURLPattern, #"^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$"#)
+        XCTAssertEqual(Self.boxConnectorURLs.count, 40)
+        for (box, takes) in Self.boxConnectorURLs {
+            XCTAssertEqual(NavigationPolicy.isClaudeConnectorAdd(URL(string: Self.connectorAdd(box))!), takes, box.debugDescription)
         }
         for text in Self.notConnectorAdd {
             XCTAssertFalse(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!), text)
