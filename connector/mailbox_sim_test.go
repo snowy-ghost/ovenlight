@@ -150,7 +150,6 @@ type sim struct {
 	newProof     map[int]bool
 	probing      bool                 // whether the round now running sent a probe
 	probeCopy    bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
-	overstated   bool                 // whether a restart's ledger missed writes the relay counted, until the next copy
 	heard        bool                 // whether one of its writes was answered
 	probeDay     time.Time            // its relay day
 	probeGuessed bool                 // whether it went on the computer's day (see put)
@@ -963,7 +962,7 @@ func (m *sim) proofNow() string {
 func (m *sim) lose() {
 	p := m.pick(false)
 	// The sync finds only registered phones: one push.json lost has its removed record already.
-	if p == nil || !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == p.key }) {
+	if p == nil || !holdsKey(m.d.pilot.reg.All(), p) {
 		return
 	}
 	m.note("lose %s", p.dev.DeviceID)
@@ -1112,11 +1111,6 @@ func (m *sim) restart(lost bool) {
 		m.unsave(filepath.Join(m.d.stateDir, name))
 	}
 	m.d.sweepPush(nil) // as the daemon's load does
-	now := m.relayNow()
-	left := m.left(now)
-	p.box.mu.Lock()
-	m.overstated = p.box.writes.Day == now.Unix()/86_400 && p.box.writes.Left > left
-	p.box.mu.Unlock()
 	p.pokeMailbox()
 	m.sync() // the mailbox's first round waits for it
 }
@@ -1142,6 +1136,10 @@ func (m *sim) reread(ledger string) {
 			m.fail("a start found the ledger without the day's word of its writes, heard for %s with %d left, and no save failed since (probe invariant)", m.reading.day.Format("Jan 2"), m.reading.left)
 		}
 		m.reading = simReading{}
+	} else if m.reading.ok {
+		// The word the ledger kept, which can miss writes the relay counted: a crash before
+		// the settle saves leaves it high, as the connector goes by it.
+		m.reading.left = w.Left
 	}
 	if day := m.relayNow().UTC().Truncate(24 * time.Hour); m.unsaved && !holds(day) {
 		m.probed = map[time.Time]bool{}
@@ -1299,7 +1297,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			w.who, w.guest = p.dev.DeviceID, p.person != ""
 			if man, ok := m.openAs(p, object); ok {
 				w.kind, w.stale = man.Kind, stale(man.Seq)
-				w.unheld = man.Kind == mailbox.KindRemoved && !slices.ContainsFunc(m.d.pilot.reg.All(), func(r push.Registration) bool { return r.Key == p.key })
+				w.unheld = man.Kind == mailbox.KindRemoved && !holdsKey(m.d.pilot.reg.All(), p)
 				if man.Kind == mailbox.KindCopy && !w.stale && !p.replaced {
 					m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 				}
@@ -1370,11 +1368,10 @@ func (m *sim) put(name, proof string, object []byte) {
 		switch {
 		case guessed && (!m.probing || m.probeIDs[w.copy]): // the first copy since a start, on the computer's day (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
-		// resend after a stale refusal too, and so may the first copy after a restart whose
-		// ledger missed writes the relay counted: a crash before the settle saves leaves the
-		// word high, one manifest lands on the kept room, and the next answer corrects it
-		// (the redesign doc's residual beside security-2's).
-		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]) && !m.overstated:
+		// resend after a stale refusal too. A restart whose ledger missed writes the relay
+		// counted goes by the ledger's higher word (see reread), and the next answer corrects
+		// it (the redesign doc's residual beside security-2's).
+		case read && m.reading.left == 0 && !m.probeCopy && !(w.again && m.probeIDs[w.copy]):
 			m.fail("pace %s, slot %s: a copy's write went after the relay's day read 0 writes left (invariant 5)", paceName(at), w.who)
 		case over && !read && m.probed[day]:
 			m.fail("pace %s, slot %s: a copy's write went past the day's cap (429 %v, kept room %v) after a probe already had (invariant 4)", paceName(at), w.who, w.refused, w.kept)
@@ -1426,7 +1423,6 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	m.heard = m.heard || m.probing && answered
 	m.probeCopy = m.probeCopy && w.slot == ""
-	m.overstated = m.overstated && (w.slot == "" || revoking(w.kind))
 	m.puts = append(m.puts, w)
 	m.relay.mu.Lock()
 	m.relay.pacing = !revoking(w.kind)
@@ -1718,8 +1714,7 @@ func (m *sim) costs() {
 	}
 	states := map[string]string{} // by device, each phone's on it, as one device holds the app at each name it was added at
 	for _, p := range m.phones {
-		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name, slotOf(m.t, p.device),
-			slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }))
+		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name, slotOf(m.t, p.device), holdsKey(regs, p))
 	}
 	// A phone answered with an error is never followed, so its PUTs go by its slot (see
 	// put), and its access is whether the connector holds its registration: unsaved, until a
@@ -2057,7 +2052,7 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		free := clean && p.gone < 0 && m.named(p) && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }) && !m.removedBack(p, regs)
+		free := clean && p.gone < 0 && m.named(p) && !m.keepsNone(p) && m.refused != p.name && holdsKey(regs, p) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", wall) // whatever failed there
 		}
@@ -2147,6 +2142,11 @@ func (m *sim) ordered(w simPut, now time.Time) {
 		m.fail("pace %s, slot %s: its copy landed after %s's in the round, though its own last landed rounds before that one's (invariant 3)", paceName(now), w.who, p.who)
 	}
 	m.prevGuest = &simLast{round: w.round, prev: &last, who: w.who}
+}
+
+// holdsKey is whether regs hold a registration with p's key.
+func holdsKey(regs []push.Registration, p *simPhone) bool {
+	return slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
 }
 
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
@@ -2354,7 +2354,7 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 				// and goes again after the index that ends the rebuild drops it. A slot is live
 				// while a registration that reaches the app has its key, and one that isn't has
 				// its copy go unnamed (the redesign doc's "What the relay should hold", 6).
-				live := slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
+				live := holdsKey(regs, p)
 				if s := m.slots[slot]; p.gone < 0 && live && s != nil && !s.landed.IsZero() && !m.unsettled[slot] && f.box[slot] != nil && !listed[slot] {
 					m.fail("an index drops slot %s, whose copy landed since the ledger started over (index invariant)", slot)
 					return nil
