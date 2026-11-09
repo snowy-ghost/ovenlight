@@ -540,12 +540,15 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                 detail(preflight.error.message(invite.owner, invite.name))
                             }
                             else -> {
-                                title(ConnectionCopy.joinTitle(invite.owner, invite.name))
+                                // A trial holder's invite has no `to` and isn't a group's; any other trial invite is a friend's.
+                                val holder = invite.isTrial && invite.to.isEmpty() && !invite.isGroup
+                                title(if (holder) TrialWords.joinTitle else ConnectionCopy.joinTitle(invite.owner, invite.name))
                                 // The address reads as code to a friend; TalkBack still says it.
-                                val text = if (invite.isGroup) {
-                                    ConnectionCopy.groupJoinDetail(invite.owner, invite.name)
-                                } else {
-                                    ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
+                                val text = when {
+                                    holder -> TrialWords.joinDetail
+                                    invite.isTrial -> TrialWords.friendDetail(invite.owner, invite.name)
+                                    invite.isGroup -> ConnectionCopy.groupJoinDetail(invite.owner, invite.name)
+                                    else -> ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
                                 }
                                 val spoken = "$text ${ConnectionCopy.appAddress(invite.host)}"
                                 detail(text, Modifier.semantics { contentDescription = spoken })

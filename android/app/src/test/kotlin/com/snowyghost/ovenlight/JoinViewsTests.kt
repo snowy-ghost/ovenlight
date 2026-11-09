@@ -261,6 +261,27 @@ class JoinViewsTests {
         assertEquals(1, closed)
     }
 
+    /** A trial invite asks in the trial's words: the holder's with no `to`, a friend's with one. Join, Not now and the icon stay. */
+    @Test
+    fun testATrialInviteAsksInTrialWords() {
+        val accepted = mutableListOf<InviteLink>()
+        state = JoinState(accept = { invite, _ -> accepted += invite })
+        val holder = InviteLink.parse(URI(link.replace("&to=Sam", "&trial=1&v=1")))
+        var request by mutableStateOf(JoinRequest(Result.success(holder)))
+        composeRule.setContent { Looked(look.value) { JoinFlowScreen(request, state, onClose = { closed += 1 }) } }
+        inEveryLook(TrialWords.joinTitle, TrialWords.joinDetail, "Join", "Not now")
+        composeRule.onNodeWithText(ConnectionCopy.joinTitle("Riley", "Echo Board")).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("${TrialWords.joinDetail} ${ConnectionCopy.appAddress("echo-board.taildef456.ts.net")}").assertIsDisplayed()
+        tap("Join")
+        assertEquals(listOf(holder), accepted)
+
+        val friend = InviteLink.parse(URI("$link&trial=1&v=1"))
+        request = JoinRequest(Result.success(friend))
+        inEveryLook(ConnectionCopy.joinTitle("Riley", "Echo Board"), TrialWords.friendDetail("Riley", "Echo Board"), "Join", "Not now")
+        composeRule.onNodeWithText(TrialWords.joinTitle).assertDoesNotExist()
+        composeRule.onNodeWithText(ConnectionCopy.joinDetail("Riley", "Echo Board", "Sam")).assertDoesNotExist()
+    }
+
     /** Below 12 the window takes taps through another app's overlay, so Join, Join on a taken name and Join again drop such a tap and say why. */
     @Test
     @Config(sdk = [30])
