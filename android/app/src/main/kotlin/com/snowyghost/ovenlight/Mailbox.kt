@@ -224,12 +224,15 @@ class Mailbox(
         stagingFolder(storeID).deleteRecursively()
     }
 
+    /** Deletes the store's copy and what was staged for it. */
+    fun deleteCopy(storeID: UUID) {
+        store.remove(storeID)
+        removeStaged(storeID)
+    }
+
     /** Deletes the store's copy and what was staged for it, with no fetch under way that could bring either back. */
     suspend fun removeCopy(storeID: UUID) = KeepWarmSession.removing(storeID) {
-        withContext(Dispatchers.IO) {
-            store.remove(storeID)
-            removeStaged(storeID)
-        }
+        withContext(Dispatchers.IO) { deleteCopy(storeID) }
     }
 
     /** Deletes what was staged for stores no app uses, as a removal cut short leaves it. */
@@ -263,8 +266,7 @@ class Mailbox(
         when (manifest.kind) {
             "removed", "off" -> {
                 untaken(manifest, record, target)?.let { return it }
-                store.remove(target.storeID)
-                removeStaged(target.storeID)
+                deleteCopy(target.storeID)
                 // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
                 ledger.set(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
                 return if (manifest.kind == "removed") Outcome.Removed else Outcome.Off
@@ -287,8 +289,7 @@ class Mailbox(
                 // Only the copies of the person the computer last took this phone for come in, and
                 // another's takes the copy here with it (CopyStore.person). The ledger stays.
                 if (store.person(target.storeID)?.let { it != copy.person } == true) {
-                    store.remove(target.storeID)
-                    removeStaged(target.storeID)
+                    deleteCopy(target.storeID)
                     return Outcome.Refused
                 }
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
@@ -548,7 +549,7 @@ class MailboxRefresh(
     suspend fun wipe(app: WebApp, rekey: suspend () -> Unit) {
         val host = Discovery.normalizedHost(app.host)
         val sharing = apps().filter { !it.isStarter && Discovery.normalizedHost(it.host) == host }
-        KeepWarmSession.wipe(sharing, { it.forEach(closePages) }, ::deleteCopy, copySession, scope, rekey)
+        KeepWarmSession.wipe(sharing, { it.forEach(closePages) }, mailbox::deleteCopy, copySession, scope, rekey)
     }
 
     /**
@@ -562,13 +563,8 @@ class MailboxRefresh(
     fun lost(hosts: Set<String>) {
         val gone = apps().filter { !it.isStarter && Discovery.normalizedHost(it.host) in hosts }
         if (gone.isEmpty()) return
-        gone.forEach { deleteCopy(it.dataStoreID) }
-        scope.launch { KeepWarmSession.wipe(gone, { it.forEach(closePages) }, ::deleteCopy, copySession, scope) {} }
-    }
-
-    private fun deleteCopy(storeID: UUID) {
-        store.remove(storeID)
-        mailbox.removeStaged(storeID)
+        gone.forEach { mailbox.deleteCopy(it.dataStoreID) }
+        scope.launch { KeepWarmSession.wipe(gone, { it.forEach(closePages) }, mailbox::deleteCopy, copySession, scope) {} }
     }
 
     /** Commits the copies staged while the phone was locked. */
