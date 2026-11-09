@@ -169,16 +169,17 @@ func (s *supervisors) readEnvAgain() {
 	s.mu.Unlock()
 }
 
-// commandEnv is the environment a command starts with: the login shell's as read last,
-// or the connector's own withLocalBin while none has been read, with why none has when a
+// commandEnv is the environment a command starts with, withLocalBin: the login shell's as
+// read last, or the connector's own while none has been read, with why none has when a
 // read failed.
 func (s *supervisors) commandEnv() (env []string, failed string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.env == nil {
-		return withLocalBin(os.Environ()), s.envErr
+	env, failed = s.env, ""
+	if env == nil {
+		env, failed = os.Environ(), s.envErr
 	}
-	return slices.Clone(s.env), ""
+	return slices.Clone(withLocalBin(env)), failed
 }
 
 // commandFound is commandFoundCheck in the environment app's command starts with, or nil
