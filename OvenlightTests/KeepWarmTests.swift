@@ -2218,6 +2218,38 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertFalse(awayCoordinator.isDownloading, "a page off screen downloaded under another's share sheet")
     }
 
+    /// The page's own share sheet is no cover: a burst's later files come while the sheet for
+    /// its first one shows.
+    func testDownloadsKeepComingWhileTheFirstSheetShows() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>"),
+                                           "/export.csv": .init(delay: 15, body: "a,b", attachment: true)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let pool = WebViewPool.shared
+        let (webView, coordinator) = pool.webView(for: app)
+        let top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        addTeardownBlock { @MainActor in
+            pool.dropWaitingDownloads(of: app.id)
+            top.presentedViewController?.dismiss(animated: false)
+            pool.discard(app.id)
+        }
+        try await inFront(webView)
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        let file = DownloadPolicy.directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("1.csv")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("a,b".utf8).write(to: file)
+        pool.waitingDownloads[app.id] = [file]
+        coordinator.presentWaitingDownloads()
+        let shown = await within { (top.presentedViewController as? ShareSheet)?.isBeingPresented == false }
+        XCTAssertTrue(shown, "the first file's share sheet didn't come up")
+        XCTAssertFalse(coordinator.isOnTop)
+        _ = try await webView.evaluateJavaScript("location.href = '/export.csv'; 1")
+        let downloading = await within { coordinator.isDownloading }
+        XCTAssertTrue(downloading, "no later file under the page's own share sheet")
+    }
+
     /// A download starts under the page's own dialog, as under its share sheet: Ovenlight's ask
     /// for a link to another app (a page's alert blocks its script, but this one doesn't).
     /// Under a sheet of Ovenlight's over that dialog, or the lock screen, none does.
