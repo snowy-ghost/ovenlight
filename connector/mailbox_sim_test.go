@@ -1512,7 +1512,7 @@ func (m *sim) scan() {
 			continue
 		}
 		if man.Kind == mailbox.KindCopy {
-			p.had = p.had || p.gone < 0 && len(m.copies[p.dev.DeviceID]) > 0
+			p.had = p.had || p.gone < 0 && !m.preLost[sha256.Sum256(m.relay.object(slotOf(m.t, p.device)))]
 			p.as = m.userID(man)
 			for _, e := range man.Entries {
 				if m.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
