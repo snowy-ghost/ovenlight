@@ -311,38 +311,26 @@ struct TailscaleSheet: View {
     static var shown = 0
 
     var body: some View {
-        if let signIn {
-            let page = latest ?? signIn
-            // A new page takes the old one's place inside the sheet, which stays up: closing
-            // it would clear the sign-in the new page carries on from.
-            ZStack {
-                Color.clear
-                if settled { SafariView(url: page, keepsSession: true).id(page) }
-            }
-            .ignoresSafeArea()
-            .onAppear {
-                Self.shown += 1
-                SafariData.whenSettled { settled = true }
-            }
-            .onDisappear {
-                Self.shown -= 1
-                Self.signInLeft($sheet, state: { [node] in node.state }, router: router, over: over)
-            }
-            .onChange(of: node.state) { _, state in
-                latest = Self.page(page, state: state)
-                if state.endsSignIn, case .login = sheet { sheet = nil }
-            }
-        } else {
-            ZStack {
-                Color.clear
-                if settled { SafariView(url: OwnerApprovalPrompt.machinesPage) }
-            }
-            .ignoresSafeArea()
-            .onAppear {
-                Self.shown += 1
-                SafariData.whenSettled { settled = true }
-            }
-            .onDisappear { Self.shown -= 1 }
+        let page = signIn.map { latest ?? $0 } ?? OwnerApprovalPrompt.machinesPage
+        // A new sign-in page takes the old one's place inside the sheet, which stays up: closing
+        // it would clear the sign-in the new page carries on from.
+        ZStack {
+            Color.clear
+            if settled { SafariView(url: page, keepsSession: signIn != nil).id(page) }
+        }
+        .ignoresSafeArea()
+        .onAppear {
+            Self.shown += 1
+            SafariData.whenSettled { settled = true }
+        }
+        .onDisappear {
+            Self.shown -= 1
+            if signIn != nil { Self.signInLeft($sheet, state: { [node] in node.state }, router: router, over: over) }
+        }
+        .onChange(of: node.state) { _, state in
+            guard signIn != nil else { return }
+            latest = Self.page(page, state: state)
+            if state.endsSignIn, case .login = sheet { sheet = nil }
         }
     }
 
