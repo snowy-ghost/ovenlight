@@ -1444,6 +1444,28 @@ func TestNotify(t *testing.T) {
 	}
 }
 
+// DC-MB11B-M1 (b): a phone registered before the node was renamed holds the app at the old
+// name, and the iPhone's extension drops an app's message under any other
+// (PushMessage.swift:240): its notification goes under the old name.
+func TestNotifyAfterARenameGoesUnderThePhonesName(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
+	nodeUp(n, "coach-2.tail1.ts.net")
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Bins", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("notify: %+v, %v", sent, err)
+	}
+	var got push.AppMessage
+	openMessage(t, phone, relay.calls("/v1/send")[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &got)
+	if got.Host != "coach.tail1.ts.net" {
+		t.Errorf("the phone holding coach at coach.tail1.ts.net got its notification under %q, which it drops", got.Host)
+	}
+}
+
 func isNotify(err error, status int, code string) bool {
 	var ne *notifyError
 	return asNotify(err, &ne) && ne.status == status && ne.code == code

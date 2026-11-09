@@ -9626,6 +9626,133 @@ func TestMailboxRenameKeepsTheCopyAPersonIsKept(t *testing.T) {
 	}
 }
 
+// heldAt is what a phone holding an app at host keeps of its slot. Both phones take a
+// manifest only under the host they hold the app at, and keep what they held over any
+// other (iPhone Mailbox.swift:289 and :346, Android Mailbox.kt:202 and :258), so a slot
+// the relay holds nothing at leaves it too.
+type heldAt struct {
+	p          *phone
+	host, kind string // kind is the kind of the manifest it took last
+}
+
+// fetch has the phone read its slot, as it does each time it opens the app.
+func (s *scene) fetch(h *heldAt) {
+	s.t.Helper()
+	if s.relay.object(slotOf(s.t, h.p.device)) == nil {
+		return
+	}
+	if man := s.manifest(h.p); man.Host == h.host {
+		h.kind = man.Kind
+	}
+}
+
+// opens is whether the phone still has a copy of the app to open.
+func (h *heldAt) opens() bool { return h.kind == mailbox.KindCopy }
+
+// rename renames the app's node to host, as the admin console does, then has the app
+// written and the copies refreshed, so the slots really move, each phone reading its slot
+// after every round.
+func (s *scene) rename(slug, host string, phones ...*heldAt) {
+	s.t.Helper()
+	nodeUp(s.d.nodes[slug], host)
+	s.write(slug)
+	for _, after := range []time.Duration{mailboxPace, mailboxRefresh + time.Hour} {
+		s.round(after)
+		for _, h := range phones {
+			s.fetch(h)
+		}
+	}
+}
+
+// renamedGuest is Sam's phone holding coach's copy at coach.tail1.ts.net, after the node
+// was renamed coach-2.tail1.ts.net. It returns Sam's person and phone.
+func renamedGuest(t *testing.T) (*scene, string, *heldAt) {
+	t.Helper()
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	person := s.guest("coach", "Sam", samDev)
+	sam := &heldAt{p: s.phone("coach", samDev, "Sam", "b2", true), host: "coach.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.round(0)
+	if s.fetch(sam); !sam.opens() {
+		t.Fatalf("setup: Sam's phone took %q", sam.kind)
+	}
+	s.rename("coach", "coach-2.tail1.ts.net", sam)
+	return s, person, sam
+}
+
+// DC-MB11B-M1: a guest removed after the node was renamed has no copy left to open on the
+// phone that holds the app at the old name.
+func TestMailboxRenamedThenRemovedKeepsNoCopy(t *testing.T) {
+	s, person, sam := renamedGuest(t)
+	s.remove(person)
+	s.round(time.Minute)
+	if s.fetch(sam); sam.opens() {
+		t.Errorf("a round after Sam was removed, his phone holding coach at %s still opens its copy", sam.host)
+	}
+}
+
+// DC-MB11B-M1: Keep Warm turned to the owner alone after the node was renamed leaves a
+// guest no copy to open on the phone that holds the app at the old name.
+func TestMailboxRenamedThenKeepWarmOffKeepsNoCopy(t *testing.T) {
+	s, _, sam := renamedGuest(t)
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(time.Minute)
+	if s.fetch(sam); sam.opens() {
+		t.Errorf("a round after Keep Warm left guests out, Sam's phone holding coach at %s still opens its copy", sam.host)
+	}
+}
+
+// DC-MB11B-M1: a guest invited again at the node's new name has the app twice, each with
+// its own key. Removed, they have no copy left to open at either name.
+func TestMailboxRenamedThenInvitedAgainThenRemovedKeepsNoCopy(t *testing.T) {
+	s, person, sam := renamedGuest(t)
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	if code, out := claimApp(t, s.d, samDev, link.Key, app); code != 200 {
+		t.Fatalf("the claim at the new name: %d %v", code, out)
+	}
+	again := &heldAt{p: s.phone("coach", samDev, "Sam", "c3", true), host: "coach-2.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.live(mailboxPace)
+	s.fetch(sam)
+	if s.fetch(again); !again.opens() {
+		t.Fatalf("setup: Sam's app at the new name took %q", again.kind)
+	}
+	s.remove(person)
+	s.round(time.Minute)
+	for _, h := range []*heldAt{sam, again} {
+		if s.fetch(h); h.opens() {
+			t.Errorf("a round after Sam was removed, his phone still opens its copy of coach at %s", h.host)
+		}
+	}
+}
+
+// DC-MB11B-M1: once the node is renamed, the owner's phone adds the app again at the new
+// name, as a tile of its own with its own key. The old tile keeps no copy to open, and the
+// new one takes the copy.
+func TestMailboxOwnersNewTileAfterARenameEndsTheOldTilesCopy(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	old := &heldAt{p: s.phone("coach", ownerID, "Alex", "a1", true), host: "coach.tail1.ts.net"}
+	s.round(0)
+	if s.fetch(old); !old.opens() {
+		t.Fatalf("setup: the owner's phone took %q", old.kind)
+	}
+	s.rename("coach", "coach-2.tail1.ts.net", old)
+	tile := &heldAt{p: s.phone("coach", ownerID, "Alex", "a9", true), host: "coach-2.tail1.ts.net"}
+	s.live(mailboxPace)
+	if s.fetch(old); old.opens() {
+		t.Errorf("a round after the owner's phone added coach at %s, its tile at %s still opens the old copy", tile.host, old.host)
+	}
+	if s.fetch(tile); !tile.opens() || !s.current(tile.p) {
+		t.Errorf("the owner's new tile at %s took %q", tile.host, tile.kind)
+	}
+}
+
 // A removal goes at once over an off whose answer was lost: the off's wait holds back only
 // the off, so a guest removed within it holds removed after the next round.
 func TestMailboxRemovalGoesOverAFailedOffAtOnce(t *testing.T) {
