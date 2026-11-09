@@ -53,6 +53,29 @@ class MembershipTests {
         assertEquals(emptyList<Membership>(), MembershipStore(dir).memberships)
     }
 
+    /** A membership saved before the trial mark reads as no trial, and one saved with it keeps it. */
+    @Test
+    fun testAnOldMembershipIsNoTrial() {
+        val old = """{"id":"M1","controlURL":"https://controlplane.tailscale.com","networkDomain":"taildef456.ts.net","joined":true,"hostName":"ovenlight-abc123"}"""
+        assertFalse(ovenlightJSON.decodeFromString(Membership.serializer(), old).trial)
+        val trial = Membership(invite().copy(isTrial = true))
+        assertTrue(ovenlightJSON.decodeFromString(Membership.serializer(), ovenlightJSON.encodeToString(Membership.serializer(), trial)).trial)
+        val pending = """{"invite":{"control":"https://controlplane.tailscale.com","key":"k","owner":"Riley","app":"echo-board","invite":"i1","host":"echo-board.taildef456.ts.net","name":"Echo Board","to":"Sam"},"accepted":0}"""
+        assertFalse("a claim saved before the mark", ovenlightJSON.decodeFromString(PendingClaim.serializer(), pending).invite.isTrial)
+    }
+
+    /** A trial invite marks its membership, and a plain invite accepted later in the same network leaves the mark. */
+    @Test
+    fun testATrialAcceptMarksTheMembershipAndAPlainOneKeepsIt() {
+        val plain = Membership(invite())
+        assertFalse(plain.trial)
+        val trial = plain.awaiting(invite(id = "inv2").copy(isTrial = true))
+        assertTrue(trial.trial)
+        assertTrue("a new membership from a trial invite", Membership(invite().copy(isTrial = true)).trial)
+        assertTrue(trial.awaiting(invite("notes.taildef456.ts.net", id = "inv3")).trial)
+        assertTrue("the same invite again", trial.awaiting(invite(id = "inv2")).trial)
+    }
+
     @Test
     fun testJoinKeyOnlyUntilJoined() {
         var membership = Membership(invite())

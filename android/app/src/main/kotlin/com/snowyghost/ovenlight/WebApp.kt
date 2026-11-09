@@ -144,6 +144,12 @@ data class WebApp(
 }
 
 /**
+ * Whether the app is on a trial server, by its membership's mark ([Membership.trial]). After the
+ * join everything asks the app this; the join screen asks the invite.
+ */
+fun WebApp.isTrial(memberships: List<Membership>): Boolean = membershipID?.let { id -> memberships.firstOrNull { it.id == id }?.trial } == true
+
+/**
  * Folds apps found on the tailnet into the user's list: one tile per host, however the app got
  * there, and never one the user removed. A host a shared app holds stays its, as
  * [AppRegistry.addShared] keeps one membership's host from another: discovery is the one way an

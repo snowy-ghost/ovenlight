@@ -127,6 +127,22 @@ class InviteLinkTests {
         for (end in listOf(".", ",", ";", ":", "!", "?", ")", "]", "}", ").", "!)")) {
             assertEquals(end, "3f9a1c2b7e", InviteLink.parse(text = "Open this link ($connectorLink$end on your phone", allowLocalHTTP = false).invite)
             assertEquals(end, "3f9a1c2b7e", InviteLink.parse(text = "Open $universalLink$end", allowLocalHTTP = false).invite)
+            // The pool writes trial before v, which still ends the link.
+            val trial = InviteLink.parse(text = "Open ${universalLink.replace("&v=1", "&trial=1&v=1")}$end", allowLocalHTTP = false)
+            assertEquals(end, "3f9a1c2b7e", trial.invite)
+            assertTrue(end, trial.isTrial)
+        }
+    }
+
+    /** Only `trial=1` marks a trial. Unsigned, it changes words only. A link with it still parses in full. */
+    @Test
+    fun testOnlyTrialOneMarksATrial() {
+        val trial = parse(connectorLink.replace("&v=1", "&trial=1&v=1"))
+        assertTrue(trial.isTrial)
+        assertEquals(parse(connectorLink).copy(isTrial = true), trial)
+        assertTrue("the holder's, as the pool writes it", parse(universalLink.replace("&to=Sam+Lee&v=1", "&trial=1&v=1")).isTrial)
+        for (other in listOf("&trial=0&v=1", "&trial=yes&v=1", "&trial=&v=1", "&v=1")) {
+            assertFalse(other, parse(connectorLink.replace("&v=1", other)).isTrial)
         }
     }
 

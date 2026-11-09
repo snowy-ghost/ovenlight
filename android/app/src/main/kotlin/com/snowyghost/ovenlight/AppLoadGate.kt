@@ -206,6 +206,16 @@ class NodeDeadline(private val clock: TimeSource = TimeSource.Monotonic) {
 }
 
 /**
+ * A trial server's words on the join screen, from the invite's unsigned mark ([InviteLink.isTrial]),
+ * which changes words only. They name no lender and promise nothing a faked link could misuse.
+ */
+object TrialWords {
+    const val joinTitle = "Join your trial server?"
+    const val joinDetail = "It’s yours for 7 days."
+    fun friendDetail(owner: String, app: String) = "$owner shared $app with you. It runs on a 7-day trial server."
+}
+
+/**
  * Words for connection states that anyone may see. None of them names Tailscale or the tailnet,
  * so a guest, who never signs in, can be shown every one; the owner's own apps get their own
  * words for a few. Copy that asks the owner to act on their Tailscale account lives only in the
