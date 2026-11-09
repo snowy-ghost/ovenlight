@@ -319,12 +319,16 @@ class ChromeGestures(
 class PageWebView @JvmOverloads constructor(context: Context, attributes: AttributeSet? = null) : WebView(context, attributes) {
     var onOverscrollTop: (() -> Unit)? = null
 
-    /** [SystemClock.uptimeMillis] at the person's last touch on the page, if any: none while one of Ovenlight's own surfaces is over it ([OvenlightCovers]). */
+    /**
+     * [SystemClock.elapsedRealtime] at the person's last touch on the page, if any: none while one of
+     * Ovenlight's own surfaces is over it ([OvenlightCovers]). Elapsed time runs on while the phone
+     * sleeps, so a touch before it slept is old once it wakes; compare it only with that clock.
+     */
     var lastTouch: Long? = null
         private set
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!OvenlightCovers.up) lastTouch = SystemClock.uptimeMillis()
+        if (!OvenlightCovers.up) lastTouch = SystemClock.elapsedRealtime()
         return super.dispatchTouchEvent(event)
     }
 

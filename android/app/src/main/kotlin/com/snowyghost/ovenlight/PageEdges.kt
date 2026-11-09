@@ -388,7 +388,7 @@ class PageEdges(
      * opens as for any site. An explicit package needs no `<queries>` entry.
      */
     private fun openInClaude(url: URI, tapped: Boolean): Boolean = NavigationPolicy.opensInClaude(url) &&
-        handsToClaude(tapped, mayRaise, (view as? PageWebView)?.lastTouch, SystemClock.uptimeMillis()) &&
+        handsToClaude(tapped, mayRaise, (view as? PageWebView)?.lastTouch, SystemClock.elapsedRealtime()) &&
         context.startOrFalse(
             Intent(Intent.ACTION_VIEW, url.toString().toUri()).setPackage(CLAUDE_PACKAGE).addCategory(Intent.CATEGORY_BROWSABLE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -1158,7 +1158,7 @@ internal fun goAheadCounts(focused: Boolean, sinceMillis: Long, nowMillis: Long)
 
 /**
  * Whether a link for Claude goes to Claude's app: the navigation was [tapped] (a script's click
- * counts as one), the person touched the page ([PageWebView.lastTouch], uptime) under
+ * counts as one), the person touched the page ([PageWebView.lastTouch], elapsed realtime) under
  * [AppPage.TOUCH_WINDOW_MILLIS] ago, and the page is [onTop] ([PageEdges.mayRaise]).
  */
 internal fun handsToClaude(tapped: Boolean, onTop: Boolean, lastTouch: Long?, now: Long): Boolean =

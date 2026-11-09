@@ -1115,7 +1115,7 @@ class AppPage(
         val node = node ?: return
         if (keepWarm?.hasCopy != true || mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
         liveCheck?.cancel()
-        val back = SystemClock.uptimeMillis()
+        val back = SystemClock.elapsedRealtime()
         liveCheck = scope.launch {
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
@@ -1161,7 +1161,7 @@ class AppPage(
      * own requests pass without a word, such as a read an app sends as a POST.
      */
     private suspend fun refused() {
-        val touched = view.lastTouch?.let { SystemClock.uptimeMillis() - it < TOUCH_WINDOW_MILLIS } == true
+        val touched = view.lastTouch?.let { SystemClock.elapsedRealtime() - it < TOUCH_WINDOW_MILLIS } == true
         if (!touched && !isActing(view)) return
         mutableRefusedWrites.value += 1
     }
