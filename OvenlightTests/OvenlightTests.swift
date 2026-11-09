@@ -100,6 +100,140 @@ final class NavigationPolicyTests: XCTestCase {
                                 controlHosts: InviteLink.tailscalePagesCantOpenHosts)
     }
 
+    /// Not Claude's composer: another scheme, host, port, user or path.
+    private static let notComposer = ["http://claude.ai/new?q=x", "https://claude.ai.evil.com/new?q=x", "https://claude.ai:444/new?q=x",
+                                      "https://user@claude.ai/new?q=x", "https://claude.ai/new/x", "https://claude.ai/new/", "https://claude.ai/",
+                                      "https://evil.com/new?q=x", "https://www.claude.ai/new?q=x", "claude://new?q=x"]
+
+    /// Fix with Claude's link opens in Claude's own app: only Claude's new chat, by its exact
+    /// host and path.
+    func testOnlyClaudesComposerOpensInClaude() {
+        XCTAssertTrue(NavigationPolicy.isClaudeComposer(URL(string: "https://claude.ai/new?q=x")!))
+        XCTAssertTrue(NavigationPolicy.isClaudeComposer(URL(string: "https://claude.ai/new")!))
+        for text in Self.notComposer {
+            XCTAssertFalse(NavigationPolicy.isClaudeComposer(URL(string: text)!), text)
+        }
+    }
+
+    /// Claude's Add custom connector for a box's MCP address, escaped as the bridge escapes it
+    /// (encodeURIComponent, site/connect.js 67).
+    private static func connectorAdd(_ box: String = "https://box.example.ts.net/mcp/123456",
+                                     base: String = "https://claude.ai/customize/connectors",
+                                     query: String = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=") -> String {
+        base + "?" + query + box.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "-_.!~*'()").union(.alphanumerics))!
+    }
+
+    /// Not a box's Add custom connector: another scheme, host, port, user, path or query, or an
+    /// address no box could have (more in `boxConnectorURLs`).
+    private static let notConnectorAdd = [
+        connectorAdd(base: "http://claude.ai/customize/connectors"), connectorAdd(base: "https://claude.ai.evil.com/customize/connectors"),
+        connectorAdd(base: "https://claude.ai:444/customize/connectors"), connectorAdd(base: "https://user@claude.ai/customize/connectors"),
+        connectorAdd(base: "https://claude.ai/customize/connectors/x"), connectorAdd() + "#x",
+        connectorAdd(query: "modal=other&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "step=1&modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Ovenlight&x=1&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Evil&connectorUrl="),
+        connectorAdd(query: "mod%61l=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Ovenl%69ght&connectorUrl="),
+        connectorAdd(query: "modal=add-custom-connector&connectorName=Ovenlight&connector%55rl="),
+        "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight",
+        "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&url=https%3A%2F%2Fbox.example.ts.net%2Fmcp",
+    ]
+
+    /// connector/box_signin_test.go's TestBoxConnectorURL table, in its order: the addresses the
+    /// box and /connect take are the ones the phones hand to Claude's app.
+    private static let boxConnectorURLs: [(String, Bool)] = [
+        ("https://claude1.tail1234.ts.net/mcp", true),
+        ("https://claude1.tail1234.ts.net/mcp/123456", true),
+        ("https://box.example.ts.net/mcp/k7q2_ab-c", true),
+        ("https://Claude1.Tail1234.TS.NET/mcp/123456", true),
+        ("HTTPS://claude1.tail1234.ts.net/mcp", false),
+        ("Https://claude1.tail1234.ts.net/mcp", false),
+        ("http://claude1.tail1234.ts.net/mcp", false),
+        ("https:claude1.tail1234.ts.net/mcp", false),
+        ("https:///mcp", false),
+        ("https://claude1.tail1234.ts.net:443/mcp", false),
+        ("https://claude1.tail1234.ts.net:8443/mcp", false),
+        ("https://claude1.tail1234.ts.net:/mcp", false),
+        ("https://user@claude1.tail1234.ts.net/mcp", false),
+        ("https://u:p@claude1.tail1234.ts.net/mcp", false),
+        ("https://ts.net/mcp", false),
+        ("https://.ts.net/mcp", false),
+        ("https://-x.tail1234.ts.net/mcp", false),
+        ("https://x-.tail1234.ts.net/mcp", false),
+        ("https://a..ts.net/mcp", false),
+        ("https://claude1.tail1234.ts.net.evil.com/mcp", false),
+        ("https://evil.example/mcp", false),
+        ("https://claude1.tail1234.ts.net", false),
+        ("https://claude1.tail1234.ts.net/", false),
+        ("https://claude1.tail1234.ts.net/mcpx", false),
+        ("https://claude1.tail1234.ts.net/MCP", false),
+        ("https://claude1.tail1234.ts.net/mcp/", false),
+        ("https://claude1.tail1234.ts.net/mcp/123456/", false),
+        ("https://claude1.tail1234.ts.net/mcp/a/b", false),
+        ("https://claude1.tail1234.ts.net/mcp/%31%32", false),
+        ("https://claude1.tail1234.ts.net/mcp/%2e%2e", false),
+        ("https://claude1.tail1234.ts.net/mcp/.", false),
+        ("https://claude1.tail1234.ts.net/mcp/..", false),
+        ("https://claude1.tail1234.ts.net/mcp/../x", false),
+        ("https://claude1.tail1234.ts.net/mcp?x=1", false),
+        ("https://claude1.tail1234.ts.net/mcp?", false),
+        ("https://claude1.tail1234.ts.net/mcp#x", false),
+        ("https://claude1.tail1234.ts.net/mcp#", false),
+        (" https://claude1.tail1234.ts.net/mcp", false),
+        ("https://claude1.tail1234.ts.net/mcp\n", false),
+        ("", false),
+    ]
+
+    /// The phones' own cases beside the box table, the same on both phones, none taken: a
+    /// connectorUrl value as the link carries it, escaped twice to leave the host or path once
+    /// undone, an empty label, a query or fragment, or an escaped line break.
+    private static let phoneOnlyConnectorURLs = [
+        "https%3A%2F%2Fevil.com%2523.ts.net%2Fmcp", "https%3A%2F%2Fevil.com%2540.ts.net%2Fmcp",
+        "https%3A%2F%2Fevil.com%252F.ts.net%2Fmcp", "https%3A%2F%2Fevil.com%253F.ts.net%2Fmcp",
+        "https%3A%2F%2Fevil.com%255C.ts.net%2Fmcp", "https%3A%2F%2F.ts.net%2Fmcp",
+        "https%3A%2F%2Fbox.example.ts.net%2Fmcp%3Fx%3D1", "https%3A%2F%2Fbox.example.ts.net%2Fmcp%23x",
+        "https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456%0A",
+    ]
+
+    func testOnlyOurConnectorAddOpensInClaude() {
+        // connector/box_signin.go line 44, as written.
+        XCTAssertEqual(NavigationPolicy.boxConnectorURLPattern, #"^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$"#)
+        XCTAssertEqual(Self.boxConnectorURLs.count, 40)
+        for (box, takes) in Self.boxConnectorURLs {
+            XCTAssertEqual(NavigationPolicy.isClaudeConnectorAdd(URL(string: Self.connectorAdd(box))!), takes, box.debugDescription)
+        }
+        let phoneOnly = Self.phoneOnlyConnectorURLs.map { Self.connectorAdd("", query: "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + $0) }
+        for text in Self.notConnectorAdd + phoneOnly {
+            XCTAssertFalse(NavigationPolicy.isClaudeConnectorAdd(URL(string: text)!), text)
+        }
+    }
+
+    /// A link goes to Claude's own app only on the person's tap within 10 seconds of their touch
+    /// on the page, with the page on top (the call site: `testOnlyATouchedTapHandsToClaude`).
+    func testOnlyAFreshTouchOnTopHandsToClaude() {
+        let now = Date.now, link = URL(string: Self.connectorAdd())!
+        func hands(_ url: URL = link, tapped: Bool = true, touched: TimeInterval, onTop: Bool = true) -> Bool {
+            NavigationPolicy.handsToClaude(url: url, tapped: tapped, lastTouch: now - touched, now: now, onTop: onTop)
+        }
+        XCTAssertTrue(hands(touched: 9.9))
+        XCTAssertFalse(hands(touched: 10))
+        XCTAssertFalse(hands(touched: -60), "a touch the clock now puts in the future, set back since")
+        XCTAssertFalse(hands(tapped: false, touched: 1))
+        XCTAssertFalse(hands(touched: 1, onTop: false))
+        XCTAssertFalse(hands(URL(string: "https://example.com/new?q=x")!, touched: 1))
+    }
+
+    func testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
+        for text in ["https://claude.ai/new?q=x", "https://claude.ai/new", Self.connectorAdd()] {
+            XCTAssertTrue(NavigationPolicy.opensInClaude(URL(string: text)!), text)
+        }
+        for text in Self.notComposer + Self.notConnectorAdd {
+            XCTAssertFalse(NavigationPolicy.opensInClaude(URL(string: text)!), text)
+        }
+    }
+
     func testTheAppsOwnOriginStaysInApp() {
         XCTAssertEqual(decide("https://alex-mac.example.ts.net/cards"), .allow)
         XCTAssertEqual(decide("https://Alex-Mac.example.ts.net.:443/cards"), .allow)
@@ -456,6 +590,10 @@ final class PageOverSheetsTests: XCTestCase {
         for _ in 0..<100 where top.presentedViewController == nil { try await Task.sleep(for: .milliseconds(50)) }
         let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, "and the same ask opens once it finishes")
         await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
+        // Its close starts clears of its own, finished here so none is left under way.
+        XCTAssertGreaterThan(finish.count, 1, "the Safari view's close started no clear")
+        finish.dropFirst().forEach { $0() }
+        XCTAssertTrue(SafariData.isClean, "a clear left under way")
     }
 
     /// A page's alert, confirm and prompt name the frame of another site that raised them, as
@@ -520,6 +658,66 @@ final class PageOverSheetsTests: XCTestCase {
         let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask for a script's call links")
         XCTAssertEqual(ask.title, "Open in Another App?")
         ask.dismiss(animated: false)
+    }
+
+    /// A link for Claude goes to Claude's app only on a tap within 10 seconds of the person's
+    /// touch on the page, with the page on top: anything else takes the Safari view. No other
+    /// website opens while iOS answers, and where Claude's app isn't there the Safari view opens.
+    func testOnlyATouchedTapHandsToClaude() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let webView = try XCTUnwrap(coordinator.webView)
+        let link = URL(string: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp")!
+        let site = URL(string: "https://example.com/")!
+        var asked: [URL] = [], answers: [@MainActor (Bool) -> Void] = []
+        let saved = WebCoordinator.openInApp
+        WebCoordinator.openInApp = { url, answer in asked.append(url); answers.append(answer) }
+        let savedClear = SafariData.clearData
+        SafariData.clearData = { $0() }
+        defer { WebCoordinator.openInApp = saved; SafariData.clearData = savedClear }
+        // A touch on the page, through the watcher on its web view.
+        let touch = { webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first?.touchesBegan([], with: UIEvent()) }
+        func open(_ url: URL, tapped: Bool) {
+            coordinator.dialogs = PageDialogs()
+            coordinator.openExternally(url, tapped: tapped)
+        }
+        func safariView(_ why: String) async throws {
+            for _ in 0..<100 where !(top.presentedViewController is SFSafariViewController) { try await Task.sleep(for: .milliseconds(50)) }
+            let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, why)
+            await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+
+        touch()
+        XCTAssertGreaterThan(coordinator.lastTouch, .now - 1, "the touch didn't reach the page")
+        open(link, tapped: false)
+        try await safariView("a script's trip after a touch: the Safari view")
+        coordinator.lastTouch = .now - 11
+        open(link, tapped: true)
+        try await safariView("a tap with a stale touch: the Safari view")
+        touch()
+        let sheet = UIViewController()
+        top.present(sheet, animated: false)
+        open(link, tapped: true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(sheet.presentedViewController, "the page's Safari view went over the sheet")
+        await withCheckedContinuation { done in sheet.dismiss(animated: false) { done.resume() } }
+        XCTAssertEqual(asked, [], "Claude's app asked without a fresh touch on top")
+
+        touch()
+        open(link, tapped: true)
+        XCTAssertEqual(asked, [link], "a touched tap on top: Claude's app")
+        open(site, tapped: true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(top.presentedViewController, "another website opened while iOS answered")
+        try XCTUnwrap(answers.first, "Claude's app wasn't asked")(false)
+        try await safariView("Claude's app not there: the Safari view")
+        touch()
+        open(link, tapped: true)
+        XCTAssertEqual(asked, [link, link], "the answer let the next link through")
+        XCTAssertEqual(answers.count, 2, "the next link didn't ask Claude's app")
+        try XCTUnwrap(answers.dropFirst().first)(true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(top.presentedViewController, "Claude's app opened, and a Safari view too")
     }
 }
 
@@ -1142,6 +1340,8 @@ final class SafariPathsTests: XCTestCase {
         "PilotLightStore.swift: if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
         "WebViewPool.swift: let answer = pageAnswer(fallback: false) { open in if open { UIApplication.shared.open(url) } }": "another app: http and https go to SafariController",
         "WebViewPool.swift: if isOnTop { UIApplication.shared.open(url) }": "a call: http and https go to SafariController",
+        "WebViewPool.swift: UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in answer(opened) }":
+            "Claude's own app, by universal link only: where it isn't installed, the page goes to SafariController",
         "Support.swift: @Environment(\\.openURL) private var openURL": "mailto, below",
         "Support.swift: openURL(url)": "a mailto link, for Mail",
         "LauncherView.swift: Link(destination: AppLinks.writeReview) {": "the App Store app",
@@ -1474,8 +1674,14 @@ final class DownloadPolicyTests: XCTestCase {
 
 final class UserAgentTests: XCTestCase {
     func testEndsWithOvenlightAndItsVersion() {
-        XCTAssertEqual(WebViewPool.userAgentName(after: "Mobile/15E148", version: "1.2"), "Mobile/15E148 Ovenlight/1.2")
-        XCTAssertEqual(WebViewPool.userAgentName(after: nil, version: "1.2"), "Ovenlight/1.2")
+        XCTAssertEqual(WebViewPool.userAgentName(after: "Mobile/15E148", version: "1.2"), "Mobile/15E148 OvenlightClaude/1 Ovenlight/1.2")
+        XCTAssertEqual(WebViewPool.userAgentName(after: nil, version: "1.2"), "OvenlightClaude/1 Ovenlight/1.2")
+    }
+
+    /// A page offers Claude's links only to an app that opens them in Claude's own app.
+    func testTheUserAgentCarriesTheClaudeHandOff() {
+        let words = WebViewPool.userAgentName(after: "Mobile/15E148", version: "1.2").split(separator: " ")
+        XCTAssertTrue(words.contains("OvenlightClaude/1"), words.joined(separator: " "))
     }
 
     /// What a page sees, as Ovenlight's views are configured.
@@ -1489,7 +1695,7 @@ final class UserAgentTests: XCTestCase {
         let agent = try XCTUnwrap(result as? String)
         let version = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         XCTAssertTrue(agent.hasPrefix("Mozilla/5.0 (iPhone;"), agent)
-        let ending = #" Mobile/\S+ Ovenlight/"# + NSRegularExpression.escapedPattern(for: version) + "$"
+        let ending = #" Mobile/\S+ OvenlightClaude/1 Ovenlight/"# + NSRegularExpression.escapedPattern(for: version) + "$"
         XCTAssertNotNil(agent.range(of: ending, options: .regularExpression), agent)
     }
 }
@@ -1692,6 +1898,41 @@ final class StatusBarSideTests: XCTestCase {
 }
 
 final class StatusBarTintTests: XCTestCase {
+    /// The band above a page with no theme color takes the page's background, in light and
+    /// dark: WebKit reports a transparent view's under-page color as its own default.
+    @MainActor
+    func testTheBandTakesThePagesBackgroundWithoutAThemeColor() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail7band.example.net/")!)
+            let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIViewController()
+            webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            window.rootViewController?.view.addSubview(webView)
+            window.isHidden = false
+            defer {
+                window.isHidden = true
+                WebViewPool.shared.discard(app.id)
+            }
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<style>body{background:#faf5ee}</style><p>Notes</p>")
+            func loaded() async -> Bool { (try? await webView.evaluateJavaScript("document.readyState") as? String) == "complete" }
+            for _ in 0..<100 where !(await loaded()) { try await Task.sleep(for: .milliseconds(100)) }
+            let ready = await loaded()
+            XCTAssertTrue(ready, "the page didn't load")
+            func hex() -> String? {
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                guard let color = coordinator.underPageColor?.resolvedColor(with: window.traitCollection),
+                      color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+                return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+            }
+            for _ in 0..<20 where hex() != "#faf5ee" { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(), "#faf5ee", "\(style == .dark ? "dark" : "light")")
+            XCTAssertEqual(coordinator.headerColor, coordinator.underPageColor, "the band's color with no theme color")
+        }
+    }
+
     /// A wide-gamut header color, past sRGB's range, is still remembered for the next launch.
     func testAWideGamutHeaderIsRemembered() {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
@@ -2436,6 +2677,47 @@ final class MembershipStoreLoadTests: XCTestCase {
         fresh.upsert(Membership(invite: invite))
         XCTAssertEqual(MembershipStore(directory: dir).memberships.count, 1)
         XCTAssertTrue(fresh.readInFull)
+    }
+
+    /// A membership and its waiting claim saved before trials read as no trial.
+    func testAnOldMembershipIsNoTrial() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"""
+            [{"id":"old","controlURL":"https://c.example","networkDomain":"tail1.ts.net","joined":true,"hostName":"ovenlight-x",
+              "pendingClaims":[{"accepted":0,"invite":{"control":"https://c.example","key":"k","owner":"Riley","app":"notes",
+              "invite":"i1","host":"notes.tail1.ts.net","name":"Notes","to":""}}]}]
+            """#.utf8).write(to: dir.appendingPathComponent("memberships.json"))
+        let store = MembershipStore(directory: dir)
+        let old = try XCTUnwrap(store["old"])
+        XCTAssertFalse(old.trial)
+        XCTAssertEqual(old.pendingClaims.map(\.invite.isTrial), [false], "the claim reads too, as no trial")
+    }
+
+    /// A trial invite marks its network's membership, one already there too, and a later plain
+    /// invite to the same network leaves it marked, after a relaunch as well.
+    @MainActor
+    func testATrialAcceptMarksTheMembershipAndAPlainOneKeepsIt() async throws {
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let control = URL(string: "http://127.0.0.1:9")!
+        func invite(_ app: String, to: String, trial: Bool? = nil) -> InviteLink {
+            InviteLink(control: control, key: "tskey-\(app)", owner: "Riley", app: app, invite: UUID().uuidString,
+                       host: "\(app).tail7trial.example.net", name: app, to: to, trial: trial)
+        }
+        let first = invite("notes", to: "Sam"), trial = invite("box", to: "", trial: true), later = invite("chores", to: "Sam")
+        await guests.accept(first)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        XCTAssertEqual(MembershipStore()[membershipID]?.trial, false)
+        await guests.accept(trial)
+        XCTAssertEqual(guests.membershipID(for: trial.invite), membershipID, "the same network's membership")
+        XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the trial invite didn't mark it")
+        await guests.accept(later)
+        XCTAssertEqual(MembershipStore()[membershipID]?.trial, true, "the plain invite cleared the mark")
+        for invite in [first, trial, later] { await guests.cancel(invite.invite) }
+        await NodeManager.shared.removeGuest(membershipID)
     }
 
     func testAMembershipItCantReadIsKeptAndHoldsBackCleanup() throws {

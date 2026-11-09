@@ -79,7 +79,11 @@ final class WebViewPool: ObservableObject {
         // Short pages still rubber-band, so pulling down at the top can bring the chrome back.
         view.scrollView.alwaysBounceVertical = true
         view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.isOpaque = false
+        // Opaque, so WebKit reports the page's own background as its under-page color, which
+        // colors the band above it where the page names no theme color. A transparent view
+        // reports WebKit's default whatever the page paints. Nothing shows through it: the
+        // placeholder and covers sit over it.
+        view.isOpaque = true
         view.backgroundColor = .systemBackground
         #if DEBUG
         view.isInspectable = true
@@ -175,9 +179,11 @@ final class WebViewPool: ObservableObject {
 
     /// The end of every app view's user agent, so a page can tell it runs in Ovenlight.
     /// WebKit's own name (`Mobile/...`) stays before it, so pages still see mobile Safari.
+    /// `OvenlightClaude/1` tells a page that a tap on Claude's links opens Claude's own app
+    /// (`NavigationPolicy.opensInClaude`).
     nonisolated static func userAgentName(after webKitName: String?,
                                           version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) -> String {
-        [webKitName, "Ovenlight/\(version ?? "?")"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        [webKitName, "OvenlightClaude/1", "Ovenlight/\(version ?? "?")"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// Ends every microphone and camera stream, on screen or not, so none runs under the lock.
@@ -422,8 +428,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// load of Ovenlight's own makes it moot (see `didFinish`).
     private var givenUp: WKNavigation?
     /// When the person last touched the page, for telling their changes from the page's own
-    /// requests (see `refused`).
-    private var lastTouch = Date.distantPast
+    /// requests (see `refused`) and their taps from a script's (`handsToClaude`). Only
+    /// `TouchWatcher` sets it, and a test.
+    var lastTouch = Date.distantPast
     /// This opening's missing or old copy is counted already (see `CopyMisses`).
     private var missCounted = false
     /// Navigations started and not yet ended, and those that were under way when Ovenlight
@@ -1470,7 +1477,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             decisionHandler(.allow)
         case .openExternally(let external):
             decisionHandler(.cancel)
-            openExternally(external)
+            openExternally(external, tapped: Self.isTap(action, submit: true))
         case .refuse:
             Self.log.info("\(self.app.host, privacy: .private(mask: .hash)): refused a \(url.scheme ?? "schemeless", privacy: .public) link")
             decisionHandler(.cancel)
@@ -1802,7 +1809,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         case .allow, .refuse:
             break
         case .openExternally(let external):
-            openExternally(external)
+            openExternally(external, tapped: Self.isTap(action, submit: true))
         }
         return nil
     }
@@ -2128,26 +2135,42 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// ask of Ovenlight's for something it did. Only ever over the page itself.
     private weak var pageDialog: UIAlertController?
 
+    /// Claude's own app being asked to open a link (`handsToClaude`): no other website opens
+    /// until iOS answers.
+    private var openingClaude = false
+    /// Opens a link in the app that claims it, by universal link only, and answers whether one
+    /// did. A test swaps it to see which way a link went.
+    static var openInApp: @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void = { url, answer in
+        UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in answer(opened) }
+    }
+
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
     /// kept off screen: a page's script can fake a link tap, and Safari would open over
     /// another app.
-    func openExternally(_ url: URL) {
+    /// `tapped`: a link tapped or a form submitted in the main frame (`isTap`), or the redirect
+    /// that answers one.
+    func openExternally(_ url: URL, tapped: Bool = false) {
         guard isOnScreen else { return }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A page that kept leaving for another site brought a new Safari view the moment
             // the last one closed. None opens once the person stops the page's dialogs. One opens
             // only on browser data cleared since Ovenlight's other Safari views, the sign-in's
             // included (`SafariData`), and waits for it as the page's one raised.
-            guard !dialogs.stopped, raised == nil else { return }
+            guard !dialogs.stopped, raised == nil, !openingClaude else { return }
             presentPageSheet(ask: "Open Another Website?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
                              goAhead: "Open") { [weak self] in
                 guard let self else { return }
-                let safari = safariView(for: url)
-                raised = safari
-                SafariData.whenClean { [weak self] clean in
+                // Decided as it goes ahead: the ask's Open earns no touch of its own (it never
+                // reaches `TouchWatcher`), so the page's touch must still be fresh by then.
+                guard NavigationPolicy.handsToClaude(url: url, tapped: tapped, lastTouch: lastTouch, now: .now, onTop: isOnTop)
+                else { return showSafariView(for: url) }
+                // Claude's own app, where it's installed. Without it iOS answers false, and the
+                // Safari view opens as for any site, counted once with the page's dialogs.
+                openingClaude = true
+                Self.openInApp(url) { [weak self] opened in
                     guard let self else { return }
-                    guard clean, !dialogs.stopped else { return dialogs.closed() }
-                    present(safari) { [weak self] in self?.dialogs.closed() }
+                    openingClaude = false
+                    if opened || !isOnScreen { dialogs.closed() } else { showSafariView(for: url) }
                 }
             }
         } else if NavigationPolicy.asksBeforeOpening(url) {
@@ -2233,6 +2256,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard nodeCovered, !oldValue else { return }
             pageDialog?.dismiss(animated: true)
             webView?.closeAllMediaPresentations(completionHandler: nil)
+        }
+    }
+
+    /// The Safari view for a link, as the page's one raised, once browser data is cleared
+    /// (`SafariData`). Its close is marked in the run of the page's dialogs.
+    private func showSafariView(for url: URL) {
+        let safari = safariView(for: url)
+        raised = safari
+        SafariData.whenClean { [weak self] clean in
+            guard let self else { return }
+            guard clean, !dialogs.stopped else { return dialogs.closed() }
+            present(safari) { [weak self] in self?.dialogs.closed() }
         }
     }
 

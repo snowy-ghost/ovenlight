@@ -48,6 +48,9 @@ struct WebApp: Codable, Identifiable, Hashable {
     /// Shared with this iPhone by someone else, as a guest.
     var isShared: Bool { membershipID != nil }
 
+    /// Shared from a trial server (`Membership.trial`). What that may change: `InviteLink.trial`.
+    @MainActor var isTrial: Bool { membershipID.flatMap { NodeManager.shared.memberships[$0] }?.trial == true }
+
     var isStarter: Bool { starterExpires != nil }
 
     /// Served by an Ovenlight connector, which answers feedback and whoami.
@@ -282,6 +285,51 @@ enum NavigationPolicy {
         if b[..<6] == [0, 0x64, 0xff, 0x9b, 0, 1] { return true }
         // fc00::/7 (with Tailscale's fd7a:115c:a1e0::/48) and fe80::/10.
         return b[0] & 0xfe == 0xfc || b[0] == 0xfe && b[1] & 0xc0 == 0x80
+    }
+
+    /// Claude's new chat, `https://claude.ai/new`, where Fix with Claude sends its message: a tap
+    /// opens it in Claude's own app where it's installed (`WebCoordinator.openExternally`), which
+    /// only fills the composer. That host and path exactly, with no port or user.
+    static func isClaudeComposer(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "claude.ai" && url.port == nil && url.user == nil && url.password == nil
+            && url.path(percentEncoded: true) == "/new"
+    }
+
+    /// Claude's Add custom connector, prefilled with a box's MCP address, as a box's Add to Claude
+    /// answers its tap: opened in Claude's own app the same way, where the person still taps Add.
+    /// Only that path, with exactly `modal=add-custom-connector`, `connectorName=Ovenlight` and a
+    /// `connectorUrl`, each once and nothing else, as written, and only an address
+    /// `boxConnectorURLPattern` takes whole once its escapes are undone, once.
+    static func isClaudeConnectorAdd(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host == "claude.ai", url.port == nil, url.user == nil, url.password == nil,
+              url.path(percentEncoded: true) == "/customize/connectors", url.fragment == nil,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems,
+              items.count == 3, Set(items.map(\.name)).count == 3 else { return false }
+        let value = { (name: String) in items.first { $0.name == name }?.value }
+        guard value("modal") == "add-custom-connector", value("connectorName") == "Ovenlight",
+              let box = value("connectorUrl")?.removingPercentEncoding else { return false }
+        // The whole text: ICU's `$` also matches before a final line break, and Go's doesn't.
+        let whole = NSRange(box.startIndex..., in: box)
+        return boxConnectorURL.firstMatch(in: box, options: .anchored, range: whole)?.range == whole
+    }
+
+    /// A box's connector address, character for character the pattern the box and /connect
+    /// check it with (connector/box_signin.go's `boxConnectorURL`, site/connect.js's `BOX_URL`).
+    static let boxConnectorURLPattern = #"^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$"#
+    private static let boxConnectorURL = try! NSRegularExpression(pattern: boxConnectorURLPattern)
+
+    /// What a tap hands to Claude's own app (`WebCoordinator.openExternally`).
+    static func opensInClaude(_ url: URL) -> Bool { isClaudeComposer(url) || isClaudeConnectorAdd(url) }
+
+    /// Whether `openExternally` hands a link to Claude's own app (`opensInClaude`): only the
+    /// person's tap (`tapped`), within 10 seconds of their last touch on the page, as for "Not
+    /// saved", with the page on top. A touch only counts on the page itself (`TouchWatcher` sits
+    /// on its web view), and under Ovenlight's own sheet the page isn't on top. Anything else
+    /// goes to the Safari view, with its asks. A touch the clock puts in the future, set back
+    /// since, is no touch.
+    static func handsToClaude(url: URL, tapped: Bool, lastTouch: Date, now: Date, onTop: Bool) -> Bool {
+        let age = now.timeIntervalSince(lastTouch)
+        return tapped && onTop && 0 <= age && age < 10 && opensInClaude(url)
     }
 
     /// localhost and its subdomains, which no app host is.

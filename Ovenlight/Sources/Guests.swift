@@ -513,6 +513,7 @@ final class GuestManager: ObservableObject {
         }
         // An existing membership keeps its names until this invite's claim succeeds.
         var membership = self.membership(for: invite) ?? Membership(invite: invite)
+        membership.trial = membership.trial || invite.isTrial
         if !membership.pendingClaims.contains(where: { $0.invite.invite == invite.invite }) {
             membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now, name: name))
         }
