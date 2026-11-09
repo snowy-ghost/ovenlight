@@ -32,6 +32,50 @@ class NavigationPolicyTests {
 
     private val box = URLEncoder.encode("https://box.example.ts.net/mcp/123456", "UTF-8")
 
+    /** The box's TestBoxConnectorURL cases (connector/box_signin_test.go), in its order: a connectorUrl, and whether a box could have it. The iPhone runs the same table. */
+    private val boxConnectorURLs = listOf(
+        "https://claude1.tail1234.ts.net/mcp" to true,
+        "https://claude1.tail1234.ts.net/mcp/123456" to true,
+        "https://box.example.ts.net/mcp/k7q2_ab-c" to true,
+        "https://Claude1.Tail1234.TS.NET/mcp/123456" to true,
+        "HTTPS://claude1.tail1234.ts.net/mcp" to false,
+        "Https://claude1.tail1234.ts.net/mcp" to false,
+        "http://claude1.tail1234.ts.net/mcp" to false,
+        "https:claude1.tail1234.ts.net/mcp" to false,
+        "https:///mcp" to false,
+        "https://claude1.tail1234.ts.net:443/mcp" to false,
+        "https://claude1.tail1234.ts.net:8443/mcp" to false,
+        "https://claude1.tail1234.ts.net:/mcp" to false,
+        "https://user@claude1.tail1234.ts.net/mcp" to false,
+        "https://u:p@claude1.tail1234.ts.net/mcp" to false,
+        "https://ts.net/mcp" to false,
+        "https://.ts.net/mcp" to false,
+        "https://-x.tail1234.ts.net/mcp" to false,
+        "https://x-.tail1234.ts.net/mcp" to false,
+        "https://a..ts.net/mcp" to false,
+        "https://claude1.tail1234.ts.net.evil.com/mcp" to false,
+        "https://evil.example/mcp" to false,
+        "https://claude1.tail1234.ts.net" to false,
+        "https://claude1.tail1234.ts.net/" to false,
+        "https://claude1.tail1234.ts.net/mcpx" to false,
+        "https://claude1.tail1234.ts.net/MCP" to false,
+        "https://claude1.tail1234.ts.net/mcp/" to false,
+        "https://claude1.tail1234.ts.net/mcp/123456/" to false,
+        "https://claude1.tail1234.ts.net/mcp/a/b" to false,
+        "https://claude1.tail1234.ts.net/mcp/%31%32" to false,
+        "https://claude1.tail1234.ts.net/mcp/%2e%2e" to false,
+        "https://claude1.tail1234.ts.net/mcp/." to false,
+        "https://claude1.tail1234.ts.net/mcp/.." to false,
+        "https://claude1.tail1234.ts.net/mcp/../x" to false,
+        "https://claude1.tail1234.ts.net/mcp?x=1" to false,
+        "https://claude1.tail1234.ts.net/mcp?" to false,
+        "https://claude1.tail1234.ts.net/mcp#x" to false,
+        "https://claude1.tail1234.ts.net/mcp#" to false,
+        " https://claude1.tail1234.ts.net/mcp" to false,
+        "https://claude1.tail1234.ts.net/mcp\n" to false,
+        "" to false,
+    )
+
     /** Links Add to Claude never hands to Claude's app: anywhere but the connectors page, any other query, any address a box couldn't have. */
     private val notOurConnectorAdd = listOf(
         connectorAdd(prefix = "http://claude.ai/customize/connectors?"), connectorAdd(prefix = "https://claude.ai.evil.com/customize/connectors?"),
@@ -44,15 +88,8 @@ class NavigationPolicyTests {
         connectorAdd(query = "modal=add-custom-connector&modal=add-custom-connector&connectorUrl=$box"),
         connectorAdd(query = "modal=add-custom-connector&connectorName=Other&connectorUrl=$box"),
         connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight"),
-        connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
-        connectorAdd("http://box.example.ts.net/mcp/123456"), connectorAdd("https://example.com/mcp/123456"),
-        connectorAdd("https://box.ts.net.evil.com/mcp/123456"), connectorAdd("https://box.example.ts.net:443/mcp/123456"),
-        connectorAdd("https://user@box.example.ts.net/mcp/123456"), connectorAdd("https://box.example.ts.net/mcpx"),
-        connectorAdd("https://box.example.ts.net/"), connectorAdd("https://box.example.ts.net/mcp/%2e%2e/admin"),
-        connectorAdd("https://box.example.ts.net/mcp/../admin"), connectorAdd("https://box.example.ts.net/mcp/123456?x=1"),
-        connectorAdd("https://box.example.ts.net/mcp/123456#x"),
         "https://claude.ai/customize/connectors",
-    )
+    ) + boxConnectorURLs.filterNot { it.second }.map { connectorAdd(it.first) }
 
     /** Fix with Claude goes to Claude's app only for Claude's own composer: https, claude.ai exactly, /new exactly, no port or user. */
     @Test
@@ -69,8 +106,16 @@ class NavigationPolicyTests {
     fun testOnlyOurConnectorAddOpensInClaude() {
         assertEquals("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456", connectorAdd())
         assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd())))
-        assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd("https://box.example.ts.net/mcp"))))
         assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector"))))
+        assertEquals(
+            "the box's own pattern text, connector/box_signin.go:44",
+            """^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$""",
+            NavigationPolicy.boxConnectorURL.pattern,
+        )
+        assertEquals(listOf(4, 36), boxConnectorURLs.partition { it.second }.toList().map { it.size })
+        for ((raw, takes) in boxConnectorURLs) {
+            assertEquals(raw, takes, NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd(raw))))
+        }
         for (text in notOurConnectorAdd) {
             assertFalse(text, NavigationPolicy.isClaudeConnectorAdd(URI(text)))
         }
