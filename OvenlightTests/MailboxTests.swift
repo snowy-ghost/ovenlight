@@ -2654,8 +2654,16 @@ final class PilotLightStoreKitTests: XCTestCase {
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
         try await refresh { !store.willAutoRenew }
         XCTAssertFalse(store.willAutoRenew, "the mail link goes to the top")
-        let removed = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
-        XCTAssertFalse(removed, "no reminder for a trial that won't renew")
+        // The app's own status listener refreshes on the same change, and can turn the flag off
+        // while the test's refresh is still finishing, before the listener's removal goes: wait
+        // for the reminder itself, with no refresh of the test's to take it.
+        func reminded() async -> Bool { await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id } }
+        for _ in 0..<50 {
+            guard await reminded() else { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let left = await reminded()
+        XCTAssertFalse(left, "no reminder for a trial that won't renew")
 
         try session.expireSubscription(productIdentifier: product)
         try await refresh { !store.isActive }
