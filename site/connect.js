@@ -15,12 +15,14 @@
   // Each idea's message is the words /try shows for it, then what Claude needs to know.
   // Spaces are %20, never +: Claude's app shows + signs as typed.
   var GUIDE = "Read the Ovenlight guide first. ";
-  var RULES = "Read the Ovenlight guide first, and keep everything on my trial server. Ovenlight already tells the app who's using it, so no sign-up or login.";
+  // The guide tells Claude the rest (no logins, data on the server), so the person's own
+  // words carry only where to build and to read it first.
+  var RULES = "Build it on my Ovenlight trial server, and read its guide first.";
   var IDEAS = {
     daily: "Make a daily question app for my friend and me, with the questions built in. Neither of us sees the other's answer until we've both replied, and it keeps our history. " + RULES,
     pick: "Make an app where my friend and I each add places to eat or movies to watch, then swipe on each other's picks and see only our matches. " + RULES,
     score: "Make a scoreboard for my friend and me. Either of us logs who won each game, and it shows our record, our streak and a line of trash talk from the winner. " + RULES,
-    else: RULES + " Make an app for my friend and me that ",
+    else: "Make an app for my friend and me on my Ovenlight trial server (read its guide first) that ",
   };
   // What's private, said once on the page.
   var PRIVATE = "Ovenlight connects Claude to your trial server through Tailscale Funnel, which gives it one address on the public internet. Its tools work only after the one-time sign-in, and they work only on your trial server.";
