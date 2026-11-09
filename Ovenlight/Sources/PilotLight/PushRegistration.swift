@@ -371,7 +371,7 @@ final class PushRegistration: NSObject, ObservableObject {
         let unread = pending.filter { $0.value.body == nil }
         guard !unread.isEmpty, let keys = read ?? PushKeys.all() else { return false }
         for (slot, _) in unread {
-            let host = String(slot.prefix { $0 != " " })
+            let host = Self.host(ofSlot: slot)
             guard let key = keys.first(where: { $0.account == PushKeys.account(host) })?.key else {
                 drop(slot)
                 continue
@@ -380,7 +380,7 @@ final class PushRegistration: NSObject, ObservableObject {
             all[slot]?.body = Self.removal(key: PushKeys.publicKey(of: key))
             pending = all
         }
-        for host in Set(unread.keys.map { String($0.prefix { $0 != " " }) }) { PushKeys.delete(host: host) }
+        for host in Set(unread.keys.map(Self.host(ofSlot:))) { PushKeys.delete(host: host) }
         return true
     }
 
@@ -392,6 +392,9 @@ final class PushRegistration: NSObject, ObservableObject {
     nonisolated static func slot(_ host: String, through membershipID: String?) -> String {
         membershipID.map { "\(host) \($0)" } ?? host
     }
+
+    /// The host a `slot` waits for.
+    nonisolated static func host(ofSlot slot: String) -> String { String(slot.prefix { $0 != " " }) }
 
     /// Sends each removal still owed, through the node that reaches its computer. One is done
     /// once the connector answers, but for its own failure (5xx) and others the owner's node
@@ -420,7 +423,7 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         guard node.state == .ready, let session = node.makeSession(timeout: 20) else { return nil }
         let task = Task {
-            let outcome = await Self.post(body, to: String(slot.prefix { $0 != " " }), session: session)
+            let outcome = await Self.post(body, to: Self.host(ofSlot: slot), session: session)
             session.finishTasksAndInvalidate()
             sending[slot] = nil
             removing.remove(slot)
@@ -535,7 +538,7 @@ final class PushRegistration: NSObject, ObservableObject {
         // A removal still waiting for its key holds back every slot at the host, which a guest
         // app added again through another membership would otherwise register under.
         guard sending[slot] == nil, pending[slot] == nil, !untrusted,
-              !pending.contains(where: { $0.value.body == nil && $0.key.prefix { $0 != " " } == host }),
+              !pending.contains(where: { $0.value.body == nil && Self.host(ofSlot: $0.key) == host }),
               let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
         let to = notifies.contains(host) ? address(for: key) : nil
         if notifies.contains(host), to == nil, binding?.secret != nil || claimDue { syncRelay(atLook: true) }
