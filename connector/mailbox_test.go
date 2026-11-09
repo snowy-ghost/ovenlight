@@ -9731,6 +9731,102 @@ func TestMailboxRenamedThenInvitedAgainThenRemovedKeepsNoCopy(t *testing.T) {
 	}
 }
 
+// DC-MB11B-M1 (seed 950197): a guest invited again at the node's new name holds the app at both
+// names. When their build at the new name finds them no copy, the round that turns the new
+// name's slot off leaves the old name's slot without one, though the phone holds a copy
+// there too.
+func TestMailboxRenamedThenInvitedAgainThenNoCopyEndsBothCopies(t *testing.T) {
+	s, person, sam := renamedGuest(t)
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	if code, out := claimApp(t, s.d, samDev, link.Key, app); code != 200 {
+		t.Fatalf("the claim at the new name: %d %v", code, out)
+	}
+	again := &heldAt{p: s.phone("coach", samDev, "Sam", "c3", true), host: "coach-2.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.live(mailboxPace)
+	if s.fetch(sam); !sam.opens() {
+		t.Fatalf("setup: Sam's app at the old name took %q", sam.kind)
+	}
+	if s.fetch(again); !again.opens() {
+		t.Fatalf("setup: Sam's app at the new name took %q", again.kind)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	for i := 0; i < 120; i++ {
+		s.tick(time.Minute)
+		if s.relay.object(slotOf(t, again.p.device)) != nil && s.manifest(again.p).Kind == mailbox.KindOff {
+			break
+		}
+	}
+	if s.fetch(again); again.opens() {
+		t.Fatalf("setup: Sam's build at the new name never turned that slot off")
+	}
+	if s.fetch(sam); sam.opens() {
+		t.Errorf("the round that turned Sam's slot at %s off left his phone holding coach at %s its copy", again.host, sam.host)
+	}
+}
+
+// DC-MB11B-M1, no rename (the class of seeds 950197 and 960520): one guest with two phones, one of whose registrations is gone (as
+// after push.json was lost, before that phone starts again), so its slot is unnamed while
+// the phone keeps its copy. The other phone's build finds the person no copy.
+func TestMailboxTwoPhonesOneUnnamedThenNoCopyEndsBothCopies(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	person := s.guest("coach", "Sam", samDev)
+	sam := &heldAt{p: s.phone("coach", samDev, "Sam", "b2", true), host: "coach.tail1.ts.net"}
+	res, err := s.d.createInvite(guestRef{Person: person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := s.d.cfg.Find("coach")
+	ipad := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nSam2", DeviceName: "sam-ipad"}
+	if code, out := claimApp(t, s.d, ipad, link.Key, app); code != 200 {
+		t.Fatalf("the second phone's claim: %d %v", code, out)
+	}
+	other := &heldAt{p: s.phone("coach", ipad, "Sam", "c3", true), host: "coach.tail1.ts.net"}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	s.live(mailboxPace)
+	if s.fetch(sam); !sam.opens() {
+		t.Fatalf("setup: Sam's first phone took %q", sam.kind)
+	}
+	if s.fetch(other); !other.opens() {
+		t.Fatalf("setup: Sam's second phone took %q", other.kind)
+	}
+	if err := s.d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.Device != samDev.DeviceID }); err != nil {
+		t.Fatal(err)
+	}
+	s.live(20 * time.Minute)
+	if got := s.d.pilot.box.ledger.Read().Slots[slotOf(t, sam.p.device)]; got.Kind != "" || got.As == "" {
+		t.Fatalf("setup: the first phone's slot isn't unnamed: %+v", got)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Sam"
+	a.mu.Unlock()
+	s.write("coach")
+	for i := 0; i < 120; i++ {
+		s.tick(time.Minute)
+		if s.relay.object(slotOf(t, other.p.device)) != nil && s.manifest(other.p).Kind == mailbox.KindOff {
+			break
+		}
+	}
+	if s.fetch(other); other.opens() {
+		t.Fatalf("setup: the second phone's build never turned its slot off")
+	}
+	if got := s.relay.object(slotOf(t, sam.p.device)); got == nil || s.manifest(sam.p).Kind != mailbox.KindOff {
+		t.Errorf("the round that turned the second phone's slot off left the first phone's unnamed slot without off (the phone keeps its copy)")
+	}
+}
+
 // DC-MB11B-M1: once the node is renamed, the owner's phone adds the app again at the new
 // name, as a tile of its own with its own key. The old tile keeps no copy to open, and the
 // new one takes the copy.
