@@ -2441,7 +2441,7 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
                 XCTAssertEqual(status.alerts, true)
                 XCTAssertEqual(status.alertsDefault, true)
-                XCTAssertTrue(PilotLightComputers.showsSleepAlert(status, covered: true))
+                XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(status)], covered: true), ["h"])
                 XCTAssertEqual(status.quiet, QuietHours(from: "23:00", to: "07:00"))
                 XCTAssertEqual(status.utcOffset, -420)
                 XCTAssertEqual(status.computer, "Studio Mac")

@@ -2539,8 +2539,8 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(quiet.computer, "Riley’s Mac")
         XCTAssertNil(try status(["computer": ""]).computer)
         // The row shows while Pilot Light is on.
-        XCTAssertTrue(PilotLightComputers.showsSleepAlert(quiet, covered: true))
-        XCTAssertFalse(PilotLightComputers.showsSleepAlert(quiet, covered: false))
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(quiet)], covered: true), ["h"])
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(quiet)], covered: false), [])
         // Rows are named only when more than one computer has one.
         let new = PilotLightStore.Computer.status(quiet)
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "c": .tooOld], covered: true), ["a"])

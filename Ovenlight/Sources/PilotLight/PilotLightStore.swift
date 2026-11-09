@@ -1131,11 +1131,10 @@ struct PilotLightComputers: View {
         return nil
     }
 
-    /// The sleep alert's row: while Pilot Light is on, for a computer that said how it's set.
-    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alerts != nil }
-    /// The computers that show the row, by admin host: with more than one, each is named.
+    /// The computers that show the sleep alert's row, by admin host: while Pilot Light is on,
+    /// each that said how it's set. With more than one, each is named.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
-        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { showsSleepAlert(status, covered: covered) } else { false } }
+        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil } else { false } }
     }
 
     /// With several computers, a header names the one it's for.
