@@ -205,8 +205,8 @@ link, which would sign the node in untagged.
 takes a Tailscale API access token, or an OAuth client (`--oauth-client-id <id>`, then
 paste its secret) with the scopes `policy_file`, `devices:core` and `auth_keys`. A
 client that also has `feature_settings:read`, which Ovenlight no longer uses, works the
-same. An OAuth client can only apply the tags it was given, and every shareable app adds
-two, so a token is simpler.
+same. Since `autogroup:admin` owns each app's two tags ([What it adds](#what-it-adds)),
+an OAuth client has to be given both tags of every shareable app, so a token is simpler.
 
 The credential is checked against the API, and refused if its tailnet has none of the
 running connector's shareable apps (with none shareable, none of its apps), then stored
