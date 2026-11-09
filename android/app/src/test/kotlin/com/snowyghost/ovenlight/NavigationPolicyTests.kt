@@ -19,9 +19,12 @@ class NavigationPolicyTests {
     private fun decide(text: String, mainFrame: Boolean = true, tapped: Boolean = false): NavigationPolicy.Decision =
         NavigationPolicy.decide(URI(text), appURL = appURL, isMainFrame = mainFrame, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
 
+    /** Whether [check] takes [text] as production reads a page's address (NavigationPolicy.pageURI), where one it can't read is refused. */
+    private fun takes(check: (URI) -> Boolean, text: String): Boolean = NavigationPolicy.pageURI(text)?.let(check) == true
+
     /** Links Fix with Claude never hands to Claude's app. */
     private val notTheComposer = listOf(
-        "http://claude.ai/new?q=x", "https://claude.ai.evil.com/new?q=x", "https://claude.ai:444/new?q=x", "https://claude.ai:443/new?q=x",
+        "http://claude.ai/new?q=x", "https://claude.ai.evil.com/new?q=x", "https://claude.ai:444/new?q=x",
         "https://user@claude.ai/new?q=x", "https://claude.ai/new/x?q=x", "https://claude.ai/?q=x", "https://www.claude.ai/new?q=x",
         "https://evil.com/new?q=x", "intent://claude.ai/new?q=x",
     )
@@ -94,10 +97,11 @@ class NavigationPolicyTests {
     /** Fix with Claude goes to Claude's app only for Claude's own composer: https, claude.ai exactly, /new exactly, no port or user. */
     @Test
     fun testOnlyClaudesComposerOpensInClaude() {
-        assertTrue(NavigationPolicy.isClaudeComposer(URI("https://claude.ai/new?q=x")))
-        assertTrue(NavigationPolicy.isClaudeComposer(URI("https://claude.ai/new")))
+        assertTrue(takes(NavigationPolicy::isClaudeComposer, "https://claude.ai/new?q=x"))
+        assertTrue(takes(NavigationPolicy::isClaudeComposer, "https://claude.ai/new"))
+        assertTrue("https's own port, which pageURI drops", takes(NavigationPolicy::isClaudeComposer, "https://claude.ai:443/new?q=x"))
         for (text in notTheComposer) {
-            assertFalse(text, NavigationPolicy.isClaudeComposer(URI(text)))
+            assertFalse(text, takes(NavigationPolicy::isClaudeComposer, text))
         }
     }
 
@@ -105,30 +109,46 @@ class NavigationPolicyTests {
     @Test
     fun testOnlyOurConnectorAddOpensInClaude() {
         assertEquals("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456", connectorAdd())
-        assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd())))
-        assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector"))))
+        assertTrue(takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd()))
+        assertTrue(takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector")))
         assertEquals(
             "the box's own pattern text, connector/box_signin.go:44",
             """^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[Tt][Ss]\.[Nn][Ee][Tt]\/mcp(?:\/[A-Za-z0-9_-]+)?$""",
             NavigationPolicy.boxConnectorURL.pattern,
         )
         assertEquals(listOf(4, 36), boxConnectorURLs.partition { it.second }.toList().map { it.size })
-        for ((raw, takes) in boxConnectorURLs) {
-            assertEquals(raw, takes, NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd(raw))))
+        for ((raw, passes) in boxConnectorURLs) {
+            assertEquals(raw, passes, takes(NavigationPolicy::isClaudeConnectorAdd, connectorAdd(raw)))
         }
         for (text in notOurConnectorAdd) {
-            assertFalse(text, NavigationPolicy.isClaudeConnectorAdd(URI(text)))
+            assertFalse(text, takes(NavigationPolicy::isClaudeConnectorAdd, text))
         }
     }
 
     /** One question for the hand-off to Claude's app: the composer or our connector add, and nothing either refuses. */
     @Test
     fun testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
-        assertTrue(NavigationPolicy.opensInClaude(URI("https://claude.ai/new?q=x")))
-        assertTrue(NavigationPolicy.opensInClaude(URI(connectorAdd())))
+        assertTrue(takes(NavigationPolicy::opensInClaude, "https://claude.ai/new?q=x"))
+        assertTrue(takes(NavigationPolicy::opensInClaude, connectorAdd()))
         for (text in notTheComposer + notOurConnectorAdd) {
-            assertFalse(text, NavigationPolicy.opensInClaude(URI(text)))
+            assertFalse(text, takes(NavigationPolicy::opensInClaude, text))
         }
+    }
+
+    /**
+     * A link for Claude goes to Claude's app only on a tapped navigation (a redirect, or a POST's,
+     * carries no gesture and counts on the touch alone), the person's own touch on the page under
+     * 10 s old, and the page on top (PageEdges.mayRaise). Anything else takes the tab, with its asks.
+     */
+    @Test
+    fun testOnlyAFreshTouchOnTopHandsToClaude() {
+        val touch = 50_000L
+        assertTrue("a tap on Add to Claude", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 300))
+        assertTrue("a box page's form POST, then its redirect", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 9_999))
+        assertFalse("a script's click with no touch", handsToClaude(tapped = true, onTop = true, lastTouch = null, now = touch))
+        assertFalse("a script's timer after a touch", handsToClaude(tapped = false, onTop = true, lastTouch = touch, now = touch + 300))
+        assertFalse("a touch gone stale", handsToClaude(tapped = true, onTop = true, lastTouch = touch, now = touch + 10_000))
+        assertFalse("not in front, or under Ovenlight's own", handsToClaude(tapped = true, onTop = false, lastTouch = touch, now = touch + 300))
     }
 
     @Test

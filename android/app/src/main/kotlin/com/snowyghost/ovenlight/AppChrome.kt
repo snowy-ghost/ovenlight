@@ -319,12 +319,12 @@ class ChromeGestures(
 class PageWebView @JvmOverloads constructor(context: Context, attributes: AttributeSet? = null) : WebView(context, attributes) {
     var onOverscrollTop: (() -> Unit)? = null
 
-    /** [SystemClock.uptimeMillis] at the person's last touch on the page, if any. */
+    /** [SystemClock.uptimeMillis] at the person's last touch on the page, if any: none while one of Ovenlight's own surfaces is over it ([OvenlightCovers]). */
     var lastTouch: Long? = null
         private set
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        lastTouch = SystemClock.uptimeMillis()
+        if (!OvenlightCovers.up) lastTouch = SystemClock.uptimeMillis()
         return super.dispatchTouchEvent(event)
     }
 

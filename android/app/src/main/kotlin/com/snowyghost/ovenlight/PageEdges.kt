@@ -161,8 +161,8 @@ class PageEdges(
             override fun dropped() = answer.dropped()
         }
 
-        /** "Open in another app?" for a trip to another site the page took by itself, past a few in a row ([trip]). */
-        class OpenSite(val url: URI) : FromPage(NavigationPolicy.target(url), offersQuiet = true) {
+        /** "Open in another app?" for a trip to another site the page took by itself, past a few in a row ([trip]), [tapped] as the trip was. */
+        class OpenSite(val url: URI, val tapped: Boolean) : FromPage(NavigationPolicy.target(url), offersQuiet = true) {
             override fun dropped() = Unit
         }
 
@@ -240,7 +240,8 @@ class PageEdges(
             is NavigationPolicy.Decision.OpenExternally -> {
                 // WebView may name a redirect stopped here to the page's callbacks too ([skipped]).
                 stopped = decision.url to SystemClock.elapsedRealtime()
-                openExternally(decision.url)
+                // A redirect carries no gesture even after a tap, so its trip counts on the touch alone ([handsToClaude]).
+                openExternally(decision.url, tapped = request.hasGesture() || request.isRedirect)
                 true
             }
         }
@@ -309,7 +310,8 @@ class PageEdges(
         val last = stopped
         if (decision is NavigationPolicy.Decision.OpenExternally && (last == null || last.first != decision.url || now - last.second > RETURN_MILLIS)) {
             stopped = decision.url to now
-            trip(decision.url)
+            // No gesture to read, as for a redirect: the person's touch decides ([handsToClaude]).
+            trip(decision.url, tapped = true)
         }
     }
 
@@ -336,20 +338,20 @@ class PageEdges(
         }
     }
 
-    /** Web pages open in a Custom Tab, an excursion, as a [trip]; the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
-    fun openExternally(url: URI) {
+    /** Web pages open in a Custom Tab, an excursion, as a [trip] ([tapped] as it was); the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
+    fun openExternally(url: URI, tapped: Boolean) {
         if (!mayRaise) return
         val scheme = url.scheme?.lowercase()
         if (url.toString().length > NavigationPolicy.maxHandOffLength) {
             OvenlightLog.i("${app.host}: refused a $scheme link too long to hand on")
             return
         }
-        if (scheme == "http" || scheme == "https") return trip(url)
+        if (scheme == "http" || scheme == "https") return trip(url, tapped)
         // An intent: link to a web page is that page, through the checks a plain link to it gets.
         val page = if (scheme == "intent") pageIn(url.toString()) else null
         if (page != null) {
             if (decide(page, isMainFrame = true, tapped = true) is NavigationPolicy.Decision.OpenExternally) {
-                trip(page)
+                trip(page, tapped)
             } else {
                 OvenlightLog.i("${app.host}: refused an intent link to a web page")
             }
@@ -375,16 +377,18 @@ class PageEdges(
         show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent, app, offersQuiet))
     }
 
-    /** A web page in a Custom Tab, an excursion, or a link for Claude ([NavigationPolicy.opensInClaude]) in Claude's app when the phone has it; true when it opened. */
-    private fun openSite(url: URI): Boolean =
-        openInClaude(url) || CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle)
+    /** A web page in a Custom Tab, an excursion, or in Claude's app ([openInClaude]); true when it opened. */
+    private fun openSite(url: URI, tapped: Boolean): Boolean =
+        openInClaude(url, tapped) || CustomTabs.open(context, if (NavigationPolicy.isOvenlightLink(url)) NavigationPolicy.joinPage(url) else url, lifecycle)
 
     /**
      * Fix with Claude's composer or a box's Add to Claude ([NavigationPolicy.opensInClaude]) straight to Claude's app, in
-     * a task of its own, as other apps open. Without the app (ActivityNotFoundException) it's
-     * false, and the tab opens as for any site. An explicit package needs no `<queries>` entry.
+     * a task of its own, as other apps open, on the person's fresh touch on top ([handsToClaude]).
+     * Otherwise, or when the start fails (no app, or a SecurityException), it's false, and the tab
+     * opens as for any site. An explicit package needs no `<queries>` entry.
      */
-    private fun openInClaude(url: URI): Boolean = NavigationPolicy.opensInClaude(url) &&
+    private fun openInClaude(url: URI, tapped: Boolean): Boolean = NavigationPolicy.opensInClaude(url) &&
+        handsToClaude(tapped, mayRaise, (view as? PageWebView)?.lastTouch, SystemClock.uptimeMillis()) &&
         context.startOrFalse(
             Intent(Intent.ACTION_VIEW, url.toString().toUri()).setPackage(CLAUDE_PACKAGE).addCategory(Intent.CATEGORY_BROWSABLE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -400,12 +404,12 @@ class PageEdges(
      * page that sends the person off again as each tab closes is asked about, with the way out,
      * rather than opening a tab each time.
      */
-    private fun trip(url: URI) {
+    private fun trip(url: URI, tapped: Boolean) {
         if (quiet || onTrip || mutableDialog.value != null) return OvenlightLog.i("${app.host}: refused a trip to another site")
         // Off screen, locked or away nothing opens, nor what's too long to hand on, as openExternally logs.
-        if (!mayRaise || url.toString().length > NavigationPolicy.maxHandOffLength) return openExternally(url)
-        if (nextInRun()) return show(Dialog.OpenSite(url))
-        onTrip = openSite(url)
+        if (!mayRaise || url.toString().length > NavigationPolicy.maxHandOffLength) return openExternally(url, tapped)
+        if (nextInRun()) return show(Dialog.OpenSite(url, tapped))
+        onTrip = openSite(url, tapped)
     }
 
     /** The intent that hands [url] to another app, or null when it would reach Ovenlight itself. */
@@ -511,7 +515,8 @@ class PageEdges(
 
     fun open(dialog: Dialog.OpenSite) {
         dismiss(dialog)
-        if (mayAct) onTrip = openSite(dialog.url)
+        // Its Open is a tap on Ovenlight's dialog, not the page: the trip's own tap and the page's touch decide ([openInClaude]).
+        if (mayAct) onTrip = openSite(dialog.url, dialog.tapped)
     }
 
     /** The page went: as [takenAway], and no way back is checked any more. */
@@ -738,7 +743,7 @@ class PageEdges(
         /** Chrome's rule: past three dialogs in a row, the page's dialogs can be stopped. */
         private const val DIALOG_LOOP_COUNT = 3
 
-        /** Claude's Android app, which takes Fix with Claude's composer and a box's Add to Claude ([openInClaude]). */
+        /** Claude's Android app ([openInClaude]). */
         private const val CLAUDE_PACKAGE = "com.anthropic.claude"
 
         /** A page's dialog that comes this soon after the last one closed is the next in a row. */
@@ -1150,6 +1155,14 @@ internal const val PROMPT_DELAY_MILLIS = 500L
  * have passed since it showed or last took focus ([sinceMillis]).
  */
 internal fun goAheadCounts(focused: Boolean, sinceMillis: Long, nowMillis: Long) = focused && nowMillis - sinceMillis >= PROMPT_DELAY_MILLIS
+
+/**
+ * Whether a link for Claude goes to Claude's app: the navigation was [tapped] (a script's click
+ * counts as one), the person touched the page ([PageWebView.lastTouch], uptime) under
+ * [AppPage.TOUCH_WINDOW_MILLIS] ago, and the page is [onTop] ([PageEdges.mayRaise]).
+ */
+internal fun handsToClaude(tapped: Boolean, onTop: Boolean, lastTouch: Long?, now: Long): Boolean =
+    tapped && onTop && lastTouch != null && now - lastTouch < AppPage.TOUCH_WINDOW_MILLIS
 
 /**
  * The go-ahead of one of Ovenlight's own prompts, shown for [prompt]. Not at once: the page's
