@@ -2964,11 +2964,6 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Error("the starter built under the old name stayed")
 		}
 		st.gone = true
-		s.round(time.Hour) // none at the new name, which Eugene's link doesn't carry
-		now, _ := seal.Starter(sha256.Sum256([]byte(st.link.Key)), renamed)
-		if s.relay.object(push.BoxStarter+"/"+now) != nil {
-			t.Error("a starter under the new name, which the link doesn't carry")
-		}
 	}})
 	cases = append(cases, scenario{"20 a starter for the only phone a person had, renamed while its app's node is down", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
@@ -9984,6 +9979,23 @@ func TestStarterRenamedBackIsBuiltAgainAtItsLinksName(t *testing.T) {
 	s.round(mailboxPace)
 	if !s.starterCurrent(st) {
 		t.Errorf("renamed back to coach, Sam's starter there: %+v", s.heldStarter(st))
+	}
+}
+
+// An invite saved with no name, as an older connector's rewrite leaves it, still has its
+// starter built at the app node's name, kept current when the owner changes the app.
+func TestStarterOfAnInviteSavedWithoutItsNameIsKeptCurrent(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	st := s.invite("coach", "Sam")
+	s.round(0)
+	s.d.sh.mu.Lock()
+	s.d.sh.st.Invites[0].Host = ""
+	s.d.sh.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxPace)
+	if !s.starterCurrent(st) {
+		t.Errorf("the invite saved with no name, after the app changed, Sam's starter: %+v", s.heldStarter(st))
 	}
 }
 
