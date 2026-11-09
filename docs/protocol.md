@@ -396,7 +396,9 @@ Where the device goes depends on whether it is the only device its person has ev
   Keep Warm copies and recorded requests for the apps the device held are deleted, since
   they were made on it. Its feedback and notification registration move with it. With
   Pilot Light the next mailbox round, whatever the pace, wipes the copy the phone holds,
-  and the phone fetches its new person's when it next reaches this computer.
+  unless this computer lost its mailbox ledger since sending it
+  ([security.md](security.md#invites)). The phone fetches its new person's when it next
+  reaches this computer.
 
 Each guest phone keeps, for each app, the person ID its computer last took it for: the
 `userId` of the last `whoami` answer to reach it, a look's or an opening's. A copy never
