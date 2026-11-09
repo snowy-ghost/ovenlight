@@ -2152,7 +2152,7 @@ func (m *sim) ordered(w simPut, now time.Time) {
 // removedBack is whether p is an owner's phone whose slot keeps its removal by the redesign
 // doc's residuals: the slot holds a removal that went while the connector held no
 // registration with its key, and the registration it holds now is from no later, by the
-// computer's clock, than that removal's last landing, until the phone registers again a day
+// computer's clock, than that removal's, until the phone registers again a day
 // on. A clock set back before the phone registered again, or a crash that lost the push.json
 // save which forgot the registration, each lead there. A removal sent while the connector
 // held its registration earns nothing.
@@ -2161,7 +2161,6 @@ func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 	if p.person != "" || i < 0 {
 		return false
 	}
-	var last *simPut
 	for _, w := range slices.Backward(m.puts) {
 		if w.slot != slotOf(m.t, p.device) || !w.counts || w.refused || w.stale || w.busy {
 			continue
@@ -2169,11 +2168,8 @@ func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 		if w.kind != mailbox.KindRemoved {
 			return false
 		}
-		if last == nil {
-			last = &w
-		}
 		if w.unheld {
-			return !regs[i].Updated.After(last.clock)
+			return !regs[i].Updated.After(w.clock)
 		}
 	}
 	return false
