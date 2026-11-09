@@ -93,6 +93,9 @@ type Invite struct {
 	// looks for a starter copy: the mailbox builds starters for these invites only. It is
 	// saved by ID in groups.json, which an older connector never rewrites.
 	Signed bool `json:"-"`
+	// Host is the app node's name the link carries, as shareableApp read it for the link:
+	// the only name a phone opens the invite's starter at, so the only one it's built at.
+	Host string `json:"host,omitempty"`
 }
 
 // Guest is one person's device admitted to one app.

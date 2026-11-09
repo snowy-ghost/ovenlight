@@ -828,6 +828,11 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		if _, ok := keeps(inv.App); !ok || host == "" || !r.owner.is(n.ownerLogin()) {
 			continue
 		}
+		// Only at the name its link carries, the one a phone opens it at: after a rename,
+		// one built here would ride the guest lane and hold a name no one reads.
+		if inv.Host != "" && inv.Host != host {
+			continue
+		}
 		if key := starterKey(inv, host); key != "" && !held[key] {
 			r.consider(&job{n: n, host: host, key: key, userID: starterMember(inv.ID), as: Guest{Person: inv.Person}.UserID(), inv: &inv})
 		}

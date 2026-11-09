@@ -433,7 +433,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		inv.Expires = time.Now().Add(ttl)
 	}
 	sign := d.inviteSign(inv, app, host)
-	inv.Signed = sign != ""
+	inv.Signed, inv.Host = sign != "", host
 	d.sh.mu.Lock()
 	// Ovenlight reuses a device the person already has in this tailnet (for another of your
 	// apps) instead of joining again, so that device needs this app's tag to reach the
