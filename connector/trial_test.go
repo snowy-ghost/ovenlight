@@ -934,7 +934,7 @@ func TestTrialRollbackStopsOnceThroughTheLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(p.counts.flush)
+	t.Cleanup(p.counts.close)
 	d.stateDir, d.pilot = dir, p
 	d.upd = &updater{d: d, now: tr.clock.now}
 	d.startHeartbeat()
@@ -976,7 +976,7 @@ func TestRollbackWithLoopRetriesStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(p.counts.flush)
+	t.Cleanup(p.counts.close)
 	d.stateDir, d.pilot = dir, p
 	d.upd = &updater{d: d, now: tr.clock.now}
 	d.startHeartbeat()
@@ -1021,7 +1021,7 @@ func TestBackstopLeavesRollbackUnderWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(p.counts.flush)
+	t.Cleanup(p.counts.close)
 	d.stateDir, d.pilot = dir, p
 	d.upd = &updater{d: d, now: tr.clock.now}
 	d.startHeartbeat()

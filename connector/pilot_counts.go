@@ -67,7 +67,7 @@ type appCounts struct {
 }
 
 // pilotCounts is the counts, saved within countsSave of a change, at each midnight while
-// any are kept, and at shutdown.
+// any are kept, and at shutdown (close), after which nothing saves or waits to.
 type pilotCounts struct {
 	path string
 	now  func() time.Time
@@ -76,6 +76,9 @@ type pilotCounts struct {
 	days  map[string]map[string]*dayCounts // slug -> day (2006-01-02, this computer's calendar) -> counts
 	saved time.Time
 	save  *time.Timer
+	// closed is set at shutdown: a save already on its way (a timer that fired before
+	// close stopped it) finds it and writes nothing.
+	closed bool
 }
 
 func openCounts(stateDir string, now func() time.Time) *pilotCounts {
@@ -93,6 +96,9 @@ func openCounts(stateDir string, now func() time.Time) *pilotCounts {
 func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
 	day := c.now().Format(time.DateOnly)
 	if c.days[slug] == nil {
 		c.days[slug] = map[string]*dayCounts{}
@@ -158,6 +164,32 @@ func (c *pilotCounts) missed(slug, device string, none, old int, kept bool) {
 func (c *pilotCounts) flush() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.saveLocked()
+	if len(c.days) > 0 {
+		now := c.now()
+		y, m, d := now.Date()
+		c.save = time.AfterFunc(time.Date(y, m, d+1, 0, 0, 0, 0, now.Location()).Sub(now), c.flush)
+	}
+}
+
+// close is the last save, at shutdown. Nothing counted after it is kept, and no save
+// follows it, whether from a timer that has already fired or from one to come.
+func (c *pilotCounts) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.closed = true
+	c.saveLocked()
+}
+
+// saveLocked writes the counts, the ones no longer shown left out, and stops the save
+// that was waiting. It holds mu.
+func (c *pilotCounts) saveLocked() {
 	if c.save != nil {
 		c.save.Stop()
 		c.save = nil
@@ -173,11 +205,6 @@ func (c *pilotCounts) flush() {
 		log.Printf("Pilot Light: saving the counts: %v", err)
 	}
 	c.saved = time.Now()
-	if len(c.days) > 0 {
-		now := c.now()
-		y, m, d := now.Date()
-		c.save = time.AfterFunc(time.Date(y, m, d+1, 0, 0, 0, 0, now.Location()).Sub(now), c.flush)
-	}
 }
 
 // view is the counts of each app over the last countsShown days, in the order given.

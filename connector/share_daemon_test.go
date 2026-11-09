@@ -66,7 +66,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 		t.Fatal(err)
 	}
 	d.pilot.relay.Base = newFakeRelay(t).URL // never the real one
-	t.Cleanup(d.pilot.counts.flush)          // before the state directory goes
+	t.Cleanup(d.pilot.counts.close)          // before the state directory goes
 	return d, f
 }
 
