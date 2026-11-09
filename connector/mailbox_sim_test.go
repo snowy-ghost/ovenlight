@@ -1145,7 +1145,9 @@ func (m *sim) reread(ledger string) {
 	}
 	if day := m.relayNow().UTC().Truncate(24 * time.Hour); m.unsaved && !holds(day) {
 		m.probed = map[time.Time]bool{}
-		m.wiped[day]++
+		if m.probes[day] > 0 { // the day's first probe is owed anyway
+			m.wiped[day]++
+		}
 	}
 	_, m.unsaved = m.failing["mailbox.json"]
 }
