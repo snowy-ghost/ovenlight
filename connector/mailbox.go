@@ -1536,11 +1536,13 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 	}
 	// The owner's go first, so a short budget reaches them, then guests'. Each by its last
-	// copy, the longest waiting first, so a short budget goes round them. Of two with the same
-	// Sent, one the relay holds no copy of goes first: a write-ahead stamps the round's time,
-	// as a copy that lands in that round does. Then what uploads the fewest bytes:
-	// with the box full, a smaller body may still fit where a larger one didn't, and what
-	// uploads none surely does.
+	// copy, the longest waiting first, so a short budget goes round them: a slot's last
+	// confirmed one, or for a slot the relay holds no copy of as far as the round knows, the
+	// copy last tried for its phone (see pace and charge), none since the start the longest
+	// wait. Its Sent may be only a write-ahead's stamp then. Of two with the same last copy,
+	// one the relay holds no copy of goes first. Then what uploads the fewest bytes: with the
+	// box full, a smaller body may still fit where a larger one didn't, and what uploads
+	// none surely does.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
@@ -1549,8 +1551,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		}
 		return bytes
 	}
-	fresh := func(t *boxTarget) int {
-		if _, had := r.rec.Slots[t.key]; had && !missing[t.key] {
+	fresh := func(t *boxTarget) int { // the index found the slot missing, or nothing landed there since the ledger started over
+		if _, had := r.rec.Slots[t.key]; had && !missing[t.key] && (r.rec.Rebuilding == nil || r.rec.Rebuilding.Slots[t.key]) {
 			return 0
 		}
 		return 1
@@ -1562,8 +1564,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		return 1
 	}
 	last := func(t *boxTarget) time.Time {
-		if rb := r.rec.Rebuilding; rb != nil && !rb.Slots[t.key] {
-			return time.Time{} // no copy known since the ledger started over: the longest wait
+		if fresh(t) == 1 {
+			return p.box.paced[t.job.paced(t.key)].copied
 		}
 		return r.rec.Slots[t.key].Sent
 	}
