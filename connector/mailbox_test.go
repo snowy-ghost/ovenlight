@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
@@ -9936,6 +9937,53 @@ func TestInviteLinkNamesTheHostItsStarterIsReservedAt(t *testing.T) {
 	}
 	if sign := linkField(t, res.Link, "sign"); sign == "" || len(reserved) != 1 || reserved[0] != link.Host {
 		t.Errorf("the link names %q with sign %q, the starter is reserved at %q", link.Host, sign, reserved)
+	}
+	// The invite records the name its link carries, which the starter is built at.
+	data, err := jsonfile.ReadFile(s.d.sh.path)
+	var saved struct {
+		Invites []struct{ ID, Host string }
+	}
+	if err != nil || json.Unmarshal(data, &saved) != nil || len(saved.Invites) != 1 || saved.Invites[0].ID != res.Invite.ID || saved.Invites[0].Host != link.Host {
+		t.Errorf("the link names %q, the invite is saved as %+v (%v)", link.Host, saved.Invites, err)
+	}
+}
+
+// DC-V-SEEDS-L3: after a rename, an open invite's starter is built only at the name its
+// link carries, the only one a phone opens: nothing goes to the new name's object, where it
+// would ride the guest lane ahead of guests' copies and hold a name no one reads.
+func TestStarterIsBuiltOnlyAtTheNameItsLinkCarries(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	st := s.invite("coach", "Sam")
+	s.round(0)
+	if !s.starterCurrent(st) {
+		t.Fatalf("setup: Sam's starter at coach: %+v", s.heldStarter(st))
+	}
+	nodeUp(s.d.nodes["coach"], "coach-2.tail1.ts.net")
+	moved := starterKey(st.invite, "coach-2.tail1.ts.net")
+	s.round(mailboxPace)
+	s.write("coach")
+	s.round(mailboxPace)
+	if n := s.putsTo(moved); n != 0 {
+		t.Errorf("after the rename, %d PUTs of Sam's starter at coach-2, which his link doesn't name", n)
+	}
+}
+
+// DC-V-SEEDS-L3: a node renamed and then renamed back builds an open invite's starter again
+// at the name its link carries.
+func TestStarterRenamedBackIsBuiltAgainAtItsLinksName(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	st := s.invite("coach", "Sam")
+	s.round(0)
+	n := s.d.nodes["coach"]
+	nodeUp(n, "coach-2.tail1.ts.net")
+	s.round(mailboxPace)
+	nodeUp(n, "coach.tail1.ts.net")
+	s.write("coach")
+	s.round(mailboxPace)
+	if !s.starterCurrent(st) {
+		t.Errorf("renamed back to coach, Sam's starter there: %+v", s.heldStarter(st))
 	}
 }
 
