@@ -227,7 +227,8 @@ type simSlot struct {
 	who             string
 	guest           bool
 	since, landed   time.Time
-	sinceN, landedN int // len(m.puts) as it went stale, and the landing put's index plus one (0 for none)
+	landedC         time.Time // landed on the computer's clock, which the connector paces by (mayCopy)
+	sinceN, landedN int       // len(m.puts) as it went stale, and the landing put's index plus one (0 for none)
 	behind          int
 }
 
@@ -1066,7 +1067,7 @@ func (m *sim) restart(lost bool) {
 		clear(m.deniedHad)
 		// So does the order among guests: none of their copies before it counts (invariant 3).
 		for _, s := range m.slots {
-			s.landed, s.landedN = time.Time{}, 0
+			s.landed, s.landedC, s.landedN = time.Time{}, time.Time{}, 0
 		}
 		clear(m.lasts)
 		// And the holds of the starters made so far, and of those built at another name the
@@ -2007,12 +2008,12 @@ func (m *sim) watch() {
 			if probe && p.early && !p.at.Equal(p.copied) && p.at.Add(mailboxPace).After(m.clock.now()) && p.at.Equal(q.at) && p.gen == q.gen && p.copied.Equal(q.copied) {
 				continue
 			}
-			if s.guest && o.guest && o != s && s.landedN > 0 && !o.since.IsZero() && o.sinceN < s.landedN && !o.landed.After(s.landed.Add(-mailboxPace)) {
+			if s.guest && o.guest && o != s && s.landedN > 0 && !o.since.IsZero() && o.sinceN < s.landedN && !o.landedC.After(s.landedC.Add(-mailboxPace)) {
 				m.fail("pace %s, slot %s: landed at %s and again now, while %s, stale since %s with its last copy a pace older, landed none (invariant 3)",
 					paceName(now), s.who, s.landed.UTC().Format("15:04:05"), o.who, o.since.UTC().Format("15:04:05"))
 			}
 		}
-		s.landed, s.landedN, s.since = w.at, n, time.Time{}
+		s.landed, s.landedC, s.landedN, s.since = w.at, w.clock, n, time.Time{}
 		delete(m.unsettled, w.slot)
 	}
 	m.watched, m.paces = len(m.puts), maps.Clone(m.d.pilot.box.paced)
