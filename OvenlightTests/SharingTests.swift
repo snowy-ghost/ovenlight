@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 import SwiftUI
 import XCTest
@@ -1658,6 +1659,43 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(guests.phases[joined.invite], "its app is gone")
         XCTAssertNil(guests.phases[waiting.invite], "withdrawn")
         XCTAssertNil(guests.membershipID(for: waiting.invite))
+    }
+
+    /// The join landing while its sheet shows opens the app once.
+    @MainActor
+    func testJoiningOpensTheApp() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let router = Router()
+        var opened: [UUID] = []
+        let watch = router.$openApp.compactMap { $0?.id }.sink { opened.append($0) }
+        defer { watch.cancel() }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(invite)))
+            .environmentObject(registry).environmentObject(router))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0..<40 where !guests.shownJoins.contains(invite.invite) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(guests.shownJoins.contains(invite.invite), "the sheet is up")
+        XCTAssertEqual(opened, [])
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
+        // The app is here, so the join ends as joined even offline.
+        await guests.accept(invite)
+        XCTAssertEqual(guests.phases[invite.invite], .joined(app.id))
+        for _ in 0..<40 where opened.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(opened, [app.id])
+        // Anything else changing while it shows opens nothing more.
+        registry.rename(app.id, to: "Echo")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(opened, [app.id])
+        await guests.leave(membershipID)
     }
 
     /// A lost login keeps the invites still waiting, as one accepted since the owner removed
