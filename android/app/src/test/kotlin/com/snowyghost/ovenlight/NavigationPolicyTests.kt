@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import java.net.URI
+import java.net.URLEncoder
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -25,6 +26,34 @@ class NavigationPolicyTests {
         "https://evil.com/new?q=x", "intent://claude.ai/new?q=x",
     )
 
+    /** The box page's Add to Claude, built as connect.js builds it: the box's MCP URL with the code as its last segment, encodeURIComponent'd. */
+    private fun connectorAdd(box: String = "https://box.example.ts.net/mcp/123456", prefix: String = "https://claude.ai/customize/connectors?", query: String? = null): String =
+        prefix + (query ?: "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=" + URLEncoder.encode(box, "UTF-8"))
+
+    private val box = URLEncoder.encode("https://box.example.ts.net/mcp/123456", "UTF-8")
+
+    /** Links Add to Claude never hands to Claude's app: anywhere but the connectors page, any other query, any address a box couldn't have. */
+    private val notOurConnectorAdd = listOf(
+        connectorAdd(prefix = "http://claude.ai/customize/connectors?"), connectorAdd(prefix = "https://claude.ai.evil.com/customize/connectors?"),
+        connectorAdd(prefix = "https://claude.ai:444/customize/connectors?"), connectorAdd(prefix = "https://user@claude.ai/customize/connectors?"),
+        connectorAdd(prefix = "https://claude.ai/customize/connectors/x?"), connectorAdd() + "#x",
+        connectorAdd(query = "modal=add-connector&connectorName=Ovenlight&connectorUrl=$box"),
+        connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=$box&step=1"),
+        connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=$box&x=1"),
+        connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=$box&connectorUrl=$box"),
+        connectorAdd(query = "modal=add-custom-connector&modal=add-custom-connector&connectorUrl=$box"),
+        connectorAdd(query = "modal=add-custom-connector&connectorName=Other&connectorUrl=$box"),
+        connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight"),
+        connectorAdd(query = "modal=add-custom-connector&connectorName=Ovenlight&connectorUrl="),
+        connectorAdd("http://box.example.ts.net/mcp/123456"), connectorAdd("https://example.com/mcp/123456"),
+        connectorAdd("https://box.ts.net.evil.com/mcp/123456"), connectorAdd("https://box.example.ts.net:443/mcp/123456"),
+        connectorAdd("https://user@box.example.ts.net/mcp/123456"), connectorAdd("https://box.example.ts.net/mcpx"),
+        connectorAdd("https://box.example.ts.net/"), connectorAdd("https://box.example.ts.net/mcp/%2e%2e/admin"),
+        connectorAdd("https://box.example.ts.net/mcp/../admin"), connectorAdd("https://box.example.ts.net/mcp/123456?x=1"),
+        connectorAdd("https://box.example.ts.net/mcp/123456#x"),
+        "https://claude.ai/customize/connectors",
+    )
+
     /** Fix with Claude goes to Claude's app only for Claude's own composer: https, claude.ai exactly, /new exactly, no port or user. */
     @Test
     fun testOnlyClaudesComposerOpensInClaude() {
@@ -32,6 +61,28 @@ class NavigationPolicyTests {
         assertTrue(NavigationPolicy.isClaudeComposer(URI("https://claude.ai/new")))
         for (text in notTheComposer) {
             assertFalse(text, NavigationPolicy.isClaudeComposer(URI(text)))
+        }
+    }
+
+    /** Add to Claude goes to Claude's app only as the box page builds it: three keys once each, and a box's own .ts.net /mcp address. */
+    @Test
+    fun testOnlyOurConnectorAddOpensInClaude() {
+        assertEquals("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ovenlight&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Fmcp%2F123456", connectorAdd())
+        assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd())))
+        assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd("https://box.example.ts.net/mcp"))))
+        assertTrue(NavigationPolicy.isClaudeConnectorAdd(URI(connectorAdd(query = "connectorUrl=$box&connectorName=Ovenlight&modal=add-custom-connector"))))
+        for (text in notOurConnectorAdd) {
+            assertFalse(text, NavigationPolicy.isClaudeConnectorAdd(URI(text)))
+        }
+    }
+
+    /** One question for the hand-off to Claude's app: the composer or our connector add, and nothing either refuses. */
+    @Test
+    fun testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
+        assertTrue(NavigationPolicy.opensInClaude(URI("https://claude.ai/new?q=x")))
+        assertTrue(NavigationPolicy.opensInClaude(URI(connectorAdd())))
+        for (text in notTheComposer + notOurConnectorAdd) {
+            assertFalse(text, NavigationPolicy.opensInClaude(URI(text)))
         }
     }
 

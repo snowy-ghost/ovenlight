@@ -213,10 +213,16 @@ class WebViewPool(
         /**
          * The end of every app view's user agent, so a page can tell it runs in Ovenlight.
          * WebView's own (`... Mobile Safari/537.36`) stays before it, so pages still see a phone's
-         * browser.
+         * browser. [CLAUDE_HAND_OFF] comes just before Ovenlight's name.
          */
         fun userAgentName(after: String?, version: String? = BuildConfig.VERSION_NAME): String =
-            listOfNotNull(after?.let(::reduced), "Ovenlight/${version ?: "?"}").filter { it.isNotEmpty() }.joinToString(" ")
+            listOfNotNull(after?.let(::reduced), CLAUDE_HAND_OFF, "Ovenlight/${version ?: "?"}").filter { it.isNotEmpty() }.joinToString(" ")
+
+        /**
+         * Says this app hands Claude's links to Claude's app ([NavigationPolicy.opensInClaude]): the
+         * box page shows Add to Claude and Open Claude only to an agent carrying it.
+         */
+        private const val CLAUDE_HAND_OFF = "OvenlightClaude/1"
 
         /**
          * WebView's user agent as Android 17 sends it: no phone model, build or Android version

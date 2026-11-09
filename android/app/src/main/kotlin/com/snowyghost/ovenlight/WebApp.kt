@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import java.net.URI
+import java.net.URLDecoder
 import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.KSerializer
@@ -317,9 +318,36 @@ object NavigationPolicy {
      * no port or user. A page can at most fill Claude's composer through it, and the person sends,
      * so PageEdges opens it in Claude's app when the phone has it.
      */
-    fun isClaudeComposer(url: URI): Boolean =
+    fun isClaudeComposer(url: URI): Boolean = onClaude(url, "/new")
+
+    /**
+     * Claude's add-connector modal, prefilled with a box's sign-in, which the box page's Add to
+     * Claude reaches: [onClaude] at /customize/connectors with no fragment, and a query of exactly
+     * `modal=add-custom-connector`, `connectorName=Ovenlight` and `connectorUrl`, each once, so
+     * Claude's universal link (which a `step` key leaves out) always takes it. The connectorUrl must
+     * be an address a box could have: https on a .ts.net name, no port or user, at /mcp or below
+     * it, and nothing after the path. Claude's modal still waits for the person's Add.
+     */
+    fun isClaudeConnectorAdd(url: URI): Boolean {
+        if (!onClaude(url, "/customize/connectors") || url.rawFragment != null) return false
+        val pairs = url.rawQuery?.split("&")?.map { it.substringBefore("=") to it.substringAfter("=", "") } ?: return false
+        val query = pairs.toMap()
+        if (pairs.size != 3 || query.size != 3 || query["modal"] != "add-custom-connector" || query["connectorName"] != "Ovenlight") return false
+        val box = query["connectorUrl"]?.let { runCatching { URI(URLDecoder.decode(it, "UTF-8")) }.getOrNull() } ?: return false
+        return box.scheme == "https" && box.host?.lowercase()?.endsWith(".ts.net") == true && box.port == -1 &&
+            box.rawUserInfo == null && box.rawQuery == null && box.rawFragment == null && box.rawPath.matches(boxMCPPath)
+    }
+
+    /** /mcp, or a path of plain segments below it (the box's is /mcp/<code>): no dot segment or escape that could step out of it. */
+    private val boxMCPPath = Regex("/mcp(/[A-Za-z0-9_-]*)*")
+
+    /** A link PageEdges hands to Claude's app when the phone has it: Claude's composer (Fix with Claude, or the box page's Open Claude), or a box's Add to Claude. */
+    fun opensInClaude(url: URI): Boolean = isClaudeComposer(url) || isClaudeConnectorAdd(url)
+
+    /** https, claude.ai exactly, [path] exactly, and no port or user. */
+    private fun onClaude(url: URI, path: String): Boolean =
         url.scheme.equals("https", ignoreCase = true) && url.host.equals("claude.ai", ignoreCase = true) &&
-            url.port == -1 && url.rawUserInfo == null && url.rawPath == "/new"
+            url.port == -1 && url.rawUserInfo == null && url.rawPath == path
 
     /**
      * Ovenlight's own links: its scheme, and every address its App Link takes (the join page,
