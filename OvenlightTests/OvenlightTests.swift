@@ -210,6 +210,35 @@ final class NavigationPolicyTests: XCTestCase {
         }
     }
 
+    /// A link goes to Claude's own app only on the person's tap within 10 seconds of their touch
+    /// on the page, with the page on top: a script's click long after the last touch, or a touch
+    /// on Ovenlight's own sheet over the page, leaves for the Safari view.
+    func testOnlyAFreshTouchOnTopHandsToClaude() {
+        let now = Date.now
+        func hands(_ url: URL = URL(string: Self.connectorAdd())!, tapped: Bool = true, touched: Date, onTop: Bool = true) -> Bool {
+            NavigationPolicy.handsToClaude(url: url, tapped: tapped, lastTouch: touched, now: now, onTop: onTop)
+        }
+        XCTAssertTrue(hands(touched: now - 0.2))
+        XCTAssertTrue(hands(URL(string: "https://claude.ai/new?q=x")!, touched: now - 0.2))
+        // A box page's Add to Claude form: touched and submitted, its POST makes the round trip
+        // to the box over the tailnet, and the 303 to Claude is decided 3 seconds after the touch.
+        XCTAssertTrue(hands(touched: now - 3))
+        XCTAssertFalse(hands(touched: .distantPast))
+        XCTAssertFalse(hands(touched: now - 10))
+        XCTAssertFalse(hands(touched: now - 600))
+        XCTAssertFalse(hands(tapped: false, touched: now - 0.2))
+        // Past a few sheets in a row, the person taps the ask's Open first. That tap is on
+        // Ovenlight's alert, not the page: the navigation that raised it still decides (an
+        // untapped one opens the Safari view), and the page's touch must still be fresh.
+        XCTAssertFalse(hands(tapped: false, touched: now - 2))
+        XCTAssertTrue(hands(touched: now - 4))
+        XCTAssertFalse(hands(touched: now - 12))
+        // A touch on Ovenlight's own sheet sets no touch on the page beneath (`TouchWatcher` is
+        // on the page's web view, WebCoordinator.webView), and the page isn't on top.
+        XCTAssertFalse(hands(touched: now - 0.2, onTop: false))
+        XCTAssertFalse(hands(URL(string: "https://example.com/new?q=x")!, touched: now - 0.2))
+    }
+
     func testOpensInClaudeIsTheComposerOrTheConnectorAdd() {
         for text in ["https://claude.ai/new?q=x", "https://claude.ai/new", Self.connectorAdd()] {
             XCTAssertTrue(NavigationPolicy.opensInClaude(URL(string: text)!), text)

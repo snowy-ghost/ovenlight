@@ -2134,6 +2134,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// ask of Ovenlight's for something it did. Only ever over the page itself.
     private weak var pageDialog: UIAlertController?
 
+    /// Claude's own app being asked to open a link (`handsToClaude`): no other website opens
+    /// until iOS answers.
+    private var openingClaude = false
+
     /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
     /// kept off screen: a page's script can fake a link tap, and Safari would open over
     /// another app.
@@ -2146,25 +2150,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // the last one closed. None opens once the person stops the page's dialogs. One opens
             // only on browser data cleared since Ovenlight's other Safari views, the sign-in's
             // included (`SafariData`), and waits for it as the page's one raised.
-            guard !dialogs.stopped, raised == nil else { return }
+            guard !dialogs.stopped, raised == nil, !openingClaude else { return }
             presentPageSheet(ask: "Open Another Website?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
                              goAhead: "Open") { [weak self] in
                 guard let self else { return }
-                // Claude's own app (`opensInClaude`), where it's installed. Without it iOS answers
-                // false, and the Safari view opens as for any site.
-                if tapped, NavigationPolicy.opensInClaude(url) {
-                    UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in
-                        self?.dialogs.closed()
-                        if !opened { self?.openExternally(url) }
-                    }
-                    return
-                }
-                let safari = safariView(for: url)
-                raised = safari
-                SafariData.whenClean { [weak self] clean in
+                // Decided as it goes ahead: the ask's Open earns no touch of its own (it never
+                // reaches `TouchWatcher`), so the page's touch must still be fresh by then.
+                guard NavigationPolicy.handsToClaude(url: url, tapped: tapped, lastTouch: lastTouch, now: .now, onTop: isOnTop)
+                else { return showSafariView(for: url) }
+                // Claude's own app, where it's installed. Without it iOS answers false, and the
+                // Safari view opens as for any site, counted once with the page's dialogs.
+                openingClaude = true
+                UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in
                     guard let self else { return }
-                    guard clean, !dialogs.stopped else { return dialogs.closed() }
-                    present(safari) { [weak self] in self?.dialogs.closed() }
+                    openingClaude = false
+                    if opened || !isOnScreen { dialogs.closed() } else { showSafariView(for: url) }
                 }
             }
         } else if NavigationPolicy.asksBeforeOpening(url) {
@@ -2250,6 +2250,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard nodeCovered, !oldValue else { return }
             pageDialog?.dismiss(animated: true)
             webView?.closeAllMediaPresentations(completionHandler: nil)
+        }
+    }
+
+    /// The Safari view for a link, as the page's one raised, once browser data is cleared
+    /// (`SafariData`). Its close is marked in the run of the page's dialogs.
+    private func showSafariView(for url: URL) {
+        let safari = safariView(for: url)
+        raised = safari
+        SafariData.whenClean { [weak self] clean in
+            guard let self else { return }
+            guard clean, !dialogs.stopped else { return dialogs.closed() }
+            present(safari) { [weak self] in self?.dialogs.closed() }
         }
     }
 
