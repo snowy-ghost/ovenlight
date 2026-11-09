@@ -763,8 +763,6 @@ func cmdPublish(args []string) error {
 	res, err := publishApp(p, app, run, dir, *shareable, f.quote, func(line string) { fmt.Println(line) })
 	if res != nil {
 		f.sawChecks(res.Problems)
-	}
-	if res != nil {
 		verb := "Published"
 		if res.Replaced {
 			verb = "Updated"
