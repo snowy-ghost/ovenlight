@@ -450,7 +450,7 @@ private as the server. Run this on your laptop (in Git Bash on Windows) at a qui
 since a database written to mid-copy may not restore:
 
 ```sh
-(umask 077 && ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight' > oven-backup.new; gzip -t oven-backup.new && mv oven-backup.new oven-backup.tar.gz)
+(umask 077 && ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight; [ $? -le 1 ]' > oven-backup.new && gzip -t oven-backup.new && mv oven-backup.new oven-backup.tar.gz)
 ```
 
 It may print `socket ignored`, which is fine. If it fails, your last copy stays as it was,
