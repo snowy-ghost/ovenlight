@@ -2667,25 +2667,22 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
 
-    /// Two refreshes can overlap, as a return to the front and a status update do. The reminder
-    /// follows the latest one's decision, so a "renews" read just before a cancel, whose
-    /// request is held up past the "won't renew" read after it, leaves no reminder.
+    /// A trial bought through the test session and set not to renew, once the store reads it
+    /// so: the store's own refreshes in the test host then read as a fresh refresh does.
     @MainActor
-    func testTheTrialReminderFollowsTheLatestDecision() async throws {
+    private func cancelledTrial() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
         session.clearTransactions()
-        let center = UNUserNotificationCenter.current()
         addTeardownBlock {
             session.clearTransactions()
-            center.removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
         }
         let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
         await transaction.finish()
         XCTAssertNotNil(TrialReminder.date(for: transaction), "a trial's")
-        // Cancelled for real, so the store's own refreshes in the test host decide as the fresh
-        // read does. A change through the session shows a moment after it returns.
+        // A change through the session shows a moment after it returns.
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
         let store = PilotLightStore.shared
         for _ in 0..<300 {
@@ -2694,21 +2691,68 @@ final class PilotLightStoreKitTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertFalse(store.willAutoRenew)
+    }
 
+    /// Two refreshes can overlap, as a return to the front and a status update do. One that
+    /// read "renews" just before a cancel and finishes after the refresh begun next leaves the
+    /// newer read: the subscription won't renew and no reminder is pending. Each caller finds
+    /// its refresh applied once its wait returns.
+    @MainActor
+    func testAnOlderRefreshFinishingLastLeavesTheNewerRenewalRead() async throws {
+        try await cancelledTrial()
+        let store = PilotLightStore.shared
+        defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
         let (entered, enter) = AsyncStream<Void>.makeStream()
         let (released, release) = AsyncStream<Void>.makeStream()
-        let stale = Task {
-            await TrialReminder.update(for: transaction, willAutoRenew: true) {
+        var held = false
+        store.readsRenewal = { @MainActor transaction in
+            guard !held else { return await PilotLightStore.renews(transaction) }
+            held = true
+            enter.yield()
+            for await _ in released { break }
+            return true
+        }
+        let older = Task { await store.refresh(handingOff: false); return store.transaction != nil }
+        for await _ in entered { break }
+        let newer = Task { await store.refresh(handingOff: false); return store.willAutoRenew }
+        // Let go once the newer refresh is done, or after a moment if it waits its turn.
+        Task { _ = await newer.value; release.yield() }
+        Task { try? await Task.sleep(for: .seconds(1)); release.yield() }
+        let newerRenews = await newer.value
+        let olderApplied = await older.value
+        XCTAssertTrue(olderApplied, "the older refresh's read applied when its wait returned")
+        XCTAssertFalse(newerRenews, "the newer refresh's read applied when its wait returned")
+        XCTAssertFalse(store.willAutoRenew, "the older refresh's stale read came last")
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        XCTAssertFalse(pending, "no reminder for a trial that won't renew")
+    }
+
+    /// A refresh whose caller is cancelled partway still lets the next one run.
+    @MainActor
+    func testACancelledRefreshLetsTheNextOneRun() async throws {
+        try await cancelledTrial()
+        let store = PilotLightStore.shared
+        defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        var held = false
+        store.readsRenewal = { @MainActor transaction in
+            if !held {
+                held = true
                 enter.yield()
                 for await _ in released { break }
             }
+            return await PilotLightStore.renews(transaction)
         }
+        let cancelled = Task { await store.refresh(handingOff: false) }
         for await _ in entered { break }
-        await TrialReminder.update(for: transaction, willAutoRenew: false)
+        cancelled.cancel()
+        let ran = expectation(description: "the next refresh ran")
+        Task { await store.refresh(handingOff: false); ran.fulfill() }
         release.yield()
-        await stale.value
-        let pending = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
-        XCTAssertFalse(pending, "the stale decision's reminder landed after the cancel's")
+        await cancelled.value
+        await fulfillment(of: [ran], timeout: 30)
+        XCTAssertFalse(store.willAutoRenew)
     }
 }
 

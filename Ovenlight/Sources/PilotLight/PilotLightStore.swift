@@ -357,7 +357,7 @@ final class PilotLightStore: ObservableObject {
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
         if transaction != nil { purchaseAwaitingApproval = false }
-        willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
+        willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
         if handingOff { await forward() }
@@ -366,6 +366,10 @@ final class PilotLightStore: ObservableObject {
         // return to the front brings, once the question has been asked (else after it).
         if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
     }
+
+    /// Whether the subscription renews, as `renews` reads it. Tests hold a read back to overlap
+    /// two refreshes.
+    var readsRenewal: (StoreKit.Transaction) async -> Bool = { await PilotLightStore.renews($0) }
 
     /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
     struct Bought {
