@@ -1421,12 +1421,20 @@ func (m *sim) scan() {
 	// a phone opens a starter at (Guests.openStarter, Mailbox.kt's openStarter). One built
 	// at another name the node had is noted for a lost ledger to forget (see restart), but
 	// only the ledger holds it, and one rebuilding drops it until it lands again since
-	// (mailbox.Record.Rebuilding), which a cut may keep from ever being noted.
+	// (mailbox.Record.Rebuilding), which a cut may keep from ever being noted. Each signed
+	// invite's starter is noted at the node's name and at its link's, so one the relay first
+	// holds at its link's name after a rename is held too.
+	links := map[string]string{} // by invite, the name its link carries
+	for _, st := range m.starters {
+		links[st.link.Invite] = st.link.Host
+	}
 	host := m.d.node("coach").DNSName()
 	m.d.sh.mu.Lock()
 	for _, inv := range m.d.sh.st.Invites {
-		if key := starterKey(inv, host); inv.Signed && key != "" && !m.forgot[key] && m.relay.object(key) != nil {
-			m.held[key] = inv.Expires.Add(30 * 24 * time.Hour)
+		for _, at := range []string{host, links[inv.ID]} {
+			if key := starterKey(inv, at); inv.Signed && at != "" && key != "" && !m.forgot[key] && m.relay.object(key) != nil {
+				m.held[key] = inv.Expires.Add(30 * 24 * time.Hour)
+			}
 		}
 	}
 	m.d.sh.mu.Unlock()
