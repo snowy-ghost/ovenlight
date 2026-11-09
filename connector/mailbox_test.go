@@ -5308,6 +5308,26 @@ func TestMailboxRebuildsBeforeItIndexes(t *testing.T) {
 	}
 }
 
+// forgetRelay forgets the relay's answers since the start, as a restart does: no answer yet
+// dates the relay's clock.
+func (s *scene) forgetRelay() {
+	s.d.pilot.mu.Lock()
+	s.d.pilot.clock = relayClock{}
+	s.d.pilot.mu.Unlock()
+}
+
+// restart is the connector starting again with its saved state: the box read back from
+// mailbox.json, and no answer yet dating the relay's clock.
+func (s *scene) restart() {
+	s.t.Helper()
+	box, err := openMailbox(s.d.stateDir)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.d.pilot.box = box
+	s.forgetRelay()
+}
+
 // loseLedger is the connector starting again with mailbox.json gone.
 func (s *scene) loseLedger() {
 	s.t.Helper()
@@ -6167,14 +6187,78 @@ func TestMailboxRebuildRestartPacesByTheRelaysClock(t *testing.T) {
 		t.Fatalf("setup: the rebuild's pace, the owner's copy went %v, Sam's %v, Kim's %v, want the owner's and one guest's", s.current(owner), s.current(guests[0]), s.current(guests[1]))
 	}
 	s.clock.add(pace.Add(10 * time.Minute).Sub(relay()))
-	s.d.pilot.mu.Lock()
-	s.d.pilot.clock = relayClock{} // a restart, the ledger still rebuilding: no answer yet dates the relay's clock
-	s.d.pilot.mu.Unlock()
+	s.forgetRelay() // a restart, the ledger still rebuilding
 	s.write("coach")
 	next := pace.Add(mailboxPace)
 	s.live(next.Add(3 * time.Minute).Sub(relay()))
 	if !s.current(owner) {
 		t.Errorf("3 minutes into the relay's pace of %s, the owner's copy didn't go", next.UTC().Format("15:04"))
+	}
+}
+
+// spentRebuild spends the relay's day while a lost ledger rebuilds, on a computer whose clock
+// trails the relay's by 20 minutes, and restarts 10 minutes before the relay's 00:00 (seed
+// 960020): no index goes while it rebuilds, so nothing yet dates the relay's clock.
+func spentRebuild(t *testing.T) (s *scene, owner *phone, relay func() time.Time, end time.Time) {
+	t.Helper()
+	s, owner, _, _ = shortDay(t, 60)
+	relay = func() time.Time { return s.clock.now().Add(20 * time.Minute) }
+	s.relay.mu.Lock()
+	s.relay.date = relay
+	s.relay.mu.Unlock()
+	end = dayEnd(relay())
+	s.clock.add(end.Add(-35 * time.Minute).Sub(relay()))
+	s.relay.mu.Lock()
+	s.relay.writes = s.relay.wrote[end.Add(-24*time.Hour)]
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.loseLedger()
+	s.live(5 * time.Minute)
+	s.d.pilot.box.mu.Lock()
+	left := s.d.pilot.box.writes.Left
+	s.d.pilot.box.mu.Unlock()
+	if left != 0 || s.current(owner) || s.d.pilot.box.ledger.Read().Rebuilding == nil {
+		t.Fatalf("setup: the relay's day spent while rebuilding, the ledger reads %d left, the owner's copy went %v, rebuilding %v", left, s.current(owner), s.d.pilot.box.ledger.Read().Rebuilding != nil)
+	}
+	s.clock.add(end.Add(-10 * time.Minute).Sub(relay()))
+	s.restart()
+	return s, owner, relay, end
+}
+
+// A restart while a lost ledger rebuilds, after the relay's day was spent: the relay's
+// 00:00 is 10 minutes off, and no answer since the start dates its clock, so the computer's,
+// 20 minutes behind, must not decide the day is still the spent one. The copy goes as the
+// probe, and the relay's answer says its day is new.
+func TestMailboxRebuildSpentDayEndsByTheRelaysClock(t *testing.T) {
+	s, owner, relay, end := spentRebuild(t)
+	s.write("coach")
+	s.live(end.Add(5 * time.Minute).Sub(relay()))
+	if !s.current(owner) {
+		t.Errorf("5 minutes into the relay's new day, the owner's copy didn't go (the computer's clock reads %s UTC)", s.clock.now().UTC().Format("15:04"))
+	}
+}
+
+// After that restart, an invite made in the relay's new day, which the computer's clock
+// still reads as the spent one, carries the starter's sign.
+func TestMailboxRebuildSpentDayInviteSignsInTheRelaysNewDay(t *testing.T) {
+	s, _, relay, end := spentRebuild(t)
+	s.clock.add(end.Add(5 * time.Minute).Sub(relay()))
+	res, err := s.d.createInvite(guestRef{To: "Lee"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkField(t, res.Link, "sign") == "" {
+		t.Errorf("an invite 5 minutes into the relay's new day carries no sign (the computer's clock reads %s UTC)", s.clock.now().UTC().Format("15:04"))
+	}
+}
+
+// The status phones read after that restart holds no copies to a 00:00 guessed from the
+// computer's clock: before the relay's first answer there's no word.
+func TestMailboxRebuildSpentDayStatusBeforeTheFirstAnswer(t *testing.T) {
+	s, _, relay, end := spentRebuild(t)
+	v := s.d.pilotView()
+	if v.Copies == copiesWaiting && v.MailboxHeldUntil != nil && !v.MailboxHeldUntil.Equal(s.clock.now().Add(end.Sub(relay()))) {
+		t.Errorf("the status right after the restart holds copies until %s, the relay's 00:00 is %s on this computer's clock", v.MailboxHeldUntil.UTC().Format("15:04"), s.clock.now().Add(end.Sub(relay())).UTC().Format("15:04"))
 	}
 }
 
