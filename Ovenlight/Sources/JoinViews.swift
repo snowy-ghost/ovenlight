@@ -224,6 +224,13 @@ private struct JoinInviteView: View {
             if name.isEmpty, invite.isGroup { name = guests.knownName(for: invite) ?? "" }
         }
         .onDisappear { guests.shownJoins.remove(invite.invite) }
+        // The join landing while the sheet shows opens the app. One already joined when the
+        // sheet came up keeps its Open button.
+        .onChange(of: phase) { old, new in
+            guard case .joined(let id) = new else { return }
+            if case .joined = old { return }
+            open(id)
+        }
         .announcing(announcement(for: phase))
         .sensoryFeedback(trigger: phase) { _, new in
             switch new {
