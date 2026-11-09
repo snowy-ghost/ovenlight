@@ -55,7 +55,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -80,7 +80,9 @@ type sim struct {
 	rng  *rand.Rand
 	// The phones' side (see simHeld) draws from a stream of its own, so a seed's steps stay as they were.
 	orng    *rand.Rand
-	holding map[string]*simHeld  // by device
+	nrng    *rand.Rand           // the renames' stream (see rename), for the same reason
+	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
+	names   []string             // the names the node has had, the first first, set under mu
 	preLost map[[32]byte]bool    // the slot objects the relay held at a restart without the ledger
 	changed map[string]time.Time // by device, when its access or its person's keep last changed, in real time
 	prints  map[string]string    // by device, its access and its person's keep as scan last saw them
@@ -227,7 +229,17 @@ type simPhone struct {
 	as     string // whose copy its slot last held, which a move leaves it owed an off over
 	// replaced is whether its phone took a new key since (see rekey).
 	replaced bool
+	// host is the name the phone holds the app at: the node's as it registered, which no
+	// phone ever changes.
+	host string
 }
+
+// at is the phone's device and the name it holds the app at, which key what it holds.
+func (p *simPhone) at() string { return p.dev.DeviceID + " " + p.host }
+
+// named is whether the node has the name p's phone holds the app at, the only one it
+// reaches the app at.
+func (m *sim) named(p *simPhone) bool { return p.host == m.d.node("coach").DNSName() }
 
 // simAgain is a phone that registers again at its next start, the step it comes at.
 type simAgain struct {
@@ -238,6 +250,9 @@ type simAgain struct {
 func (m *sim) step() {
 	m.steps++
 	m.startAgain()
+	if m.nrng.IntN(20) == 0 {
+		m.rename()
+	}
 	switch k := m.rng.IntN(32); {
 	case k < 4:
 		m.guest()
@@ -346,6 +361,45 @@ func (m *sim) step() {
 			m.read(p)
 		}
 	}
+}
+
+// rename has the node take another tailnet name, as the admin console renames it, or half
+// the time one it had before. Each phone holds the app at the name it was added at (see
+// simPhone.host), and reaches it only while the node has that name.
+func (m *sim) rename() {
+	n := m.d.node("coach")
+	names := slices.Clone(m.names)
+	if len(names) == 0 {
+		names = []string{n.DNSName()}
+	}
+	host := fmt.Sprintf("coach-%d.tail1.ts.net", len(names)+1)
+	if before := slices.DeleteFunc(slices.Clone(names), func(h string) bool { return h == n.DNSName() }); len(before) > 0 && m.nrng.IntN(2) == 0 {
+		host = before[m.nrng.IntN(len(before))]
+	} else {
+		names = append(names, host)
+	}
+	m.note("rename to %s", host)
+	m.mu.Lock()
+	m.names = names
+	m.mu.Unlock()
+	nodeUp(n, host)
+}
+
+// starterAt is the starter whose invite's name is name: at the name its link carries, or
+// at another the node has had, where the connector builds the invite's starter while the
+// node has it (see boxRound.planStarters).
+func (m *sim) starterAt(name string) *starter {
+	if st := m.starters[name]; st != nil {
+		return st
+	}
+	for _, st := range m.starters {
+		for _, host := range m.names {
+			if object, key := seal.Starter(sha256.Sum256([]byte(st.link.Key)), host); push.BoxStarter+"/"+object == name {
+				return &starter{link: st.link, key: key, signer: st.signer}
+			}
+		}
+	}
+	return nil
 }
 
 // setKeepWarm sets the app's Keep Warm, as the config's reload does: the copies it no
@@ -582,7 +636,7 @@ func (m *sim) deploy() {
 	m.note("deploy %d scripts", k)
 	to := m.apps["coach"].scripts.Add(int64(k))
 	for _, p := range m.phones {
-		if p.gone < 0 {
+		if p.gone < 0 && m.named(p) {
 			m.opens(p)
 			for i := to - int64(k); i < to; i++ {
 				m.send("coach", p.dev, http.MethodGet, fmt.Sprintf("/js/%d.js", i+1), "")
@@ -641,7 +695,7 @@ func (m *sim) follow(res shareResult) InviteLink {
 // start.
 func (m *sim) register(dev Identity, name, person string) *simPhone {
 	dv := newDevice(m.t, fmt.Sprintf("%02x", m.made))
-	p := &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1}
+	p := &simPhone{phone: &phone{device: dv, app: "coach", name: name, want: mailbox.KindCopy}, dev: dev, person: person, gone: -1, host: m.d.node("coach").DNSName()}
 	rec := m.send("coach", dev, http.MethodPost, pushPath, dv.body(true))
 	m.note("%s registers %s: %d", name, dev.DeviceID, rec.Code)
 	if rec.Code != http.StatusOK {
@@ -659,8 +713,12 @@ func (m *sim) register(dev Identity, name, person string) *simPhone {
 
 // registerAgain has a phone that still reaches the app register again with its same key,
 // as at its next start, and open the app half the time: after push.json was lost, while an
-// off is in doubt, or with nothing changed at all.
+// off is in doubt, or with nothing changed at all. One holding the app at a name the node
+// has no more reaches nothing.
 func (m *sim) registerAgain(p *simPhone) {
+	if !m.named(p) {
+		return
+	}
 	m.clock.add(time.Second) // a phone starts after the round before it, never in the same instant
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
@@ -674,7 +732,7 @@ func (m *sim) startAgain() {
 	var later []simAgain
 	for _, a := range m.again {
 		switch {
-		case a.step > m.steps:
+		case a.step > m.steps, a.p.gone < 0 && !a.p.replaced && !m.named(a.p): // the latter once the node has its name again
 			later = append(later, a)
 		case a.p.gone < 0 && !a.p.replaced:
 			m.registerAgain(a.p)
@@ -683,28 +741,36 @@ func (m *sim) startAgain() {
 	m.again = later
 }
 
-// rekey has a phone that still reaches the app take a new key, as after the app is
-// reinstalled, with no removal: the new registration takes the old one's place, and the
-// phone reads only the new key's slot (rule 1).
+// rekey has a phone that still has the app take a new key, with no removal. At the name it
+// holds the app at, as after the app is reinstalled, the new registration takes the old
+// one's place, and the phone reads only the new key's slot (rule 1). At a name the node
+// took since, as when invited there again, the phone adds the app a second time: the new
+// key's entry joins, and the old one keeps reading its slot.
 func (m *sim) rekey() {
 	p := m.pick(m.rng.IntN(3) > 0)
 	if p == nil {
 		return
 	}
 	m.made++
-	q := &simPhone{phone: &phone{device: newDevice(m.t, fmt.Sprintf("%02x", m.made)), app: "coach", name: p.name, want: mailbox.KindCopy}, dev: p.dev, person: p.person, gone: -1}
+	q := &simPhone{phone: &phone{device: newDevice(m.t, fmt.Sprintf("%02x", m.made)), app: "coach", name: p.name, want: mailbox.KindCopy}, dev: p.dev, person: p.person, gone: -1, host: m.d.node("coach").DNSName()}
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, q.device.body(true))
-	m.note("%s registers %s with a new key: %d", p.name, p.dev.DeviceID, rec.Code)
+	m.note("%s registers %s with a new key at %s: %d", p.name, p.dev.DeviceID, q.host, rec.Code)
 	m.mu.Lock()
-	// The phone keeps its new key whatever the answer, and reads only its slot: the old
-	// one retires either way, and a new key answered with an error is denied, never followed.
-	p.replaced = true
-	m.phones = slices.DeleteFunc(m.phones, func(o *simPhone) bool { return o == p })
-	m.replaced = append(m.replaced, p)
-	delete(m.slots, slotOf(m.t, p.device))
-	// The phone wipes its copy store as it takes the new key, so its new slot starts with
-	// nothing to answer for.
-	delete(m.holding, p.dev.DeviceID)
+	// The phone keeps its new key whatever the answer: a new key answered with an error is
+	// denied, never followed.
+	for _, o := range slices.Clone(m.phones) {
+		if o.dev.DeviceID != q.dev.DeviceID || o.host != q.host {
+			continue
+		}
+		// It reads only the new key's slot there: the old one retires either way.
+		o.replaced = true
+		m.phones = slices.DeleteFunc(m.phones, func(r *simPhone) bool { return r == o })
+		m.replaced = append(m.replaced, o)
+		delete(m.slots, slotOf(m.t, o.device))
+		// The phone wipes its copy store there as it takes the new key, so its new slot starts
+		// with nothing to answer for. The app at another name keeps its own.
+		delete(m.holding, o.at())
+	}
 	if rec.Code != http.StatusOK {
 		m.denied[slotOf(m.t, q.device)] = &q.device
 		m.mu.Unlock()
@@ -879,7 +945,12 @@ func (m *sim) lose() {
 		return
 	}
 	m.note("lose %s", p.dev.DeviceID)
-	p.gone, p.want = m.requests(), mailbox.KindRemoved
+	from := m.requests()
+	for _, q := range m.phones {
+		if q.dev.DeviceID == p.dev.DeviceID && q.gone < 0 { // the app at each name it holds it at
+			q.gone, q.want = from, mailbox.KindRemoved
+		}
+	}
 	m.lost[p.dev.DeviceID] = true
 	m.sync()
 }
@@ -976,9 +1047,12 @@ func (m *sim) restart(lost bool) {
 		for _, s := range m.slots {
 			s.landed = time.Time{}
 		}
-		// And the holds of the starters made so far, which only the ledger keeps: the next
-		// index drops them.
+		// And the holds of the starters made so far, and of those built at another name the
+		// node had, which only the ledger keeps: the next index drops them.
 		for key := range m.starters {
+			m.forgot[key], m.owed[key] = true, true
+		}
+		for key := range m.held {
 			m.forgot[key], m.owed[key] = true, true
 		}
 		clear(m.held)
@@ -1174,7 +1248,7 @@ func (m *sim) put(name, proof string, object []byte) {
 			}
 		}
 		// An empty starter, which takes or holds its invite's name, goes as a revocation does.
-		if st := m.starters[name]; st != nil && len(st.signer) > 0 {
+		if st := m.starterAt(name); st != nil && len(st.signer) > 0 {
 			var man mailbox.Manifest
 			if plain, err := seal.OpenStarter(st.key, st.signer, object); err == nil && json.Unmarshal(plain, &man) == nil && len(man.Entries) == 0 {
 				w.kind, w.stale = simEmpty, stale(man.Seq)
@@ -1427,16 +1501,20 @@ type simHeld struct {
 }
 
 func (m *sim) heldOf(p *simPhone) *simHeld {
-	h := m.holding[p.dev.DeviceID]
+	h := m.holding[p.at()]
 	if h == nil {
 		h = &simHeld{}
-		m.holding[p.dev.DeviceID] = h
+		m.holding[p.at()] = h
 	}
 	return h
 }
 
-// opens has p's phone open the app, whose answer names the person the computer takes it for.
+// opens has p's phone open the app, whose answer names the person the computer takes it
+// for, while the node has the name the phone holds it at.
 func (m *sim) opens(p *simPhone) {
+	if !m.named(p) {
+		return
+	}
 	m.send("coach", p.dev, http.MethodGet, "/", "")
 	if p.gone < 0 {
 		m.heldOf(p).whoami = m.personOf(p)
@@ -1456,10 +1534,11 @@ func (m *sim) woken(token, record string) {
 	}
 }
 
-// take applies a manifest of p's slot as the phone does: a seq below the last taken is
-// refused, off or removed wipes the copy (an off made before it is refused), and a copy
-// 30 days old or of another person than the app last answered as is refused, the latter
-// taking the copy held with it. Only a fetch takes a copy, never a wake.
+// take applies a manifest of p's slot as the phone does: one under a host other than the
+// one the phone holds the app at, or with a seq below the last taken, is refused, off or
+// removed wipes the copy (an off made before it is refused), and a copy 30 days old or of
+// another person than the app last answered as is refused, the latter taking the copy held
+// with it. Only a fetch takes a copy, never a wake.
 func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 	h, now := m.heldOf(p), m.clock.now().Add(m.back)
 	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
@@ -1469,7 +1548,7 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 		return
 	}
 	man, ok := m.openAs(p, sealed)
-	if !ok || man.Seq < h.seq {
+	if !ok || man.Host != p.host || man.Seq < h.seq {
 		return
 	}
 	switch man.Kind {
@@ -1557,16 +1636,18 @@ func (m *sim) costs() {
 	if len(m.restarts) > 0 {
 		from = m.restarts[len(m.restarts)-1].puts
 	}
-	seen := map[string]bool{}
+	states := map[string]string{} // by device, each phone's on it, as one device holds the app at each name it was added at
 	for _, p := range m.phones {
-		state := fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name, slotOf(m.t, p.device),
+		states[p.dev.DeviceID] += fmt.Sprint(p.gone >= 0, m.personOf(p), m.keepsNone(p), m.refused == p.name, slotOf(m.t, p.device),
 			slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }))
-		if seen[p.dev.DeviceID] = true; m.prints[p.dev.DeviceID] != state {
-			m.prints[p.dev.DeviceID], m.changed[p.dev.DeviceID] = state, now
+	}
+	for dev, state := range states {
+		if m.prints[dev] != state {
+			m.prints[dev], m.changed[dev] = state, now
 		}
 	}
 	for dev := range m.prints {
-		if !seen[dev] {
+		if _, seen := states[dev]; !seen {
 			delete(m.prints, dev)
 			m.changed[dev] = now
 		}
@@ -1618,7 +1699,7 @@ func (m *sim) settle() {
 	}
 	live := 0
 	for _, p := range m.phones {
-		if p.gone < 0 {
+		if p.gone < 0 && m.named(p) {
 			m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 			m.opens(p)
 			live++
@@ -1647,7 +1728,7 @@ func (m *sim) settle() {
 		}
 		m.live(max(time.Hour, time.Duration(live+3)*mailboxPace))
 		// A day the cap cut short holds every copy to its end without running short.
-		if !slices.ContainsFunc(m.phones, func(p *simPhone) bool { return p.gone < 0 && !m.current(p) }) {
+		if !slices.ContainsFunc(m.phones, func(p *simPhone) bool { return p.gone < 0 && m.named(p) && !m.current(p) }) {
 			break
 		}
 	}
@@ -1670,6 +1751,9 @@ func (m *sim) settle() {
 			!slices.Contains(m.wakesOf(p.phone, 0), base64.StdEncoding.EncodeToString(m.relay.object(slotOf(m.t, p.device)))):
 			m.fail("%s's removed record went in no wake", p.dev.DeviceID)
 		case p.gone >= 0:
+		// One holding the app at a name the node has no more reaches it at neither: its slot
+		// holds what it held (the redesign doc's rename residual), which P1 to P3 judge.
+		case !m.named(p):
 		case ok && man.Kind == mailbox.KindRemoved && m.removedBack(p, m.d.pilot.reg.All()):
 		case !ok || man.Kind != mailbox.KindCopy:
 			m.fail("%s reaches the app, but its slot holds %q", p.dev.DeviceID, man.Kind)
@@ -1716,8 +1800,9 @@ func (m *sim) personOf(p *simPhone) string {
 // watch follows each slot's staleness after a minute's round, on the relay's clock, and
 // checks invariants 1, 2, 3 and 5's 00:00. A slot is stale while it doesn't hold its
 // person's copy as the app answers now, and free to take a copy while the relay answers,
-// the files save, the connector knows the phone and holds back nothing for a failure, and
-// the day's writes cover a copy for every stale slot. A day that runs short frees them
+// the files save, the node has the name the phone holds the app at, the connector knows the
+// phone and holds back nothing for a failure, and the day's writes cover a copy for every
+// stale slot. A day that runs short frees them
 // again at the relay's next 00:00. A sleep starts every wait again.
 func (m *sim) watch() {
 	now := m.relayNow()
@@ -1884,7 +1969,7 @@ func (m *sim) watch() {
 	for _, p := range m.phones {
 		key := slotOf(m.t, p.device)
 		s := m.slots[key]
-		free := clean && p.gone < 0 && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }) && !m.removedBack(p, regs)
+		free := clean && p.gone < 0 && m.named(p) && !m.keepsNone(p) && m.refused != p.name && slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == p.key }) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
 			free = free && !box.waiting(k, box.waits[k].kind, "coach", wall) // whatever failed there
 		}
@@ -2119,13 +2204,14 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		// The record invariant: an index never drops a revocation record its phone is still
 		// owed, by the simulator's own model. Once a copy landed in its slot since the ledger
 		// started over, a phone that lost the app is owed removed, and one the app keeps no
-		// copy for, or moved to another person since its last copy, is owed off.
+		// copy for, or moved to another person since its last copy, is owed off. Only a record
+		// under the name the phone holds the app at counts: it takes no other (see take).
 		rebuilding := m.d.pilot.box.ledger.Read().Rebuilding != nil
 		for _, p := range slices.Concat(m.phones, m.replaced) {
 			slot := slotOf(m.t, p.device)
 			var man mailbox.Manifest
 			plain, err := seal.OpenManifest(p.priv, f.box[slot])
-			if f.box[slot] == nil || listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindOff && man.Kind != mailbox.KindRemoved {
+			if f.box[slot] == nil || listed[slot] || err != nil || json.Unmarshal(plain, &man) != nil || man.Kind != mailbox.KindOff && man.Kind != mailbox.KindRemoved || man.Host != p.host {
 				continue
 			}
 			switch {
