@@ -1936,7 +1936,7 @@ final class StaleNodeTests: XCTestCase {
         for _ in 1...5 { XCTAssertFalse(poll()) }
         XCTAssertFalse(poll(canHear: false))
         for _ in 1...5 { XCTAssertFalse(poll()) }
-        stale.cameToFront()
+        stale.reset()
         for _ in 1...5 { XCTAssertFalse(poll()) }
         XCTAssertTrue(poll())
 
@@ -1958,7 +1958,7 @@ final class StaleNodeTests: XCTestCase {
         for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second))) }
         XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(60)))
         stale.restarted(now: at(60))
-        stale.nodeStarted()
+        stale.reset()
         for second in stride(from: 70, through: 650, by: 10) {
             XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second)), "out of its poll again at \(second) s")
         }
