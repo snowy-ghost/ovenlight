@@ -1236,15 +1236,9 @@ object PilotLightTest {
      */
     suspend fun post(relay: String, session: Send, body: String): Boolean {
         val request = Request.Builder().url("${relay}v1/test").post(body.toRequestBody("application/json".toMediaType())).build()
-        return try {
-            val response = session(request)?.takeIf { it.status == 200 } ?: return false
-            val result = parseJSON(response.body).jsonObject["result"]?.jsonObject
-            (result?.get("status") as? JsonPrimitive)?.content == "sent"
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
+        val response = fetchOrNull { session(request) }?.takeIf { it.status == 200 } ?: return false
+        val result = runCatching { parseJSON(response.body).jsonObject["result"]?.jsonObject }.getOrNull()
+        return (result?.get("status") as? JsonPrimitive)?.content == "sent"
     }
 
     /** A random message ID, as connectors make them. */

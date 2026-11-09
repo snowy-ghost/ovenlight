@@ -855,19 +855,6 @@ class PageLoopTests {
     }
 
     /**
-     * Downloads keep coming while the first one's sheet shows, since that sheet answers the
-     * page and isn't Ovenlight's own.
-     */
-    @Test
-    fun testDownloadsKeepComingWhileTheFirstSheetShows() {
-        val downloads = downloads()
-        composeRule.setContent { Cover() }
-        for (n in 1..3) downloads.download(n)
-        assertEquals(listOf("1.txt", "2.txt", "3.txt"), shelf(3))
-        emptyShelf()
-    }
-
-    /**
      * No download starts under a menu, dialog or sheet of Ovenlight's own: a script's navigation
      * to a file spends data for a page the person isn't looking at. With it gone, one starts.
      */

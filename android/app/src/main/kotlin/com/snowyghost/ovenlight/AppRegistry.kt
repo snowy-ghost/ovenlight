@@ -386,7 +386,7 @@ class AppRegistry(
         if (apps.none { it.id == id }) return
         val name = "${id.toString().uppercase()}.png"
         try {
-            SavedJSON.write(png, File(iconsDirectory, name))
+            CopyStore.write(File(iconsDirectory, name), png)
         } catch (e: Exception) {
             SavedJSON.problem("icons: couldn't save: $e")
             // Without its file the app has no icon, and the next look fetches it again.

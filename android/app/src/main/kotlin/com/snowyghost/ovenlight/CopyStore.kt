@@ -691,12 +691,18 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
          * the old. The new one is on disk before it takes the name, so a power loss can't leave a
          * torn body that [hasBody] counts as here.
          */
-        fun write(file: File, data: ByteArray) {
+        fun write(file: File, data: ByteArray) = write(file) { it.write(data) }
+
+        /**
+         * [write], with what [fill] writes. One that throws leaves the old file and no temporary one.
+         * The temporary file's name starts with the file's own, so [sweep] takes a record's under its store's lock.
+         */
+        internal fun write(file: File, fill: (FileOutputStream) -> Unit) {
             file.parentFile?.mkdirs()
             val temporary = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.new")
             try {
                 FileOutputStream(temporary).use {
-                    it.write(data)
+                    fill(it)
                     it.fd.sync()
                 }
                 Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
