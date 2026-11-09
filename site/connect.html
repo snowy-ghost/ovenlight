@@ -9,7 +9,7 @@
      /cdn-cgi/), and nothing may be fetched, beaconed or posted. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://ovenlight.app/connect.js; style-src 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Connect Claude to your box</title>
+<title>Connect Claude to your trial server</title>
 <!-- Reached only from a box page in Ovenlight, not from search. -->
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#faf5ee" media="(prefers-color-scheme: light)">
@@ -54,7 +54,7 @@
   [hidden] { display: none !important; }
   .wrap { width: 100%; max-width: 30rem; margin: 0 auto; padding: 0 calc(1.5rem + env(safe-area-inset-right, 0px)) 0 calc(1.5rem + env(safe-area-inset-left, 0px)); }
   header.site .wrap { display: flex; align-items: center; min-height: calc(4rem + env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px); }
-  .brand { display: inline-flex; align-items: center; gap: 0.6rem; color: var(--ink); }
+  .brand { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 0.6rem; color: var(--ink); }
   .brand img { width: 1.75rem; height: 1.75rem; }
   .brand-name { font-family: var(--serif); font-weight: 600; font-size: 1.1875rem; letter-spacing: -0.01em; }
   .brand-by { color: var(--ink-soft); font-size: 0.875rem; }
@@ -63,7 +63,7 @@
   h1 { font-size: 1.75rem; line-height: 1.2; margin: 0; }
   h2 { font-size: 1.25rem; line-height: 1.3; margin: 2rem 0 0; }
   p { margin: 0.75rem 0 0; text-wrap: pretty; }
-  h1 + p, h1 + div > p:first-child, h2 + p { margin-top: 0.5rem; }
+  h1 + p, h1 + div > p:first-child, h2 + p, h2 + div > p:first-child { margin-top: 0.5rem; }
   .note { font-size: 0.875rem; color: var(--ink-soft); }
   .btn {
     display: flex; align-items: center; justify-content: center; width: 100%; min-height: 3.25rem; margin: 1.5rem 0 0; padding: 0.75rem 1.25rem;
@@ -72,11 +72,18 @@
   .primary { background: var(--ember); border-color: var(--ember); color: var(--on-ember); box-shadow: 0 .5rem 1.5rem -.5rem rgba(var(--glow), .7); }
   .secondary { background: var(--paper); color: var(--ink); border-color: var(--line-strong); }
   .btn:active { transform: translateY(1px); }
+  details { margin-top: 0.75rem; }
+  summary { color: var(--link); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+  details .note { margin-top: 0.5rem; }
+  .link { padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-decoration: underline; text-underline-offset: 0.18em; cursor: pointer; }
+  #add { margin-top: 0.75rem; }
+  #step-2:focus, #back:focus { outline: none; }
+  #back { margin: 0 0 1.25rem; padding: 0.875rem 1rem; border: 1px solid var(--line-strong); border-radius: 0.875rem; background: var(--paper); color: var(--ink); font-weight: 600; }
   .ideas { list-style: none; margin: 1.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.625rem; }
   .ideas .btn { margin: 0; }
   footer.site { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 0.875rem; }
   footer.site .wrap { padding-top: 1.5rem; padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px)); }
-  footer.site a { color: var(--ink-soft); }
+  footer.site a { color: var(--ink-soft); overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -88,43 +95,54 @@
 
 <main>
   <div class="wrap">
-      <h1 id="title">Connect Claude to your box</h1>
+      <!-- Back from Claude after an idea or Add to Claude: the way out of this in-app browser. -->
+      <p id="back" tabindex="-1" hidden>When Claude says your app is ready, close this page to see it in Ovenlight.</p>
+      <h1 id="title">Connect Claude to your trial server</h1>
 
       <div id="connect" hidden>
         <h2>1. Add Ovenlight to Claude</h2>
         <div id="add-step">
+          <p>You need Claude's app on this phone, signed in.</p>
           <a class="btn primary" id="add" href="https://claude.ai/">Add to Claude</a>
-          <p>In Claude's app, tap Add, then Connect. If your phone asks, tap Continue. Claude then connects to your box.</p>
+          <p>In Claude's app, tap Add, then Connect. If your phone asks, tap Continue. Claude then connects to your server.</p>
+          <details id="trouble">
+            <summary>Trouble connecting?</summary>
+            <p class="note">This works for 5 minutes after you tap Connect Claude.</p>
+            <p class="note">Added Ovenlight to Claude before? Remove it there first.</p>
+            <p class="note">No Claude app yet? Get it and sign in, then tap Connect Claude on your trial page again.</p>
+            <p class="note">Works with Claude Free, Pro, Max and Ultra. On a Team or Enterprise account, only an owner (or on Enterprise, someone with the right custom role) can add a custom connector, so use a personal account.</p>
+          </details>
         </div>
-        <p class="note" id="time-note" aria-live="polite"><span id="time-line">This works for 5 minutes after you tap Connect Claude.</span><span id="time-gone" hidden>Those 5 minutes ran out. If Claude didn't connect, tap Connect Claude on your box page in Ovenlight to start again.</span></p>
-        <p class="note">Added Ovenlight to Claude before? Remove it there first.</p>
-        <p class="note">No Claude app yet? Get it and sign in, then tap Connect Claude on your box page again.</p>
-        <p class="note">When Claude asks to use a tool, choose Always allow, so each tool asks only once. The tools work only on your box and its one app.</p>
+        <!-- After Add to Claude, step 1 folds to this line. The page can't see Claude, so it never says it connected. -->
+        <p id="added" hidden>Added in Claude? Then tell Claude what to make. <button class="link" id="show-add" type="button">Show Add to Claude</button></p>
+        <div aria-live="polite"><p id="time-gone" hidden>Those 5 minutes ran out. If Claude didn't connect, tap Connect Claude on your trial page in Ovenlight to start again.</p></div>
 
-        <h2>2. Tell Claude what to make</h2>
+        <h2 id="step-2" tabindex="-1">2. Tell Claude what to make</h2>
         <p>Tap one to open Claude with the message written, then send it.</p>
+        <!-- The same names, in the same order, and the same words as /try's ideas. -->
         <ul class="ideas">
-          <li><a class="btn secondary" data-idea="daily" href="https://claude.ai/new">Daily question for two</a></li>
+          <li><a class="btn secondary" data-idea="daily" href="https://claude.ai/new">Daily question</a></li>
           <li><a class="btn secondary" data-idea="pick" href="https://claude.ai/new">Pick for us</a></li>
-          <li><a class="btn secondary" data-idea="score" href="https://claude.ai/new">Head-to-head scoreboard</a></li>
-          <li><a class="btn secondary" data-idea="iou" href="https://claude.ai/new">Our IOU ledger</a></li>
+          <li><a class="btn secondary" data-idea="score" href="https://claude.ai/new">Scoreboard</a></li>
           <li><a class="btn secondary" data-idea="else" href="https://claude.ai/new">Something else</a></li>
         </ul>
-        <p class="note">Apps on your box can't reach online services, so pick an idea that works without one.</p>
+        <p class="note">Start in a new chat, with your other connectors off. When Claude asks to use a tool, choose Always allow.</p>
+        <p class="note">Apps on your server can't reach online services, so pick an idea that works without one.</p>
+        <p class="note" id="private"></p>
       </div>
 
       <div id="fix" hidden>
+        <p>Open Claude, add what's going wrong, then send it.</p>
         <a class="btn primary" id="open-claude" href="https://claude.ai/new">Open Claude</a>
-        <p>Add what's going wrong, then send it.</p>
       </div>
 
-      <p id="broken" hidden>This link is missing your box. Go back to your box page in Ovenlight and tap the same button again.</p>
+      <p id="broken" hidden>This link is missing your server. Go back to your trial page in Ovenlight and tap the same button again.</p>
   </div>
 </main>
 
 <footer class="site">
   <div class="wrap">
-    <p>To report abuse of a trial box, email <a href="mailto:abuse@snowyghost.com">abuse@snowyghost.com</a>.</p>
+    <p>To report abuse of a trial server, email <a href="mailto:abuse@snowyghost.com">abuse@snowyghost.com</a>.</p>
   </div>
 </footer>
 <script src="/connect.js"></script>
