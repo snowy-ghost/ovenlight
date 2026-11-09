@@ -99,7 +99,7 @@ type sim struct {
 	seen    int                    // relay requests checked
 	copies  map[string][]time.Time // the copies each device took since the last restart
 	wakes   map[string][]time.Time // the wakes each token took since the last restart
-	held    map[string]time.Time   // each signed invite's starter name the relay held, until its hold
+	held    map[string]time.Time   // each signed invite's starter names the relay held, until their hold
 	// deniedHad is the denied slots a copy went to since the ledger started over, from a
 	// registration the connector held unsaved.
 	deniedHad map[string]bool
@@ -1415,8 +1415,13 @@ func (m *sim) scan() {
 		}
 	}
 	m.mu.Unlock()
-	// Once the relay held a signed invite's starter name, it holds it until 30 days past the
-	// invite's end, whatever closed it: an index never drops it.
+	// Once the relay held a signed invite's starter at the name its link carries, it holds
+	// it until 30 days past the invite's end, whatever closed it: an index never drops it.
+	// The connector took that name before the link carried its sign, and it's the only one
+	// a phone opens a starter at (Guests.openStarter, Mailbox.kt's openStarter). One built
+	// at another name the node had is noted for a lost ledger to forget (see restart), but
+	// only the ledger holds it, and one rebuilding drops it until it lands again since
+	// (mailbox.Record.Rebuilding), which a cut may keep from ever being noted.
 	host := m.d.node("coach").DNSName()
 	m.d.sh.mu.Lock()
 	for _, inv := range m.d.sh.st.Invites {
@@ -1426,7 +1431,7 @@ func (m *sim) scan() {
 	}
 	m.d.sh.mu.Unlock()
 	for key, hold := range m.held {
-		if m.clock.now().Before(hold) && m.relay.object(key) == nil {
+		if m.starters[key] != nil && m.clock.now().Before(hold) && m.relay.object(key) == nil {
 			m.fail("the relay dropped starter %s within its hold", key)
 		}
 	}
