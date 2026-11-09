@@ -1295,7 +1295,7 @@ func (d *daemon) heartbeatLoop() {
 	for {
 		p.noteAwake()
 		d.heartbeat()
-		ctx, cancel := d.untilStop(30 * time.Second)
+		ctx, cancel := d.opContext(30*time.Second, d.pilot.ending)
 		d.allClear(ctx)   // after the check-in, whose answer may have said the alert went
 		p.askRenewal(ctx) // after the check-in, whose answer may have said it renewed
 		cancel()
@@ -1310,24 +1310,6 @@ func (d *daemon) heartbeatLoop() {
 		case <-p.poke:
 		}
 	}
-}
-
-// untilStop is a context for one of the loop's requests to the relay, which ends as the
-// connector stops or is uninstalled, so the loop goes on to its last request before the
-// process exits.
-func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	stopping, ending := d.stopping(), d.pilot.ending
-	go func() {
-		select {
-		case <-stopping:
-			cancel()
-		case <-ending:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
 }
 
 // noteAwake notes that the heartbeat loop runs now.
@@ -1431,7 +1413,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	if grace > 0 {
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second) // the connector is stopping
 	} else {
-		ctx, cancel = d.untilStop(30 * time.Second)
+		ctx, cancel = d.opContext(30*time.Second, d.pilot.ending)
 	}
 	defer cancel()
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the

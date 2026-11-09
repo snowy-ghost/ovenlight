@@ -64,13 +64,17 @@ func apiContext() (context.Context, context.CancelFunc) {
 }
 
 // opContext is for an API call that may run under opMu: it ends after timeout, or as the
-// connector stops, so shutdown, which takes opMu, waits only for the call to return.
-func (d *daemon) opContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+// connector stops, so shutdown, which takes opMu, waits only for the call to return. It ends
+// when also closes (nil for none): the heartbeat loop passes its uninstall, so it goes on
+// to its last request before the process exits.
+func (d *daemon) opContext(timeout time.Duration, also <-chan struct{}) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	stop := d.stopping()
 	go func() {
 		select {
 		case <-stop:
+			cancel()
+		case <-also:
 			cancel()
 		case <-ctx.Done():
 		}
@@ -92,7 +96,7 @@ func (d *daemon) mintAppKey(slug string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := d.opContext(apiTimeout)
+	ctx, cancel := d.opContext(apiTimeout, nil)
 	defer cancel()
 	return newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 }
@@ -107,7 +111,7 @@ func newAppKey(ctx context.Context, api controlAPI, slug string, tags []string) 
 // only logged, and the key expires on its own after appKeyTTL. It ends with the stop, as
 // every call made under opMu does, so a shutdown doesn't wait behind it.
 func (d *daemon) dropKey(api controlAPI, slug, id string) {
-	ctx, cancel := d.opContext(15 * time.Second)
+	ctx, cancel := d.opContext(15*time.Second, nil)
 	defer cancel()
 	if err := api.DeleteKey(ctx, id); err != nil && !tsapi.IsNotFound(err) {
 		log.Printf("[%s] couldn't delete the unused auth key %s: %v", slug, id, err)
@@ -137,7 +141,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := d.opContext(apiTimeout)
+	ctx, cancel := d.opContext(apiTimeout, nil)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, nil)
 	if err != nil {
@@ -1012,7 +1016,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := d.opContext(2 * time.Minute)
+	ctx, cancel := d.opContext(2*time.Minute, nil)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 	if err != nil {
