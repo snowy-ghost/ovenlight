@@ -3119,3 +3119,52 @@ func TestMailboxSimulatorNewKeyWaitsOutItsDevicesPace(t *testing.T) {
 		t.Fatalf("setup: %s took %d copies before the new key's first (landed %v): %v", b.dev.DeviceID, others, landed, m.did)
 	}
 }
+
+// A guest's phone registers again with a new key, at the name it holds the app at or at
+// the one the node took since, either as a pace begins, its device's last copy landed in
+// the minute before, or a while after its last copy, the new key's own landing after it.
+// Another guest's phone takes copies too, and the app then keeps guests none. Every check
+// keys the phone's state as the connector does across the new key.
+func TestMailboxSimulatorNewKeyChecks(t *testing.T) {
+	for _, renamed := range []bool{false, true} {
+		for _, after := range []bool{false, true} {
+			t.Run(fmt.Sprintf("renamed %v, landed after %v", renamed, after), func(t *testing.T) {
+				m := newSim(t, 1)
+				m.skew, m.slow = 0, 10*time.Second
+				m.relay.mu.Lock()
+				m.relay.writes = 100_000
+				m.relay.mu.Unlock()
+				a, _ := m.guest(), m.guest()
+				m.write("coach")
+				m.live(20 * time.Minute)
+				now := m.relayNow()
+				pace := now.Truncate(mailboxPace).Add(2 * mailboxPace)
+				if !after {
+					// The device's last two copies, the second early and in the minute before the pace.
+					m.live(pace.Add(-5 * time.Minute).Sub(now))
+					m.write("coach")
+					m.live(2 * time.Minute)
+					m.clock.add(pace.Add(-110 * time.Second).Sub(m.relayNow()))
+					m.write("coach")
+					m.live(time.Minute)
+				}
+				if renamed {
+					m.rename()
+				}
+				if !after {
+					// The new key comes as the pace begins, so it waits out the device's pace to the next.
+					m.clock.add(pace.Add(10 * time.Second).Sub(m.relayNow()))
+				}
+				m.newKey(a)
+				m.live(mailboxPace + 2*time.Minute)
+				for range 5 {
+					m.write("coach")
+					m.live(3 * time.Minute)
+				}
+				m.setKeepWarm(keepWarmOwner)
+				m.live(mailboxPace)
+				m.settle()
+			})
+		}
+	}
+}
