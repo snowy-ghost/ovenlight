@@ -95,10 +95,15 @@ func (l layout) lines(items []item, ind string, trailing bool) string {
 
 // commentAbove writes comment on a line of its own above the value at start, at its
 // indentation, as lines does for an item it adds. A value that shares its line, or a
-// policy on one line, gets none, as inline writes no comments.
+// policy on one line, gets none, as inline writes no comments. Nor does a value with the
+// comment already on the line directly above, as one narrowed, then put back by hand.
 func (l layout) commentAbove(start int, comment string) []edit {
 	ind, ownLine := lineIndent(l.src, start)
 	if !ownLine || !l.multiline {
+		return nil
+	}
+	above := strings.TrimSuffix(strings.TrimSuffix(string(l.src[:start-len(ind)]), "\n"), "\r")
+	if strings.TrimSpace(above[strings.LastIndex(above, "\n")+1:]) == comment {
 		return nil
 	}
 	return []edit{{pos: start, text: comment + "\n" + ind}}

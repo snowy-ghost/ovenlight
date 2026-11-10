@@ -392,6 +392,24 @@ func TestMemberRuleStaysAsWritten(t *testing.T) {
 	}
 }
 
+// A narrowed rule put back to allow-all by hand, under Ovenlight's line, is narrowed again
+// under that one line.
+func TestNarrowingAgainKeepsOneLine(t *testing.T) {
+	const narrowed, line = `{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]}`, "// Ovenlight: narrowed to"
+	proposed, _, _, err := Plan(readCase(t, "default-grants", ""), untaggedDevices, caseConfig(oneApp, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reverted := strings.Replace(string(proposed), narrowed, `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, 1)
+	again, _, _, err := Plan([]byte(reverted), untaggedDevices, caseConfig(oneApp, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != string(proposed) || strings.Count(string(again), line) != 1 {
+		t.Errorf("narrowed again:\n%s", again)
+	}
+}
+
 // One tailnet address may be a guest device (Tailscale reuses a deleted device's
 // address), so as a source it is refused; an address outside the tailnet is not.
 func TestSingleTailnetAddressSource(t *testing.T) {
