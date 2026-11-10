@@ -401,15 +401,15 @@ Where the device goes depends on whether it is the only device its person has ev
 
 Each guest phone keeps, for each app, the person ID its computer last took it for: the
 `userId` of the last `whoami` answer to reach it, a look's or an opening's. A copy never
-changes it, except that with none yet the first copy taken sets it. Only that person's
-copies come in or open. A `whoami` naming someone else closes any page showing the copy
-held, deletes it and fetches the new person's at once. A mailbox copy for anyone else is
-refused and deletes the copy held, since without the computer's clock a copy made before
-a move can't be told from one made after a move back. Its `seq` isn't spent, so it comes
-in if the phone's person later agrees. Within one person, a copy fetched directly
-replaces the one held, and a mailbox copy replaces it only under a higher `seq` and when
-it wasn't made before it. The person ID is kept outside the copies, so a relaunch,
-a 404 or an `off` leaves it, and it goes only with the app.
+changes it, except that with none yet the first copy taken that names a person sets it.
+Only that person's copies come in or open. A `whoami` naming someone else closes any page
+showing the copy held, deletes it and fetches the new person's at once. A mailbox copy
+for anyone else is refused and deletes the copy held, since without the computer's clock
+a copy made before a move can't be told from one made after a move back. Its `seq` isn't
+spent, so it comes in if the phone's person later agrees. Within one person, a copy
+fetched directly replaces the one held, and a mailbox copy replaces it only under a
+higher `seq` and when it wasn't made before it. The person ID is kept outside the copies,
+so a relaunch, a 404 or an `off` leaves it, and it goes only with the app.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still
