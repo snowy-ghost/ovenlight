@@ -839,13 +839,20 @@ extension Color {
     /// paper, this is 4.5:1 or more on it, its rows and the system backgrounds, light and dark.
     /// Over the lamp's light, `overLight`.
     static let secondaryText = Color("SecondaryText")
-    /// Secondary text and text links drawn straight on the lamp's light (the welcome, the
-    /// tiles' captions), 4.5:1 or more on its brightest: in light, `secondaryText` as Increase
-    /// Contrast draws it; in dark, the primary label, since near the light's core no grey
-    /// reaches 4.5:1. On glass over the light, `.primary` (`ovenlightGlass`).
+    /// Secondary text drawn straight on the lamp's light (the welcome, the tiles' captions),
+    /// 4.5:1 or more on its brightest: in light, `secondaryText` as Increase Contrast draws it;
+    /// in dark, the primary label, since near the light's core no grey reaches 4.5:1. On glass
+    /// over the light, `.primary` (`ovenlightGlass`).
     static let overLight = Color(UIColor { trait in
         trait.userInterfaceStyle == .dark ? .label
             : UIColor(named: "SecondaryText")!.resolvedColor(with: trait.modifyingTraits { $0.accessibilityContrast = .high })
+    })
+    /// Text links drawn straight on the lamp's light: the brand ember, deepened in light and
+    /// lifted in dark to 4.5:1 or more on the light behind the welcome's links.
+    static let overLightLink = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0xFF / 255, green: 0xA6 / 255, blue: 0x6B / 255, alpha: 1)
+            : UIColor(red: 0x9A / 255, green: 0x3A / 255, blue: 0x0B / 255, alpha: 1)
     })
     /// The system's secondary label, darker in light mode (left alone in dark and with
     /// Increase Contrast): 3.2:1 on the warm paper, this 4.7:1, in the same hue. For warnings
