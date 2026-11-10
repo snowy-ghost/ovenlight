@@ -224,7 +224,6 @@ struct TailnetBanner: View {
                     }
                     Text(copy.message)
                         .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Button { connect(url) } label: {
                         Text(copy.button)
@@ -275,7 +274,6 @@ struct OwnerApprovalPrompt: View {
             Text("Your Tailscale network asks you to approve each new device once. On the Machines page, find \(name), open its ••• menu and choose Approve. Ovenlight connects as soon as you do.")
                 .accessibilityLabel("Your Tailscale network asks you to approve each new device once. On the Machines page, find \(node.deviceName), open its three-dot menu and choose Approve. Ovenlight connects as soon as you do.")
                 .font(.subheadline)
-                .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: approve) {
                 Text("Open Machines Page")

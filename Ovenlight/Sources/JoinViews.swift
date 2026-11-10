@@ -552,7 +552,7 @@ struct PendingInvitesBanner: View {
             AppIconView(app: WebApp(name: invite.name, startURL: invite.appURL), image: nil, size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(invite.name).font(.subheadline.weight(.semibold))
-                Text(status(invite)).font(.footnote).foregroundStyle(Color.secondaryText)
+                Text(status(invite)).font(.footnote)
             }
             Spacer(minLength: 8)
             switch guests.phases[invite.invite] {

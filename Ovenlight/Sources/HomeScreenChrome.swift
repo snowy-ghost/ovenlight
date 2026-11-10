@@ -124,7 +124,6 @@ struct TailnetStatusPill: View {
                     if !offline { ProgressView().controlSize(.small) }
                     Text(offline ? ConnectionCopy.offline : ConnectionCopy.connecting)
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 14)
@@ -140,7 +139,6 @@ struct TailnetStatusPill: View {
                 Text(message).fixedSize(horizontal: false, vertical: true)
             }
             .font(.footnote.weight(.medium))
-            .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .frame(minHeight: 34)
@@ -153,7 +151,6 @@ struct TailnetStatusPill: View {
                     Text("\(message) \(Text("Try Again").foregroundStyle(.tint))").fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .frame(minHeight: 34)
