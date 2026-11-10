@@ -331,6 +331,7 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 		{"/__ovenlight;x/whoami", false},
 		{"/__ovenlight./x", false},
 		{"/__ovenlight%2e/x", false},
+		{"/%2F__ovenlight/whoami", false},
 		{"/__ovenlightx", true},
 		{"/app/__ovenlight/", true},
 	} {
