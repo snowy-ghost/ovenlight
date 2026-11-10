@@ -593,10 +593,8 @@ private fun ColumnScope.AppMenu(
     val plan = AppMenuPlan.plan(app, admin = info?.let { (machine, admin) -> admin to machine.guests }, apps = state.apps)
     Column(Modifier.widthIn(max = 280.dp).padding(horizontal = 12.dp, vertical = 8.dp).semantics(mergeDescendants = true) { heading() }) {
         Text(app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(
-            app.sharedBy?.let(ConnectionCopy::sharedBy) ?: app.host, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        // Whole at any text size: the address or owner is what tells two apps of one name apart.
+        Text(app.sharedBy?.let(ConnectionCopy::sharedBy) ?: app.host, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     state.addToHomeScreen?.let { pin ->
         AppMenuItem(close, stringResource(R.string.launcher_add_to_home_screen), R.drawable.ic_add_to_home_screen) { pin(app) }
