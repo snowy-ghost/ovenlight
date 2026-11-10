@@ -14,25 +14,26 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
-// Credential types.
-const (
-	TypeToken = "token" // an API access token (tskey-api-...)
-	TypeOAuth = "oauth" // an OAuth client (ID plus tskey-client-... secret)
-)
+// TypeToken is the one credential type: an API access token (tskey-api-...).
+const TypeToken = "token"
 
 // Credentials are what the connector uses to call the API. They live in one file,
 // readable only by the owner, and never appear in logs: String and GoString redact.
 type Credentials struct {
-	Type         string `json:"type"`
-	Token        string `json:"token,omitempty"`
-	ClientID     string `json:"clientId,omitempty"`
-	ClientSecret string `json:"clientSecret,omitempty"`
-	Tailnet      string `json:"tailnet,omitempty"` // default "-": the credential's own tailnet
-	BaseURL      string `json:"baseURL,omitempty"` // default DefaultBaseURL
+	Type    string `json:"type"`
+	Token   string `json:"token,omitempty"`
+	Tailnet string `json:"tailnet,omitempty"` // default "-": the credential's own tailnet
+	BaseURL string `json:"baseURL,omitempty"` // default DefaultBaseURL
 }
 
 // ErrNoCredentials means `ovenlight auth set` hasn't been run.
 var ErrNoCredentials = errors.New("no Tailscale API credential is set: create an API access token at https://console.tailscale.com/admin/settings/keys, then run `ovenlight auth set` to store it")
+
+// ErrOAuthClient refuses an OAuth client, whether `ovenlight auth set` is given its secret
+// or an earlier connector stored one. Tailscale mints a client a key only with the
+// client's own tags or tags they own, and sharing mints each key with one app's tag,
+// which the policy gives to autogroup:admin alone.
+var ErrOAuthClient = errors.New("Ovenlight takes only an API access token, so create one in the Tailscale admin console under Settings, Keys, and store it with `ovenlight auth set`")
 
 func (c Credentials) String() string {
 	return fmt.Sprintf("tsapi.Credentials{%s %s}", c.Type, c.Fingerprint())
@@ -40,35 +41,22 @@ func (c Credentials) String() string {
 
 func (c Credentials) GoString() string { return c.String() }
 
-func (c Credentials) secret() string {
-	if c.Type == TypeOAuth {
-		return c.ClientSecret
-	}
-	return c.Token
-}
-
 // Fingerprint identifies the secret without revealing it: the start of its SHA-256.
 func (c Credentials) Fingerprint() string {
-	if c.secret() == "" {
+	if c.Token == "" {
 		return "none"
 	}
-	sum := sha256.Sum256([]byte(c.secret()))
+	sum := sha256.Sum256([]byte(c.Token))
 	return "sha256:" + hex.EncodeToString(sum[:])[:16]
 }
 
 // Validate checks the credential is complete. It doesn't call the API.
 func (c Credentials) Validate() error {
-	switch c.Type {
-	case TypeToken:
-		if strings.TrimSpace(c.Token) == "" {
-			return errors.New("the API access token is empty")
-		}
-	case TypeOAuth:
-		if strings.TrimSpace(c.ClientID) == "" || strings.TrimSpace(c.ClientSecret) == "" {
-			return errors.New("an OAuth client needs both its client ID and its secret")
-		}
-	default:
+	if c.Type != TypeToken {
 		return fmt.Errorf("unknown credential type %q", c.Type)
+	}
+	if strings.TrimSpace(c.Token) == "" {
+		return errors.New("the API access token is empty")
 	}
 	if c.BaseURL != "" {
 		u, err := url.Parse(c.BaseURL)
@@ -79,7 +67,8 @@ func (c Credentials) Validate() error {
 	return nil
 }
 
-// LoadCredentials reads the credential file. It refuses one other users could read.
+// LoadCredentials reads the credential file, the one way every reader gets the credential.
+// It refuses one other users could read, and an OAuth client an earlier connector stored.
 func LoadCredentials(path string) (Credentials, error) {
 	_, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -98,6 +87,9 @@ func LoadCredentials(path string) (Credentials, error) {
 	var c Credentials
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Credentials{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if c.Type == "oauth" { // earlier connectors' type for a client; its ID and secret are never read in
+		return Credentials{}, fmt.Errorf("%s holds an OAuth client from an earlier connector. %w", path, ErrOAuthClient)
 	}
 	if err := c.Validate(); err != nil {
 		return Credentials{}, fmt.Errorf("%s: %w", path, err)

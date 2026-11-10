@@ -49,7 +49,6 @@ func cmdAuth(args []string) error {
 
 func cmdAuthSet(args []string) error {
 	fs, p := newFlags("auth set")
-	clientID := fs.String("oauth-client-id", "", "use an OAuth client with this ID; its secret is read from stdin")
 	apiURL := fs.String("api-url", "", "development only: Tailscale API base URL (default "+tsapi.DefaultBaseURL+")")
 	// The argument may be the secret, so it isn't repeated.
 	if pos, _ := parseInterspersed(fs, args); len(pos) > 0 {
@@ -59,21 +58,14 @@ func cmdAuthSet(args []string) error {
 		return errors.New("--api-url is for development against a local API server; set OVENLIGHT_DEV=1 to use it")
 	}
 
-	kind, from := "API access token", " (create one at https://console.tailscale.com/admin/settings/keys)"
-	if *clientID != "" {
-		kind, from = "OAuth client secret", ""
-	}
-	secret, err := readSecret(os.Stdin, "Paste the "+kind+from+", which won't be shown: ")
+	secret, err := readSecret(os.Stdin, "Paste the API access token (create one at https://console.tailscale.com/admin/settings/keys), which won't be shown: ")
 	if err != nil {
 		return err
 	}
-	creds := tsapi.Credentials{Type: tsapi.TypeToken, Token: secret, BaseURL: *apiURL}
-	if *clientID != "" {
-		creds = tsapi.Credentials{Type: tsapi.TypeOAuth, ClientID: strings.TrimSpace(*clientID), ClientSecret: secret, BaseURL: *apiURL}
-	}
-	if err := checkSecretShape(creds); err != nil {
+	if err := checkSecretShape(secret); err != nil {
 		return err
 	}
+	creds := tsapi.Credentials{Type: tsapi.TypeToken, Token: secret, BaseURL: *apiURL}
 	fmt.Fprintln(os.Stderr, "Checking the credential with the Tailscale API...")
 	if err := verifyCredentials(creds, p.state); err != nil {
 		return fmt.Errorf("not saved: %w", err)
@@ -82,10 +74,8 @@ func cmdAuthSet(args []string) error {
 	if err := tsapi.SaveCredentials(path, creds); err != nil {
 		return err
 	}
-	fmt.Printf("Saved the %s (fingerprint %s) to %s, readable only by you.\n", kind, creds.Fingerprint(), path)
-	if creds.Type == tsapi.TypeToken {
-		fmt.Println("API access tokens expire (90 days at most); run `ovenlight auth set` again with a new one when it does.")
-	}
+	fmt.Printf("Saved the API access token (fingerprint %s) to %s, readable only by you.\n", creds.Fingerprint(), path)
+	fmt.Println("API access tokens expire (90 days at most); run `ovenlight auth set` again with a new one when it does.")
 	fmt.Println("Next: ovenlight publish --slug <app> --shareable")
 	return nil
 }
@@ -115,18 +105,12 @@ func readSecret(in *os.File, prompt string) (string, error) {
 }
 
 // checkSecretShape catches the common mix-ups without printing the secret.
-func checkSecretShape(c tsapi.Credentials) error {
-	s := c.Token
-	if c.Type == tsapi.TypeOAuth {
-		s = c.ClientSecret
-	}
+func checkSecretShape(s string) error {
 	switch {
 	case strings.HasPrefix(s, "tskey-auth-"):
-		return errors.New("that's an auth key (for logging a device in), not an API credential; create an API access token or an OAuth client in the admin console under Settings, Keys or OAuth clients")
-	case c.Type == tsapi.TypeToken && strings.HasPrefix(s, "tskey-client-"):
-		return errors.New("that's an OAuth client secret; pass its client ID with --oauth-client-id")
-	case c.Type == tsapi.TypeOAuth && strings.HasPrefix(s, "tskey-api-"):
-		return errors.New("that's an API access token; drop --oauth-client-id")
+		return errors.New("that's an auth key, which logs a device in, not an API credential: create an API access token in the admin console under Settings, Keys")
+	case strings.HasPrefix(s, "tskey-client-"):
+		return fmt.Errorf("that's an OAuth client secret. %w", tsapi.ErrOAuthClient)
 	}
 	return nil
 }
@@ -165,7 +149,7 @@ func credentialAccess(c tsapi.Credentials) ([]tsapi.Device, tsapi.Policy, error)
 	}
 	pol, err := client.GetPolicy(ctx)
 	if err != nil {
-		return nil, tsapi.Policy{}, fmt.Errorf("reading the policy file failed (an OAuth client needs the policy_file scope): %w", err)
+		return nil, tsapi.Policy{}, fmt.Errorf("reading the policy file failed: %w", err)
 	}
 	return devices, pol, nil
 }
@@ -177,12 +161,11 @@ func cmdAuthStatus(args []string) error {
 		return err
 	}
 	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
+	if err != nil && !errors.Is(err, tsapi.ErrNoCredentials) {
+		return fmt.Errorf("the stored Tailscale API credential can't be used: %w", err)
+	}
 	if err != nil {
 		return err
-	}
-	kind := "API access token"
-	if creds.Type == tsapi.TypeOAuth {
-		kind = "OAuth client " + creds.ClientID
 	}
 	base := creds.BaseURL
 	if base == "" {
@@ -192,7 +175,7 @@ func cmdAuthStatus(args []string) error {
 	if tailnet == "" {
 		tailnet = "-"
 	}
-	fmt.Printf("Tailscale API credential: %s, fingerprint %s (tailnet %s, %s)\n", kind, creds.Fingerprint(), tailnet, base)
+	fmt.Printf("Tailscale API credential: API access token, fingerprint %s (tailnet %s, %s)\n", creds.Fingerprint(), tailnet, base)
 	if *check {
 		return verifyCredentials(creds, p.state)
 	}

@@ -194,33 +194,6 @@ func TestMisbehavingKeyIsRefused(t *testing.T) {
 	}
 }
 
-func TestOAuthClientCredentials(t *testing.T) {
-	f := tsapitest.New()
-	defer f.Close()
-	f.ClientID, f.ClientSecret = "kClient1", "tskey-client-kClient1-secret"
-	f.Token = "" // only OAuth works
-	c := newClient(t, f, tsapi.Credentials{Type: tsapi.TypeOAuth, ClientID: f.ClientID, ClientSecret: f.ClientSecret, BaseURL: f.URL()})
-	for range 3 {
-		if _, err := c.Devices(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := f.IssuedTokens(); n != 1 {
-		t.Errorf("issued %d tokens for 3 calls, want 1 (cached)", n)
-	}
-	// The server forgets the token: the client gets a new one and retries once.
-	f.ForgetTokens()
-	if _, err := c.Devices(t.Context()); err != nil {
-		t.Fatalf("after token loss: %v", err)
-	}
-	// A wrong secret is an error that doesn't contain the secret.
-	bad := newClient(t, f, tsapi.Credentials{Type: tsapi.TypeOAuth, ClientID: "kClient1", ClientSecret: "tskey-client-wrong-SECRET", BaseURL: f.URL()})
-	_, err := bad.Devices(t.Context())
-	if err == nil || strings.Contains(err.Error(), "SECRET") {
-		t.Errorf("bad secret: err = %v", err)
-	}
-}
-
 func TestErrorsNeverContainTheToken(t *testing.T) {
 	f := tsapitest.New()
 	defer f.Close()
@@ -272,9 +245,23 @@ func TestCredentialsFile(t *testing.T) {
 			t.Errorf("world-readable file accepted: %v", err)
 		}
 	}
-	for _, bad := range []tsapi.Credentials{{Type: tsapi.TypeToken}, {Type: tsapi.TypeOAuth, ClientSecret: "x"}, {Type: "password", Token: "x"}, {Type: tsapi.TypeToken, Token: "x", BaseURL: "ftp://x"}} {
+	for _, bad := range []tsapi.Credentials{{Type: tsapi.TypeToken}, {Type: "password", Token: "x"}, {Type: tsapi.TypeToken, Token: "x", BaseURL: "ftp://x"}} {
 		if bad.Validate() == nil {
 			t.Errorf("%v should be invalid", bad)
 		}
+	}
+}
+
+// An OAuth client an earlier connector stored is refused with ErrOAuthClient, not taken for a
+// damaged file, and its secret goes in no error.
+func TestCredentialsFileFromAnOAuthClient(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg", "credentials.json")
+	old := map[string]string{"type": "oauth", "clientId": "kClient1", "clientSecret": "tskey-client-kClient1-SECRETPART"} // gitleaks:allow (a made-up test value)
+	if err := jsonfile.Save(path, old); err != nil {
+		t.Fatal(err)
+	}
+	_, err := tsapi.LoadCredentials(path)
+	if !errors.Is(err, tsapi.ErrOAuthClient) || strings.Contains(err.Error(), "SECRETPART") {
+		t.Errorf("err = %v", err)
 	}
 }
