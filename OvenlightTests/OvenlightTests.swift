@@ -3062,6 +3062,25 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertNil(offHost.iconURL, "icons elsewhere can't be fetched through the node")
     }
 
+    /// A theme color past the 16 characters the color reader takes is none, from ovenlight.json,
+    /// a web manifest or an apps.json saved before, so no computer can grow the file every
+    /// launch reads.
+    func testAnOversizedThemeColorIsNotSaved() throws {
+        let widest = "#0e6b66" + String(repeating: " ", count: 9), longer = widest + " "
+        func manifest(_ theme: String) -> String? {
+            OvenlightManifest.parse(Data(#"{"name":"A","version":1,"themeColor":"\#(theme)"}"#.utf8))?.themeColor
+        }
+        func webManifest(_ theme: String) -> String? {
+            ManifestParser.metadata(fromManifest: Data(#"{"theme_color":"\#(theme)"}"#.utf8),
+                                    manifestURL: URL(string: "https://a.tailabc123.ts.net/manifest.json")!).themeColorHex
+        }
+        func saved(_ theme: String) throws -> String? {
+            try JSONDecoder().decode(WebApp.self, from: Data(#"{"id":"\#(UUID())","startURL":"https://a.tailabc123.ts.net/","dataStoreID":"\#(UUID())","themeColorHex":"\#(theme)"}"#.utf8)).themeColorHex
+        }
+        XCTAssertEqual([manifest(widest), webManifest(widest), try saved(widest)], [widest, widest, widest])
+        XCTAssertEqual([manifest(longer), webManifest(longer), try saved(longer)], [nil, nil, nil])
+    }
+
     func testMergeDeDupesByHostAndKeepsUserNames() {
         var manual = WebApp(name: "My coach", startURL: URL(string: "https://interview-coach.tailabc123.ts.net/")!)
         manual.manifestName = nil

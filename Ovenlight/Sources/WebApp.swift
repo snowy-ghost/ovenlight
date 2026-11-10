@@ -60,6 +60,15 @@ struct WebApp: Codable, Identifiable, Hashable {
 
     /// True unless the user renamed the app.
     var hasDefaultName: Bool { name.isEmpty || name == host || name == manifestName }
+
+    /// The longest theme color `Color(hex:)` reads. A longer string can't be a color, and
+    /// isn't kept in the file every launch reads.
+    static let maxThemeColor = 16
+
+    /// A theme color from a computer or that file, to keep: none past `maxThemeColor`.
+    static func themeColor(_ text: String?) -> String? {
+        text.flatMap { $0.utf8.count <= maxThemeColor ? $0 : nil }
+    }
 }
 
 extension WebApp {
@@ -75,7 +84,7 @@ extension WebApp {
         // A shared app without its membership would count as the owner's own.
         membershipID = try c.decodeIfPresent(String.self, forKey: .membershipID)
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        themeColorHex = try? c.decodeIfPresent(String.self, forKey: .themeColorHex)
+        themeColorHex = Self.themeColor(try? c.decodeIfPresent(String.self, forKey: .themeColorHex))
         iconFile = try? c.decodeIfPresent(String.self, forKey: .iconFile)
         discovered = (try? c.decodeIfPresent(Bool.self, forKey: .discovered)) ?? false
         manifestName = try? c.decodeIfPresent(String.self, forKey: .manifestName)
@@ -163,7 +172,7 @@ enum ManifestParser {
             return Metadata()
         }
         let name = (json["name"] as? String) ?? (json["short_name"] as? String)
-        let theme = json["theme_color"] as? String
+        let theme = WebApp.themeColor(json["theme_color"] as? String)
         var best: (size: Int, url: URL)?
         for icon in (json["icons"] as? [[String: Any]]) ?? [] {
             guard let src = icon["src"] as? String,

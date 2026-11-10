@@ -419,7 +419,7 @@ extension Color {
     /// Every theme color is read here, on each draw: a string longer than a color can be is
     /// refused before it costs anything.
     init?(hex: String?) {
-        guard let text = hex, text.utf8.count <= 16 else { return nil }
+        guard let text = hex, text.utf8.count <= WebApp.maxThemeColor else { return nil }
         var hex = text.trimmingCharacters(in: .whitespaces)
         if hex.hasPrefix("#") { hex.removeFirst() }
         if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
