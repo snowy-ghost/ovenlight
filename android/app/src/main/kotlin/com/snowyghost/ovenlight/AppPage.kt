@@ -866,7 +866,7 @@ class AppPage(
                         gateJob = scope.launch {
                             if (showCopy(lookingForLive = false)) return@launch
                             loadFailure = AppLoadGate.loadFailure(code, description)
-                            error.value = ConnectionCopy.cantReachDetail(app)
+                            error.value = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
                         }
                         return
                     }
@@ -888,7 +888,7 @@ class AppPage(
             scope.launch {
                 if (!withContext(NonCancellable) { leaveCopy() }) return@launch
                 loadFailure = AppLoadGate.loadFailure(code, description)
-                error.value = ConnectionCopy.cantReachDetail(app)
+                error.value = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
             }
             return
         }
@@ -907,7 +907,7 @@ class AppPage(
             scope.launch {
                 if (showCopy(lookingForLive = false)) return@launch
                 loadFailure = AppLoadGate.loadFailure(code, description)
-                error.value = ConnectionCopy.cantReachDetail(app)
+                error.value = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
             }
             return
         }

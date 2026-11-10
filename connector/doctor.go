@@ -21,7 +21,6 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
-	"tailscale.com/health/healthmsg"
 )
 
 // Check is one doctor finding. Fix says what to do about anything that isn't ok, Actor
@@ -699,6 +698,14 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 			continue
 		}
 		checks = append(checks, nodeChecks(app, reply, p, quote)...)
+		if st := nodeStatus(app.Slug, reply); st != nil {
+			if c := lockedOutDevicesCheck(*st, f.wrap); c != nil {
+				checks = append(checks, *c)
+			}
+		}
+	}
+	if c := tailnetLockCheck(reply); c != nil {
+		checks = append(checks, *c)
 	}
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
@@ -1051,6 +1058,54 @@ func noLinkCheck(st NodeStatus, p *paths) *Check {
 	return c
 }
 
+// lockedOutCheck says the node waits for Tailnet Lock to sign it, and how the person
+// signs it, or is nil. A locked-out node runs, and serves if it can.
+func lockedOutCheck(st NodeStatus) *Check {
+	if st.State != "locked-out" {
+		return nil
+	}
+	return &Check{ID: "node-login", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
+		Message: "the node waits to be signed: your tailnet has Tailnet Lock on, so no device can reach it until then",
+		Fix:     fmt.Sprintf("Run `%s` on one of your signing computers, or select %s, marked Locked out, on the admin console's Machines page and sign it from one of your signing devices", st.LockSign, st.Slug)}
+}
+
+// lockedOutDevicesCheck names the unsigned devices Tailnet Lock keeps from the app, each
+// fenced by wrap, since others chose them, or is nil. It tells the person to sign only one
+// they expect: any device the policy lets near the app is listed, under the name control
+// gives it, and control is what the lock guards against.
+func lockedOutDevicesCheck(st NodeStatus, wrap func(string) string) *Check {
+	if len(st.LockedOut) == 0 {
+		return nil
+	}
+	names := make([]string, len(st.LockedOut))
+	for i, name := range st.LockedOut {
+		names[i] = wrap(name)
+	}
+	return &Check{ID: "tailnet-lock-devices", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
+		Message: "Tailnet Lock keeps these unsigned devices from the app, under the names Tailscale gives them: " + andList(names, st.LockMore),
+		Fix:     "Sign only a device you expect, such as the phone of someone you just invited: select it, marked Locked out, on the admin console's Machines page and sign it from one of your signing devices, or run the `tailscale lock sign` command shown there on one of your signing computers"}
+}
+
+// andList joins names with ", ", and " and " before the last, or before how many more
+// there are.
+func andList(names []string, more int) string {
+	if more > 0 {
+		return strings.Join(names, ", ") + fmt.Sprintf(" and %d more", more)
+	}
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// tailnetLockCheck says once that Tailnet Lock is on, when an app's node says so, or is nil.
+func tailnetLockCheck(reply *controlReply) *Check {
+	if reply == nil || !slices.ContainsFunc(reply.Apps, func(st NodeStatus) bool { return st.Lock }) {
+		return nil
+	}
+	return &Check{ID: "tailnet-lock", Status: statusOK, Message: "Tailnet Lock is on, so each new phone has to be signed before it can open your apps"}
+}
+
 func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) string) []Check {
 	st := nodeStatus(app.Slug, reply)
 	if st == nil {
@@ -1061,9 +1116,9 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 	switch st.State {
 	case "serving", "running":
 		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, reachable at %s", orDash(quote(st.Owner)), orDash(st.URL))
-		if st.Error == healthmsg.LockedOut {
-			login.Status, login.Message = statusFail, st.Error
-		}
+	case "locked-out":
+		login = *lockedOutCheck(*st)
+		login.Status = statusFail
 	case "needs-login":
 		login.Status, login.Message = statusFail, "the node needs a one-time login"
 		login.Fix = "Open " + st.LoginURL + " and sign in with your Tailscale account"

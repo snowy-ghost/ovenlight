@@ -380,6 +380,18 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(cancel.height, 44)
     }
 
+    /// A ready node Tailnet Lock keeps out isn't shown as connected: the pill says so, and the
+    /// empty grid says how to let this iPhone in rather than pointing at the computers.
+    func testALockedOutOwnerIsToldOnTheLauncher() throws {
+        let locked = try frame(of: "Locked Out by Tailnet Lock", in: TailnetStatusPill(state: .ready, lockedOut: true) {})
+        XCTAssertGreaterThan(locked.height, 0)
+        XCTAssertEqual(UIHostingController(rootView: TailnetStatusPill(state: .ready) {}).sizeThatFits(in: CGSize(width: 400, height: 1000)), .zero, "connected: nothing")
+        typealias Grid = HomeScreenGrid<EmptyView, EmptyView, EmptyView>
+        XCTAssertEqual(String(Grid.emptyFooter(lockedOut: true).characters),
+                       "Your Tailscale network uses Tailnet Lock, so this \(ConnectionCopy.device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.")
+        XCTAssertTrue(String(Grid.emptyFooter(lockedOut: false).characters).hasSuffix("run ovenlight doctor on its computer."))
+    }
+
     /// The failed pill's Try Again takes a tap 44 points tall, though the pill draws smaller.
     func testTheFailedPillsTryAgainTakesAWholeTap() throws {
         let retry = try frame(of: "Can’t connect. Try Again", in: TailnetStatusPill(state: .failed("Can’t connect."), retry: {}))

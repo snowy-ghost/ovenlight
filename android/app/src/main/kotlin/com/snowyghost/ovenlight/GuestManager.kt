@@ -450,7 +450,9 @@ class GuestManager(
         ) ?: starters.removeCopy(starter.storeID)
     }
 
-    private suspend fun fail(inviteID: String, membershipID: String, error: JoinError, node: MembershipNode) {
+    private suspend fun fail(inviteID: String, membershipID: String, joinError: JoinError, node: MembershipNode) {
+        // Offline, being online is the first thing to fix.
+        val error = if (isOnline()) joinError.onNode(lockedOut = node.isLockedOut) else joinError
         log("invite $inviteID failed: $error")
         val invite = pendingInvite(inviteID, membershipID)
         val failure = JoinFailure.of(error, invite, membershipID, registry.apps)

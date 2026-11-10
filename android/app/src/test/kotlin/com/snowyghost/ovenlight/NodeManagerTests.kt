@@ -1409,4 +1409,65 @@ class NodeManagerTests {
         assertEquals("restarted with no network", NodeState.Ready, nodes.owner.state.value)
         assertEquals(1, clients.nodes.size)
     }
+
+    // The next two are the iPhone's NodeMachineTests and GuestCopyTests twins, here for the
+    // manager that drives a node from its status.
+    private val lockedOutHealth =
+        """"Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"],"""
+
+    /**
+     * A locked-out node runs and reaches nothing, so neither Settings nor a problem report calls it
+     * connected; once it is signed, the next status the node reads says Connected again.
+     */
+    @Test
+    fun testALockedOutNodeIsNeverCalledConnected() = runTest {
+        assertEquals("Locked out by Tailnet Lock", NodeState.Ready.summary(lockedOut = true))
+        assertEquals("Connected", NodeState.Ready.summary(lockedOut = false))
+        assertEquals("until it is ready, as any node", "Connecting", NodeState.Retrying(attempt = 2).summary(lockedOut = true))
+        assertEquals("Locked out by Tailnet Lock (ready)", MailDraft.connection(NodeState.Ready, lockedOut = true, listedOffline = false))
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val node = nodes.owner
+        // As SettingsView builds it.
+        fun settings() = OwnerSettings(node.state.value, account = node.status.value?.account, lockedOut = node.status.value?.isLockedOut == true)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf + lockedOutHealth)
+        node.start()
+        advanceTimeBy(2_500)
+        assertEquals("no state of its own", NodeState.Ready, node.state.value)
+        assertTrue(node.isLockedOut)
+        assertEquals("Locked out by Tailnet Lock", settings().summary)
+        assertEquals("not connected as anyone", null, settings().connectedAs)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        advanceTimeBy(10_100)
+        assertFalse(node.isLockedOut)
+        assertEquals("signed", "Connected", settings().summary)
+        assertEquals("Riley", settings().connectedAs)
+    }
+
+    /** The owner's own app on a node Tailnet Lock keeps out says to sign this phone; an app someone shared says who must sign it, in the join's words. */
+    @Test
+    fun testTheOwnersCantReachOnALockedOutNodeSaysToSignIt() = runTest {
+        val signIt = "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
+        val rileySignsIt = "Riley’s Tailscale network uses Tailnet Lock, which keeps a new phone out until Riley signs it from one of their signing devices. Ask Riley to sign it, then try again."
+        val asleep = "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
+        val rileysAsleep = "Riley’s computer may be asleep or offline. Try again in a moment, or let Riley know."
+        val own = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"))
+        val shared = own.copy(membershipID = "m1", sharedBy = "Riley")
+        val clients = FakeClients()
+        val node = manager(clients).owner
+        // As AppPage passes it.
+        fun cantReachDetail(app: WebApp, node: MembershipNode?) = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf + lockedOutHealth)
+        node.start()
+        advanceTimeBy(2_500)
+        assertEquals(signIt, cantReachDetail(own, node))
+        assertEquals(rileySignsIt, cantReachDetail(shared, node))
+        assertEquals("as the join says it", rileySignsIt, JoinError.LockedOut.message(owner = "Riley", app = "Notes"))
+        assertEquals(asleep, cantReachDetail(own, null))
+        // Android only: AppHostView's route check, which signing can't help.
+        assertEquals(ConnectionCopy.cantReachDetail(own, refused = true), ConnectionCopy.cantReachDetail(own, refused = true, lockedOut = true))
+        node.stop()
+        assertEquals("signed, or stopped", asleep, cantReachDetail(own, node))
+        assertEquals("signed, or stopped", rileysAsleep, cantReachDetail(shared, node))
+    }
 }

@@ -38,7 +38,7 @@ extension OvenlightManifest {
         name = try c.decode(String.self, forKey: .name)
         slug = WebApp.keptSlug(try c.decodeIfPresent(String.self, forKey: .slug))
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
-        themeColor = WebApp.themeColor(try c.decodeIfPresent(String.self, forKey: .themeColor))
+        themeColor = WebApp.keptThemeColor(try c.decodeIfPresent(String.self, forKey: .themeColor))
         shareTarget = try c.decodeIfPresent(ShareTarget.self, forKey: .shareTarget)
         version = try c.decode(Int.self, forKey: .version)
         readShareTarget = c.contains(.shareTarget)

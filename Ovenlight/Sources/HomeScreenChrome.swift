@@ -98,6 +98,8 @@ struct GlassIconLabel: View {
 /// Nothing when connected or off; signing in and approval have a card instead.
 struct TailnetStatusPill: View {
     let state: NodeState
+    /// Ready, and Tailnet Lock keeps the node out (`TailnetStatus.isLockedOut`): not connected.
+    var lockedOut = false
     /// The phone has no network, so a node coming up can't.
     var offline = false
     /// False while something covers the launcher (`announcing`).
@@ -141,17 +143,9 @@ struct TailnetStatusPill: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
         case .failed(let message) where state.isStuck:
-            // Nothing to try, and the message is the instruction: it takes the lines it needs.
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(message).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.footnote.weight(.medium))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .frame(minHeight: 34)
-            .ovenlightGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-            .accessibilityElement(children: .combine)
+            notice(message)
+        case .ready where lockedOut:
+            notice(ConnectionCopy.lockedOut)
         case .failed(let message):
             Button(action: retry) {
                 HStack(spacing: 6) {
@@ -172,6 +166,20 @@ struct TailnetStatusPill: View {
         case .idle, .ready, .needsLogin, .awaitingApproval:
             EmptyView()
         }
+    }
+
+    /// Nothing to try, and the message is the instruction: it takes the lines it needs.
+    private func notice(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(message).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote.weight(.medium))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(minHeight: 34)
+        .ovenlightGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

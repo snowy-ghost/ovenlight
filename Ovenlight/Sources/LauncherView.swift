@@ -28,7 +28,8 @@ struct LauncherView: View {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
                 // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, offline: !network.isSatisfied, shown: shown) {
+                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, lockedOut: node.owner.isLockedOut,
+                                  offline: !network.isSatisfied, shown: shown) {
                     Task { await node.owner.restart() }
                 }
             } menuItems: {
@@ -39,7 +40,7 @@ struct LauncherView: View {
             if welcome {
                 LauncherWelcome { router.present(.join(JoinRequest())) }
             } else {
-            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, isEditing: $isEditing,
+            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, lockedOut: node.owner.isLockedOut, isEditing: $isEditing,
                            isOffline: { node.isOffline($0) },
                            copyMade: { node.copyMade(of: $0) },
                            open: { router.open($0) },
@@ -907,11 +908,14 @@ struct SettingsView: View {
     /// Sign Out shows while an account is signed in, node up or not, Stop Using My Own Computers before one.
     private var signedIn: Bool { !node.ownerHasNoAccount }
 
-    private var computersSummary: String {
-        if node.state == .ready, let account = node.status?.account {
+    private var computersSummary: String { Self.computersSummary(node.owner) }
+
+    /// Your Computers' line: who it's connected as, once it is, or the node's summary.
+    static func computersSummary(_ node: MembershipNode) -> String {
+        if node.state == .ready, !node.isLockedOut, let account = node.status?.account {
             return "Connected as \(account.displayName.isEmpty ? account.loginName : account.displayName)"
         }
-        return node.state.summary
+        return node.summary
     }
 
     /// Sign Out and Stop Using My Own Computers, one action (see `NodeManager.disableOwner`).
@@ -929,7 +933,7 @@ struct AdvancedSettingsView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Status", value: node.state.summary)
+                LabeledContent("Status", value: node.summary)
                 if let account = node.status?.account {
                     LabeledContent("Tailscale Account", value: account.loginName)
                 }

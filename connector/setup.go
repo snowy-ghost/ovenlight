@@ -167,10 +167,11 @@ func oneConnector(devices []tsapi.Device, known []string, stateDir string) error
 	return nil
 }
 
-// ownsADevice reports whether an untagged device in the tailnet belongs to login. A
-// tagged device can name whoever tagged it as its user, so it doesn't count.
+// ownsADevice reports whether an untagged device of the tailnet's own belongs to login. A
+// tagged device can name whoever tagged it as its user, and a device shared in from
+// another tailnet names its sharer, so neither counts.
 func ownsADevice(devices []tsapi.Device, login string) bool {
-	return slices.ContainsFunc(devices, func(d tsapi.Device) bool { return !d.Tagged() && policy.EqualFoldASCII(d.User, login) })
+	return slices.ContainsFunc(devices, func(d tsapi.Device) bool { return !d.Tagged() && !d.IsExternal && policy.EqualFoldASCII(d.User, login) })
 }
 
 func countOwnerPeers(peers []peerInfo, owner string) int {

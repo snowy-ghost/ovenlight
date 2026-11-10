@@ -527,7 +527,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                             phase is JoinPhase.Failed -> {
                                 title(phase.error.title(invite.owner, invite.name))
                                 detail(
-                                    if (phase.error.isRetryable && starter != null) {
+                                    // The copy's line waits for the computer, where a locked-out phone waits to be signed.
+                                    if (phase.error == JoinError.Network && starter != null) {
                                         ConnectionCopy.starterReady(invite.owner, invite.name)
                                     } else {
                                         phase.error.message(invite.owner, invite.name)

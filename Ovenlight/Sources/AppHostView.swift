@@ -304,7 +304,7 @@ private struct AppPage: View {
         switch coordinator.gate {
         case .unreachable:
             (ConnectionCopy.cantReach(app.name),
-             isRefused ? ConnectionCopy.notOnThisAccount(app.name) : ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy))
+             isRefused ? ConnectionCopy.notOnThisAccount(app.name) : coordinator.cantReachDetail)
         case .notConnected: (ConnectionCopy.cantReach(app.name), ConnectionCopy.notConnected)
         case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail)
         default: nil

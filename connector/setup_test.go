@@ -330,7 +330,7 @@ func TestSetupSharingRefusesTaggedTailnet(t *testing.T) {
 	if _, err := run.apply(t.Context()); !errors.Is(err, errRefused) {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(out.String(), `["autogroup:member", "tag:server"]`) || len(f.PolicyWrites) != 0 {
+	if !strings.Contains(out.String(), `["autogroup:member", "autogroup:shared", "tag:server"]`) || len(f.PolicyWrites) != 0 {
 		t.Errorf("refusal output:\n%s", out)
 	}
 }
@@ -609,7 +609,7 @@ func TestPublishShareableRecordsTheFirstOwner(t *testing.T) {
 	}
 }
 
-// An owner being recorded or changed must have an untagged device in the tailnet, so a
+// An owner being recorded or changed must have an untagged device of the tailnet's own, so a
 // mistyped --owner is refused before anything changes. An owner already recorded isn't
 // checked again.
 func TestOwnerNeedsADevice(t *testing.T) {
@@ -624,6 +624,15 @@ func TestOwnerNeedsADevice(t *testing.T) {
 	}
 	if cfg, _ := LoadConfig(p.config); len(f.PolicyWrites) != 0 || cfg.Owner != "" {
 		t.Errorf("mistyped owner: writes %d, owner %q", len(f.PolicyWrites), cfg.Owner)
+	}
+	// Nor does a device shared in from another tailnet, which carries its sharer's login.
+	f, run, _ = setupFixture(t, "yes\nyes\n")
+	f.Devices = append(f.Devices, tsapi.Device{NodeID: "nFriend", Hostname: "friend-nas", User: "sam@example.org", IsExternal: true})
+	run.owner = ""
+	p = &paths{config: filepath.Join(t.TempDir(), "config.json"), state: run.stateDir}
+	err = run.applyRecordingOwner(t.Context(), p, &Config{}, "sam@example.org", "", nil, false)
+	if err == nil || !strings.Contains(err.Error(), "no device in this tailnet belongs to sam@example.org") || len(f.PolicyWrites) != 0 {
+		t.Fatalf("sharer as owner: err = %v, writes %d", err, len(f.PolicyWrites))
 	}
 
 	f, run, out := setupFixture(t, "yes\n")

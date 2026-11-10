@@ -240,6 +240,7 @@ type Device struct {
 	User             string   `json:"user"`
 	Tags             []string `json:"tags"`
 	Authorized       bool     `json:"authorized"`
+	IsExternal       bool     `json:"isExternal,omitempty"` // shared in from another tailnet, under its sharer's login
 	Created          string   `json:"created"`
 	OS               string   `json:"os"`
 	Addresses        []string `json:"addresses"`

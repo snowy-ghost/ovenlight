@@ -3065,6 +3065,47 @@ final class NodeMachineTests: XCTestCase {
         XCTAssertEqual(needsLogin.peers, [])
     }
 
+    /// Tailnet Lock keeps a node out with a warning in its Health whose words may change, and
+    /// whose link ends it.
+    func testALockedOutNodeIsKnownByTheLinkItsWarningEndsWith() throws {
+        func status(health: String) throws -> TailnetStatus {
+            try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":\#(health)}"#.utf8)))
+        }
+        XCTAssertTrue(try status(health: #"["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]"#).isLockedOut)
+        XCTAssertTrue(try status(health: #"["Tailscale can’t reach the network’s DNS servers.","Locked out. For more, see https://tailscale.com/s/locked-out"]"#).isLockedOut,
+                      "other words before the same link")
+        XCTAssertFalse(try status(health: "[]").isLockedOut)
+        XCTAssertFalse(try status(health: "null").isLockedOut)
+        XCTAssertFalse(try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"Running"}"#.utf8))).isLockedOut)
+        XCTAssertFalse(try status(health: #"["Tailscale could not connect to any relay server. For more info, see https://tailscale.com/s/derp"]"#).isLockedOut,
+                       "another warning")
+    }
+
+    /// A locked-out node runs and reaches nothing, so neither Settings nor a problem report calls it
+    /// connected; once it is signed, the next status the node reads says Connected again.
+    @MainActor
+    func testALockedOutNodeIsNeverCalledConnected() {
+        XCTAssertEqual(NodeState.ready.summary(lockedOut: true), "Locked Out by Tailnet Lock")
+        XCTAssertEqual(NodeState.ready.summary(lockedOut: false), "Connected")
+        XCTAssertEqual(NodeState.retrying(attempt: 2).summary(lockedOut: true), "Connecting", "until it is ready, as any node")
+        XCTAssertEqual(MailDraft.connection(.ready, lockedOut: true, listedOffline: false), "Locked Out by Tailnet Lock (ready)")
+        func status(health: String) -> TailnetStatus? {
+            TailnetStatus.decode(Data(#"{"BackendState":"Running","Self":{"HostName":"phone","UserID":1},"User":{"1":{"LoginName":"riley@example.com","DisplayName":"Riley"}},"Health":\#(health)}"#.utf8))
+        }
+        let node = MembershipNode(id: "locked-out-test") { nil }
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        node.pretend(status: status(health: #"["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]"#))
+        XCTAssertEqual(node.state, .ready, "no state of its own")
+        XCTAssertTrue(node.isLockedOut)
+        XCTAssertEqual(node.summary, "Locked Out by Tailnet Lock")
+        XCTAssertEqual(SettingsView.computersSummary(node), "Locked Out by Tailnet Lock", "not connected as anyone")
+        node.pretend(status: status(health: "[]"))
+        XCTAssertFalse(node.isLockedOut)
+        XCTAssertEqual(node.summary, "Connected", "signed")
+        XCTAssertEqual(SettingsView.computersSummary(node), "Connected as Riley")
+    }
+
     /// Polls repeat the same status while nothing changes, and only a change redraws: the
     /// peers must come out in the same order every time.
     func testTheSameStatusTwiceIsEqual() throws {
@@ -3074,6 +3115,13 @@ final class NodeMachineTests: XCTestCase {
         for _ in 0..<5 {
             XCTAssertEqual(TailnetStatus.decode(json), first)
         }
+        // Tailscale lists its warnings in no fixed order.
+        let warnings = ["Tailscale could not connect to any relay server.", "this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]
+        func status(health: [String]) throws -> TailnetStatus? {
+            TailnetStatus.decode(try JSONSerialization.data(withJSONObject: ["BackendState": "Running", "Health": health] as [String: Any]))
+        }
+        XCTAssertEqual(try status(health: warnings), try status(health: warnings.reversed()))
+        XCTAssertNotEqual(try status(health: warnings), try status(health: [warnings[0]]), "a warning going is a change")
     }
 }
 

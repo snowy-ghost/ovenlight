@@ -744,8 +744,10 @@ to 0x40, SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` 
   most 64 `gh`. Any other shape, or more grants, is 400 `bad_request`. A PUT answers 200
   `{"seq"}`. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
   phone claims again. When `seq` isn't above the relay's, it answers 409 `stale` with the
-  relay's `seq`, and the phone sends again above that. `DELETE /v1/phone` with `{"to",
-  "secret"}` forgets the address, answering 204 either way.
+  relay's `seq`, and the phone sends again above that. A `seq` is a whole number from 0
+  through 2^53 - 1 both ways: the relay answers 400 to any other, and a phone takes one
+  outside that range in an answer as none. `DELETE /v1/phone` with `{"to", "secret"}`
+  forgets the address, answering 204 either way.
 - **When:** a phone claims only once it has an app whose computer says it has Pilot
   Light, or its own purchase makes the test notification's key, so a phone with no Pilot
   Light computer never sends the relay its address. Its set holds a grant for each such

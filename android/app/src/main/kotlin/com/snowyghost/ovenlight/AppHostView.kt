@@ -146,6 +146,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val gate by page.gate.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
     val nodeState = page.node?.state?.collectAsState()?.value
+    val lockedOut = page.node?.status?.collectAsState()?.value?.isLockedOut == true
     val iconRevisions by model.registry.iconRevisions.collectAsState()
     val icon = rememberIcon(app, iconRevisions[app.id] ?: 0) { IconDecoder.load(model.registry.iconFile(it)) }
     val cantReach by page.cantReachAlert.collectAsState()
@@ -176,7 +177,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val retryNode: () -> Unit = { appNode?.let { node -> model.scope.launch { node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
     val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled) {
-        ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected)
+        ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected, lockedOut = lockedOut)
     }
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
     // Behind three-button navigation: the page's background, or the covers' until it shows.
@@ -249,7 +250,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
         AlertDialog(
             onDismissRequest = { page.cantReachAlert.value = false },
             title = { Text(ConnectionCopy.cantReach(app.name)) },
-            text = { DialogText(ConnectionCopy.cantReachDetail(app, neverConnected = neverConnected)) },
+            text = { DialogText(ConnectionCopy.cantReachDetail(app, neverConnected = neverConnected, lockedOut = lockedOut)) },
             confirmButton = { TextButton(onClick = { page.cantReachAlert.value = false }) { Text(stringResource(R.string.ok)) } },
         )
     }

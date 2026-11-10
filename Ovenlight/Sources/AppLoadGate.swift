@@ -178,11 +178,11 @@ struct CallWatch: Equatable {
     }
 }
 
-/// Words for connection states. None of them names Tailscale or the tailnet, so a guest, who
-/// never signs in, can be shown any of them; those for the owner's own apps (`sharedBy` nil,
-/// and `notOnThisAccount`) say what to do on their computers or account. Copy that asks the
-/// owner to act in their Tailscale account lives only in the sign-in card, Settings and the
-/// approval prompt over the owner's apps.
+/// Words for connection states. Only the locked-out ones (`lockedOut`, `lockedOutDetail` and
+/// `signThis`) name Tailscale, so a guest, who never signs in, can be shown any of the rest; those
+/// for the owner's own apps (`sharedBy` nil, and `notOnThisAccount`) say what to do on their
+/// computers or account. Copy that asks the owner to act in their Tailscale account lives only in
+/// the sign-in card, Settings, the approval prompt over the owner's apps and `lockedOutDetail`.
 enum ConnectionCopy {
     /// "iPhone", or "iPad" where Ovenlight runs on one, for copy that says "this iPhone".
     static let device = UIDevice.current.model
@@ -210,10 +210,21 @@ enum ConnectionCopy {
         return "\(whose) isn’t answering, so \(app) can’t save or load anything until it’s back. Ovenlight leaves the page as it is."
     }
     /// The owner's own app says what to do on their computer; one someone shared names them,
-    /// since only they can wake its computer.
-    static func cantReachDetail(sharedBy owner: String?) -> String {
-        guard let owner else { return "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again." }
-        return "\(owner)’s computer may be asleep or offline. Try again in a moment, or let \(owner) know."
+    /// since only they can wake its computer. On a node Tailnet Lock keeps out, either says who
+    /// must sign this iPhone.
+    static func cantReachDetail(sharedBy owner: String?, lockedOut: Bool = false) -> String {
+        guard let owner else {
+            return lockedOut ? lockedOutDetail : "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
+        }
+        return lockedOut ? signThis(owner: owner) : "\(owner)’s computer may be asleep or offline. Try again in a moment, or let \(owner) know."
+    }
+    /// The owner's node is locked out (`TailnetStatus.isLockedOut`): `NodeState.summary` and the
+    /// fix for it.
+    static let lockedOut = "Locked Out by Tailnet Lock"
+    static let lockedOutDetail = "Your Tailscale network uses Tailnet Lock, so this \(device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
+    /// A guest's node is locked out: only `owner` can let it in (`JoinError.lockedOut`).
+    static func signThis(owner: String) -> String {
+        "\(owner)’s Tailscale network uses Tailnet Lock, which keeps a new \(device) out until \(owner) signs it from one of their signing devices. Ask \(owner) to sign it, then try again."
     }
     static func notResponding(_ app: String, sharedBy owner: String?) -> String {
         guard let owner else { return "\(app) isn’t running on your computer. Run ovenlight doctor there, then try again." }
