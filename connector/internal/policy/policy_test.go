@@ -456,18 +456,18 @@ func TestExternalTagSourceDoesntBlockNarrowing(t *testing.T) {
 }
 
 // A rule an earlier connector narrowed to autogroup:member reaching autogroup:member,
-// under its own line, reads as already narrowed: nothing changes, in grants or in acls.
+// with no line above it (as 1.1.5 wrote it), reads as already narrowed: nothing changes,
+// in grants or in acls.
 func TestEarlierNarrowingStays(t *testing.T) {
 	earlier := strings.NewReplacer(`["autogroup:member", "autogroup:shared"]`, `["autogroup:member"]`,
-		"// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.",
-		"// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.")
+		"// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.\n\t\t", "")
 	for _, name := range []string{"default-grants", "default-acls"} {
 		proposed, _, _, err := Plan(readCase(t, name, ""), untaggedDevices, caseConfig(oneApp, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
 		old := earlier.Replace(string(proposed))
-		if strings.Contains(old, shared) || !strings.Contains(old, "// Ovenlight: narrowed to") {
+		if strings.Contains(old, shared) || strings.Contains(old, "// Ovenlight: narrowed") {
 			t.Fatalf("%s: not the earlier narrowing:\n%s", name, old)
 		}
 		again, _, report, err := Plan([]byte(old), untaggedDevices, caseConfig(oneApp, nil))
