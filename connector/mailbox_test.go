@@ -9818,6 +9818,28 @@ func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
 	s.converged()
 }
 
+// restartCopies is a restart for the app's Keep Warm copies: saved as its node's close
+// saves them, then read back from disk. copies.Open hands out the store cached in the
+// process until that one is deleted, so the folder steps aside while Delete drops it.
+func (s *scene) restartCopies(slug string) {
+	s.t.Helper()
+	n, dir := s.d.nodes[slug], copiesDir(s.d.stateDir, slug)
+	n.copies.Flush()
+	now := n.copies.Now
+	aside := dir + ".restart"
+	if err := os.Rename(dir, aside); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := n.copies.Delete(); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.Rename(aside, dir); err != nil {
+		s.t.Fatal(err)
+	}
+	n.copies = copies.Open(dir)
+	n.copies.Now = now
+}
+
 // A restart while the app's node is down keeps the off a person with no copy is owed: the
 // copies store says the app keeps them none, not a wait the restart forgot.
 func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
@@ -9850,6 +9872,7 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.d.pilot.box = box
+	s.restartCopies("coach")
 	s.refusePut(nil)
 	s.live(mailboxRetry + time.Minute)
 	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
