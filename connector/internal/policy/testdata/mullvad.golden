@@ -10,7 +10,7 @@ note: "*" also covered people you share devices with from their own tailnets (au
 +++ proposed policy
 @@ -1,6 +1,17 @@
  {
-+	// Ovenlight: tags for shared app nodes and the guests invited to them (ovenlight setup-sharing).
++	// Ovenlight: tags for shared app nodes and the guests invited to them.
 +	"tagOwners": {
 +		"tag:ovenlight-app-coach": ["autogroup:admin"],
 +		"tag:ovenlight-guest-coach": ["autogroup:admin"],
@@ -20,7 +20,7 @@ note: "*" also covered people you share devices with from their own tailnets (au
 -		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
 +		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
 +		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
-+		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
++		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 +		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]},
 +		// Ovenlight: guests invited to coach reach only its node, on port 443.
 +		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},
@@ -29,7 +29,7 @@ note: "*" also covered people you share devices with from their own tailnets (au
  		{"target": ["autogroup:member"], "attr": ["mullvad"]},
 == proposed
 {
-	// Ovenlight: tags for shared app nodes and the guests invited to them (ovenlight setup-sharing).
+	// Ovenlight: tags for shared app nodes and the guests invited to them.
 	"tagOwners": {
 		"tag:ovenlight-app-coach": ["autogroup:admin"],
 		"tag:ovenlight-guest-coach": ["autogroup:admin"],
@@ -38,7 +38,7 @@ note: "*" also covered people you share devices with from their own tailnets (au
 	"grants": [
 		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
 		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
-		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
+		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]},
 		// Ovenlight: guests invited to coach reach only its node, on port 443.
 		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},

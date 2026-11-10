@@ -1016,7 +1016,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	if len(cfg.Apps) > 0 {
 		if at := d.ownerRuleAt(cfg); at < 0 {
 			newRules = append(newRules, item{
-				comment: fmt.Sprintf("// Ovenlight: you reach your shared app nodes, and their admin port %d (ovenlight setup-sharing).", DefaultAdminPort),
+				comment: fmt.Sprintf("// Ovenlight: you reach your shared app nodes, and their admin port %d.", DefaultAdminPort),
 				text:    ownerRule(cfg),
 			})
 			report.Changes = append(report.Changes, fmt.Sprintf("Add one rule to grants: %s may reach %s on ports %d and %d, as a tagged node is no longer one of your own devices.", cfg.Owner, strings.Join(cfg.appTags(), ", "), DefaultPort, DefaultAdminPort))

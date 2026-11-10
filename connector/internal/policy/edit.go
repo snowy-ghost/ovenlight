@@ -117,7 +117,7 @@ func inline(items []item) string {
 // indentation of the root object's members.
 func (l layout) tagOwnersMember(entries []item) item {
 	return item{
-		comment: "// Ovenlight: tags for shared app nodes and the guests invited to them (ovenlight setup-sharing).",
+		comment: "// Ovenlight: tags for shared app nodes and the guests invited to them.",
 		text:    `"tagOwners": {` + l.lines(entries, l.unit+l.unit, l.trailing) + "\n" + l.unit + "}",
 	}
 }
