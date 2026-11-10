@@ -108,9 +108,9 @@ func readSecret(in *os.File, prompt string) (string, error) {
 func checkSecretShape(s string) error {
 	switch {
 	case strings.HasPrefix(s, "tskey-auth-"):
-		return errors.New("that's an auth key (for logging a device in), not an API credential; create an API access token in the admin console under Settings, Keys")
+		return errors.New("that's an auth key, which logs a device in, not an API credential: create an API access token in the admin console under Settings, Keys")
 	case strings.HasPrefix(s, "tskey-client-"):
-		return fmt.Errorf("that's an OAuth client secret; %w", tsapi.ErrOAuthClient)
+		return fmt.Errorf("that's an OAuth client secret. %w", tsapi.ErrOAuthClient)
 	}
 	return nil
 }

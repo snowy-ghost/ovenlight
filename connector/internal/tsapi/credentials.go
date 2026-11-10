@@ -33,7 +33,7 @@ var ErrNoCredentials = errors.New("no Tailscale API credential is set: create an
 // or an earlier connector stored one. Tailscale mints a client a key only with the
 // client's own tags or tags they own, and sharing mints each key with one app's tag,
 // which the policy gives to autogroup:admin alone.
-var ErrOAuthClient = errors.New("Ovenlight takes only an API access token, since an OAuth client can't make the one-tag keys sharing uses: create one in the Tailscale admin console under Settings, Keys, and run `ovenlight auth set` with it")
+var ErrOAuthClient = errors.New("Ovenlight takes only an API access token, so create one in the Tailscale admin console under Settings, Keys, and store it with `ovenlight auth set`")
 
 func (c Credentials) String() string {
 	return fmt.Sprintf("tsapi.Credentials{%s %s}", c.Type, c.Fingerprint())
@@ -89,7 +89,7 @@ func LoadCredentials(path string) (Credentials, error) {
 		return Credentials{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if c.Type == "oauth" { // earlier connectors' type for a client; its ID and secret are never read in
-		return Credentials{}, fmt.Errorf("%s holds an OAuth client; %w", path, ErrOAuthClient)
+		return Credentials{}, fmt.Errorf("%s holds an OAuth client from an earlier connector. %w", path, ErrOAuthClient)
 	}
 	if err := c.Validate(); err != nil {
 		return Credentials{}, fmt.Errorf("%s: %w", path, err)
