@@ -749,6 +749,10 @@ final class OverlayPresenter: ObservableObject {
     /// unlock.
     private func apply() {
         guard let window else { return }
+        // Out of VoiceOver's and Voice Control's reach under the lock: the lock screen's modal
+        // view holds only its own window, and the launcher's glass controls stay in reach
+        // through its opacity and SwiftUI's hiding.
+        mainWindow?.accessibilityElementsHidden = isLocked
         if isLocked || !isActive {
             window.layer.removeAllAnimations()
             window.alpha = 1
