@@ -103,9 +103,9 @@ struct MailboxManifest: Decodable {
     var expires: Date?
     /// A starter's: the ID of the invite it was made for.
     var invite: String?
-    /// The person it's for, as its whoami names them (`CopyManifest.Person`), and an empty
-    /// `userId` no one, as whoami reads it (`NodeManager.said`). Every `off` names the person the
-    /// computer takes this iPhone for, and one that names no one isn't decoded.
+    /// The person it's for, as its whoami names them (`CopyManifest.Person`, which reads an empty
+    /// `userId` as no one). Every `off` names the person the computer takes this iPhone for, and
+    /// one that names no one isn't decoded.
     var person: String?
     var entries: [Entry]
 
@@ -120,7 +120,7 @@ struct MailboxManifest: Decodable {
         made = try c.decode(Date.self, forKey: .made)
         expires = try c.decodeIfPresent(Date.self, forKey: .expires)
         invite = try c.decodeIfPresent(String.self, forKey: .invite)
-        person = try c.decodeIfPresent(CopyManifest.Person.self, forKey: .whoami)?.id.flatMap { $0.isEmpty ? nil : $0 }
+        person = try c.decodeIfPresent(CopyManifest.Person.self, forKey: .whoami)?.id
         entries = try c.decode(EachDecoded<Entry>.self, forKey: .entries).elements
     }
 
