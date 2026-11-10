@@ -59,7 +59,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -180,6 +180,7 @@ type sim struct {
 	landed       bool                 // whether a copy or starter landed in it
 	first        *simSlot             // a slot stale and free to take a copy as the pace began
 	lasts        map[string]simLast   // by slot, its last landing of any kind since the ledger started over
+	tried        map[string]time.Time // by device, its last copy tried since the connector started, as its pace stamps it (see put)
 	prevGuest    *simLast             // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time            // its since then
 }
@@ -204,6 +205,11 @@ type simPut struct {
 	// unheld is whether a removal went while the connector held no registration with its
 	// slot's key, as desire's rule for an owner's phone sends one (see removedBack).
 	unheld bool
+	// held is whether the relay held anything at a copy's slot as it came, and prior its
+	// device's last copy tried before it since the connector started, zero for none (see
+	// ordered).
+	held  bool
+	prior time.Time
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -240,12 +246,27 @@ type simSlot struct {
 }
 
 // simLast is a slot's landing: the round it went in, and how far the computer's clock had
-// been set back as it went.
+// been set back as it went. Or, with tried, its phone's last copy tried, at its stamp.
 type simLast struct {
 	round int
 	back  time.Duration
+	tried bool
+	at    time.Time
 	prev  *simLast // for prevGuest, its slot's landing before
 	who   string
+}
+
+// after is whether k's slot waited less than l's, so send orders it after: tries by their
+// stamps, landings by their rounds with no clock set back between, and one of each not at
+// all.
+func (k simLast) after(l simLast) bool {
+	switch {
+	case k.tried != l.tried:
+		return false
+	case k.tried:
+		return k.at.After(l.at)
+	}
+	return k.back == l.back && k.round > l.round
 }
 
 // simPhone is a registered phone, its person, and whether it still reaches the app.
@@ -1104,6 +1125,7 @@ func (m *sim) setRelay(mode string) {
 // as are their timers. A restart without the ledger comes after a crash.
 func (m *sim) restart(lost, crash bool) {
 	m.scan()
+	clear(m.tried) // the connector keeps its copies' tries in memory alone (send's order)
 	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
 	m.mu.Unlock()
@@ -1278,6 +1300,12 @@ func (m *sim) live(d time.Duration) {
 			n.copies.Flush()
 		}
 		poked, indexes, was := len(m.d.pilot.box.poke) > 0, m.indexes(), m.clock.now()
+		// The round's setBack takes each copy's stamp after its now as now (see ordered).
+		for dev, at := range m.tried {
+			if now := was.Add(time.Minute); at.After(now) {
+				m.tried[dev] = now
+			}
+		}
 		m.tick(time.Minute)
 		ran := m.indexes() > indexes
 		if ran {
@@ -1431,6 +1459,18 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
+	// A copy's manifest is a try its phone's pace stamps on the computer's clock as it lands,
+	// goes unanswered, or is answered busy or over quota, though not refused for the day's cap
+	// or stale (boxRound's pace and charge, the round's answeredAt): send orders by it a slot
+	// the relay holds nothing at (see ordered).
+	if strings.HasPrefix(name, push.BoxManifest+"/") && w.kind == mailbox.KindCopy {
+		m.relay.mu.Lock()
+		_, w.held = m.relay.box[name]
+		m.relay.mu.Unlock()
+		if w.prior = m.tried[w.who]; !w.refused && !w.stale {
+			m.tried[w.who] = w.clock
+		}
+	}
 	if w.kind == "body" && (w.refused || m.mode == "busy") {
 		// A copy the cap cut short, or whose body came back busy, which the connector gives up
 		// on (boxRound.send), spent the bodies it sent: the next bodies are another copy's.
@@ -2322,20 +2362,25 @@ func (m *sim) converge(ran time.Duration) {
 	m.behind = behind
 }
 
-// ordered checks that guests' copies land in a round in send's order, the slot whose last
-// landing came in the earlier round first (invariant 3 within a round). Rounds go by the
-// indexes put before each landing, as each round's index goes before its copies, so send's
-// order by each slot's Sent, the round its last landing went in, is read by event order and
-// never by a clock. It weighs only guests' phones the simulator follows, and an earlier
-// landing the connector learned since the ledger started over, with no clock set back
-// between the two.
+// ordered checks that guests' copies land in a round in send's order, the longest waiting
+// first (invariant 3 within a round). A slot the relay held anything at as its copy came
+// goes by its Sent, the round its last landing went in: rounds go by the indexes put before
+// each PUT, as each round's index goes before its copies, so that order is read by event
+// order and never by a clock, and weighs only an earlier landing the connector learned
+// since the ledger started over, with no clock set back between the two. One the relay
+// held nothing at goes by its phone's last copy tried since the connector started, as its
+// pace stamped it and setBack left it (see put and live), none the longest wait (the
+// redesign doc's rule 6). It weighs only guests' phones the simulator follows.
 func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
 	m.lasts[w.slot] = simLast{round: w.round, back: w.back}
 	if w.kind != mailbox.KindCopy || !w.guest || w.who == w.slot || !ok || w.round < 0 || last.round < 0 {
 		return
 	}
-	if p := m.prevGuest; p != nil && p.round == w.round && p.prev.back == last.back && p.prev.round > last.round {
+	if !w.held {
+		last = simLast{tried: true, at: w.prior}
+	}
+	if p := m.prevGuest; p != nil && p.round == w.round && p.prev.after(last) {
 		m.fail("pace %s, slot %s: its copy landed after %s's in the round, though its own last landed rounds before that one's (invariant 3)", paceName(now), w.who, p.who)
 	}
 	// A landing the connector never learned leaves its slot's Sent older than last says, so
