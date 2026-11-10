@@ -737,7 +737,10 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
                 Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.height(14.dp))
-            TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
+            val link = LocalOvenColors.current.overLightLink
+            TextButton(onClick = useOwnComputers, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
+                Text(stringResource(R.string.use_my_own_computers))
+            }
             Spacer(Modifier.height(24.dp))
             val context = LocalContext.current
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -746,7 +749,7 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
                 IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
-                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = colors.primary)
+                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = link)
                 }
             }
         }
