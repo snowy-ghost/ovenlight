@@ -344,12 +344,13 @@ the phone takes another person's ID, its feedback moves with it, its notificatio
 registrations follow it, so the old person's notifications stop reaching it, and the old
 person's Keep Warm copies and recorded paths for its apps are deleted from this computer.
 With Pilot Light the next mailbox round the relay takes wipes the copies it held as the
-old person, whatever the pace. The connector sends a wipe again until the relay takes
-it, every 5 minutes while the relay answers busy. Longer holds, after a refusal or once
-the day's room for revocations is spent, are under `GET /v1/pilot-light` in
+old person, whatever the pace. The connector sends a wipe again until the relay takes it.
+While the relay answers busy or not at all, it waits 5 minutes between tries, or longer
+when the relay asks for that. Longer holds, after a refusal or once the day's room for
+revocations is spent, are under `GET /v1/pilot-light` in
 [protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
-ledger after sending the copies, the phone instead keeps them until the new person's
-copy reaches it, 30 days at most. In any case the phone deletes them as soon as it next
+ledger after sending the copies, the phone instead keeps them until the new person's copy
+reaches it, 30 days at most. In any case the phone deletes them as soon as it next
 reaches this computer at the app's saved address and learns it's someone else, even one
 on screen or while the app can't make the new person's. The phone keeps, for each app,
 the person this computer last took it for, and opens or takes only that person's copies:
