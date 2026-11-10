@@ -767,12 +767,15 @@ final class OverlayPresenter: ObservableObject {
             mainWindow?.makeKey()
             let done: (Bool) -> Void = { [weak self] _ in
                 guard let self else { return }
+                let fromLock = self.unlocked
                 // Before the guard: a fade the app switcher cuts short leaves the cover, not
                 // the lit lock screen.
                 self.unlocked = false
                 guard !self.isLocked, self.isActive else { return }
                 window.isHidden = true
                 window.alpha = 1
+                // VoiceOver's focus was on the lock screen: it moves to the launcher, back in reach.
+                if fromLock { UIAccessibility.post(notification: .screenChanged, argument: nil) }
             }
             UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .curveEaseOut],
                            animations: { window.alpha = 0 }, completion: done)
