@@ -21,7 +21,6 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
-	"tailscale.com/health/healthmsg"
 )
 
 // Check is one doctor finding. Fix says what to do about anything that isn't ok, Actor
@@ -1051,6 +1050,17 @@ func noLinkCheck(st NodeStatus, p *paths) *Check {
 	return c
 }
 
+// lockedOutCheck says the node waits for Tailnet Lock to sign it, and how the person
+// signs it, or is nil. A locked-out node runs, and serves if it can.
+func lockedOutCheck(st NodeStatus) *Check {
+	if st.State != "locked-out" {
+		return nil
+	}
+	return &Check{ID: "node-login", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
+		Message: "the node waits to be signed: your tailnet has Tailnet Lock on, so no device can reach it until then",
+		Fix:     fmt.Sprintf("On one of your signing computers, run `%s`, or sign %s in the Tailscale admin console, where it shows as Locked out", st.LockSign, st.Slug)}
+}
+
 func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) string) []Check {
 	st := nodeStatus(app.Slug, reply)
 	if st == nil {
@@ -1061,9 +1071,9 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 	switch st.State {
 	case "serving", "running":
 		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, reachable at %s", orDash(quote(st.Owner)), orDash(st.URL))
-		if st.Error == healthmsg.LockedOut {
-			login.Status, login.Message = statusFail, st.Error
-		}
+	case "locked-out":
+		login = *lockedOutCheck(*st)
+		login.Status = statusFail
 	case "needs-login":
 		login.Status, login.Message = statusFail, "the node needs a one-time login"
 		login.Fix = "Open " + st.LoginURL + " and sign in with your Tailscale account"

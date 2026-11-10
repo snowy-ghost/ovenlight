@@ -1076,6 +1076,9 @@ func waitTagged(n *appNode, app App, stop <-chan struct{}) (string, error) {
 	for time.Now().Before(deadline) {
 		st := n.status()
 		if slices.Contains(st.Tags, policy.AppTag(app.Slug)) && st.Backend == "Running" && st.DNSName != "" {
+			if st.State == "locked-out" { // publish says how to sign it
+				return fmt.Sprintf("%s's new shareable app node (%s) waits to be signed before anyone can reach it", app.Name, policy.AppTag(app.Slug)), nil
+			}
 			return fmt.Sprintf("%s runs as a shareable app node (%s) at https://%s/", app.Name, policy.AppTag(app.Slug), st.DNSName), nil
 		}
 		select {

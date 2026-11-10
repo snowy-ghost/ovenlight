@@ -577,7 +577,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 				continue
 			}
 			res.State, res.URL, res.LoginURL, res.node = st.State, st.URL, st.LoginURL, &st
-			if c := noLinkCheck(st, p); c != nil {
+			if c := cmp.Or(noLinkCheck(st, p), lockedOutCheck(st)); c != nil {
 				res.Problems = append(res.Problems, *c)
 				return res, nil
 			}
@@ -788,7 +788,7 @@ func cmdPublish(args []string) error {
 	switch {
 	case !res.Daemon:
 		fmt.Printf("\nThe connector isn't running, so nothing is served yet. %s.\n", startFix(p))
-	case res.node != nil && noLinkCheck(*res.node, p) != nil: // a problem above
+	case res.node != nil && noLinkCheck(*res.node, p) != nil, res.State == "locked-out": // a problem above
 	case res.State == "needs-login" && res.App.Shareable:
 		fmt.Printf("\nIts node needs to log in again as a shareable app node: %s\n", reshareCommand(res.App.Slug))
 	case res.State == "needs-login" && res.LoginURL != "":
@@ -1215,6 +1215,9 @@ func cmdStatus(args []string) error {
 				fmt.Printf("\nLOGIN NEEDED for %s: open this link and sign in to your tailnet\n  %s\n", a.Name, a.LoginURL)
 			case a.State == "needs-approval":
 				fmt.Printf("\nAPPROVAL NEEDED for %s: approve its node, %s, in the Tailscale admin console: %s\n", a.Name, a.Slug, consoleMachines)
+			case a.State == "locked-out":
+				c := lockedOutCheck(a.NodeStatus)
+				fmt.Printf("\nSIGNING NEEDED for %s: %s.\n  Fix (you, not an agent): %s: %s\n", a.Name, c.Message, c.Fix, c.URL)
 			case a.Cert == certFailed:
 				c := certificateCheck(a.Slug, a.DNSName, a.Cert, a.CertErr)
 				fmt.Printf("\nNO HTTPS CERTIFICATE for %s, so the phone can't open it: %s\n  Fix (you, not an agent): %s: %s\n", a.Name, a.CertErr, c.Fix, c.URL)
