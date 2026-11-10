@@ -994,10 +994,13 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	}
 
 	var edits []edit
+	l := newLayout(d.src, d.root)
 	narrowed := map[string]bool{} // rule labels
 	for _, n := range narrows {
 		s := n.r.src[0]
 		edits = append(edits, edit{pos: s.start, del: s.end - s.start, text: strconv.Quote(member)})
+		start := d.sections[n.r.section].Value.(*hujson.Array).Elements[n.r.index].StartOffset
+		edits = append(edits, l.commentAbove(start, "// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.")...)
 		e, err := d.rewriteDst(n.r, []string{allPorts(n.r.section, member)})
 		if err != nil {
 			return nil, report, err
@@ -1046,7 +1049,6 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		report.Changes = append(report.Changes, fmt.Sprintf("Add one rule to grants: %s may reach only %s:%d.", GuestTag(slug), AppTag(slug), DefaultPort))
 	}
 
-	l := newLayout(d.src, d.root)
 	var newMembers []item // root members to add, in order
 	var ownerEntries []item
 	for _, tag := range missingTags {

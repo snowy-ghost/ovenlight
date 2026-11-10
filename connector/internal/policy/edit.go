@@ -93,6 +93,17 @@ func (l layout) lines(items []item, ind string, trailing bool) string {
 	return b.String()
 }
 
+// commentAbove writes comment on a line of its own above the value at start, at its
+// indentation, as lines does for an item it adds. A value that shares its line, or a
+// policy on one line, gets none, as inline writes no comments.
+func (l layout) commentAbove(start int, comment string) []edit {
+	ind, ownLine := lineIndent(l.src, start)
+	if !ownLine || !l.multiline {
+		return nil
+	}
+	return []edit{{pos: start, text: comment + "\n" + ind}}
+}
+
 func inline(items []item) string {
 	texts := make([]string, len(items))
 	for i, it := range items {

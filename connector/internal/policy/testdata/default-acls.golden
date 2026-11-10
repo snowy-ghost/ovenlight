@@ -4,11 +4,12 @@ note: "*" also covered people you share devices with from their own tailnets (au
 == diff
 --- current policy
 +++ proposed policy
-@@ -16,7 +16,7 @@
+@@ -16,7 +16,8 @@
  	"acls": [
  		// Allow all connections.
  		// Comment this section out if you want to define specific restrictions.
 -		{"action": "accept", "src": ["*"], "dst": ["*:*"]},
++		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
 +		{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]},
  
  		// Allow users in "group:example" to access "tag:example", but only from
@@ -32,6 +33,7 @@ note: "*" also covered people you share devices with from their own tailnets (au
 	"acls": [
 		// Allow all connections.
 		// Comment this section out if you want to define specific restrictions.
+		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
 		{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]},
 
 		// Allow users in "group:example" to access "tag:example", but only from

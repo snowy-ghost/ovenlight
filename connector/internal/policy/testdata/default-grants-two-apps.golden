@@ -22,11 +22,12 @@ note: "*" also covered people you share devices with from their own tailnets (au
  	// Declare static groups of users. Use autogroup:admin to give
  	// administrators access to tagged devices.
  	// "groups": {
-@@ -16,7 +24,13 @@
+@@ -16,7 +24,14 @@
  	"grants": [
  		// Allow all connections.
  		// Comment this section out if you want to define specific restrictions.
 -		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
++		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
 +		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
 +		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
 +		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]},
@@ -64,6 +65,7 @@ note: "*" also covered people you share devices with from their own tailnets (au
 	"grants": [
 		// Allow all connections.
 		// Comment this section out if you want to define specific restrictions.
+		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
 		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
 		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
 		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]},
