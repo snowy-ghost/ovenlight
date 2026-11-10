@@ -790,22 +790,38 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.person(of: storeID), try vectors.person())
     }
 
-    /// An `off` that names no one is a manifest this iPhone can't use, as one it can't decode:
-    /// by fetch and by wake it fails, the copy and the ledger stay as they were, and a wake's
-    /// leaves the copy on screen.
+    /// An `off` that names no one, as whoami reads no one, is a manifest this iPhone can't use,
+    /// as one it can't decode: by fetch and by wake it fails, the copy and the ledger stay as
+    /// they were, and a wake's leaves the copy on screen.
     func testAnOffNamingNoOneIsNotTaken() async throws {
         _ = await mailbox.refresh(target, unlocked: true, now: now)
-        try serveOff(made: "2026-10-23T18:45:00Z", seq: 1761244320000, person: nil)
-        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(fetched, .failed)
-        let record = try offRecord(for: nil, made: "2026-10-23T18:45:00Z")
-        XCTAssertFalse(mailbox.ends(record, for: target))
-        let woken = await mailbox.revoke(record, for: target, now: now)
-        XCTAssertEqual(woken, .failed)
-        XCTAssertEqual(bodyText(), vectors.body.plain)
+        let noOne: [(String, Any?)] = [("no whoami", nil), ("a null whoami", NSNull()), ("an empty whoami", [String: Any]()),
+                                       ("a userId that isn't a string", ["userId": 7]), ("an empty userId", ["userId": ""])]
+        for (says, whoami) in noOne {
+            try serveOff(made: "2026-10-23T18:45:00Z", seq: 1761244320000, person: nil, whoami: whoami)
+            let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+            XCTAssertEqual(fetched, .failed, says)
+            let record = try offRecord(for: nil, made: "2026-10-23T18:45:00Z", whoami: whoami)
+            XCTAssertFalse(mailbox.ends(record, for: target), says)
+            let woken = await mailbox.revoke(record, for: target, now: now)
+            XCTAssertEqual(woken, .failed, says)
+            XCTAssertEqual(bodyText(), vectors.body.plain, says)
+        }
         try serveOff(made: "2026-10-23T18:45:00Z", seq: 1761244320000, person: try vectors.person())
         let named = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(named, .off, "the one naming no one moved the ledger")
+    }
+
+    /// A copy held while this iPhone is no one yet, as an invite's starter is (`names: false`),
+    /// goes with an `off` made before it: it may be anyone's, so no clock keeps it.
+    func testAnOffWipesACopyHeldBeforeThePhoneHasAPerson() async throws {
+        try store.writeBody(Data(vectors.body.plain.utf8), hash: vectors.body.sha256, in: storeID)
+        try store.commit(manifest: copyManifest(made: "2026-10-24T08:00:00Z"), fetched: now, for: storeID, names: false)
+        XCTAssertNil(store.person(of: storeID))
+        try serveOff(made: "2026-10-23T18:32:00Z", seq: 1761244320000, person: try vectors.person())
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .off)
+        XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
     /// A `removed` made before the copy here, as by a computer whose clock was set back since,
@@ -1414,14 +1430,14 @@ final class MailboxFetchTests: XCTestCase {
 
     /// An `off` record for `person` (none for nil), made at `made`, under `seq`, sealed to this
     /// iPhone's key: the vectors' unless given.
-    private func offRecord(for person: String?, made: String = "2026-10-23T18:32:00Z", seq: Int = 1761244320000) throws -> Data {
-        try sealedRecord("off", host: target.host, seq: seq, made: made, to: vectors.key().publicKey, person: person)
+    private func offRecord(for person: String?, made: String = "2026-10-23T18:32:00Z", seq: Int = 1761244320000, whoami: Any? = nil) throws -> Data {
+        try sealedRecord("off", host: target.host, seq: seq, made: made, to: vectors.key().publicKey, person: person, whoami: whoami)
     }
 
-    /// Serves an `off` record for `person` (none for nil), made at `made`, under `seq`, sealed to
-    /// this iPhone's key.
-    private func serveOff(made: String, seq: Int, person: String?) throws {
-        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"\(seq)\""], try offRecord(for: person, made: made, seq: seq))
+    /// Serves an `off` record for `person` (none for nil), or with `whoami` as given, made at
+    /// `made`, under `seq`, sealed to this iPhone's key.
+    private func serveOff(made: String, seq: Int, person: String?, whoami: Any? = nil) throws {
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"\(seq)\""], try offRecord(for: person, made: made, seq: seq, whoami: whoami))
     }
 
     /// Serves the vectors' copy as its computer would make it at `made`, under `seq`, sealed
@@ -1448,14 +1464,17 @@ final class MailboxFetchTests: XCTestCase {
     @discardableResult
     private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil,
                               in copies: CopyStore? = nil) async throws -> CopyFetcher.Outcome {
-        let body = Data(vectors.body.plain.utf8)
-        let manifest = try JSONSerialization.data(withJSONObject: [
-            "version": 1, "made": made, "whoami": ["userId": try person ?? vectors.person()],
-            "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": body.count]],
-        ])
-        StubProtocol.answers["/__ovenlight/copy"] = (200, [:], manifest)
-        StubProtocol.answers["/__ovenlight/copy/\(vectors.body.sha256)"] = (200, [:], body)
+        StubProtocol.answers["/__ovenlight/copy"] = (200, [:], try copyManifest(made: made, person: person))
+        StubProtocol.answers["/__ovenlight/copy/\(vectors.body.sha256)"] = (200, [:], Data(vectors.body.plain.utf8))
         return await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: copies ?? store, now: fetched ?? now)
+    }
+
+    /// The vectors' copy as its computer serves it, made at `made`, for `person` (the vectors' unless given).
+    private func copyManifest(made: String, person: String? = nil) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "version": 1, "made": made, "whoami": ["userId": try person ?? vectors.person()],
+            "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": Data(vectors.body.plain.utf8).count]],
+        ])
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.
@@ -3139,9 +3158,10 @@ private func seal(_ plain: Data, to recipient: Curve25519.KeyAgreement.PublicKey
 /// A `removed` or `off` record for `host`, as its connector seals it to `recipient`, naming
 /// `person` if given, as an `off` does.
 private func sealedRecord(_ kind: String, host: String, seq: Int, made: String, to recipient: Curve25519.KeyAgreement.PublicKey,
-                          person: String? = nil) throws -> Data {
+                          person: String? = nil, whoami: Any? = nil) throws -> Data {
     var plain: [String: Any] = ["version": 1, "kind": kind, "host": host, "seq": seq, "made": made, "entries": []]
     if let person { plain["whoami"] = ["userId": person] }
+    if let whoami { plain["whoami"] = whoami }
     return try seal(JSONSerialization.data(withJSONObject: plain), to: recipient)
 }
 

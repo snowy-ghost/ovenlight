@@ -35,6 +35,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -856,14 +858,19 @@ class MailboxTests {
     }
 
     /** An `off` record for [person] (none for null), made at [made], under [seq], sealed to this phone's key: the vectors' unless given. */
-    private fun offRecord(person: String?, made: String = "2026-10-23T18:32:00Z", seq: Long = 1761244320000): ByteArray {
+    private fun offRecord(person: String?, made: String = "2026-10-23T18:32:00Z", seq: Long = 1761244320000, whoami: JsonElement? = null): ByteArray {
         val plain = Json.parseToJsonElement(remade("off", made, seq, person).decodeToString()).jsonObject
-        return sealing.seal(JsonObject(if (person == null) plain - "whoami" else plain).toString().toByteArray(), key)
+        val record = when {
+            whoami != null -> plain + ("whoami" to whoami)
+            person == null -> plain - "whoami"
+            else -> plain
+        }
+        return sealing.seal(JsonObject(record).toString().toByteArray(), key)
     }
 
-    /** Serves an `off` record for [person] (none for null), made at [made], under [seq], sealed to this phone's key. */
-    private fun serveOff(made: String, seq: Long, person: String?) {
-        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, offRecord(person, made, seq), mapOf("ETag" to "\"$seq\""))
+    /** Serves an `off` record for [person] (none for null), or with [whoami] as given, made at [made], under [seq], sealed to this phone's key. */
+    private fun serveOff(made: String, seq: Long, person: String?, whoami: JsonElement? = null) {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, offRecord(person, made, seq, whoami), mapOf("ETag" to "\"$seq\""))
     }
 
     /**
@@ -917,21 +924,42 @@ class MailboxTests {
     }
 
     /**
-     * An `off` that names no one is a manifest this phone can't use, as one it can't decode: by
-     * fetch and by wake it fails, the copy and the ledger stay as they were, and a wake's leaves
-     * the copy on screen.
+     * An `off` that names no one, as whoami reads no one, is a manifest this phone can't use, as
+     * one it can't decode: by fetch and by wake it fails, the copy and the ledger stay as they
+     * were, and a wake's leaves the copy on screen.
      */
     @Test
     fun testAnOffNamingNoOneIsNotTaken() = runTest {
         mailbox.refresh(target, unlocked = true, now)
-        serveOff("2026-10-23T18:45:00Z", 1761244320000, null)
-        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
-        val record = offRecord(null, made = "2026-10-23T18:45:00Z")
-        assertFalse(mailbox.ends(record, target))
-        assertEquals(Mailbox.Outcome.Failed, mailbox.revoke(record, target, now))
-        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        val noOne = listOf(
+            "no whoami" to null, "a null whoami" to JsonNull, "an empty whoami" to JsonObject(emptyMap()),
+            "a userId that isn't a string" to JsonObject(mapOf("userId" to JsonPrimitive(7))), "an empty userId" to JsonObject(mapOf("userId" to JsonPrimitive(""))),
+        )
+        for ((says, whoami) in noOne) {
+            serveOff("2026-10-23T18:45:00Z", 1761244320000, null, whoami)
+            assertEquals(says, Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+            val record = offRecord(null, made = "2026-10-23T18:45:00Z", whoami = whoami)
+            assertFalse(says, mailbox.ends(record, target))
+            assertEquals(says, Mailbox.Outcome.Failed, mailbox.revoke(record, target, now))
+            assertEquals(says, MailboxVectors.bodyPlain, bodyText())
+        }
         serveOff("2026-10-23T18:45:00Z", 1761244320000, MailboxVectors.person)
         assertEquals("the one naming no one moved the ledger", Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+    }
+
+    /**
+     * A copy held while this phone is no one yet, as an invite's starter is (`names = false`),
+     * goes with an `off` made before it: it may be anyone's, so no clock keeps it.
+     */
+    @Test
+    fun testAnOffWipesACopyHeldBeforeThePhoneHasAPerson() = runTest {
+        val body = MailboxVectors.bodyPlain
+        store.writeBody(body.toByteArray(), MailboxVectors.bodySHA256, storeID)
+        store.commit(manifest(listOf(Answer("/", body = body)), made = "2026-10-24T08:00:00Z", person = MailboxVectors.person), now, storeID, names = false)
+        assertNull(store.person(storeID))
+        serveOff("2026-10-23T18:32:00Z", 1761244320000, MailboxVectors.person)
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
     }
 
     /** A `removed` made before the copy here, as by a computer whose clock was set back since, still ends access, by fetch and by wake: its `seq` alone orders it. */
