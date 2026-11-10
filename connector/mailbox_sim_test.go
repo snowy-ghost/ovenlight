@@ -1655,9 +1655,11 @@ func (m *sim) scan() {
 
 // answered checks the relay after a round it answered: every phone that lost the app and
 // had a copy holds its removed record, every copy is its phone's person's, and every phone
-// whose person the app keeps no copy holds off. A removal or off the relay answered busy
-// within mailboxRetry is exempt: it goes again once that wait is over. So is a revocation a
-// clearing index dropped (the rebuild residual), which the record invariant bounds (see watch).
+// whose person the app keeps no copy holds off. A removal or off the relay answered busy or
+// stale within mailboxRetry is exempt: it goes again once that wait is over, a stale one a
+// day further (the redesign doc's step 4), so one whose seq was lost a day or more ahead
+// waits a round for each day (the stale-seq bound). So is a revocation a clearing index
+// dropped (the rebuild residual), which the record invariant bounds (see watch).
 func (m *sim) answered() {
 	for _, p := range m.phones {
 		man, ok := m.open(p)
@@ -1666,7 +1668,8 @@ func (m *sim) answered() {
 		}
 		switch {
 		case p.gone >= 0 && p.had && (!ok || man.Kind != mailbox.KindRemoved) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && w.kind == mailbox.KindRemoved && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && w.kind == mailbox.KindRemoved && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
+				w.stale && w.kind == mailbox.KindRemoved && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
 			m.fail("after a round the relay answered, %s lost the app but its slot holds %q", p.dev.DeviceID, man.Kind)
 		// A phone moved to another person after the ledger was lost gets no off, and keeps the
@@ -1674,11 +1677,13 @@ func (m *sim) answered() {
 		// damaged mailbox.json), so only a phone whose slot held a copy since the ledger started
 		// over answers for it, as for invariant 2.
 		case p.gone < 0 && p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
+				w.stale && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
 			m.fail("after a round the relay answered, %s holds %s's copy, not %s's", p.dev.DeviceID, m.userID(man), m.personOf(p))
 		case p.gone < 0 && p.had && m.keepsNone(p) && !slices.ContainsFunc(m.puts, func(w simPut) bool {
-			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
+			return w.mode == "busy" && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotOf(m.t, p.device) && m.clock.now().Sub(w.clock) < mailboxRetry ||
+				w.stale && (w.kind == mailbox.KindOff || w.kind == mailbox.KindRemoved && p.person == "") && w.slot == slotName(p.device) && m.clock.now().Sub(w.clock) < mailboxRetry
 		}):
 			if kind, off := m.holdsOff(p); !off {
 				m.fail("after a round the relay answered, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
