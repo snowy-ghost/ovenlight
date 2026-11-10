@@ -1073,12 +1073,16 @@ func lockedOutDevicesCheck(st NodeStatus) *Check {
 		return nil
 	}
 	return &Check{ID: "tailnet-lock-devices", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
-		Message: "Tailnet Lock keeps these unsigned devices from the app, under the names Tailscale gives them: " + andList(st.LockedOut),
+		Message: "Tailnet Lock keeps these unsigned devices from the app, under the names Tailscale gives them: " + andList(st.LockedOut, st.LockMore),
 		Fix:     "Sign only a device you expect, such as the phone of someone you just invited: select it, marked Locked out, on the admin console's Machines page and sign it from one of your signing devices, or run the `tailscale lock sign` command shown there on one of your signing computers"}
 }
 
-// andList joins names with ", ", and " and " before the last.
-func andList(names []string) string {
+// andList joins names with ", ", and " and " before the last, or before how many more
+// there are.
+func andList(names []string, more int) string {
+	if more > 0 {
+		return strings.Join(names, ", ") + fmt.Sprintf(" and %d more", more)
+	}
 	if len(names) < 2 {
 		return strings.Join(names, "")
 	}

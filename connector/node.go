@@ -94,6 +94,7 @@ type appNode struct {
 	lockSign  string     // while Tailnet Lock hasn't signed the running node: the command that signs it
 	lockOn    bool       // the running node's tailnet has Tailnet Lock on
 	lockedOut []string   // the devices Tailnet Lock keeps from the running node (see applyLock)
+	lockMore  int        // and how many more it keeps out
 	noLinkLog bool       // the log has said why no link came, since noLinkAt
 	reached   bool       // the node has had a network map this run
 	expired   bool       // the node's key has expired
@@ -365,17 +366,23 @@ func (n *appNode) refreshStatus() bool {
 // applyLock records what Tailnet Lock says of the running node, nil when it isn't
 // running: whether the lock is on; while the node is locked out, the command that signs
 // it, as `tailscale lock status` gives it, which signs each later key of the node too;
-// and the devices the lock keeps from the node because nobody has signed them. A device
-// kept out for another reason, such as an old key it has since rotated, isn't one.
+// and the devices the lock keeps from the node because nobody has signed them, the first
+// maxLockedOut by name and the rest counted. A device kept out for another reason, such
+// as an old key it has since rotated, isn't one.
 func (n *appNode) applyLock(lock *ipnstate.TailnetLockStatus) {
 	sign, on := "", lock != nil && lock.Enabled
 	if on && !lock.NodeKeySigned && lock.NodeKey != nil && !lock.PublicKey.IsZero() {
 		sign = "tailscale lock sign " + lock.NodeKey.String() + " " + lock.PublicKey.CLIString()
 	}
 	var out []string
+	more := 0
 	if on {
 		for _, p := range lock.FilteredPeers {
-			if p.NodeKeySignature.SigKind == tka.SigInvalid { // no signature at all
+			switch {
+			case p.NodeKeySignature.SigKind != tka.SigInvalid: // a signature, if not a valid one: not a device nobody signed (an old key since rotated, say)
+			case len(out) == maxLockedOut:
+				more++
+			default:
 				out = append(out, cmp.Or(strings.Split(p.Name, ".")[0], p.NodeKey.ShortString()))
 			}
 		}
@@ -385,8 +392,11 @@ func (n *appNode) applyLock(lock *ipnstate.TailnetLockStatus) {
 	if sign != "" && n.lockSign == "" {
 		n.logf("locked out by Tailnet Lock until it is signed: %s", sign)
 	}
-	n.lockSign, n.lockOn, n.lockedOut = sign, on, out
+	n.lockSign, n.lockOn, n.lockedOut, n.lockMore = sign, on, out, more
 }
+
+// maxLockedOut is how many of the devices Tailnet Lock keeps from a node it names.
+const maxLockedOut = 10
 
 // applyStatus records the node's status, as refreshStatus reads it. A node's first name
 // brings a mailbox round, since a round before it left the app's copies as they were.
@@ -860,6 +870,7 @@ type NodeStatus struct {
 	LockSign  string     `json:"lockSign,omitempty"`         // locked out: the command that signs the node (see applyLock)
 	Lock      bool       `json:"tailnetLock,omitempty"`      // the tailnet has Tailnet Lock on
 	LockedOut []string   `json:"lockedOutDevices,omitempty"` // the devices the lock keeps from the app until signed
+	LockMore  int        `json:"lockedOutMore,omitempty"`    // and how many more, past the first maxLockedOut
 }
 
 func (n *appNode) status() NodeStatus {
@@ -871,7 +882,7 @@ func (n *appNode) status() NodeStatus {
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
 		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr, LockSign: n.lockSign,
-		Lock: n.lockOn, LockedOut: slices.Clone(n.lockedOut)}
+		Lock: n.lockOn, LockedOut: slices.Clone(n.lockedOut), LockMore: n.lockMore}
 	switch {
 	case n.lockSign != "": // running, and serving if it can, but no device can reach it
 		s.State = "locked-out"

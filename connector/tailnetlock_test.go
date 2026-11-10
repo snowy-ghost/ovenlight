@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"tailscale.com/derp/derpserver"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
 	"tailscale.com/tailcfg"
@@ -187,18 +189,28 @@ func testDERP(t *testing.T) *tailcfg.DERPMap {
 	}}}}}
 }
 
-// The devices row joins the names as a sentence does.
+// The devices row joins the names as a sentence does, and past the first 10 says how
+// many more there are.
 func TestLockedOutDevicesJoin(t *testing.T) {
+	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{}, nil)
 	for _, c := range []struct {
-		names []string
-		want  string
+		devices int
+		want    string
 	}{
-		{[]string{"phone"}, ": phone"},
-		{[]string{"phone", "laptop"}, ": phone and laptop"},
-		{[]string{"phone", "laptop", "tablet"}, ": phone, laptop and tablet"},
+		{1, ": d1"},
+		{2, ": d1 and d2"},
+		{3, ": d1, d2 and d3"},
+		{10, ": d1, d2, d3, d4, d5, d6, d7, d8, d9 and d10"},
+		{12, ": d1, d2, d3, d4, d5, d6, d7, d8, d9, d10 and 2 more"},
 	} {
-		if got := lockedOutDevicesCheck(NodeStatus{LockedOut: c.names}).Message; !strings.HasSuffix(got, c.want) {
-			t.Errorf("%v: %q", c.names, got)
+		lock := &ipnstate.TailnetLockStatus{Enabled: true, NodeKeySigned: true}
+		for i := range c.devices {
+			lock.FilteredPeers = append(lock.FilteredPeers, &ipnstate.TKAPeer{Name: fmt.Sprintf("d%d.tail1.ts.net.", i+1)})
+		}
+		n.applyLock(lock)
+		st := n.status()
+		if got := lockedOutDevicesCheck(st).Message; !strings.HasSuffix(got, c.want) || len(st.LockedOut) > 10 || st.LockMore != max(0, c.devices-10) {
+			t.Errorf("%d devices: %q, %d named and %d more", c.devices, got, len(st.LockedOut), st.LockMore)
 		}
 	}
 }
