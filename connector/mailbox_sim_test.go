@@ -2263,7 +2263,22 @@ func (m *sim) watch() {
 			m.fail("pace %s, slot %s: stale since %s, past its %d paces (invariant 2)", paceName(now), s.who, s.since.UTC().Format("15:04:05"), n)
 			s.since = now
 		}
-		if m.first == nil && !m.landed && now.Sub(m.paceAt) < 2*time.Minute && !s.landed.After(m.paceAt.Add(-time.Minute)) {
+		if m.first != nil || m.landed || now.Sub(m.paceAt) >= 2*time.Minute {
+			continue
+		}
+		// A slot nothing landed at since the ledger started over, as a new key's, goes by its
+		// phone's last copy tried since the start, whose pace holds it across the device's keys
+		// (job.paced): one in the minute before the pace may hold it to the next.
+		last := s.landed
+		if s.landedN == 0 && !m.tried[s.who].IsZero() {
+			for _, w := range slices.Backward(m.puts) {
+				if w.kind == mailbox.KindCopy && w.who == s.who && !w.refused && !w.stale { // the try put stamped
+					last = w.at
+					break
+				}
+			}
+		}
+		if !last.After(m.paceAt.Add(-time.Minute)) {
 			m.first, m.firstAt = s, s.since
 		}
 	}
