@@ -103,9 +103,12 @@ struct MailboxManifest: Decodable {
     var expires: Date?
     /// A starter's: the ID of the invite it was made for.
     var invite: String?
+    /// The person it's for, as its whoami names them (`CopyManifest.Person`). Every `off` names
+    /// the person the computer takes this iPhone for, and one that names no one isn't decoded.
+    var person: String?
     var entries: [Entry]
 
-    private enum CodingKeys: String, CodingKey { case version, kind, host, seq, made, expires, invite, entries }
+    private enum CodingKeys: String, CodingKey { case version, kind, host, seq, made, expires, invite, whoami, entries }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -116,11 +119,13 @@ struct MailboxManifest: Decodable {
         made = try c.decode(Date.self, forKey: .made)
         expires = try c.decodeIfPresent(Date.self, forKey: .expires)
         invite = try c.decodeIfPresent(String.self, forKey: .invite)
+        person = try c.decodeIfPresent(CopyManifest.Person.self, forKey: .whoami)?.id
         entries = try c.decode(EachDecoded<Entry>.self, forKey: .entries).elements
     }
 
     static func decode(_ data: Data) -> MailboxManifest? {
-        guard let manifest = try? AdminAPI.decoder.decode(MailboxManifest.self, from: data.shallowJSON()), manifest.version == CopyManifest.version else { return nil }
+        guard let manifest = try? AdminAPI.decoder.decode(MailboxManifest.self, from: data.shallowJSON()), manifest.version == CopyManifest.version,
+              manifest.kind != "off" || manifest.person != nil else { return nil }
         return manifest
     }
 
@@ -276,7 +281,8 @@ struct Mailbox: Sendable {
 
     /// A `removed` or `off` record a wake carried, the same bytes as its manifest object:
     /// checked and taken as a fetched one, with no network. Wiping a copy only deletes files,
-    /// which a locked iPhone can do, and the ledger is readable after the first unlock.
+    /// which a locked iPhone can do, and the ledger and the person (`CopyStore.person(of:)`) are
+    /// readable after the first unlock.
     func revoke(_ record: Data, for target: Target, now: Date = .now) async -> Outcome {
         guard let records = ledger.read() else { return .failed }
         return await apply(record, etag: nil, to: target, record: records[target.slot], unlocked: false, now: now, fetch: nil)
@@ -299,8 +305,12 @@ struct Mailbox: Sendable {
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if manifest.seq == last, record?.store == nil { return manifest.kind == "removed" ? .removed : .unchanged }
         // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
-        if manifest.kind == "off", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
+        // An `off` for someone this iPhone isn't (`CopyStore.person(of:)`), or for anyone while it
+        // is no one yet, means it was moved, so the copy here is another person's: it goes, whatever
+        // the clocks. One for its own person made before the copy, as a move's before that
+        // person's direct one, would wipe a copy that is theirs.
+        if manifest.kind == "off", store.person(of: target.storeID) == manifest.person,
+           let made = store.made(of: target.storeID), made > manifest.made { return .refused }
         return nil
     }
 

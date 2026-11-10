@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -33,10 +34,13 @@ import okhttp3.Request
  * access ended, `off` for no copy kept for this person, or `starter`), the app's host, the
  * sequence number that stops rollback, a starter's expiry and invite (the ID of the invite it
  * was made for), and where each body is sealed. The formats are the connector's
- * (connector/seal), whose vectors android/core's tests open.
+ * (connector/seal), whose vectors android/core's tests open. [person] is the one it's for, as
+ * its whoami names them, read as [CopyManifest.person] is: every `off` names the person the
+ * computer takes this phone for, and one that names no one isn't decoded.
  */
 class MailboxManifest(
     val kind: String, val host: String, val seq: Long, val made: Instant, val expires: Instant?, val invite: String?, val entries: List<Entry>,
+    val person: String?,
 ) {
     class Entry(val body: String, val chunk: String, val key: String) {
         companion object {
@@ -56,8 +60,9 @@ class MailboxManifest(
                 json.requiredString("kind"), json.requiredString("host"), json.requiredInt("seq"), json.requiredDate("made"), json.date("expires"),
                 json.string("invite"),
                 EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
+                (json["whoami"] as? JsonObject)?.string("userId"),
             )
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it.kind != "off" || it.person != null }
     }
 }
 
@@ -186,7 +191,7 @@ class Mailbox(
     /**
      * A `removed` or `off` record a wake carried, the same bytes as its manifest object: checked
      * and taken as a fetched one, with no network. Wiping a copy only deletes files, which needs
-     * no Keystore key, and the ledger and each copy's `made` are plain files.
+     * no Keystore key, and the ledger, each copy's `made` and its person ([CopyStore.person]) are plain files.
      */
     suspend fun revoke(record: ByteArray, target: Target, now: Instant = Instant.now()): Outcome {
         val records = ledger.read() ?: return Outcome.Failed
@@ -212,8 +217,11 @@ class Mailbox(
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
         // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
-        if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+        // An `off` for someone this phone isn't (CopyStore.person), or for anyone while it is no one
+        // yet, means it was moved, so the copy here is another person's: it goes, whatever the
+        // clocks. One for its own person made before the copy, as a move's before that person's
+        // direct one, would wipe a copy that is theirs.
+        if (manifest.kind == "off" && store.person(target.storeID) == manifest.person && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
         return null
     }
 
