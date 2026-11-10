@@ -319,6 +319,28 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertEqual(store.copy(for: id)?.manifest.made, AdminAPI.parseDate(later), "a copy for its person is taken")
         XCTAssertNil(store.person(of: id), "the record stays empty until a whoami says")
     }
+
+    /// A copy whose whoami's `userId` is empty names no one, as whoami reads no one: the first
+    /// copy into a store leaves it no one's, read again too, so the next copy names its person
+    /// and another person's is refused after it. Taken for a person, `""` would spend the
+    /// record's create-only write on no one: the next copy couldn't name Sam, and Annie's would
+    /// come in over his.
+    func testACopyWithAnEmptyUserIdNamesNoOne() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        for answer in recipeBox {
+            let body = Data(answer.body.utf8)
+            try store.writeBody(body, hash: sha(body), in: id)
+        }
+        try store.commit(manifest: try manifest(recipeBox, person: ""), fetched: .now, for: id)
+        XCTAssertNil(store.person(of: id))
+        let relaunched = try XCTUnwrap(CopyStore(root: store.root).readStamp(for: id))
+        XCTAssertNil(relaunched.person, "read again, the copy is someone's")
+        try store.commit(manifest: try manifest(recipeBox, made: "2026-10-11T15:00:00Z"), fetched: .now, for: id)
+        XCTAssertEqual(store.person(of: id), "guest:p-sam", "the copy naming no one took the record")
+        XCTAssertThrowsError(try store.commit(manifest: try manifest(recipeBox, made: "2026-10-11T16:00:00Z", person: "guest:p-annie"),
+                                              fetched: .now, for: id), "Annie's copy came in over Sam's")
+    }
 }
 
 /// Answers every request from a table, keyed by path, for the fetcher's tests.

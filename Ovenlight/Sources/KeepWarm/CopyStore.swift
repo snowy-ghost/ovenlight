@@ -14,13 +14,14 @@ struct CopyManifest: Decodable, Equatable {
         var size: Int
     }
 
-    /// A copy's whoami, read only for the person's ID (`userId`): nil for none, or one that
-    /// isn't a string.
+    /// A copy's or a mailbox manifest's whoami, read only for the person's ID (`userId`): nil for
+    /// none, one that isn't a string, or an empty one, which names no one, as whoami reads it
+    /// (`GuestProbe.said`).
     struct Person: Decodable, Equatable {
         var id: String?
 
         init(from decoder: Decoder) throws {
-            id = try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .userId)
+            id = (try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .userId)).flatMap { $0.isEmpty ? nil : $0 }
         }
 
         private enum CodingKeys: String, CodingKey { case userId }

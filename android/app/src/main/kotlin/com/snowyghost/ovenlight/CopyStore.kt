@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -43,7 +44,7 @@ data class CopyManifest(
     val version: Int,
     val made: Instant,
     val entries: List<Entry>,
-    /** The ID of the person the connector built the copy for (its whoami's `userId`). */
+    /** The ID of the person the connector built the copy for, as its whoami names them ([CopyManifest.Companion.person]). */
     val person: String? = null,
 ) {
     data class Entry(val path: String, val status: Int, val headers: Map<String, String>, val body: String, val size: Long) {
@@ -90,12 +91,19 @@ data class CopyManifest(
          */
         fun decode(data: ByteArray): CopyManifest? = runCatching { parseJSON(data).jsonObject }.getOrNull()?.let { decode(it) }
 
+        /**
+         * The person a copy's or a mailbox manifest's whoami names, by their ID (`userId`): null
+         * for none, one that isn't a string, or an empty one, which names no one, as whoami reads
+         * it ([GuestProbe.userID]).
+         */
+        fun person(whoami: JsonElement?): String? = (whoami as? JsonObject)?.string("userId")?.takeIf { it.isNotEmpty() }
+
         /** [decode] of a manifest already parsed, as `copy.json` holds it. */
         fun decode(json: JsonObject): CopyManifest? {
             val manifest = runCatching {
                 CopyManifest(
                     Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
-                    (json["whoami"] as? JsonObject)?.string("userId"),
+                    person(json["whoami"]),
                 )
             }.getOrNull()?.takeIf { it.version == VERSION } ?: return null
             val paths = mutableSetOf<String>()
@@ -488,7 +496,7 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
             expire(storeID, opened.sealed)
             return Known.None
         }
-        return Known.Copy(Stamp(made, fetched, (manifest["whoami"] as? JsonObject)?.string("userId")))
+        return Known.Copy(Stamp(made, fetched, CopyManifest.person(manifest["whoami"])))
     }
 
     /** Whether the store has a copy, readable or not yet. */
