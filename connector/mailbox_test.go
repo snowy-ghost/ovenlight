@@ -5435,14 +5435,24 @@ func TestMailboxRebuildClearingDropGoesTheNextRound(t *testing.T) {
 	s.refuseFor(nil)
 	s.refusePut(nil)
 	indexes, puts := len(s.relay.calls("/v1/box/index")), s.putsTo(slot)
+	var cleared time.Time // as the round whose index ends the rebuild began
 	for i := 0; len(s.relay.calls("/v1/box/index")) == indexes; i++ {
 		if i == 6 { // the round after a refused index waits mailboxRetry
 			t.Fatal("setup: no index once the relay answered it again")
 		}
+		cleared = s.clock.now()
 		s.tick(time.Minute)
 	}
 	if s.d.pilot.box.ledger.Read().Rebuilding != nil || s.relay.object(slot) != nil || s.putsTo(slot) != puts {
 		t.Fatal("setup: the round whose index ended the rebuild sent the tablet's copy, or the relay still holds its slot")
+	}
+	// The first phone's copy, which the relay holds as built, still counts as its build.
+	box := s.d.pilot.box
+	box.mu.Lock()
+	built := box.built[slotOf(t, a1.device)]
+	box.mu.Unlock()
+	if built.at.Before(cleared) {
+		t.Errorf("the round whose index ended the rebuild left the first phone's build at %v, before the round began at %v", built.at, cleared)
 	}
 	s.tick(time.Minute)
 	if s.relay.object(slot) == nil || !s.current(a2) {
