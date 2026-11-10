@@ -383,7 +383,9 @@ func (n *appNode) applyLock(lock *ipnstate.TailnetLockStatus) {
 			case len(out) == maxLockedOut:
 				more++
 			default:
-				out = append(out, cmp.Or(strings.Split(p.Name, ".")[0], p.NodeKey.ShortString()))
+				// The name the device's owner chose, as control relays it: kept to a DNS label's
+				// 63 bytes, without control characters. The surfaces fence it (see fenceStatus).
+				out = append(out, logText(cmp.Or(strings.Split(p.Name, ".")[0], p.NodeKey.ShortString()), 63))
 			}
 		}
 	}

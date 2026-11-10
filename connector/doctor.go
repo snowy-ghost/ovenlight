@@ -698,6 +698,11 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 			continue
 		}
 		checks = append(checks, nodeChecks(app, reply, p, quote)...)
+		if st := nodeStatus(app.Slug, reply); st != nil {
+			if c := lockedOutDevicesCheck(*st, f.wrap); c != nil {
+				checks = append(checks, *c)
+			}
+		}
 	}
 	if c := tailnetLockCheck(reply); c != nil {
 		checks = append(checks, *c)
@@ -1064,16 +1069,20 @@ func lockedOutCheck(st NodeStatus) *Check {
 		Fix:     fmt.Sprintf("Run `%s` on one of your signing computers, or select %s, marked Locked out, on the admin console's Machines page and sign it from one of your signing devices", st.LockSign, st.Slug)}
 }
 
-// lockedOutDevicesCheck names the unsigned devices Tailnet Lock keeps from the app, or is
-// nil. It tells the person to sign only one they expect: any device the policy lets near
-// the app is listed, under the name control gives it, and control is what the lock guards
-// against.
-func lockedOutDevicesCheck(st NodeStatus) *Check {
+// lockedOutDevicesCheck names the unsigned devices Tailnet Lock keeps from the app, each
+// fenced by wrap, since others chose them, or is nil. It tells the person to sign only one
+// they expect: any device the policy lets near the app is listed, under the name control
+// gives it, and control is what the lock guards against.
+func lockedOutDevicesCheck(st NodeStatus, wrap func(string) string) *Check {
 	if len(st.LockedOut) == 0 {
 		return nil
 	}
+	names := make([]string, len(st.LockedOut))
+	for i, name := range st.LockedOut {
+		names[i] = wrap(name)
+	}
 	return &Check{ID: "tailnet-lock-devices", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
-		Message: "Tailnet Lock keeps these unsigned devices from the app, under the names Tailscale gives them: " + andList(st.LockedOut, st.LockMore),
+		Message: "Tailnet Lock keeps these unsigned devices from the app, under the names Tailscale gives them: " + andList(names, st.LockMore),
 		Fix:     "Sign only a device you expect, such as the phone of someone you just invited: select it, marked Locked out, on the admin console's Machines page and sign it from one of your signing devices, or run the `tailscale lock sign` command shown there on one of your signing computers"}
 }
 
@@ -1133,9 +1142,6 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 		login.Status, login.Message = statusWarn, "the node is "+st.State+" ("+st.Backend+")"
 	}
 	checks := []Check{login}
-	if c := lockedOutDevicesCheck(*st); c != nil {
-		checks = append(checks, *c)
-	}
 	if st.KeyExpiry != nil && time.Until(*st.KeyExpiry) < keyExpiryWarning {
 		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *st.KeyExpiry))
 	}

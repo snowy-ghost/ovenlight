@@ -1222,7 +1222,7 @@ func cmdStatus(args []string) error {
 				c := certificateCheck(a.Slug, a.DNSName, a.Cert, a.CertErr)
 				fmt.Printf("\nNO HTTPS CERTIFICATE for %s, so the phone can't open it: %s\n  Fix (you, not an agent): %s: %s\n", a.Name, a.CertErr, c.Fix, c.URL)
 			}
-			if c := lockedOutDevicesCheck(a.NodeStatus); c != nil {
+			if c := lockedOutDevicesCheck(a.NodeStatus, f.wrap); c != nil {
 				fmt.Printf("\nSIGNING NEEDED for %s: %s.\n  Fix (you, not an agent): %s: %s\n", a.Name, c.Message, c.Fix, c.URL)
 			}
 			if a.Error != "" && a.State != "needs-login" {

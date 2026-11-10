@@ -469,9 +469,10 @@ type feedbackItem struct {
 	ScreenshotPath string `json:"screenshotPath,omitempty"`
 }
 
-// fenceStatus fences what others chose in status: guests' feedback, and each node's
+// fenceStatus fences what others chose in status: guests' feedback, each node's
 // Tailscale user and name, which whoever signed the node in chose (a leaked login link's
-// taker, say), as are the logins that leave the computer two owners. Only the owner
+// taker, say), as are the logins that leave the computer two owners, and the names of
+// the devices Tailnet Lock keeps from an app. Only the owner
 // recorded in the config, and that login's name, go unfenced.
 func fenceStatus(out *statusOut, f *fence) {
 	owner := out.Sharing.Owner
@@ -482,6 +483,9 @@ func fenceStatus(out *statusOut, f *fence) {
 		a := &out.Apps[i]
 		a.OwnerName, a.NodeUser = f.login(a.OwnerName, a.NodeUser, owner), f.login(a.NodeUser, a.NodeUser, owner)
 		a.Owner = f.login(a.Owner, a.Owner, owner)
+		for j := range a.LockedOut { // the names of devices others added
+			a.LockedOut[j] = f.wrap(a.LockedOut[j])
+		}
 		f.saw(a.Upstream.Message)
 	}
 	fencePilot(out.PilotLight, f)
