@@ -71,11 +71,15 @@ data class AdminApp(
     val host: String? get() = url?.let(::uri)?.bareHost?.let(Discovery::normalizedHost)
 
     companion object {
+        /** A slug as the connector names one (`slugPattern`, connector/config.go). An app's tile falls back to an address built from it, so an app with another slug is left out. */
+        private val slugPattern = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
         val decoder = ObjectDecoder("AdminApp") { fields ->
             AdminApp(
-                slug = fields.requiredString("slug"),
+                slug = fields.requiredString("slug").takeIf(slugPattern::matches) ?: throw SerializationException("slug"),
                 name = fields.requiredString("name"),
-                url = fields.string("url"),
+                // Only an address that names a host, which the tile opens.
+                url = fields.string("url")?.takeIf { uri(it)?.host != null },
                 online = fields.boolean("online") ?: false,
                 shareable = fields.boolean("shareable") ?: false,
                 guests = fields.int("guests") ?: 0,

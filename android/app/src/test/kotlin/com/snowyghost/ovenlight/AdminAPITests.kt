@@ -259,6 +259,20 @@ class AdminAPITests {
         assertEquals(emptyList<AdminInvite>(), list.invites)
     }
 
+    /**
+     * Each listed app's tile stands on its address, or with none, on one its slug names, so a
+     * listing keeps an address only when it's a URL with a host, and no app whose slug can't
+     * name one.
+     */
+    @Test
+    fun testAListedAppsTileAlwaysHasAnAddress() {
+        val apps = """[{"slug":"a b","name":"Spaced"},{"slug":"echo\n","name":"Echo"},{"slug":"coach","name":"Coach","url":""},{"slug":"notes","name":"Notes","url":"https://["},""" +
+            """{"slug":"book","name":"Book","url":"/book"},{"slug":"chores","name":"Chores","url":"https://chores.t.ts.net/"}]"""
+        val decoded = AdminAPI.decodeEach(AdminApp.decoder, apps.toByteArray()).elements
+        assertEquals(listOf("coach", "notes", "book", "chores"), decoded.map { it.slug })
+        assertEquals(listOf(null, null, null, "https://chores.t.ts.net/"), decoded.map { it.url })
+    }
+
     @Test
     fun testRequestsCarryTheHeaderOnlyForChanges() {
         val get = AdminAPI.request(host = "echo.e2e.ovenlight.test", method = "GET", path = "/v1/apps")!!

@@ -2572,6 +2572,25 @@ final class AdminAPITests: XCTestCase {
         XCTAssertEqual(list.invites, [])
     }
 
+    /// Each listed app's tile stands on its address, or with none, on one its slug names, so a
+    /// listing keeps an address only when it's a URL with a host, and no app whose slug can't
+    /// name one.
+    @MainActor
+    func testAListedAppsTileAlwaysHasAnAddress() throws {
+        let apps = #"[{"slug":"a b","name":"Spaced"},{"slug":"echo\n","name":"Echo"},{"slug":"coach","name":"Coach","url":""},{"slug":"notes","name":"Notes","url":"https://["},"#
+            + #"{"slug":"book","name":"Book","url":"/book"},{"slug":"chores","name":"Chores","url":"https://chores.t.ts.net/"}]"#
+        let decoded = try AdminAPI.decoder.decode(EachDecoded<AdminApp>.self, from: Data(apps.utf8)).elements
+        XCTAssertEqual(decoded.map(\.slug), ["coach", "notes", "book", "chores"])
+        XCTAssertEqual(decoded.map(\.url), [nil, nil, nil, "https://chores.t.ts.net/"])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        for app in decoded {
+            XCTAssertGreaterThan(UIHostingController(rootView: AdminAppIcon(app: app).environmentObject(registry))
+                .sizeThatFits(in: CGSize(width: 100, height: 100)).width, 0, app.slug)
+        }
+    }
+
     func testRequestsCarryTheHeaderOnlyForChanges() throws {
         let get = try XCTUnwrap(AdminAPI.request(host: "echo.e2e.ovenlight.test", method: "GET", path: "/v1/apps"))
         XCTAssertEqual(get.url?.absoluteString, "https://echo.e2e.ovenlight.test:8443/v1/apps")
