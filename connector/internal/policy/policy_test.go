@@ -186,17 +186,27 @@ func TestPlanIsIdempotent(t *testing.T) {
 // The proposed policy means what the report says, checked on the standardized JSON
 // rather than the text: each shared app has its two tags and one guest rule, no rule
 // lets every device in (unless the plan only removes), one owner rule lets the owner reach every app node on both
-// ports (an earlier owner's may stay beside it), and no rule Ovenlight narrowed lets
-// your devices reach guest devices.
+// ports (an earlier owner's may stay beside it), each allow-all rule becomes
+// autogroup:member and autogroup:shared reaching autogroup:member, and no rule lets your
+// devices reach guest devices.
 func TestProposedPolicySemantics(t *testing.T) {
 	for _, c := range goldenCases {
 		if c.refuse {
 			continue
 		}
 		cfg := caseConfig(c.apps, c.remove)
-		proposed, _, _, err := Plan(readCase(t, c.name, c.in), c.devices, cfg)
+		in := readCase(t, c.name, c.in)
+		proposed, _, _, err := Plan(in, c.devices, cfg)
 		if err != nil {
 			t.Fatal(err)
+		}
+		narrows := 0 // the allow-all rules the plan narrows
+		if d, _ := parseDoc(in); len(c.apps) > 0 || len(c.remove) == 0 {
+			for _, r := range d.rules {
+				if isAllowAll(r) {
+					narrows++
+				}
+			}
 		}
 		std, err := hujson.Standardize(slices.Clone(proposed))
 		if err != nil {
@@ -222,8 +232,13 @@ func TestProposedPolicySemantics(t *testing.T) {
 		acls, _ := p["acls"].([]any)
 		grants, _ := p["grants"].([]any)
 		found := map[string]int{}
+		narrowed := 0
 		for i, r := range slices.Concat(acls, grants) {
 			b, _ := json.Marshal(r)
+			var rule struct{ Src, Dst []string }
+			if err := json.Unmarshal(b, &rule); err != nil {
+				t.Fatalf("%s: %s: %v", c.name, b, err)
+			}
 			for _, slug := range append(slices.Clone(c.apps), c.remove...) {
 				if !strings.Contains(string(b), `"src":["`+GuestTag(slug)+`"]`) {
 					continue
@@ -237,15 +252,29 @@ func TestProposedPolicySemantics(t *testing.T) {
 					t.Errorf("%s: guest rule = %s, want %s", c.name, b, want)
 				}
 			}
-			if (len(c.apps) > 0 || len(c.remove) == 0) && strings.Contains(string(b), `"src":["*"]`) {
+			if (len(c.apps) > 0 || len(c.remove) == 0) && slices.Contains(rule.Src, "*") {
 				t.Errorf("%s: a rule still has \"*\" as its source: %s", c.name, b)
 			}
-			if strings.Contains(string(b), `"src":["autogroup:member"]`) && (strings.Contains(string(b), `"dst":["*"]`) || strings.Contains(string(b), `"dst":["*:*"]`)) {
+			members := slices.Contains(rule.Src, member)
+			if members && (slices.Contains(rule.Dst, "*") || slices.Contains(rule.Dst, "*:*")) {
 				t.Errorf("%s: your devices still reach guest devices: %s", c.name, b)
 			}
-			if len(c.apps) > 0 && strings.Contains(string(b), `"src":["autogroup:member"]`) && strings.Contains(string(b), AppTagPrefix) {
+			if len(c.apps) > 0 && members && slices.ContainsFunc(rule.Dst, func(d string) bool { return strings.HasPrefix(d, AppTagPrefix) }) {
 				t.Errorf("%s: every member still reaches app nodes: %s", c.name, b)
 			}
+			if slices.Contains(rule.Src, shared) {
+				narrowed++
+				want := []string{member}
+				if i < len(acls) {
+					want = []string{member + ":*"}
+				}
+				if !slices.Equal(rule.Src, []string{member, shared}) || !slices.Equal(rule.Dst, want) {
+					t.Errorf("%s: narrowed rule %s, want source [%s %s] and destination %v", c.name, b, member, shared, want)
+				}
+			}
+		}
+		if narrowed != narrows {
+			t.Errorf("%s: %d rules from autogroup:member and autogroup:shared, want the %d allow-all rules narrowed", c.name, narrowed, narrows)
 		}
 		for _, slug := range c.apps {
 			if found[slug] != 1 {
@@ -331,7 +360,7 @@ func TestRefusalExplainsAndSuggests(t *testing.T) {
 	}
 	for _, want := range []string{
 		"tagged devices (ci, nas)", "subnet routes (advertised by nas)", "exit nodes (exit)",
-		`source: replace "*" with ["autogroup:member", "tag:ci", "tag:server"]`,
+		`source: replace "*" with ["autogroup:member", "autogroup:shared", "tag:ci", "tag:server"]`,
 		`destination: ["autogroup:member:*", "tag:ci:*", "tag:server:*", "10.0.0.0/24:*", "autogroup:internet:*"]`,
 		"ovenlight command again",
 	} {
@@ -369,7 +398,7 @@ func TestOnlyAllowAllIsNarrowed(t *testing.T) {
 			t.Errorf("%s: err = %v, want a refusal", in, err)
 			continue
 		}
-		for _, w := range []string{"rule 1 lets [\"*\"", "Ovenlight narrows on its own only a rule that lets everything reach everything", `source: replace "*" with ["autogroup:member"]`} {
+		for _, w := range []string{"rule 1 lets [\"*\"", "Ovenlight narrows on its own only a rule that lets everything reach everything", `source: replace "*" with ["autogroup:member", "autogroup:shared"]`} {
 			if !strings.Contains(err.Error(), w) {
 				t.Errorf("%s: refusal doesn't mention %q:\n%s", in, w, err)
 			}
@@ -395,7 +424,7 @@ func TestMemberRuleStaysAsWritten(t *testing.T) {
 // A narrowed rule put back to allow-all by hand, under Ovenlight's line, is narrowed again
 // under that one line.
 func TestNarrowingAgainKeepsOneLine(t *testing.T) {
-	const narrowed, line = `{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]}`, "// Ovenlight: narrowed to"
+	const narrowed, line = `{"src": ["autogroup:member", "autogroup:shared"], "dst": ["autogroup:member"], "ip": ["*"]}`, "// Ovenlight: narrowed so"
 	proposed, _, _, err := Plan(readCase(t, "default-grants", ""), untaggedDevices, caseConfig(oneApp, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -407,6 +436,28 @@ func TestNarrowingAgainKeepsOneLine(t *testing.T) {
 	}
 	if string(again) != string(proposed) || strings.Count(string(again), line) != 1 {
 		t.Errorf("narrowed again:\n%s", again)
+	}
+}
+
+// A rule an earlier connector narrowed to autogroup:member reaching autogroup:member,
+// under its own line, reads as already narrowed: nothing changes, in grants or in acls.
+func TestEarlierNarrowingStays(t *testing.T) {
+	earlier := strings.NewReplacer(`["autogroup:member", "autogroup:shared"]`, `["autogroup:member"]`,
+		"// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.",
+		"// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.")
+	for _, name := range []string{"default-grants", "default-acls"} {
+		proposed, _, _, err := Plan(readCase(t, name, ""), untaggedDevices, caseConfig(oneApp, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := earlier.Replace(string(proposed))
+		if strings.Contains(old, shared) || !strings.Contains(old, "// Ovenlight: narrowed to") {
+			t.Fatalf("%s: not the earlier narrowing:\n%s", name, old)
+		}
+		again, _, report, err := Plan([]byte(old), untaggedDevices, caseConfig(oneApp, nil))
+		if err != nil || report.Changed() || string(again) != old {
+			t.Errorf("%s: err %v, changes %v:\n%s", name, err, report.Changes, again)
+		}
 	}
 }
 

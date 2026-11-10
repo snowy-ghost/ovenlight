@@ -1,10 +1,9 @@
 == report
 change: Add tagOwners for tag:ovenlight-app-coach, tag:ovenlight-guest-coach, tag:ovenlight-app-notes, tag:ovenlight-guest-notes (owner autogroup:admin).
-change: Narrow grants rule 1 from everything reaching everything to autogroup:member reaching autogroup:member, so guest devices neither inherit it nor see your devices.
+change: Narrow grants rule 1 from everything reaching everything to autogroup:member and autogroup:shared reaching autogroup:member, so the people you share devices with keep their access while guest devices neither inherit it nor see your devices.
 change: Add one rule to grants: alex@example.com may reach tag:ovenlight-app-coach, tag:ovenlight-app-notes on ports 443 and 8443, as a tagged node is no longer one of your own devices.
 change: Add one rule to grants: tag:ovenlight-guest-coach may reach only tag:ovenlight-app-coach:443.
 change: Add one rule to grants: tag:ovenlight-guest-notes may reach only tag:ovenlight-app-notes:443.
-note: "*" also covered people you share devices with from their own tailnets (autogroup:shared); they aren't in autogroup:member. If you share devices that way, add their access back explicitly.
 == diff
 --- current policy
 +++ proposed policy
@@ -27,8 +26,8 @@ note: "*" also covered people you share devices with from their own tailnets (au
  		// Allow all connections.
  		// Comment this section out if you want to define specific restrictions.
 -		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
-+		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
-+		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
++		// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.
++		{"src": ["autogroup:member", "autogroup:shared"], "dst": ["autogroup:member"], "ip": ["*"]},
 +		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 +		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]},
 +		// Ovenlight: guests invited to coach reach only its node, on port 443.
@@ -65,8 +64,8 @@ note: "*" also covered people you share devices with from their own tailnets (au
 	"grants": [
 		// Allow all connections.
 		// Comment this section out if you want to define specific restrictions.
-		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
-		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["*"]},
+		// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.
+		{"src": ["autogroup:member", "autogroup:shared"], "dst": ["autogroup:member"], "ip": ["*"]},
 		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]},
 		// Ovenlight: guests invited to coach reach only its node, on port 443.

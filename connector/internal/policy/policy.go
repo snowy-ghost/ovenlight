@@ -4,8 +4,10 @@
 // guests reach only that node on port 443, and one rule letting the owner reach the app
 // nodes. Ovenlight writes new rules to grants, and manages the ones earlier versions
 // wrote into acls where they are. On a tailnet that still lets everything
-// reach everything, the plan also narrows that rule to "your devices reach your
-// devices", so guests neither inherit it nor see the owner's devices.
+// reach everything, the plan also narrows that rule to autogroup:member and
+// autogroup:shared reaching autogroup:member: the owner's devices still reach each
+// other, the people they share devices with keep their access, and guests neither
+// inherit it nor see the owner's devices.
 //
 // Plan is pure: it reads the current policy and device list and returns the proposed
 // file. It edits the original text in place (inserting, replacing and deleting byte
@@ -37,12 +39,15 @@ const (
 	// guests reach only DefaultPort, so they never get there.
 	DefaultAdminPort = 8443
 
-	// member replaces "*" in the allow-all rule, as its source and its destination. It
-	// covers every user's own devices and no tagged device. Tailscale allows it both as
-	// a src and as a dst: see the autogroups table in
-	// https://tailscale.com/kb/1337/policy-syntax#autogroups and the dst selectors in
-	// https://tailscale.com/kb/1538/grants-syntax.
+	// member and shared replace "*" in the allow-all rule's source, and member alone
+	// its destination. member covers every user's own devices, and shared the people
+	// the owner shares devices with from other tailnets, who reach only the devices
+	// shared with them. Neither covers a tagged device, so no guest. Tailscale allows
+	// member as a src and as a dst, and shared as a src only: see the autogroups table
+	// in https://tailscale.com/kb/1337/policy-syntax#autogroups and the dst selectors
+	// in https://tailscale.com/kb/1538/grants-syntax.
 	member = "autogroup:member"
+	shared = "autogroup:shared"
 )
 
 // AppTag is the tag of a shareable app's node.
@@ -921,8 +926,8 @@ func isAllowAll(r rule) bool {
 }
 
 // narrowing is a rule with a "*" source. The allow-all rule becomes autogroup:member
-// reaching autogroup:member; any other is refused, and the suggestion shows how to
-// narrow it by hand.
+// and autogroup:shared reaching autogroup:member; any other is refused, and the
+// suggestion shows how to narrow it by hand.
 type narrowing struct {
 	r        rule
 	allowAll bool
@@ -998,16 +1003,16 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	narrowed := map[string]bool{} // rule labels
 	for _, n := range narrows {
 		s := n.r.src[0]
-		edits = append(edits, edit{pos: s.start, del: s.end - s.start, text: strconv.Quote(member)})
+		edits = append(edits, edit{pos: s.start, del: s.end - s.start, text: quoteAll([]string{member, shared})})
 		start := d.sections[n.r.section].Value.(*hujson.Array).Elements[n.r.index].StartOffset
-		edits = append(edits, l.commentAbove(start, "// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.")...)
+		edits = append(edits, l.commentAbove(start, "// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.")...)
 		e, err := d.rewriteDst(n.r, []string{allPorts(n.r.section, member)})
 		if err != nil {
 			return nil, report, err
 		}
 		edits = append(edits, e)
 		narrowed[n.r.label()] = true
-		report.Changes = append(report.Changes, fmt.Sprintf("Narrow %s from everything reaching everything to %s reaching %s, so guest devices neither inherit it nor see your devices.", n.r.label(), member, member))
+		report.Changes = append(report.Changes, fmt.Sprintf("Narrow %s from everything reaching everything to %s and %s reaching %s, so the people you share devices with keep their access while guest devices neither inherit it nor see your devices.", n.r.label(), member, shared, member))
 	}
 
 	// The owner reaches every shared app node on both ports through their own owner rule.
@@ -1077,9 +1082,6 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		if slices.ContainsFunc(d.nodeAttrs, nodeAttr.mullvad) {
 			report.Notes = append(report.Notes, fmt.Sprintf("nodeAttrs gives devices Mullvad exit nodes, which the destination \"*\" of %s reached; narrowing it cuts them off. To keep them, add %q to its destination.", n.r.label(), allPorts(n.r.section, "autogroup:internet")))
 		}
-	}
-	if len(narrows) > 0 {
-		report.Notes = append(report.Notes, fmt.Sprintf("\"*\" also covered people you share devices with from their own tailnets (autogroup:shared); they aren't in %s. If you share devices that way, add their access back explicitly.", member))
 	}
 	var seeing []string
 	for _, r := range d.rules {
@@ -1375,8 +1377,8 @@ func narrowingBlockers(d *doc, devices []Device, narrows []narrowing) []string {
 			continue
 		}
 		narrows[i].blocked = true
-		reasons = append(reasons, fmt.Sprintf("%s lets %s reach %s, guest devices included; narrowing it to %s reaching %s would also cut off %s",
-			n.r.label(), quoteList(n.r.srcValues()), n.r.dstSummary(), member, member, strings.Join(cut, " and ")))
+		reasons = append(reasons, fmt.Sprintf("%s lets %s reach %s, guest devices included; narrowing it to %s and %s reaching %s would also cut off %s",
+			n.r.label(), quoteList(n.r.srcValues()), n.r.dstSummary(), member, shared, member, strings.Join(cut, " and ")))
 	}
 	return reasons
 }
@@ -1391,7 +1393,7 @@ func suggestion(d *doc, devices []Device, narrows []narrowing, rules bool) strin
 		if n.allowAll && !n.blocked {
 			continue
 		}
-		src := append([]string{member}, tags...)
+		src := append([]string{member, shared}, tags...)
 		fmt.Fprintf(&b, "  In the admin console (Access controls), change %s:\n    source: replace \"*\" with %s\n", n.r.label(), quoteList(src))
 		if n.allowAll {
 			dst := slices.Concat([]string{member}, tags, subnets)
@@ -1403,7 +1405,7 @@ func suggestion(d *doc, devices []Device, narrows []narrowing, rules bool) strin
 			}
 			fmt.Fprintf(&b, "    destination: %s\n", quoteList(dst))
 		}
-		b.WriteString("  so your own devices, tagged devices and routes keep their access and guest devices get none.\n")
+		b.WriteString("  so your own devices, tagged devices, routes and the people you share devices with keep their access, while guest devices get none.\n")
 	}
 	if rules {
 		b.WriteString("  If a rule above lets guest devices or unknown sources reach more, remove or narrow it.\n")

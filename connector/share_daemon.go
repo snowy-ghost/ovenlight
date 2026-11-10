@@ -1364,7 +1364,7 @@ const phonePolicyWarning = "Your tailnet policy lets guest devices reach more th
 // policyFix is the manual edit that keeps guest devices to their apps again, naming the
 // open links anyone holding them can join with.
 func policyFix(st *sharingState) string {
-	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member, or to the users, groups and tags that need it. " +
+	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. " +
 		"Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
 	var links []string
 	for _, inv := range st.openLinks() {

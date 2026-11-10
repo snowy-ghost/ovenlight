@@ -674,7 +674,7 @@ func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	}
 	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"autogroup:tagged"}, "dst": []string{"tag:nas:*"}}))
 	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "autogroup:tagged") ||
-		!strings.Contains(c.Fix, "autogroup:member") {
+		!strings.Contains(c.Fix, "autogroup:member and autogroup:shared") {
 		t.Errorf("doctor: %+v", c)
 	}
 }

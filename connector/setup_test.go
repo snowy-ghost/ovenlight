@@ -330,7 +330,7 @@ func TestSetupSharingRefusesTaggedTailnet(t *testing.T) {
 	if _, err := run.apply(t.Context()); !errors.Is(err, errRefused) {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(out.String(), `["autogroup:member", "tag:server"]`) || len(f.PolicyWrites) != 0 {
+	if !strings.Contains(out.String(), `["autogroup:member", "autogroup:shared", "tag:server"]`) || len(f.PolicyWrites) != 0 {
 		t.Errorf("refusal output:\n%s", out)
 	}
 }

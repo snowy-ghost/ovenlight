@@ -1,9 +1,8 @@
 == report
 change: Add tagOwners for tag:ovenlight-app-coach, tag:ovenlight-guest-coach (owner autogroup:admin).
-change: Narrow acls rule 1 from everything reaching everything to autogroup:member reaching autogroup:member, so guest devices neither inherit it nor see your devices.
+change: Narrow acls rule 1 from everything reaching everything to autogroup:member and autogroup:shared reaching autogroup:member, so the people you share devices with keep their access while guest devices neither inherit it nor see your devices.
 change: Add one rule to grants: alex@example.com may reach tag:ovenlight-app-coach on ports 443 and 8443, as a tagged node is no longer one of your own devices.
 change: Add one rule to grants: tag:ovenlight-guest-coach may reach only tag:ovenlight-app-coach:443.
-note: "*" also covered people you share devices with from their own tailnets (autogroup:shared); they aren't in autogroup:member. If you share devices that way, add their access back explicitly.
 == diff
 --- current policy
 +++ proposed policy
@@ -30,8 +29,8 @@ note: "*" also covered people you share devices with from their own tailnets (au
  		// Allow all connections.
  		// Comment this section out if you want to define specific restrictions.
 -		{"action": "accept", "src": ["*"], "dst": ["*:*"]},
-+		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
-+		{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]},
++		// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.
++		{"action": "accept", "src": ["autogroup:member", "autogroup:shared"], "dst": ["autogroup:member:*"]},
  
  		// Allow users in "group:example" to access "tag:example", but only from
  		// devices that are running macOS and have enabled Tailscale client auto-updating.
@@ -66,8 +65,8 @@ note: "*" also covered people you share devices with from their own tailnets (au
 	"acls": [
 		// Allow all connections.
 		// Comment this section out if you want to define specific restrictions.
-		// Ovenlight: narrowed to your tailnet members' devices reaching each other, so guests neither inherit it nor see your devices.
-		{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]},
+		// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.
+		{"action": "accept", "src": ["autogroup:member", "autogroup:shared"], "dst": ["autogroup:member:*"]},
 
 		// Allow users in "group:example" to access "tag:example", but only from
 		// devices that are running macOS and have enabled Tailscale client auto-updating.
