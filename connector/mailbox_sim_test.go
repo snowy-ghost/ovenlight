@@ -303,7 +303,8 @@ func (m *sim) step() {
 	case k < 14:
 		m.setRelay([]string{"", "", "down", "cut", "lose", "full", "spent", "busy"}[m.rng.IntN(8)])
 	case k == 14:
-		m.restart(m.rng.IntN(3) == 0)
+		lost := m.rng.IntN(3) == 0
+		m.restart(lost, lost)
 	case k == 15:
 		m.note("notify")
 		m.d.notify(m.t.Context(), "coach", nil, true, "Hi", "", "/")
@@ -836,7 +837,7 @@ func (m *sim) unsavedRegistration() {
 		m.disk("push.json")
 	}
 	m.note("crash")
-	m.restart(false)
+	m.restart(false, true)
 	m.clock.add(time.Second)
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, p.device.body(true))
 	m.note("%s registers %s again with its key: %d", p.name, p.dev.DeviceID, rec.Code)
@@ -1055,8 +1056,11 @@ func (m *sim) setRelay(mode string) {
 	}
 }
 
-// restart is the connector starting again from what its files hold.
-func (m *sim) restart(lost bool) {
+// restart is the connector starting again from what its files hold, the ledger lost or
+// not. A clean stop saves the apps' copies stores first, as each node's close does, and a
+// crash saves nothing more: what their members changed since the loop last ran is gone,
+// as are their timers. A restart without the ledger comes after a crash.
+func (m *sim) restart(lost, crash bool) {
 	m.scan()
 	m.mu.Lock()
 	m.copies, m.wakes = map[string][]time.Time{}, map[string][]time.Time{}
@@ -1107,6 +1111,9 @@ func (m *sim) restart(lost bool) {
 		m.restore(filepath.Join(m.d.stateDir, name), saved)
 	}
 	m.reread(ledger)
+	for slug := range m.d.nodes {
+		m.restartCopies(slug, crash)
+	}
 	// A registry whose last save worked starts again from exactly what it held.
 	regPath, held := filepath.Join(m.d.stateDir, "push.json"), m.d.pilot.reg.All()
 	_, statErr := os.Stat(regPath)
@@ -1173,7 +1180,7 @@ func (m *sim) losePush() {
 	m.note("push.json is lost")
 	delete(m.failing, "push.json")
 	os.RemoveAll(filepath.Join(m.d.stateDir, "push.json"))
-	m.restart(false)
+	m.restart(false, false)
 	for _, p := range m.phones {
 		if p.gone < 0 {
 			m.again = append(m.again, simAgain{p, m.steps + 1 + m.rng.IntN(15)})
@@ -1213,7 +1220,7 @@ func (m *sim) cut() {
 	delete(m.failing, "mailbox.json")
 	reading := m.atProbe
 	m.loseSeqs(m.cutSeqs)
-	m.restart(false)
+	m.restart(false, true)
 	m.reading, m.restarts = reading, append(m.restarts, simRestart{m.relayNow(), len(m.puts)})
 }
 
@@ -1222,6 +1229,12 @@ func (m *sim) cut() {
 func (m *sim) live(d time.Duration) {
 	var last time.Time
 	for end := m.clock.now().Add(d); m.clock.now().Before(end); {
+		// A copies store saves a change 30 seconds on by a timer of its own, which the
+		// simulator's clock outruns, so each minute saves what the one before changed: a
+		// crash loses what changed since the loop last ran (see restart).
+		for _, n := range m.d.nodes {
+			n.copies.Flush()
+		}
 		poked, indexes, was := len(m.d.pilot.box.poke) > 0, m.indexes(), m.clock.now()
 		m.tick(time.Minute)
 		ran := m.indexes() > indexes
@@ -2503,7 +2516,7 @@ func TestMailboxSimulatorRevocationAnswerLostWhileRebuilding(t *testing.T) {
 		m.refused = name
 	}
 	refuse(g.name)
-	m.restart(true)
+	m.restart(true, true)
 	m.live(5 * time.Minute)
 	if rb := m.d.pilot.box.ledger.Read().Rebuilding; rb == nil || !rb.Slots[slotOf(t, w1.device)] || rb.Slots[slotOf(t, g.device)] {
 		t.Fatalf("setup: the rebuild %+v: %v", rb, m.did)
