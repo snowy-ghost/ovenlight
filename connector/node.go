@@ -378,15 +378,17 @@ func (n *appNode) applyLock(lock *ipnstate.TailnetLockStatus) {
 	more := 0
 	if on {
 		for _, p := range lock.FilteredPeers {
-			switch {
-			case p.NodeKeySignature.SigKind != tka.SigInvalid: // a signature, if not a valid one: not a device nobody signed (an old key since rotated, say)
-			case len(out) == maxLockedOut:
-				more++
-			default:
-				// The name the device's owner chose, as control relays it: kept to a DNS label's
-				// 63 bytes, without control characters. The surfaces fence it (see fenceStatus).
-				out = append(out, logText(cmp.Or(strings.Split(p.Name, ".")[0], p.NodeKey.ShortString()), 63))
+			// A signature, if not a valid one, isn't a device nobody signed (an old key since
+			// rotated, say). The name is the one the device's owner chose, as control relays
+			// it: kept to a DNS label's 63 bytes, without control characters, and fenced by
+			// the surfaces (see fenceStatus).
+			if p.NodeKeySignature.SigKind == tka.SigInvalid {
+				out = append(out, cmp.Or(logText(strings.Split(p.Name, ".")[0], 63), p.NodeKey.ShortString()))
 			}
+		}
+		slices.Sort(out) // FilteredPeers comes in map order: sorted, each refresh names the same devices
+		if len(out) > maxLockedOut {
+			out, more = out[:maxLockedOut], len(out)-maxLockedOut
 		}
 	}
 	n.mu.Lock()

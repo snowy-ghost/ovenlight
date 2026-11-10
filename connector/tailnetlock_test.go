@@ -199,21 +199,47 @@ func TestLockedOutDevicesJoin(t *testing.T) {
 		devices int
 		want    string
 	}{
-		{1, ": d1"},
-		{2, ": d1 and d2"},
-		{3, ": d1, d2 and d3"},
-		{10, ": d1, d2, d3, d4, d5, d6, d7, d8, d9 and d10"},
-		{12, ": d1, d2, d3, d4, d5, d6, d7, d8, d9, d10 and 2 more"},
+		{1, ": a"},
+		{2, ": a and b"},
+		{3, ": a, b and c"},
+		{10, ": a, b, c, d, e, f, g, h, i and j"},
+		{12, ": a, b, c, d, e, f, g, h, i, j and 2 more"},
 	} {
 		lock := &ipnstate.TailnetLockStatus{Enabled: true, NodeKeySigned: true}
 		for i := range c.devices {
-			lock.FilteredPeers = append(lock.FilteredPeers, &ipnstate.TKAPeer{Name: fmt.Sprintf("d%d.tail1.ts.net.", i+1)})
+			lock.FilteredPeers = append(lock.FilteredPeers, &ipnstate.TKAPeer{Name: fmt.Sprintf("%c.tail1.ts.net.", 'a'+i)})
 		}
 		n.applyLock(lock)
 		st := n.status()
 		if got := lockedOutDevicesCheck(st, plain).Message; !strings.HasSuffix(got, c.want) || len(st.LockedOut) > 10 || st.LockMore != max(0, c.devices-10) {
 			t.Errorf("%d devices: %q, %d named and %d more", c.devices, got, len(st.LockedOut), st.LockMore)
 		}
+	}
+
+	// The client hands the devices over in map order, so another refresh gives them in
+	// another order: the same 10 are named either way, and the same count is left.
+	var first []string
+	for _, order := range [][]int{{12, 3, 7, 1, 11, 5, 9, 2, 10, 4, 8, 6}, {6, 8, 4, 10, 2, 9, 5, 11, 1, 7, 3, 12}} {
+		lock := &ipnstate.TailnetLockStatus{Enabled: true, NodeKeySigned: true}
+		for _, i := range order {
+			lock.FilteredPeers = append(lock.FilteredPeers, &ipnstate.TKAPeer{Name: fmt.Sprintf("%c.tail1.ts.net.", 'a'+i-1)})
+		}
+		n.applyLock(lock)
+		st := n.status()
+		if first == nil {
+			first = st.LockedOut
+		}
+		if !slices.Equal(st.LockedOut, first) || st.LockMore != 2 {
+			t.Errorf("devices in the order %v: %q and %d more, after %q", order, st.LockedOut, st.LockMore, first)
+		}
+	}
+
+	// A name made only of control characters falls back to the device's key, as no name does.
+	nodeKey := key.NewNode().Public()
+	n.applyLock(&ipnstate.TailnetLockStatus{Enabled: true, NodeKeySigned: true,
+		FilteredPeers: []*ipnstate.TKAPeer{{Name: "\x07\x1b.tail1.ts.net.", NodeKey: nodeKey}}})
+	if st := n.status(); !slices.Equal(st.LockedOut, []string{nodeKey.ShortString()}) {
+		t.Errorf("a name of control characters: %q, want the key %q", st.LockedOut, nodeKey.ShortString())
 	}
 }
 
