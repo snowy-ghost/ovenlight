@@ -3356,18 +3356,24 @@ func TestRemovingAnAppForgetsItsRegistrations(t *testing.T) {
 	}
 }
 
-// An app whose computer hasn't told its node its name yet can't notify: the phone shows
-// a message only as the app whose host it names.
-func TestNotifyWaitsForTheNodesName(t *testing.T) {
-	d, _, _ := pilotDaemon(t)
+// The message's host is the name the phone registered through, so a node that has no name
+// yet (restarting) still notifies the phones registered for it.
+func TestNotifyDoesntWaitForTheNodesName(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
-	register(n, ownerID, newDevice(t, "a1").body(true))
+	phone := newDevice(t, "a1")
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	n.mu.Lock()
-	n.dnsName = ""
-	n.mu.Unlock()
-	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
-		t.Fatalf("before the node's name: %v", err)
+	nodeUp(n, "")
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("before the node's name: %+v, %v", sent, err)
+	}
+	var got push.AppMessage
+	openMessage(t, phone, relay.calls("/v1/send")[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &got)
+	if got.Host != "coach.tail1.ts.net" {
+		t.Errorf("the notification went under %q, not the name the phone registered through", got.Host)
 	}
 }
 

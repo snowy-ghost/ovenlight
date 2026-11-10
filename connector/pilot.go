@@ -1002,10 +1002,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		p.counts.refused(slug)
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	}
-	if n.DNSName() == "" {
-		// The phone shows a message only as the app whose host it names.
-		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
-	}
 	reaches, known := d.pilotReaches(d.config())
 	if !known {
 		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
