@@ -11386,6 +11386,12 @@ func TestMailboxALandedOffGoesAgainWhenItsPhoneMovesOn(t *testing.T) {
 	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+kim || man.Seq <= first.Seq {
 		t.Errorf("a round after the move on to Kim, the slot holds %s naming %q at seq %d, want a new off naming Kim after %d", man.Kind, whoamiAs(man), man.Seq, first.Seq)
 	}
+	// Once it names Kim, it stands aside for Kim's copy.
+	s.send("coach", kimDev, http.MethodGet, "/home", "")
+	s.live(20 * time.Minute)
+	if kind, as := s.slotHolds(old.p); kind != mailbox.KindCopy || as != "guest:"+kim {
+		t.Errorf("once the app keeps Kim a copy, the slot holds %s as %q, want Kim's copy", kind, as)
+	}
 }
 
 func TestMailboxOffGoesAgainNamingTheMovedPhonesPerson(t *testing.T) {

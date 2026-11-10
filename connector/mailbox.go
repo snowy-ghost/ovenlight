@@ -754,6 +754,10 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		// A removal it reaches the app past (invited again) turns off: the phone may hold
 		// anyone's copy, and keeps its access.
 		return mailbox.KindOff, person
+	case slot.Kind == mailbox.KindOff && slot.Sum != "" && slot.Sum != revocation(key, slot.App, slot.Host, mailbox.KindOff, person, nil, slot.For).sum():
+		// An off that landed naming someone else, as when the phone moved on before the
+		// first move's copy landed: it may hold a copy it fetched as that person since.
+		return mailbox.KindOff, person
 	case landed && (!isLive || byConfig):
 		// No copy follows the off it may hold, which stays for its month.
 		return mailbox.KindOff, person
