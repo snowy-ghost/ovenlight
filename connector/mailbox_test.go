@@ -11365,7 +11365,8 @@ func TestMailboxOffNamesTheCopysPerson(t *testing.T) {
 // An off a move sent holds its slot until the new person's copy lands there: a move on
 // before that copy sends an off naming the person after it, as a move from a copy does,
 // since the phone may have fetched the first person's copy directly meanwhile. That off
-// goes until it lands, as when the relay answers its first try busy.
+// goes until it lands, as when the relay answers its first try busy and the connector
+// starts again before the next.
 func TestMailboxALandedOffGoesAgainWhenItsPhoneMovesOn(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("busy=%v", busy), func(t *testing.T) {
@@ -11395,6 +11396,7 @@ func TestMailboxALandedOffGoesAgainWhenItsPhoneMovesOn(t *testing.T) {
 			}
 			s.round(time.Minute)
 			if busy {
+				s.restart()
 				s.live(time.Hour)
 			}
 			if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+kim || man.Seq <= first.Seq {
