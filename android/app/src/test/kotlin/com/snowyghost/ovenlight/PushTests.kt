@@ -1934,6 +1934,35 @@ class PushTests {
     }
 
     /**
+     * A seq the relay answers outside its own rule for one, a whole number from 0 through
+     * 2^53 - 1, is no seq: a 409 with one keeps the seq held, a 200 with one keeps the seq that
+     * went, and the next PUT goes above it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASeqTheRelayWouldRefuseIsNone() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val past = """{"seq":9223372036854775807}""".toByteArray()
+        relay.answer = { if (it.method == "PUT") FetchResponse(409, past) else relay.honest(it) }
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals("the 409's seq was kept", 1L, keys.binding().getOrThrow()!!.seq)
+        relay.answer = { if (it.method == "PUT") FetchResponse(200, past) else relay.honest(it) }
+        push.updateGrants()
+        runCurrent()
+        assertEquals("the 200's seq was kept", 2L, keys.binding().getOrThrow()!!.seq)
+        relay.answer = relay::honest
+        push.forget(guide, apps = listOf(chores))
+        runCurrent()
+        assertEquals(listOf(2, 2, 3), relay.calls.filter { it.method == "PUT" }.drop(1).map { it.seq })
+    }
+
+    /**
      * The grant is HKDF-SHA256 of the app's push key's raw bytes, and its hash the SHA-256 of
      * the SHA-256 of its 16 bytes and the SHA-256 of the phone's secret's 32 bytes, as the
      * relay, the connector and the iPhone app derive them (docs/protocol.md).
