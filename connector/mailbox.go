@@ -156,12 +156,14 @@ type wait struct {
 // and its last copy: when it went, and whether it went early, within the pace of the copy
 // before. A build that sent nothing moves only the stamp, so it never makes the next copy
 // early. One the budget held (see hold), or a spent day's build (see finish), waits until
-// the relay's time reaches until instead, whatever the computer's clock does meanwhile.
+// the relay's time reaches until instead, whatever the computer's clock does meanwhile, and
+// one a round's unanswered probe held waits for the next round alone.
 type pace struct {
 	stamp
 	copied time.Time
 	early  bool
 	until  time.Time // in the relay's time (see relayTime), or zero
+	next   bool      // held for the round that held it only, so no clock reads it
 }
 
 // openMailbox opens the mailbox's state, its ledger Rebuilding if it starts over (see
@@ -343,8 +345,8 @@ func (b *mailboxState) waiting(key, kind, app string, now time.Time) bool {
 }
 
 // mayCopy is whether the device or starter by key may take a copy at now, relayNow in the
-// relay's time: none since start, held until a time the relay's clock reached, as the
-// ledger reads it (see nowLocked), its last build a pace ago, or, its last copy not early,
+// relay's time: none since start, held for the round before alone or until a time the
+// relay's clock reached, as the ledger reads it (see nowLocked), its last build a pace ago, or, its last copy not early,
 // the app written to since that build and then quiet mailboxAfterWrite, so the last edit
 // goes before the computer can sleep.
 func (b *mailboxState) mayCopy(key, app string, now, relayNow time.Time) bool {
@@ -354,6 +356,9 @@ func (b *mailboxState) mayCopy(key, app string, now, relayNow time.Time) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if p.next {
+		return true
+	}
 	if !p.until.IsZero() {
 		return !b.nowLocked(relayNow).Before(p.until)
 	}
@@ -1626,7 +1631,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				goes, probing = true, true
 			}
 			if !goes && !known && !probed {
-				r.hold(t, now) // until the next round, as the round's probe got no answer
+				r.hold(t, time.Time{}) // to the next round, as the round's probe got no answer
 				continue
 			}
 			if !goes {
@@ -1890,13 +1895,14 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 
 // hold leaves a copy or starter the pace's budget has no room for until until, in the
 // relay's time, as a read of the relay's clock that a computer's clock set back doesn't
-// move (see relayNowLocked). It's not built for, so it keeps its reason and its job builds
-// ahead of its app's others then (see buildAll), and takes no copy on a write before then
-// (see mayCopy).
+// move (see relayNowLocked), or, with until zero, to the next round, which reads no clock:
+// a round plans each job once, before it sends (see mailboxRound). It's not built for,
+// so it keeps its reason and its job builds ahead of its app's others then (see buildAll),
+// and takes no copy on a write before then (see mayCopy).
 func (r *boxRound) hold(t *boxTarget, until time.Time) {
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
 	last := box.paced[paced]
-	box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied, early: true, until: until}
+	box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied, early: true, until: until, next: until.IsZero()}
 	t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 }
 

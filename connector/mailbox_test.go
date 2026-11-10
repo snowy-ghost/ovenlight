@@ -8945,6 +8945,49 @@ func TestMailboxUnansweredProbeHoldsNoCopyToThePace(t *testing.T) {
 	}
 }
 
+// A copy held for a round whose probe got no answer goes in the next round, by no clock:
+// the relay's first Date since the start, 20 minutes behind the computer's, given between
+// the two rounds, holds it no longer.
+func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T) {
+	s := newScene(t, keepWarmEveryone) // its relay's answers carry no Date
+	s.addApp("zeta")
+	coach := s.phone("coach", ownerID, "Alex", "a1", true)
+	zeta := s.phone("zeta", ownerID, "Alex", "a2", true)
+	s.live(time.Hour)
+	if !s.current(coach) || !s.current(zeta) {
+		t.Fatal("setup: the first copies didn't go")
+	}
+	// Half an hour past the relay's midnight, no PUT has told this day's writes yet.
+	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
+	cut := true
+	s.refusePut(func(string, []byte) *push.Error {
+		if cut {
+			cut = false
+			return errCut // the probe, which gets no answer
+		}
+		return nil
+	})
+	s.write("coach")
+	s.write("zeta")
+	s.round(mailboxAfterWrite)
+	if s.current(coach) || s.current(zeta) {
+		t.Fatal("setup: a copy went in the round whose probe got no answer")
+	}
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-20 * time.Minute) }
+	s.relay.mu.Unlock()
+	if _, err := s.d.notify(context.Background(), "coach", nil, true, "Hi", "", "/"); err != nil {
+		t.Fatal(err)
+	}
+	if behind := s.clock.now().Sub(s.d.pilot.relayTime(s.clock.now())); behind < 19*time.Minute {
+		t.Fatalf("setup: the relay's clock reads %v behind the computer's", behind)
+	}
+	s.live(2 * time.Minute)
+	if !s.current(coach) && !s.current(zeta) {
+		t.Error("2 minutes after the relay first dated its clock 20 minutes behind, the copy the probe held didn't go")
+	}
+}
+
 // A copy the budget holds back waits for the next pace by the relay's clock, however long
 // the round took to reach it.
 func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
