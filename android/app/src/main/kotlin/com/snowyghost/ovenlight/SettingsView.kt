@@ -81,6 +81,8 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -287,7 +289,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                 row { shape ->
                     SettingsRow(
                         shape, stringResource(R.string.settings_require_screen_lock), icon = R.drawable.ic_lock,
-                        supporting = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
+                        value = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
                         onClick = { choosingDelay = true },
                     )
                 }
@@ -636,6 +638,8 @@ internal fun SettingsRow(
     shape: Shape,
     headline: String,
     supporting: String? = null,
+    /** The row's choice, shown under [headline] and read as its state, so its name is [headline] alone. */
+    value: String? = null,
     @DrawableRes icon: Int? = null,
     color: Color = Color.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
@@ -659,8 +663,8 @@ internal fun SettingsRow(
     }
     ListItem(
         headlineContent = { Text(headline, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis) },
-        modifier = Modifier.clip(shape).then(action),
-        supportingContent = supporting?.let { { Text(it) } },
+        modifier = Modifier.clip(shape).then(action).then(if (value != null) Modifier.semantics { stateDescription = value } else Modifier),
+        supportingContent = value?.let { { Text(it, Modifier.clearAndSetSemantics {}) } } ?: supporting?.let { { Text(it) } },
         leadingContent = leading,
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = LocalOvenColors.current.groupedRow, leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant),

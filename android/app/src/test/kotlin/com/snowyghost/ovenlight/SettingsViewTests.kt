@@ -85,6 +85,12 @@ class SettingsViewTests {
 
     private fun assertShows(vararg texts: String) = texts.forEach { row(it).assertIsDisplayed() }
 
+    /** The lock row's choice, which TalkBack reads as its state (testTheLockRowIsNamedWithItsChoiceAsTheValue). */
+    private fun assertLockChoice(label: String) = assertEquals(
+        label, composeRule.onNode(hasClickAction() and hasText("Require screen lock")).performScrollTo().assertIsDisplayed()
+            .fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription),
+    )
+
     private fun assertLacks(vararg texts: String) = texts.forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
 
     private fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog()))
@@ -165,11 +171,12 @@ class SettingsViewTests {
         show { SettingsState(version = "1.0.0 (12)", useMyOwnComputers = { used = true }, rate = { rated = true }) }
         inEveryLook {
             assertShows(
-                "Require screen lock", "After 1 minute", "How long Ovenlight can stay in the background before it locks, if at all.",
+                "Require screen lock", "How long Ovenlight can stay in the background before it locks, if at all.",
                 "Use my own computers", "Open apps that run on your own computers. You’ll sign in once to connect them.",
                 "Support", "Contact us", "Rate Ovenlight", "Privacy policy", "Acknowledgements", "Version", "1.0.0 (12)",
             )
             assertLacks("Shared with you", "Your computers", "Sign in to your computers", "Advanced", "Set screen lock")
+            assertLockChoice("After 1 minute")
             shownText().forEach(CopyRules::assertNeutral)
         }
         row("Use my own computers").performClick()
@@ -417,6 +424,18 @@ class SettingsViewTests {
         assertTrue(opened)
     }
 
+    /**
+     * As on the iPhone: the lock row is one control named for the lock, with its choice as the
+     * state TalkBack says after the name, so Voice Access takes the name alone.
+     */
+    @Test
+    fun testTheLockRowIsNamedWithItsChoiceAsTheValue() {
+        show { SettingsState(lockAfterSeconds = 300) }
+        val row = composeRule.onNode(hasClickAction() and hasText("Require screen lock")).performScrollTo().fetchSemanticsNode()
+        assertEquals(listOf("Require screen lock"), row.config.getOrNull(SemanticsProperties.Text)?.map { it.text })
+        assertLockChoice("After 5 minutes")
+    }
+
     @Test
     fun testTheDelayDialogChoosesEachValue() {
         var state by mutableStateOf(SettingsState())
@@ -431,7 +450,7 @@ class SettingsViewTests {
                 inDialog(label).performClick()
                 composeRule.onNode(isDialog()).assertDoesNotExist()
                 assertEquals(seconds, state.lockAfterSeconds)
-                assertShows(label)
+                assertLockChoice(label)
             }
             // Cancel keeps the delay.
             row("Require screen lock").performClick()
@@ -456,12 +475,12 @@ class SettingsViewTests {
         choose("Off")
         assertEquals(listOf("Turn off Ovenlight’s lock"), asked)
         assertEquals("a canceled prompt keeps the delay", 60, state.lockAfterSeconds)
-        assertShows("After 1 minute")
+        assertLockChoice("After 1 minute")
 
         confirmed = true
         choose("Off")
         assertEquals(LockManager.OFF, state.lockAfterSeconds)
-        assertShows("Off")
+        assertLockChoice("Off")
         choose("Off")
         assertEquals("choosing it again asks nothing", 2, asked.size)
 
