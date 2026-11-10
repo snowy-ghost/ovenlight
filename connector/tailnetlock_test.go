@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,8 @@ import (
 
 // On a tailnet with Tailnet Lock on, as Tailscale's own test control server keeps it, an
 // app's node that joins unsigned is locked out, and status and doctor give the command
-// that signs it. Once signed, it serves.
+// that signs it. Once signed, it serves, and a phone that joins unsigned is named as kept
+// from the app until it is signed too.
 func TestTailnetLockedOut(t *testing.T) {
 	netns.SetEnabled(false) // as tsnet's own tests run, on loopback
 	t.Cleanup(func() { netns.SetEnabled(true) })
@@ -130,8 +132,43 @@ func TestTailnetLockedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	st = await("the signed node serving", func(st NodeStatus) bool { return st.State == "serving" })
-	if st.LockSign != "" || lockedOutCheck(st) != nil {
+	if st.LockSign != "" || lockedOutCheck(st) != nil || !st.Lock || st.LockedOut != nil {
 		t.Errorf("once signed: %+v", st)
+	}
+	if c := tailnetLockCheck(&controlReply{Apps: []NodeStatus{st}}); c == nil || c.Status != statusOK || !strings.Contains(c.Message, "each new phone has to be signed") {
+		t.Errorf("doctor's Tailnet Lock row: %+v", c)
+	}
+
+	// A phone that joins unsigned is kept from the app, and status and doctor name it.
+	phone := &tsnet.Server{Dir: t.TempDir(), ControlURL: control.HTTPTestServer.URL, Hostname: "phone", Store: new(mem.Store), Ephemeral: true, Logf: logger.Discard}
+	t.Cleanup(func() { phone.Close() })
+	if _, err := phone.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st = await("the phone locked out", func(st NodeStatus) bool { return len(st.LockedOut) > 0 })
+	if st.State != "serving" || !slices.Equal(st.LockedOut, []string{"phone"}) {
+		t.Errorf("with an unsigned phone: %+v", st)
+	}
+	checks := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{}, plain)
+	if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "tailnet-lock-devices" }); i < 0 ||
+		checks[i].Status != statusWarn || checks[i].Actor != actorPerson || checks[i].URL != consoleMachines || !strings.HasSuffix(checks[i].Message, ": phone") {
+		t.Errorf("doctor: %+v", checks)
+	}
+
+	// Signed, it isn't.
+	plc, err := phone.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := plc.TailnetLockStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := slc.TailnetLockSign(ctx, *pl.NodeKey, []byte(pl.PublicKey.Verifier())); err != nil {
+		t.Fatal(err)
+	}
+	if st = await("the signed phone let in", func(st NodeStatus) bool { return len(st.LockedOut) == 0 }); lockedOutDevicesCheck(st) != nil {
+		t.Errorf("once the phone is signed: %+v", st)
 	}
 }
 

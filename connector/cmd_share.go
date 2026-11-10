@@ -140,9 +140,11 @@ func cmdShare(args []string) error {
 	}
 	if *review {
 		printReviewInvite(reply.Share)
+		printLockLine(p, pos[0])
 		return nil
 	}
 	printInvite(reply.Share)
+	printLockLine(p, pos[0])
 	if cfg, err := LoadConfig(p.config); err == nil {
 		if app, ok := cfg.Find(pos[0]); ok {
 			if line := keepWarmShareLine(app, reply.Share.Link); line != "" {
@@ -151,6 +153,15 @@ func cmdShare(args []string) error {
 		}
 	}
 	return nil
+}
+
+// printLockLine says, when the app's node finds Tailnet Lock on, that each phone joining
+// with the invite waits to be signed.
+func printLockLine(p *paths, slug string) {
+	reply, err := callDaemon(p.state, "status", 10*time.Second)
+	if st := nodeStatus(slug, reply); err == nil && st != nil && st.Lock {
+		fmt.Printf("\nYour tailnet has Tailnet Lock on: each phone that joins with this invite can open %s only once you sign it in the Tailscale admin console, where it shows as Locked out.\n", st.Name)
+	}
 }
 
 // printReviewInvite shows an invite for an app store's review: the link, how to take it

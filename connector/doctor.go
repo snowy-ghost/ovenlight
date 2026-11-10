@@ -699,6 +699,9 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		}
 		checks = append(checks, nodeChecks(app, reply, p, quote)...)
 	}
+	if c := tailnetLockCheck(reply); c != nil {
+		checks = append(checks, *c)
+	}
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
@@ -1061,6 +1064,25 @@ func lockedOutCheck(st NodeStatus) *Check {
 		Fix:     fmt.Sprintf("On one of your signing computers, run `%s`, or sign %s in the Tailscale admin console, where it shows as Locked out", st.LockSign, st.Slug)}
 }
 
+// lockedOutDevicesCheck names the devices Tailnet Lock keeps from the app until they are
+// signed, or is nil.
+func lockedOutDevicesCheck(st NodeStatus) *Check {
+	if len(st.LockedOut) == 0 {
+		return nil
+	}
+	return &Check{ID: "tailnet-lock-devices", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
+		Message: "Tailnet Lock keeps these devices from the app until you sign them: " + strings.Join(st.LockedOut, ", "),
+		Fix:     "In the Tailscale admin console, sign each device marked Locked out, or run the `tailscale lock sign` command it gives on one of your signing computers"}
+}
+
+// tailnetLockCheck says once that Tailnet Lock is on, when an app's node says so, or is nil.
+func tailnetLockCheck(reply *controlReply) *Check {
+	if reply == nil || !slices.ContainsFunc(reply.Apps, func(st NodeStatus) bool { return st.Lock }) {
+		return nil
+	}
+	return &Check{ID: "tailnet-lock", Status: statusOK, Message: "Tailnet Lock is on, so each new phone has to be signed before it can open your apps"}
+}
+
 func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) string) []Check {
 	st := nodeStatus(app.Slug, reply)
 	if st == nil {
@@ -1097,6 +1119,9 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 		login.Status, login.Message = statusWarn, "the node is "+st.State+" ("+st.Backend+")"
 	}
 	checks := []Check{login}
+	if c := lockedOutDevicesCheck(*st); c != nil {
+		checks = append(checks, *c)
+	}
 	if st.KeyExpiry != nil && time.Until(*st.KeyExpiry) < keyExpiryWarning {
 		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *st.KeyExpiry))
 	}
