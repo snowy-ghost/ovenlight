@@ -140,7 +140,7 @@ type sim struct {
 	wiped    map[time.Time]int  // the starts each relay day without the day's word saved, with the ledger or without
 	probes   map[time.Time]int  // the copies each relay day that went with no word of its writes left
 	renewed  map[time.Time]int  // the proof changes each relay day, each owed a probe of its own
-	guessed  map[time.Time]int  // the probes each relay day that went on the computer's day, before any answer since a start
+	guessed  map[time.Time]int  // the probes each relay day that went on a day the connector read off it, or as a rebuild's first (see put)
 	started  int                // the answers the relay delivered before the connector last started
 	rounds   int                // the minutes in which a round reached the relay
 	proof    string             // the proof the last PUT carried
@@ -153,7 +153,7 @@ type sim struct {
 	probeCopy    bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
 	heard        bool                 // whether one of its writes was answered
 	probeDay     time.Time            // its relay day
-	probeGuessed bool                 // whether it went on the computer's day (see put)
+	probeGuessed bool                 // whether it went on a day the connector read off the relay's, or as a rebuild's first (see put)
 	crash        int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
 	cutSeqs      map[string]int64     // the seqs the relay held then
 	unsettled    map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
@@ -1336,6 +1336,28 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	at := m.relayNow()
 	day := at.UTC().Truncate(24 * time.Hour)
+	// The day the connector reads as the PUT goes. Before any answer since a start it's the
+	// computer's own clock: every answer carries the relay's Date, and a request cut or whose
+	// answer was lost tells it nothing. After one it's the relay's clock as the last Date put
+	// it, moved on by the boot clock since (relayNowLocked, as fakeRelay.dated models it),
+	// which a relay clock that drifted since leaves off the relay's. Outside a rebuild the
+	// round's index goes first, and its answer dates the reading before any copy's turn, so
+	// it's the relay's clock then (mailboxRound). A Date is whole seconds, so the reading
+	// trails the relay's clock by under one: at an exact 00:00 it reads the new day once its
+	// Date came on a whole second, as every one does here, and within the second after, it
+	// may read the day before, as the connector does.
+	rebuilding := m.d.pilot.box.ledger.Read().Rebuilding != nil
+	connNow := at
+	m.relay.mu.Lock()
+	fresh := m.relay.delivered == m.started
+	switch {
+	case fresh:
+		connNow = m.clock.now()
+	case rebuilding:
+		connNow = m.relay.last.Add(m.relay.boot() - m.relay.lastBoot)
+	}
+	m.relay.mu.Unlock()
+	connDay := connNow.UTC().Truncate(24 * time.Hour)
 	// A new proof starts the day's word over: the connector probes under it once more.
 	if proof != m.proof {
 		m.proof, m.reading, m.probed = proof, simReading{}, map[time.Time]bool{}
@@ -1420,26 +1442,19 @@ func (m *sim) put(name, proof string, object []byte) {
 	if w.kind == "body" && !w.refused {
 		m.clock.add(m.slow)
 	}
-	// Before any answer since it started, the connector reads the day by its own clock
-	// (relayNowLocked), and a copy on a day it has no word of goes alone: on a computer
-	// clock a day off the relay's, or while the ledger rebuilds (below), that one may go past
-	// the relay's 0 (the redesign doc's residual for a restart's first copy while the ledger
-	// rebuilds).
-	// Every answer carries the relay's Date, so the connector's own clock stands in until one
-	// reaches it since the start: a request cut or whose answer was lost tells it nothing.
-	ownDay := m.clock.now().UTC().Truncate(24 * time.Hour)
-	m.relay.mu.Lock()
-	fresh := m.relay.delivered == m.started
-	m.relay.mu.Unlock()
-	// While the ledger rebuilds no index goes first, so the first copy since a start goes
-	// before any answer dates the relay's clock, as the probe whatever the saved reading says
-	// (the redesign doc's residual for a restart's first copy while the ledger rebuilds).
-	rebuild := fresh && m.d.pilot.box.ledger.Read().Rebuilding != nil
-	guessed := fresh && (!ownDay.Equal(day) || rebuild)
+	// A copy on a day the connector has no word of goes alone, and on a day it reads off the
+	// relay's (above), by a computer clock a day off before any answer since a start, or while
+	// the ledger rebuilds by a relay clock that drifted across 00:00 since the last answer,
+	// that one may go past the relay's 0 (the redesign doc's residual for the day's first
+	// copy). So may the first copy since a start while the ledger rebuilds, when nothing yet
+	// dates the relay's clock: it goes as the probe whatever the saved reading says (the
+	// residual for a restart's first copy while the ledger rebuilds).
+	rebuild := fresh && rebuilding
+	guessed := !connDay.Equal(day) || rebuild
 	if !revoking(w.kind) {
 		read := m.reading.ok && m.reading.day.Equal(day)
 		switch {
-		case guessed && (!m.probing || m.probeIDs[w.copy]): // the first copy since a start, on the computer's day (above)
+		case guessed && (!m.probing || m.probeIDs[w.copy]): // the day's first copy, on a day read off the relay's, or a rebuild's (above)
 		// The probe's own copy may finish past a 0 its answer read, its manifest's at-once
 		// resend after a stale refusal too. A restart whose ledger missed writes the relay
 		// counted goes by the ledger's higher word (see reread), and the next answer corrects
@@ -1467,24 +1482,20 @@ func (m *sim) put(name, proof string, object []byte) {
 	// the ledger, each probe whose answer never came and each new proof.
 	box := m.d.pilot.box
 	box.mu.Lock()
-	connDay := day
-	if guessed {
-		connDay = ownDay
-	}
 	sameDay := box.writes.Day == connDay.Unix()/86_400
 	knows := sameDay && box.writes.For == proofSum(proof)
 	box.mu.Unlock()
 	if !revoking(w.kind) && (!knows || rebuild) && !m.probing {
 		m.probing, m.probeCopy, m.heard, m.probeDay, m.probeIDs[w.copy], m.probeGuessed = true, true, false, day, true, guessed
 		m.newProof[w.copy] = m.newProof[w.copy] || sameDay
-		// A probe on the computer's day is the residual's, and counts toward none of the day's.
+		// A probe on a day read off the relay's is the residual's, and counts toward none of the day's.
 		if guessed {
 			m.guessed[day]++
 		} else {
 			m.probes[day]++
 		}
 		if m.probes[day] > 1+m.wiped[day]+m.unanswered[day]+m.renewed[day] {
-			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs and %d on the computer's day (probe invariant)",
+			m.fail("pace %s, slot %s: probe %d of the relay's day, with %d restarts without the ledger, %d probes unanswered, %d new proofs and %d on a day read off the relay's (probe invariant)",
 				paceName(at), w.who, m.probes[day], m.wiped[day], m.unanswered[day], m.renewed[day], m.guessed[day])
 		}
 		if _, failing := m.failing["mailbox.json"]; !failing && (m.seed+int64(len(m.puts)))%3 == 0 {
