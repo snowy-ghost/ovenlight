@@ -742,7 +742,7 @@ struct SettingsView: View {
                     if typeSize.isAccessibilitySize {
                         lockAfterPicker.pickerStyle(.navigationLink)
                     } else {
-                        lockAfterPicker
+                        lockAfterMenu
                     }
                 } footer: {
                     FormFooter {
@@ -858,17 +858,42 @@ struct SettingsView: View {
 
     private var lockAfterPicker: some View {
         Picker(selection: Binding(get: { lockAfterSeconds }, set: { seconds in Task { await lock.setLockAfter(seconds) } })) {
-            Text("Immediately").tag(0)
-            Text("After 1 Minute").tag(60)
-            Text("After 5 Minutes").tag(300)
-            Text("After 15 Minutes").tag(900)
-            Text("Off").tag(LockManager.off)
+            ForEach(Self.lockAfterChoices, id: \.seconds) { Text($0.name).tag($0.seconds) }
         } label: {
-            Label { Text("Require \(lock.biometry.name)") } icon: {
-                SettingsSymbol(systemName: lock.biometry.symbol, color: .green)
-            }
+            lockAfterLabel
         }
     }
+
+    /// The picker in a menu of the row's own: a menu picker draws its value in the system's
+    /// secondary label, under 4.5:1 on the light rows, whatever color it's given.
+    private var lockAfterMenu: some View {
+        Menu {
+            lockAfterPicker.pickerStyle(.inline)
+        } label: {
+            LabeledContent {
+                HStack(spacing: 4) {
+                    Text(Self.lockAfterChoices.first { $0.seconds == lockAfterSeconds }?.name ?? "")
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.medium))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(Color.secondaryText)
+            } label: {
+                lockAfterLabel
+            }
+        }
+        // A menu tints its label with the accent; the rows' labels are the primary color.
+        .tint(.primary)
+    }
+
+    private var lockAfterLabel: some View {
+        Label { Text("Require \(lock.biometry.name)") } icon: {
+            SettingsSymbol(systemName: lock.biometry.symbol, color: .green)
+        }
+    }
+
+    private static let lockAfterChoices: [(name: String, seconds: Int)] = [
+        ("Immediately", 0), ("After 1 Minute", 60), ("After 5 Minutes", 300), ("After 15 Minutes", 900), ("Off", LockManager.off),
+    ]
 
     /// Sign Out shows while an account is signed in, node up or not, Stop Using My Own Computers before one.
     private var signedIn: Bool { !node.ownerHasNoAccount }
