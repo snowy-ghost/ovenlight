@@ -346,9 +346,9 @@ func (b *mailboxState) waiting(key, kind, app string, now time.Time) bool {
 
 // mayCopy is whether the device or starter by key may take a copy at now, relayNow in the
 // relay's time: none since start, held for the round before alone or until a time the
-// relay's clock reached, as the ledger reads it (see nowLocked), its last build a pace ago, or, its last copy not early,
-// the app written to since that build and then quiet mailboxAfterWrite, so the last edit
-// goes before the computer can sleep.
+// relay's clock reached, as the ledger reads it (see nowLocked), its last build a pace
+// ago, or, its last copy not early, the app written to since that build and then quiet
+// mailboxAfterWrite, so the last edit goes before the computer can sleep.
 func (b *mailboxState) mayCopy(key, app string, now, relayNow time.Time) bool {
 	p, ok := b.paced[key]
 	if !ok {
