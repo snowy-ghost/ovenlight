@@ -1467,4 +1467,20 @@ class NodeManagerTests {
         assertEquals("signed, or stopped", asleep, AppPage.cantReachDetail(own, node))
         assertEquals("signed, or stopped", rileysAsleep, AppPage.cantReachDetail(shared, node))
     }
+
+    /** An app someone shared, stored with no name for them, names no one: asleep or locked out, and never in the owner's words. */
+    @Test
+    fun testASharedAppWithNoOwnersNameSaysItsComputer() = runTest {
+        val itsAsleep = "Its computer may be asleep or offline. Try again in a moment."
+        val shared = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), membershipID = "m1")
+        val clients = FakeClients()
+        val node = manager(clients).owner
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf + lockedOutHealth)
+        node.start()
+        advanceTimeBy(2_500)
+        assertEquals("locked out", itsAsleep, AppPage.cantReachDetail(shared, node))
+        assertEquals(itsAsleep, AppPage.cantReachDetail(shared, null))
+        node.stop()
+        assertEquals("signed, or stopped", itsAsleep, AppPage.cantReachDetail(shared, node))
+    }
 }

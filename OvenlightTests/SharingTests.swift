@@ -2874,6 +2874,21 @@ final class GuestCopyTests: XCTestCase {
         XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, rileysAsleep, "signed, or stopped")
     }
 
+    /// An app someone shared, stored with no name for them, names no one: asleep or locked out,
+    /// and never in the owner's words.
+    @MainActor
+    func testASharedAppWithNoOwnersNameSaysItsComputer() {
+        let itsAsleep = "Its computer may be asleep or offline. Try again in a moment."
+        var shared = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        shared.membershipID = "m1"
+        let node = MembershipNode(id: "locked-out-test") { nil }
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}"#.utf8)))
+        XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, itsAsleep, "locked out")
+        XCTAssertEqual(WebCoordinator(app: shared, node: nil).cantReachDetail, itsAsleep)
+        node.pretend(status: nil)
+        XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, itsAsleep, "signed, or stopped")
+    }
+
     /// A trial server's join sheet, the holder's and a friend's, within what the mark may
     /// change (`InviteLink.trial`).
     func testTheTrialWordsAreExact() {
