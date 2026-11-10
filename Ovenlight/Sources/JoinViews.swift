@@ -192,6 +192,7 @@ private struct JoinInviteView: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var router: Router
     @ObservedObject private var guests = GuestManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The name typed for a group invite, which starts as the one this phone has with its owner.
     @State private var name = ""
 
@@ -218,7 +219,7 @@ private struct JoinInviteView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .animation(.easeInOut(duration: 0.25), value: phase)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: phase)
         .onAppear {
             guests.shownJoins.insert(invite.invite)
             if name.isEmpty, invite.isGroup { name = guests.knownName(for: invite) ?? "" }
