@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -725,12 +726,14 @@ object LauncherWelcome {
 @Composable
 fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    // The words on the lamp's light, as the iPhone's overLight: onSurface in dark, for 4.5:1 on the light.
+    val overLight = if (isSystemInDarkTheme()) colors.onSurface else colors.onSurfaceVariant
     CenteredScroll(modifier) {
         // The join screen's column: at most 640 dp, less 28 dp a side.
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
-            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center)
             Spacer(Modifier.height(24.dp))
             // The column's width, as the join screen's primary button.
             Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
@@ -746,7 +749,7 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center,
                 )
                 IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
                     Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = link)
