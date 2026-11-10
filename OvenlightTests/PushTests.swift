@@ -2096,6 +2096,22 @@ final class PushGrantTests: XCTestCase {
         XCTAssertNotNil(try registered(Self.guide, at: registration)["to"])
     }
 
+    /// A 409 with no seq, or one the relay wouldn't take, is refused as a 429 is: one PUT, and
+    /// none again for the same set at a look.
+    func testAConflictWithNoSeqIsntPutAgainAtALook() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        relay.answer = { request in request.method == "PUT" ? (409, "") : StubRelay.honest(request) }
+        let before = puts.count
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertEqual(puts.count, before + 1, "one PUT")
+        for _ in 0..<3 {
+            _ = registration.due(Self.guide)
+            await settle(registration)
+        }
+        XCTAssertEqual(puts.count, before + 1, "none again at a look")
+    }
+
     /// The relay holds at most 64 grants for an address: a set past that keeps the self key's,
     /// which the test after a purchase needs, and the hosts that sort first.
     func testTheSelfKeysGrantStaysInAFullSet() async throws {

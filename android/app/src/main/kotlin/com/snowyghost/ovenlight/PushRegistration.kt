@@ -519,7 +519,10 @@ class PushRegistration(
                     return@withLock kept(binding.copy(seq = seq(answer) ?: seq, grants = hashes, confirmed = now().toEpochMilli()), grants, binding.grants)
                 }
                 409 -> {
-                    val held = seq(answer) ?: return@withLock false
+                    val held = seq(answer) ?: run {
+                        refused = hashes
+                        return@withLock false
+                    }
                     binding = binding.copy(seq = held).also { withContext(io) { keys.bind(it) } }
                     seq = held + 1
                 }

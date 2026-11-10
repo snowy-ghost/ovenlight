@@ -2483,6 +2483,25 @@ class PushTests {
         assertNotNull(push.registered(guide)["to"])
     }
 
+    /** A 409 with no seq, or one the relay wouldn't take, is refused as a 429 is: one PUT, and none again for the same set at a look. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAConflictWithNoSeqIsntPutAgainAtALook() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        relay.answer = { if (it.method == "PUT") FetchResponse(409) else relay.honest(it) }
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals("one PUT", 2, relay.puts.size)
+        repeat(3) { assertNull(push.registered(guide)["to"]) }
+        runCurrent()
+        assertEquals("none again at a look", 2, relay.puts.size)
+    }
+
     /**
      * A binding that won't open just now leaves the registration unsent, rather than sent without
      * the address, which would take it from the connector until the next one.
