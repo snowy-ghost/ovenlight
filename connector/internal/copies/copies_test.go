@@ -610,6 +610,39 @@ func TestFailuresKeepTheLastAnswer(t *testing.T) {
 	}
 }
 
+// A failed path keeps its last answer only while its body is still on disk: a copy that
+// names a body the connector can't hand out is a page the phone can't open.
+func TestAFailedPathWhoseBodyIsGoneDropsItsLastAnswer(t *testing.T) {
+	s, c := storeIn(t)
+	var broken atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/app.js" && broken.Load() {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	opens(t, s, "sam", "/app.js", "")
+	opens(t, s, "sam", "/about", "")
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(first, "/app.js") == nil {
+		t.Fatalf("first build: %+v, %v", first, err)
+	}
+	if err := os.Remove(filepath.Join(s.dir, "bodies", entry(first, "/app.js").Body)); err != nil {
+		t.Fatal(err)
+	}
+	c.add(Fresh)
+	broken.Store(true)
+	second, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(second, "/about") == nil {
+		t.Fatalf("second build: %+v, %v", second, err)
+	}
+	if e := entry(second, "/app.js"); e != nil {
+		_, ok := s.Body("sam", e.Body)
+		t.Errorf("a failed path's last answer, its body gone from disk, was kept: %+v, Body says it's there %v", *e, ok)
+	}
+}
+
 func entry(man *Manifest, path string) *Entry {
 	for i := range man.Entries {
 		if man.Entries[i].Path == path {
@@ -1101,6 +1134,70 @@ func TestAFailedSaveKeepsTheSavedCopysBodies(t *testing.T) {
 		if _, ok := s.Body("sam", e.Body); !ok {
 			t.Errorf("the new copy's %s can't be read", e.Path)
 		}
+	}
+}
+
+// A member file Keep can't remove keeps the bodies it names, so a restart that reads it
+// back finds its copy whole. The next Keep removes it, and then its bodies go.
+func TestAFileKeepCouldntRemoveKeepsItsBodies(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, recipes)
+	opens(t, s, "sam", "/app.js", "")
+	sam, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Flush()
+	var once atomic.Bool
+	removeMember = func(path string) error {
+		if once.CompareAndSwap(false, true) {
+			return errors.New("access denied")
+		}
+		return jsonfile.Remove(path)
+	}
+	t.Cleanup(func() { removeMember = jsonfile.Remove })
+	s.Keep(func(string) bool { return false })
+	s.collect()
+	again := newStore(s.dir)
+	again.mu.Lock()
+	again.loadLocked()
+	left := again.members["sam"]
+	again.mu.Unlock()
+	if left == nil || left.Manifest == nil {
+		t.Fatalf("sam's file, left behind: %+v", left)
+	}
+	for _, e := range left.Manifest.Entries {
+		if _, err := os.Stat(filepath.Join(s.dir, "bodies", e.Body)); err != nil {
+			t.Errorf("the left-behind copy's %s: %v", e.Path, err)
+		}
+	}
+
+	s.Keep(func(string) bool { return true })
+	if _, err := os.Stat(s.memberPath("sam")); !os.IsNotExist(err) {
+		t.Errorf("sam's file, at the next Keep: %v", err)
+	}
+	s.collect()
+	for _, e := range sam.Entries {
+		if _, err := os.Stat(filepath.Join(s.dir, "bodies", e.Body)); !os.IsNotExist(err) {
+			t.Errorf("sam's %s, once their file is removed: %v", e.Path, err)
+		}
+	}
+}
+
+// A member who comes back owns the file Keep couldn't remove: a later Keep leaves it.
+func TestAMemberBackKeepsTheFileKeepCouldntRemove(t *testing.T) {
+	s, _ := storeIn(t)
+	opens(t, s, "sam", "/app.js", "")
+	s.Flush()
+	removeMember = func(string) error { return errors.New("access denied") }
+	t.Cleanup(func() { removeMember = jsonfile.Remove })
+	s.Keep(func(string) bool { return false })
+	removeMember = jsonfile.Remove
+	opens(t, s, "sam", "/app.js", "")
+	s.Flush()
+	s.Keep(func(string) bool { return true })
+	if _, err := os.Stat(s.memberPath("sam")); err != nil {
+		t.Errorf("sam's file, once they're back: %v", err)
 	}
 }
 
