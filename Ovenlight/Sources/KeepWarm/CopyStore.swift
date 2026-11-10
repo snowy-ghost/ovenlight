@@ -171,22 +171,22 @@ struct CopyStore: Sendable {
     /// The store's copy, unless there's none, it's too old, which is then deleted, or it was
     /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
-        guard let (fetched, manifest, whoami) = readCopy(storeID) else { return nil }
+        guard let (fetched, manifest, raw) = readCopy(storeID) else { return nil }
         guard Self.young(fetched, now: now) else {
             expire(storeID, now: now)
             return nil
         }
+        let whoami = (try? JSONSerialization.jsonObject(with: raw) as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
         return Copy(manifest: manifest, whoami: whoami, directory: directory(for: storeID))
     }
 
     /// The store's copy file as `commit` wrote it, whatever its age: when it was fetched, its
-    /// manifest, and the manifest's whoami, read from the manifest's bytes as they came. Nil
-    /// when there's none, it can't be read, or it was built for someone else.
-    private func readCopy(_ storeID: UUID) -> (fetched: Date, manifest: CopyManifest, whoami: [String: Any])? {
+    /// manifest, and the manifest's bytes as they came. Nil when there's none, it can't be read,
+    /// or it was built for someone else.
+    private func readCopy(_ storeID: UUID) -> (fetched: Date, manifest: CopyManifest, raw: Data)? {
         guard let data = try? Data(contentsOf: copyFile(storeID)), let (fetched, raw) = Self.unwrap(data),
               let manifest = CopyManifest.decode(raw), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
-        let whoami = (try? JSONSerialization.jsonObject(with: raw) as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
-        return (fetched, manifest, whoami)
+        return (fetched, manifest, raw)
     }
 
     private static let filePrefix = Data(#"{"fetched":""#.utf8), fileManifest = Data(#"","manifest":"#.utf8)
