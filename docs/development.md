@@ -104,7 +104,7 @@ scripts/release-connector.sh 1.2.0 1.2.0 1.1.0
 It takes the version, the oldest secure one, and optionally `reinstallBelow`, the oldest
 version that may update to it by binary alone. Left out, it carries forward the highest
 `reinstallBelow` of the releases below, and refuses when `install.sh`, `install.ps1`,
-`launchd/` or `systemd/` changed since the newest of them. 1.2.0 carries 1.1.4's 1.1.0,
+`launchd/` or `systemd/` changed since the newest of them. 1.2.0 carries 1.1.5's 1.1.0,
 since its install change is a guard that acts only while the script runs: naming 1.2.0
 there would stop every 1.1.x computer updating on its own. Once a canary is signed the
 choice is final, since no later version can go below it and a version is signed only
