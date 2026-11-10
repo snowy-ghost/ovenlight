@@ -352,18 +352,29 @@ extension View {
 }
 
 /// A row's label and its value, the value in `Color.secondaryText`: the system's style
-/// fades it below 4.5:1 on the warm rows. Beside the label while it fits, under it after.
+/// fades it below 4.5:1 on the warm rows. Beside the label while it fits, under it after,
+/// and always under it at the accessibility sizes, where a row with an icon is measured
+/// as fitting and squeezes its label mid-word.
 private struct SecondaryValueStyle: LabeledContentStyle {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     func makeBody(configuration: Configuration) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline) {
-                configuration.label
-                Spacer(minLength: 12)
-                configuration.content.foregroundStyle(Color.secondaryText)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                configuration.label
-                configuration.content.foregroundStyle(Color.secondaryText)
+        let stacked = VStack(alignment: .leading, spacing: 2) {
+            configuration.label
+            configuration.content.foregroundStyle(Color.secondaryText)
+        }
+        Group {
+            if typeSize.isAccessibilitySize {
+                stacked
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        configuration.label
+                        Spacer(minLength: 12)
+                        configuration.content.foregroundStyle(Color.secondaryText)
+                    }
+                    stacked
+                }
             }
         }
         .accessibilityElement(children: .combine)
