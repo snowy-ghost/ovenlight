@@ -1061,18 +1061,28 @@ func lockedOutCheck(st NodeStatus) *Check {
 	}
 	return &Check{ID: "node-login", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
 		Message: "the node waits to be signed: your tailnet has Tailnet Lock on, so no device can reach it until then",
-		Fix:     fmt.Sprintf("On one of your signing computers, run `%s`, or sign %s in the Tailscale admin console, where it shows as Locked out", st.LockSign, st.Slug)}
+		Fix:     fmt.Sprintf("Run `%s` on one of your signing computers, or select %s, marked Locked out, on the admin console's Machines page and sign it from one of your signing devices", st.LockSign, st.Slug)}
 }
 
-// lockedOutDevicesCheck names the devices Tailnet Lock keeps from the app until they are
-// signed, or is nil.
+// lockedOutDevicesCheck names the unsigned devices Tailnet Lock keeps from the app, or is
+// nil. It tells the person to sign only one they expect: any device the policy lets near
+// the app is listed, under the name control gives it, and control is what the lock guards
+// against.
 func lockedOutDevicesCheck(st NodeStatus) *Check {
 	if len(st.LockedOut) == 0 {
 		return nil
 	}
 	return &Check{ID: "tailnet-lock-devices", App: st.Slug, Status: statusWarn, Actor: actorPerson, URL: consoleMachines,
-		Message: "Tailnet Lock keeps these devices from the app until you sign them: " + strings.Join(st.LockedOut, ", "),
-		Fix:     "In the Tailscale admin console, sign each device marked Locked out, or run the `tailscale lock sign` command it gives on one of your signing computers"}
+		Message: "Tailnet Lock keeps these unsigned devices from the app, under the names Tailscale gives them: " + andList(st.LockedOut),
+		Fix:     "Sign only a device you expect, such as the phone of someone you just invited: select it, marked Locked out, on the admin console's Machines page and sign it from one of your signing devices, or run the `tailscale lock sign` command shown there on one of your signing computers"}
+}
+
+// andList joins names with ", ", and " and " before the last.
+func andList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // tailnetLockCheck says once that Tailnet Lock is on, when an app's node says so, or is nil.

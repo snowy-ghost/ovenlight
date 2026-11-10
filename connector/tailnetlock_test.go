@@ -186,3 +186,19 @@ func testDERP(t *testing.T) *tailcfg.DERPMap {
 		DERPPort: srv.Listener.Addr().(*net.TCPAddr).Port, InsecureForTests: true,
 	}}}}}
 }
+
+// The devices row joins the names as a sentence does.
+func TestLockedOutDevicesJoin(t *testing.T) {
+	for _, c := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"phone"}, ": phone"},
+		{[]string{"phone", "laptop"}, ": phone and laptop"},
+		{[]string{"phone", "laptop", "tablet"}, ": phone, laptop and tablet"},
+	} {
+		if got := lockedOutDevicesCheck(NodeStatus{LockedOut: c.names}).Message; !strings.HasSuffix(got, c.want) {
+			t.Errorf("%v: %q", c.names, got)
+		}
+	}
+}

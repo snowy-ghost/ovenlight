@@ -160,7 +160,7 @@ func cmdShare(args []string) error {
 func printLockLine(p *paths, slug string) {
 	reply, err := callDaemon(p.state, "status", 10*time.Second)
 	if st := nodeStatus(slug, reply); err == nil && st != nil && st.Lock {
-		fmt.Printf("\nYour tailnet has Tailnet Lock on: each phone that joins with this invite can open %s only once you sign it in the Tailscale admin console, where it shows as Locked out.\n", st.Name)
+		fmt.Printf("\nYour tailnet has Tailnet Lock on: each phone that joins with this invite can open %s only once you sign it from one of your signing devices. It shows as Locked out on the admin console's Machines page.\n", st.Name)
 	}
 }
 
