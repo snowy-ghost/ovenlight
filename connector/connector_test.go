@@ -321,7 +321,6 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 		{"/__ovenlight/x", false},
 		{"/__ovenlight/", false},
 		{"/__ovenlight", false},
-		{"//__ovenlight/whoami", false},
 		{"/./__ovenlight/x", false},
 		{"/x/../__ovenlight/x", false},
 		{"/x/%2e%2e/__ovenlight/x", false},
@@ -346,8 +345,9 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 	}
 }
 
-// A target that isn't a path gets 400 and never reaches the app: an opaque one would go on
-// as another host's absolute URL, which an app server may take for its Host.
+// A target that isn't a path gets 400 and never reaches the app: an opaque one, or one
+// that starts with //, would go on as another host's absolute URL, which an app server
+// may take for its Host.
 func TestProxyRefusesOpaqueTarget(t *testing.T) {
 	var hits atomic.Int32
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -368,7 +368,13 @@ func TestProxyRefusesOpaqueTarget(t *testing.T) {
 	}{
 		{"z:http://evil.example/x", http.StatusBadRequest},
 		{"*", http.StatusBadRequest},
+		{"//evil.example/x", http.StatusBadRequest},
+		{"///evil.example/x", http.StatusBadRequest},
+		{"https://coach.tail1.ts.net//evil.example/x", http.StatusBadRequest},
+		{"//x/__ovenlight/claim", http.StatusBadRequest},
+		{"//__ovenlight/whoami", http.StatusBadRequest},
 		{"/x", http.StatusOK},
+		{"/a//b", http.StatusOK},
 		{"https://coach.tail1.ts.net/x", http.StatusOK},
 	} {
 		conn, err := net.Dial("tcp", front.Listener.Addr().String())
