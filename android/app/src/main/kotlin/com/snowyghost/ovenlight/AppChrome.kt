@@ -571,6 +571,8 @@ fun AppChrome(
     header: Color,
     /** What the chrome says of the copy on screen, or of calls that can't reach the computer. */
     label: CopyLabel? = null,
+    /** A screen under the pill says why the page can't show: the tip, which would cover its heading, waits. */
+    tipWaits: Boolean = false,
     touchExploration: Boolean = rememberTouchExploration(),
 ) {
     // Tucked away the moment the page appears, so it never sits over the page on its own.
@@ -592,7 +594,7 @@ fun AppChrome(
                 scaleIn(initialScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
             exit = slideOutVertically { -it } + fadeOut() + scaleOut(targetScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f)),
         ) {
-            ChromePill(app, icon, actions, controller, touchExploration, label)
+            ChromePill(app, icon, actions, controller, touchExploration || tipWaits, label)
         }
         AnimatedVisibility(
             visible = !controller.isShown && !touchExploration,
@@ -607,15 +609,15 @@ fun AppChrome(
 
 /**
  * The pill, with the tip pointing at it while the tip is due. The tip teaches the handle, which
- * TalkBack never needs, so with TalkBack on it waits. The tip and the menu keep the reader's text
+ * TalkBack never needs, so with TalkBack on it waits, as it does over a screen that says why the page can't show. The tip and the menu keep the reader's text
  * size; the pill caps it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, touchExploration: Boolean, label: CopyLabel?) {
+private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, controller: ChromeController, tipWaits: Boolean, label: CopyLabel?) {
     val tip = rememberTooltipState(isPersistent = true)
     val reader = LocalDensity.current
-    LaunchedEffect(controller.tipShowing, touchExploration) { if (controller.tipShowing && !touchExploration) tip.show() else tip.dismiss() }
+    LaunchedEffect(controller.tipShowing, tipWaits) { if (controller.tipShowing && !tipWaits) tip.show() else tip.dismiss() }
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
         tooltip = {
@@ -847,10 +849,12 @@ private suspend fun WebView.evaluate(script: String): String? = suspendCancellab
  * The chrome over one open app, from the model: the pill and its menu, the page watched for the
  * pill to follow, the header color remembered as each load reads it, Send feedback, Report a
  * problem and Leave. [app] is as the registry lists it now, so a rename shows. [nodeAction]: what the
- * node's own screen over the page asks, if it is over it.
+ * node's own screen over the page asks, if it is over it. [explained]: a screen says why the page can't show.
  */
 @Composable
-fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?) {
+fun AppChromeHost(
+    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, explained: Boolean,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val loaded by page.hasLoadedOnce.collectAsState()
@@ -971,6 +975,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
             // An offline phone's Try again looks at nothing: the label stays as it was.
             CopyLabel.of(made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
         } ?: if (calls.failing) CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online) else null,
+        tipWaits = explained,
     )
     val made = copyMade
     if (aboutCopy && made != null) {

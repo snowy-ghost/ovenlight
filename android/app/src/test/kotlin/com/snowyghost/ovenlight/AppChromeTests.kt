@@ -73,9 +73,16 @@ class AppChromeTests {
     /** A store whose tip was closed already, unless [tip]. */
     private fun controller(tip: Boolean = false) = ChromeController(MemoryStore().apply { if (!tip) putBoolean(ChromeController.TIP_CLOSED_KEY, true) })
 
+    private var tipWaits by mutableStateOf(false)
+
     private fun show(app: WebApp, controller: ChromeController, actions: AppChromeActions = actions(), touchExploration: Boolean = false) {
         composeRule.setContent {
-            Looked(look.value) { AppChrome(app, icon = null, isLoaded = loaded, actions = actions, controller = controller, header = MaterialTheme.colorScheme.background, touchExploration = touchExploration) }
+            Looked(look.value) {
+                AppChrome(
+                    app, icon = null, isLoaded = loaded, actions = actions, controller = controller, header = MaterialTheme.colorScheme.background,
+                    tipWaits = tipWaits, touchExploration = touchExploration,
+                )
+            }
         }
     }
 
@@ -241,6 +248,18 @@ class AppChromeTests {
         inEveryLook { assertShown(recipes) }
         composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
         assertTrue("still due once TalkBack is off", controller.tipShowing)
+    }
+
+    /** Android only: over a screen that says why the page can't show, the tip waits, and shows once that's gone. */
+    @Test
+    fun testTheTipWaitsOverAScreenThatSaysWhy() {
+        val controller = ChromeController(MemoryStore())
+        tipWaits = true
+        show(recipes, controller)
+        assertShown(recipes)
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        tipWaits = false
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
     }
 
     @Test

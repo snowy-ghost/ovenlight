@@ -2201,7 +2201,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Can't Reach's words for this app, which on a node Tailnet Lock keeps out say how to let it in.
-    var cantReachDetail: String { ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy, lockedOut: node?.isLockedOut == true) }
+    var cantReachDetail: String { ConnectionCopy.cantReachDetail(for: app, lockedOut: node?.isLockedOut == true) }
 
     /// Tells the person that their Reload, or a link they tapped, couldn't reach the app's
     /// computer; the page already on screen stays. Never over another alert, so they can't

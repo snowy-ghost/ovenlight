@@ -381,6 +381,29 @@ class GuestManagerTests {
         assertEquals(ConnectionCopy.noLongerShared(listOf("Echo Board"), "Riley"), s.guests.notice.value?.message)
     }
 
+    /** Two shares ending together are each said: the second waits for the first to be answered. */
+    @Test
+    fun testTwoSharesEndingTogetherAreEachSaid() = runTest {
+        val s = setup()
+        // Under a sheet, so both notices wait for it to close, as with an app open.
+        s.router.present(RootSheet.Settings())
+        s.router.sheetAppeared()
+        val riley = s.registry.addShared("Echo Board", "echo-board.tailabc123.ts.net", "echo-board", UUID.randomUUID().toString(), "Riley")!!
+        val kim = s.registry.addShared("Notes", "notes.tail0000.ts.net", "notes", UUID.randomUUID().toString(), "Kim")!!
+        s.guests.accessEnded(listOf(riley))
+        s.guests.accessEnded(listOf(kim))
+        runCurrent()
+        s.router.sheet.value = null
+        s.router.sheetDismissed()
+        assertEquals("the second replaced the first", ConnectionCopy.noLongerShared(listOf("Echo Board"), "Riley"), s.guests.notice.value?.message)
+        s.guests.notice.value = null
+        s.guests.showWaitingNotice()
+        assertEquals(ConnectionCopy.noLongerShared(listOf("Notes"), "Kim"), s.guests.notice.value?.message)
+        s.guests.notice.value = null
+        s.guests.showWaitingNotice()
+        assertNull(s.guests.notice.value)
+    }
+
     /** A join that fails for good with its screen closed says why once the screens have closed; with its screen open, the screen does. */
     @Test
     fun testAJoinThatFailsWithItsScreenClosedSaysWhy() = runTest {

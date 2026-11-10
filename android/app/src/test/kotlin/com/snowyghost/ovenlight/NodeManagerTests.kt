@@ -1428,8 +1428,7 @@ class NodeManagerTests {
         val clients = FakeClients()
         val nodes = manager(clients)
         val node = nodes.owner
-        // As SettingsView builds it.
-        fun settings() = OwnerSettings(node.state.value, account = node.status.value?.account, lockedOut = node.status.value?.isLockedOut == true)
+        fun settings() = OwnerSettings.of(node.state.value, node.status.value)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf + lockedOutHealth)
         node.start()
         advanceTimeBy(2_500)
@@ -1455,19 +1454,33 @@ class NodeManagerTests {
         val shared = own.copy(membershipID = "m1", sharedBy = "Riley")
         val clients = FakeClients()
         val node = manager(clients).owner
-        // As AppPage passes it.
-        fun cantReachDetail(app: WebApp, node: MembershipNode?) = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf + lockedOutHealth)
         node.start()
         advanceTimeBy(2_500)
-        assertEquals(signIt, cantReachDetail(own, node))
-        assertEquals(rileySignsIt, cantReachDetail(shared, node))
+        assertEquals(signIt, AppPage.cantReachDetail(own, node))
+        assertEquals(rileySignsIt, AppPage.cantReachDetail(shared, node))
         assertEquals("as the join says it", rileySignsIt, JoinError.LockedOut.message(owner = "Riley", app = "Notes"))
-        assertEquals(asleep, cantReachDetail(own, null))
+        assertEquals(asleep, AppPage.cantReachDetail(own, null))
         // Android only: AppHostView's route check, which signing can't help.
         assertEquals(ConnectionCopy.cantReachDetail(own, refused = true), ConnectionCopy.cantReachDetail(own, refused = true, lockedOut = true))
         node.stop()
-        assertEquals("signed, or stopped", asleep, cantReachDetail(own, node))
-        assertEquals("signed, or stopped", rileysAsleep, cantReachDetail(shared, node))
+        assertEquals("signed, or stopped", asleep, AppPage.cantReachDetail(own, node))
+        assertEquals("signed, or stopped", rileysAsleep, AppPage.cantReachDetail(shared, node))
+    }
+
+    /** An app someone shared, stored with no name for them, names no one: asleep or locked out, and never in the owner's words. */
+    @Test
+    fun testASharedAppWithNoOwnersNameSaysItsComputer() = runTest {
+        val itsAsleep = "Its computer may be asleep or offline. Try again in a moment."
+        val shared = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), membershipID = "m1")
+        val clients = FakeClients()
+        val node = manager(clients).owner
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf + lockedOutHealth)
+        node.start()
+        advanceTimeBy(2_500)
+        assertEquals("locked out", itsAsleep, AppPage.cantReachDetail(shared, node))
+        assertEquals(itsAsleep, AppPage.cantReachDetail(shared, null))
+        node.stop()
+        assertEquals("signed, or stopped", itsAsleep, AppPage.cantReachDetail(shared, node))
     }
 }

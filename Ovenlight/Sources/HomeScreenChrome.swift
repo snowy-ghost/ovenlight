@@ -102,6 +102,8 @@ struct TailnetStatusPill: View {
     var lockedOut = false
     /// The phone has no network, so a node coming up can't.
     var offline = false
+    /// False while something covers the launcher (`announcing`).
+    var shown = true
     let retry: () -> Void
 
     /// Busy for a beat: a quick reconnect, coming back after a minute away, shows nothing.
@@ -116,6 +118,12 @@ struct TailnetStatusPill: View {
                 try? await Task.sleep(for: .milliseconds(700))
                 if !Task.isCancelled { withAnimation(.smooth) { busyAWhile = true } }
             }
+            // A failure is said as it shows. Connecting stays quiet.
+            .announcing(failure, shown: shown)
+    }
+
+    private var failure: String? {
+        if case .failed(let message) = state { message } else { nil }
     }
 
     @ViewBuilder private var pill: some View {
@@ -126,7 +134,6 @@ struct TailnetStatusPill: View {
                     if !offline { ProgressView().controlSize(.small) }
                     Text(offline ? ConnectionCopy.offline : ConnectionCopy.connecting)
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 14)
@@ -143,10 +150,9 @@ struct TailnetStatusPill: View {
             Button(action: retry) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text("\(message) \(Text("Try Again").foregroundStyle(.tint))").fixedSize(horizontal: false, vertical: true)
+                    Text("\(message) \(Text("Try Again").bold())").fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .frame(minHeight: 34)
@@ -169,7 +175,6 @@ struct TailnetStatusPill: View {
             Text(message).fixedSize(horizontal: false, vertical: true)
         }
         .font(.footnote.weight(.medium))
-        .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .frame(minHeight: 34)

@@ -580,7 +580,12 @@ struct RootView: View {
                 .onAppear(perform: router.sheetAppeared)
         }
         .alert(guests.notice?.title ?? "", isPresented: Binding(
-            get: { guests.notice != nil }, set: { if !$0 { guests.notice = nil } }), presenting: guests.notice) { notice in
+            get: { guests.notice != nil }, set: { answered in
+                guard !answered else { return }
+                guests.notice = nil
+                // An alert can't present in the update that dismisses the one before it.
+                DispatchQueue.main.async { guests.showWaitingNotice() }
+            }), presenting: guests.notice) { notice in
             if let invite = notice.invite {
                 Button(ConnectionCopy.chooseName) { router.present(.join(JoinRequest(invite: .success(invite)))) }
                 Button("Not Now", role: .cancel) {}
@@ -749,6 +754,10 @@ final class OverlayPresenter: ObservableObject {
     /// unlock.
     private func apply() {
         guard let window else { return }
+        // Out of VoiceOver's and Voice Control's reach under the lock: the lock screen's modal
+        // view holds only its own window, and the launcher's glass controls stay in reach
+        // through its opacity and SwiftUI's hiding.
+        mainWindow?.accessibilityElementsHidden = isLocked
         if isLocked || !isActive {
             window.layer.removeAllAnimations()
             window.alpha = 1
@@ -763,12 +772,15 @@ final class OverlayPresenter: ObservableObject {
             mainWindow?.makeKey()
             let done: (Bool) -> Void = { [weak self] _ in
                 guard let self else { return }
+                let fromLock = self.unlocked
                 // Before the guard: a fade the app switcher cuts short leaves the cover, not
                 // the lit lock screen.
                 self.unlocked = false
                 guard !self.isLocked, self.isActive else { return }
                 window.isHidden = true
                 window.alpha = 1
+                // VoiceOver's focus was on the lock screen: it moves to the launcher, back in reach.
+                if fromLock { UIAccessibility.post(notification: .screenChanged, argument: nil) }
             }
             UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .curveEaseOut],
                            animations: { window.alpha = 0 }, completion: done)
@@ -830,8 +842,23 @@ extension Color {
     static let onEmber = Color("OnEmber")
     /// Secondary content text (details, row values): `.secondary` is about 3.2:1 on the warm
     /// paper, this is 4.5:1 or more on it, its rows and the system backgrounds, light and dark.
-    /// With Increase Contrast, 4.5:1 or more over the welcome's light too.
+    /// Over the lamp's light, `overLight`.
     static let secondaryText = Color("SecondaryText")
+    /// Secondary text drawn straight on the lamp's light (the welcome, the tiles' captions),
+    /// 4.5:1 or more on its brightest: in light, `secondaryText` as Increase Contrast draws it;
+    /// in dark, the primary label, since near the light's core no grey reaches 4.5:1. On glass
+    /// over the light, `.primary` (`ovenlightGlass`).
+    static let overLight = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark ? .label
+            : UIColor(named: "SecondaryText")!.resolvedColor(with: trait.modifyingTraits { $0.accessibilityContrast = .high })
+    })
+    /// Text links drawn straight on the lamp's light: the brand ember, deepened in light and
+    /// lifted in dark to 4.5:1 or more on the light behind the welcome's links.
+    static let overLightLink = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0xFF / 255, green: 0xA6 / 255, blue: 0x6B / 255, alpha: 1)
+            : UIColor(red: 0x9A / 255, green: 0x3A / 255, blue: 0x0B / 255, alpha: 1)
+    })
     /// The system's secondary label, darker in light mode (left alone in dark and with
     /// Increase Contrast): 3.2:1 on the warm paper, this 4.7:1, in the same hue. For warnings
     /// and form footers, whose words have to stay legible beside the row text.

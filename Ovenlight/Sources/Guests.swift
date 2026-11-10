@@ -336,6 +336,8 @@ final class GuestManager: ObservableObject {
     /// Invites being accepted this session, by invite ID.
     @Published private(set) var phases: [String: JoinPhase] = [:]
     @Published var notice: GuestNotice?
+    /// Notices that came while another showed, in the order they came.
+    private var waitingNotices: [GuestNotice] = []
     /// Invites whose join screen shows, which says itself why a join failed.
     var shownJoins: Set<String> = []
     /// Where starter copies come from: tests serve their own.
@@ -384,7 +386,7 @@ final class GuestManager: ObservableObject {
             }
             guard let closed else { return }
             let notice = GuestNotice.moved(owner: closed.sharedBy ?? "Its owner", to: name, app: closed.name)
-            router?.afterClear { self.notice = notice }
+            show(notice)
         }
         // The connector can't say "not invited" through a path that's gone: the owner
         // stopped sharing an app with a guest who keeps another (see `GuestProbe.absentHosts`).
@@ -741,7 +743,7 @@ final class GuestManager: ObservableObject {
             }
             phases[inviteID] = .nameTaken(taken)
             if let notice = GuestNotice.nameTaken(taken, invite: invite, screenShown: shownJoins.contains(inviteID)) {
-                router?.afterClear { self.notice = notice }
+                show(notice)
             }
         case .retry:
             await openStarter(inviteID, in: membershipID, status: await node.currentStatus())
@@ -836,7 +838,7 @@ final class GuestManager: ObservableObject {
         if let starter { await registry?.remove(starter.id) }
         // Its row in the launcher goes with it, so with its screen closed, a notice says why.
         if existing == nil, let invite, let notice = GuestNotice.joinFailed(error, invite: invite, screenShown: shownJoins.contains(inviteID)) {
-            router?.afterClear { self.notice = notice }
+            show(notice)
         }
         await collectOrphans()
     }
@@ -885,6 +887,20 @@ final class GuestManager: ObservableObject {
         }
     }
 
+    /// Shows `notice` once nothing covers the launcher, after any notice already showing, so
+    /// two shares ending together are each said.
+    private func show(_ notice: GuestNotice) {
+        router?.afterClear { [self] in
+            if self.notice == nil { self.notice = notice } else { waitingNotices.append(notice) }
+        }
+    }
+
+    /// Once the notice showing was answered, the next one waiting.
+    func showWaitingNotice() {
+        guard notice == nil, !waitingNotices.isEmpty else { return }
+        show(waitingNotices.removeFirst())
+    }
+
     // MARK: Access ending
 
     /// Checks with the app's connector, and takes the app away if it answers "not invited".
@@ -922,7 +938,7 @@ final class GuestManager: ObservableObject {
             for app in apps { await registry?.remove(app.id) }
             await collectOrphans()
             // An alert can't present over the app's cover or a sheet.
-            if let notice { router?.afterClear { self.notice = notice } }
+            if let notice { show(notice) }
         }
     }
 

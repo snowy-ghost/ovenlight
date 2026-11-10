@@ -292,7 +292,9 @@ private struct AppPage: View {
 
     /// The node's own screen over the page (see `NodeActionOverlay.cover`).
     private var nodeAction: (node: MembershipNode, action: NodeActionOverlay.Action)? {
-        guard let appNode = coordinator.node,
+        guard let appNode = NodeActionOverlay.coverNode(coordinator.node, owner: node.owner, app: app,
+                                                        refused: node.route(for: app.startURL) == .refused,
+                                                        ownerSuffix: node.owner.magicDNSSuffixSeen),
               let action = NodeActionOverlay.cover(for: appNode.state, app: app, ownerEnabled: node.ownerEnabled,
                                                    loaded: coordinator.hasLoadedOnce, loadError: coordinator.loadError)
         else { return nil }
@@ -456,6 +458,13 @@ struct NodeActionOverlay: View {
         loadError == nil ? action(for: state, app: app, ownerEnabled: ownerEnabled, overPage: loaded) : nil
     }
 
+    /// The node whose screen covers `app`: its own, or for one of the owner's apps `refused` before
+    /// the owner's tailnet is known, the owner's, which asks for the sign-in that shows whether the
+    /// app is on it. Once it is known, a refused app is on another account.
+    static func coverNode<Node>(_ appNode: Node?, owner: Node, app: WebApp, refused: Bool, ownerSuffix: String?) -> Node? {
+        appNode == nil && refused && !app.isShared && (ownerSuffix ?? "").isEmpty ? owner : appNode
+    }
+
     /// Whether the page is out of reach, for VoiceOver too: under the node's screen (`cover`),
     /// the placeholder or Can't Reach before it shows, or a load error.
     static func covers(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
@@ -514,6 +523,7 @@ struct NodeActionOverlay: View {
                 Text(ConnectionCopy.signIn(toOpen: appName))
                     .font(.headline)
                     .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
                 primary("Sign In", action: connect)
             case .ownerApproval:
                 OwnerApprovalPrompt(approve: connect)

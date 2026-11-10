@@ -218,6 +218,13 @@ enum ConnectionCopy {
         }
         return lockedOut ? signThis(owner: owner) : "\(owner)’s computer may be asleep or offline. Try again in a moment, or let \(owner) know."
     }
+    /// `cantReachDetail(sharedBy:lockedOut:)` for `app`: one someone shared, stored with no name
+    /// for them, names no one, asleep or locked out.
+    static func cantReachDetail(for app: WebApp, lockedOut: Bool = false) -> String {
+        guard app.isShared else { return cantReachDetail(sharedBy: nil, lockedOut: lockedOut) }
+        guard let owner = app.sharedBy else { return "Its computer may be asleep or offline. Try again in a moment." }
+        return cantReachDetail(sharedBy: owner, lockedOut: lockedOut)
+    }
     /// The owner's node is locked out (`TailnetStatus.isLockedOut`): `NodeState.summary` and the
     /// fix for it.
     static let lockedOut = "Locked Out by Tailnet Lock"

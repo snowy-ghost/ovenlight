@@ -170,6 +170,10 @@ object Acknowledgements {
     /** A paragraph's lines, each with the spaces that indent it, so a line too long for the screen wraps under its own text. */
     fun lines(paragraph: String): List<Pair<Int, String>> = paragraph.lines().map { line -> line.takeWhile { it == ' ' }.length.let { it to line.drop(it) } }
 
+    /** What TalkBack reads at a time: a list (a line, then only indented ones under it) line by line, any other paragraph whole. */
+    fun stops(paragraph: String): List<List<Pair<Int, String>>> =
+        lines(paragraph).let { lines -> if (lines.size > 1 && lines[0].first == 0 && lines.drop(1).all { it.first > 0 }) lines.map(::listOf) else listOf(lines) }
+
     /**
      * A line with no spaces, such as a library's "group:artifact:version" or a URL, kept whole
      * where it fits, and otherwise broken only after a colon: a zero-width space after each `:`,

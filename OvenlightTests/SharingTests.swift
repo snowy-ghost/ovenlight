@@ -1613,6 +1613,43 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(GuestNotice.joinFailed(.expired, invite: invite, screenShown: true))
     }
 
+    /// Two shares ending together are each said: the second waits for the first to be answered.
+    @MainActor
+    func testTwoSharesEndingTogetherAreEachSaid() async throws {
+        let guests = GuestManager.shared, registry = try XCTUnwrap(guests.registry), launcher = guests.router
+        // Under a sheet, so both notices wait for it to close, as with an app open.
+        let router = Router()
+        router.present(.settings)
+        router.sheetAppeared()
+        guests.router = router
+        addTeardownBlock { @MainActor in
+            // The shared manager's queue goes empty, so a failure partway leaves no notice for later tests.
+            router.sheet = nil
+            router.sheetDismissed()
+            repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil
+            guests.router = launcher
+        }
+        let riley = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.tailabc123.ts.net", slug: "echo-board",
+                                                     membershipID: UUID().uuidString, sharedBy: "Riley"))
+        let kim = try XCTUnwrap(registry.addShared(name: "Notes", host: "notes.tail0000.ts.net", slug: "notes",
+                                                   membershipID: UUID().uuidString, sharedBy: "Kim"))
+        // Each is told once its removal is done, in whichever order they finish.
+        let first = guests.accessEnded(for: [riley]), second = guests.accessEnded(for: [kim])
+        await first?.value
+        await second?.value
+        router.sheet = nil
+        router.sheetDismissed()
+        var said = [guests.notice?.message]
+        guests.notice = nil
+        guests.showWaitingNotice()
+        said.append(guests.notice?.message)
+        XCTAssertEqual(Set(said), [ConnectionCopy.noLongerShared(apps: ["Echo Board"], owner: "Riley"),
+                                   ConnectionCopy.noLongerShared(apps: ["Notes"], owner: "Kim")], "the second replaced the first")
+        guests.notice = nil
+        guests.showWaitingNotice()
+        XCTAssertNil(guests.notice)
+    }
+
     /// With no network, a join fails at once rather than after its 45 s wait, and keeps the
     /// invite for Try Again and the next return to Ovenlight.
     @MainActor
@@ -1897,6 +1934,26 @@ final class GuestCleanupTests: XCTestCase {
                        .failed(ConnectionCopy.stuck))
         XCTAssertEqual(NodeActionOverlay.action(for: .failed("Ovenlight lost its connection."), app: own, ownerEnabled: true),
                        .failed("Ovenlight lost its connection."))
+    }
+
+    /// With owner mode off and no sign-in, as after Stop Using My Own Computers, one of the owner's
+    /// apps asks for the sign-in: a name on a tailnet goes through the owner's node, and any other
+    /// name, refused, takes the owner's node's screen. Only on a tailnet known is it on another account.
+    func testAnOwnersAppBeforeTheirSignInAsksForIt() {
+        let owner = "owner"
+        let onTailnet = app("coach.tailabc123.ts.net", in: nil)
+        XCTAssertEqual(Routing.node(for: onTailnet, owner: owner, ownerSuffix: nil) { _ in "guest" }, owner)
+        let elsewhere = app("house-guide.example.internal", in: nil)
+        XCTAssertNil(Routing.node(for: elsewhere, owner: owner, ownerSuffix: nil) { _ in "guest" }, "refused")
+        XCTAssertEqual(Routing.route(host: "house-guide.example.internal", ownerSuffix: nil), .refused)
+        XCTAssertEqual(NodeActionOverlay.coverNode(nil, owner: owner, app: elsewhere, refused: true, ownerSuffix: nil), owner)
+        XCTAssertEqual(NodeActionOverlay.action(for: .idle, app: elsewhere, ownerEnabled: false), .signIn)
+        XCTAssertNil(NodeActionOverlay.coverNode(nil, owner: owner, app: elsewhere, refused: true, ownerSuffix: "tailabc123.ts.net"),
+                     "on another account")
+        var shared = app("echo.tailabc123.ts.net", in: "a")
+        shared.sharedBy = "Riley"
+        XCTAssertNil(NodeActionOverlay.coverNode(nil, owner: owner, app: shared, refused: true, ownerSuffix: nil), "a guest's")
+        XCTAssertEqual(NodeActionOverlay.coverNode("guest", owner: owner, app: onTailnet, refused: false, ownerSuffix: nil), "guest", "its own")
     }
 
     /// A live page that loaded gets the node's screen for sign-in, approval and a stuck node, as
@@ -2782,7 +2839,7 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.feedbackTooMany, ConnectionCopy.feedbackNetwork, ConnectionCopy.feedbackOffline,
             ConnectionCopy.reportProblem, ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveTitle("Riley"),
             ConnectionCopy.leaveDetail("Riley"), ConnectionCopy.removeSharedDetail("Riley"),
-            AppAddress.signInFirst, AppAddress.notYourComputer,
+            AppAddress.signInFirst, AppAddress.stillConnecting, AppAddress.notYourComputer,
             ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart, ConnectionCopy.stuck,
             ConnectionCopy.connecting(to: "Echo"), ConnectionCopy.cantReach("Echo"),
             ConnectionCopy.cantReachDetail(sharedBy: nil), ConnectionCopy.cantReachDetail(sharedBy: "Riley"),
@@ -2821,6 +2878,21 @@ final class GuestCopyTests: XCTestCase {
         node.pretend(status: nil)
         XCTAssertEqual(WebCoordinator(app: own, node: node).cantReachDetail, asleep, "signed, or stopped")
         XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, rileysAsleep, "signed, or stopped")
+    }
+
+    /// An app someone shared, stored with no name for them, names no one: asleep or locked out,
+    /// and never in the owner's words.
+    @MainActor
+    func testASharedAppWithNoOwnersNameSaysItsComputer() {
+        let itsAsleep = "Its computer may be asleep or offline. Try again in a moment."
+        var shared = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        shared.membershipID = "m1"
+        let node = MembershipNode(id: "locked-out-test") { nil }
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}"#.utf8)))
+        XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, itsAsleep, "locked out")
+        XCTAssertEqual(WebCoordinator(app: shared, node: nil).cantReachDetail, itsAsleep)
+        node.pretend(status: nil)
+        XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, itsAsleep, "signed, or stopped")
     }
 
     /// A trial server's join sheet, the holder's and a friend's, within what the mark may

@@ -81,6 +81,8 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -120,6 +122,13 @@ data class OwnerSettings(
     val connectedAs: String?
         get() = account?.takeIf { state == NodeState.Ready && !lockedOut }?.let { it.displayName.ifEmpty { it.loginName } }
     val summary: String get() = state.summary(lockedOut)
+
+    companion object {
+        /** As Settings shows the owner's node: its [state], and its account, tailnet and lock from its last [status]. */
+        fun of(state: NodeState, status: TailnetStatus?, hasNoAccount: Boolean = false, deviceName: String = "", hasFoundApps: Boolean = false) = OwnerSettings(
+            state, status?.account, status?.tailnet?.name?.takeIf { it.isNotEmpty() }, hasNoAccount, deviceName, hasFoundApps, lockedOut = status?.isLockedOut == true,
+        )
+    }
 }
 
 /** What Settings shows and what its rows do, so tests can drive it without an [AppModel]. */
@@ -185,14 +194,12 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
             }
             SharedOwner(membership.id, membership.ownerName, apps.filter { it.membershipID == membership.id }.map { it.name }, joining)
         },
-        owner = if (!ownerEnabled) null else OwnerSettings(
-            state = nodeState,
-            account = status?.account,
-            tailnet = status?.tailnet?.name?.takeIf { it.isNotEmpty() },
+        owner = if (!ownerEnabled) null else OwnerSettings.of(
+            nodeState,
+            status,
             hasNoAccount = nodes.ownerHasNoAccount,
             deviceName = nodes.deviceName,
             hasFoundApps = apps.any { !it.isShared && it.discovered },
-            lockedOut = status?.isLockedOut == true,
         ),
         version = version,
         setLockAfter = { seconds ->
@@ -282,7 +289,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                 row { shape ->
                     SettingsRow(
                         shape, stringResource(R.string.settings_require_screen_lock), icon = R.drawable.ic_lock,
-                        supporting = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
+                        value = lockDelays.firstOrNull { it.seconds == state.lockAfterSeconds }?.let { stringResource(it.label) },
                         onClick = { choosingDelay = true },
                     )
                 }
@@ -460,14 +467,16 @@ private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () ->
                     } else {
                         // Each line its own paragraph, indented by its spaces, so a line too long for the
                         // screen wraps under its own text. A paragraph style starts a new line by itself.
-                        val text = remember(paragraph, space) {
-                            buildAnnotatedString {
-                                for ((indent, line) in Acknowledgements.lines(paragraph)) {
-                                    withStyle(ParagraphStyle(textIndent = TextIndent(space * indent, space * indent))) { append(Acknowledgements.unbroken(line)) }
+                        val texts = remember(paragraph, space) {
+                            Acknowledgements.stops(paragraph).map { lines ->
+                                buildAnnotatedString {
+                                    for ((indent, line) in lines) {
+                                        withStyle(ParagraphStyle(textIndent = TextIndent(space * indent, space * indent))) { append(Acknowledgements.unbroken(line)) }
+                                    }
                                 }
                             }
                         }
-                        Text(text, style = style, modifier = Modifier.padding(horizontal = 16.dp))
+                        Column(Modifier.padding(horizontal = 16.dp)) { for (text in texts) Text(text, style = style) }
                     }
                 }
             }
@@ -631,6 +640,8 @@ internal fun SettingsRow(
     shape: Shape,
     headline: String,
     supporting: String? = null,
+    /** The row's choice, shown under [headline] and read as its state, so its name is [headline] alone. */
+    value: String? = null,
     @DrawableRes icon: Int? = null,
     color: Color = Color.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
@@ -654,8 +665,8 @@ internal fun SettingsRow(
     }
     ListItem(
         headlineContent = { Text(headline, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis) },
-        modifier = Modifier.clip(shape).then(action),
-        supportingContent = supporting?.let { { Text(it) } },
+        modifier = Modifier.clip(shape).then(action).then(if (value != null) Modifier.semantics { stateDescription = value } else Modifier),
+        supportingContent = value?.let { { Text(it, Modifier.clearAndSetSemantics {}) } } ?: supporting?.let { { Text(it) } },
         leadingContent = leading,
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = LocalOvenColors.current.groupedRow, leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant),

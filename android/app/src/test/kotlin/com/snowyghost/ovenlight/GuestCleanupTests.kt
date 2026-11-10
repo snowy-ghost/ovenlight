@@ -385,6 +385,25 @@ class GuestCleanupTests {
         assertEquals(NodeActionOverlay.Action.OwnerApproval, NodeActionOverlay.action(NodeState.AwaitingApproval, own, ownerEnabled = true))
     }
 
+    /**
+     * With owner mode off and no sign-in, as after Stop using my own computers, one of the owner's
+     * apps asks for the sign-in: a name on a tailnet goes through the owner's node, and any other
+     * name, refused, takes the owner's node's screen. Only on a tailnet known is it on another account.
+     */
+    @Test
+    fun testAnOwnersAppBeforeTheirSignInAsksForIt() {
+        val owner = "owner"
+        val onTailnet = app("coach.tailabc123.ts.net", null)
+        assertEquals(owner, Routing.node(onTailnet, owner, ownerSuffix = null) { "guest" })
+        val elsewhere = app("house-guide.example.internal", null)
+        assertNull("refused", Routing.node(elsewhere, owner, ownerSuffix = null) { "guest" })
+        assertEquals(owner, NodeActionOverlay.coverNode(null, owner, elsewhere, refused = true, ownerSuffix = null))
+        assertEquals(NodeActionOverlay.Action.SignIn, NodeActionOverlay.action(NodeState.Idle, elsewhere, ownerEnabled = false))
+        assertNull("on another account", NodeActionOverlay.coverNode(null, owner, elsewhere, refused = true, ownerSuffix = "tailabc123.ts.net"))
+        assertNull("a guest's", NodeActionOverlay.coverNode(null, owner, app("echo.tailabc123.ts.net", "a").copy(sharedBy = "Riley"), refused = true, ownerSuffix = null))
+        assertEquals("its own", "guest", NodeActionOverlay.coverNode("guest", owner, onTailnet, refused = false, ownerSuffix = null))
+    }
+
     /** Over a copy, sign-in, approval and a stuck node still show; another failure doesn't, since the copy says the computer is away and its Try again restarts the node. */
     @Test
     fun testSignInAndApprovalShowOverACopy() {

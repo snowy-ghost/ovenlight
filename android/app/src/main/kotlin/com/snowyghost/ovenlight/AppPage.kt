@@ -866,7 +866,7 @@ class AppPage(
                         gateJob = scope.launch {
                             if (showCopy(lookingForLive = false)) return@launch
                             loadFailure = AppLoadGate.loadFailure(code, description)
-                            error.value = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
+                            error.value = cantReachDetail(app, node)
                         }
                         return
                     }
@@ -888,7 +888,7 @@ class AppPage(
             scope.launch {
                 if (!withContext(NonCancellable) { leaveCopy() }) return@launch
                 loadFailure = AppLoadGate.loadFailure(code, description)
-                error.value = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
+                error.value = cantReachDetail(app, node)
             }
             return
         }
@@ -907,7 +907,7 @@ class AppPage(
             scope.launch {
                 if (showCopy(lookingForLive = false)) return@launch
                 loadFailure = AppLoadGate.loadFailure(code, description)
-                error.value = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
+                error.value = cantReachDetail(app, node)
             }
             return
         }
@@ -1504,6 +1504,9 @@ class AppPage(
 
     companion object {
         private const val MAX_FAILED_LOADS = 2
+
+        /** Can't Reach's words for [app], which on a node Tailnet Lock keeps out say how to let it in. */
+        fun cantReachDetail(app: WebApp, node: MembershipNode?) = ConnectionCopy.cantReachDetail(app, lockedOut = node?.isLockedOut == true)
 
         /** Lost loads this close to the page's coming back count together (see [failed]). */
         private val lossesTogether = 60.seconds

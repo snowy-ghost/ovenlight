@@ -19,7 +19,7 @@ class GuestCopyTests {
             ConnectionCopy.feedbackTooMany, ConnectionCopy.feedbackNetwork, ConnectionCopy.feedbackOffline,
             ConnectionCopy.reportProblem, ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveTitle("Riley"),
             ConnectionCopy.leaveDetail("Riley"), ConnectionCopy.removeSharedDetail("Riley"),
-            AppAddress.signInFirst, AppAddress.notYourComputer,
+            AppAddress.signInFirst, AppAddress.stillConnecting, AppAddress.notYourComputer,
             ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart, ConnectionCopy.stuck,
             ConnectionCopy.connecting(to = "Echo"), ConnectionCopy.cantReach("Echo"),
             ConnectionCopy.cantReachDetail(owner = null), ConnectionCopy.cantReachDetail(owner = "Riley"),

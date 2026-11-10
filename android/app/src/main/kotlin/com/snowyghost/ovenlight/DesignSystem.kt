@@ -114,6 +114,8 @@ data class OvenColors(
     val groupedRow: Color,
     val pageBackground: Color,
     val success: Color,
+    /** Text links drawn straight on the lamp's light, 4.5:1 or more on the light behind the welcome's links. */
+    val overLightLink: Color,
 )
 
 internal val lightOven = OvenColors(
@@ -125,6 +127,7 @@ internal val lightOven = OvenColors(
     groupedRow = Color(0xFFFFFFFF),
     pageBackground = Color(0xFFFFFFFF),
     success = Color(0xFF2E7D32),
+    overLightLink = Color(0xFF9A3A0B),
 )
 
 private val darkOven = OvenColors(
@@ -136,6 +139,7 @@ private val darkOven = OvenColors(
     groupedRow = Color(0xFF2C2119),
     pageBackground = Color(0xFF000000),
     success = Color(0xFF81C995),
+    overLightLink = Color(0xFFFFA66B),
 )
 
 /** The ember when the system's contrast setting is medium or high. */

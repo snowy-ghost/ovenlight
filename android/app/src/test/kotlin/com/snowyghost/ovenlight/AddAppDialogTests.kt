@@ -73,10 +73,14 @@ class AddAppDialogTests {
         composeRule.onNodeWithText("Approve this phone").performClick()
         assertEquals(listOf(RootSheet.Login(signIn), RootSheet.Approve), presented)
 
-        // Connecting: nothing to do but wait.
+        // Connecting: nothing to do but wait, and once the owner's tailnet is seen, the field.
         ownerState = NodeState.Connecting
-        inEveryLook(AppAddress.signInFirst, "Cancel")
+        inEveryLook(AppAddress.stillConnecting, "Cancel")
         composeRule.onNodeWithText("Approve this phone").assertDoesNotExist()
+        ownerSuffix = "tailabc123.ts.net"
+        ownerState = NodeState.Ready
+        inEveryLook("Address", "my-app.tailabc123.ts.net", "Cancel")
+        composeRule.onNodeWithText(AppAddress.stillConnecting).assertDoesNotExist()
     }
 
     @Test

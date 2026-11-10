@@ -464,5 +464,11 @@ enum AppAddress {
 
     // Guests can open Add App too, so none of this names the network underneath.
     static let signInFirst = "Add App opens apps on your own computers. Connect to them first, then add an app by its address."
+    static let stillConnecting = "Add App opens apps on your own computers. Ovenlight is still connecting to them, and you can add an app here once it’s connected."
+
+    /// What Add App says before the owner’s tailnet is seen: to wait while their computers connect, else to connect.
+    static func beforeConnected(ownerEnabled: Bool, state: NodeState) -> String {
+        ownerEnabled && state.isBusy ? stillConnecting : signInFirst
+    }
     static let notYourComputer = "Ovenlight opens apps on your own computers. Publish this app with the Ovenlight connector, or ask its owner for an invite."
 }

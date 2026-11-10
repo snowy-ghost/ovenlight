@@ -104,8 +104,8 @@ data class LauncherState(
     val ownerEnabled: Boolean = false,
     /** The owner's node, Idle while Ovenlight isn't set up for their own computers. */
     val ownerState: NodeState = NodeState.Idle,
-    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
-    val ownerLockedOut: Boolean = false,
+    /** The owner's node's last status, null before it runs. */
+    val ownerStatus: TailnetStatus? = null,
     /** This phone as the owner's tailnet lists it, for the approval card. */
     val deviceName: String = "",
     /** The owner was connected before and didn't sign out, so a sign-in card means theirs ended. */
@@ -157,7 +157,15 @@ data class LauncherState(
     /** People & Sharing, for an owner who is connected and whose connectors Ovenlight found. */
     val showsSharing: Boolean get() = ownerEnabled && ownerState == NodeState.Ready && apps.any { !it.isShared && it.discovered }
 
+    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
+    val ownerLockedOut: Boolean get() = ownerStatus?.isLockedOut == true
+
     val pendingInvites: List<InviteLink> get() = memberships.flatMap { m -> m.pendingClaims.map { it.invite } }
+
+    companion object {
+        /** [covered]: under a screen or an open app, as the iPhone's sheets and app keep its launcher unsaid (`LauncherView.statusSaid`). */
+        fun covered(sheet: RootSheet?, openApp: WebApp?): Boolean = sheet?.isScreen == true || openApp != null
+    }
 }
 
 /** The home screen of apps (LauncherView.swift), from the model. */
@@ -205,7 +213,7 @@ fun LauncherView(model: AppModel) {
             ownerEnabled = ownerEnabled,
             // The owner's own connection only once they set Ovenlight up for their computers.
             ownerState = if (ownerEnabled || ownerState.isStuck) ownerState else NodeState.Idle,
-            ownerLockedOut = ownerStatus?.isLockedOut == true,
+            ownerStatus = ownerStatus,
             deviceName = NodeManager.deviceName(ownerStatus, nodes.hostName),
             signedInBefore = nodes.owner.magicDNSSuffixSeen != null,
             phoneOffline = !online,
@@ -214,7 +222,7 @@ fun LauncherView(model: AppModel) {
             offline = offline,
             copies = copies,
             iconRevisions = iconRevisions,
-            covered = sheet?.isScreen == true || openApp != null,
+            covered = LauncherState.covered(sheet, openApp),
             icon = { IconDecoder.load(registry.iconFile(it)) },
             lock = model.lock::lock,
             present = model.router::present,
@@ -428,9 +436,10 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
     // A message takes the lines it needs.
     val block = Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh)
     val text = MaterialTheme.typography.labelLarge
-    // TalkBack reads it out as it comes and changes, as it does a sharing error.
+    // A failure is said as it shows, as a sharing error is. Connecting, offline and locked out stay
+    // quiet, as on the iPhone.
     AnimatedContent(
-        shown, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
+        shown, Modifier.semantics { if (state is NodeState.Failed) liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
     ) { current ->
         when (current) {
             null -> Unit
@@ -589,10 +598,8 @@ private fun ColumnScope.AppMenu(
     val plan = AppMenuPlan.plan(app, admin = info?.let { (machine, admin) -> admin to machine.guests }, apps = state.apps)
     Column(Modifier.widthIn(max = 280.dp).padding(horizontal = 12.dp, vertical = 8.dp).semantics(mergeDescendants = true) { heading() }) {
         Text(app.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(
-            app.sharedBy?.let(ConnectionCopy::sharedBy) ?: app.host, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        // Whole at any text size: the address or owner is what tells two apps of one name apart.
+        Text(app.sharedBy?.let(ConnectionCopy::sharedBy) ?: app.host, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     state.addToHomeScreen?.let { pin ->
         AppMenuItem(close, stringResource(R.string.launcher_add_to_home_screen), R.drawable.ic_add_to_home_screen) { pin(app) }
@@ -729,7 +736,7 @@ fun AddAppDialog(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.launcher_add_app)) },
         text = {
-            if (ownerSuffix == null) return@AlertDialog DialogText(AppAddress.signInFirst)
+            if (ownerSuffix == null) return@AlertDialog DialogText(AppAddress.beforeConnected(ownerEnabled, ownerState))
             val warning = when {
                 text.trimmingWhitespace().lowercase().startsWith("http://") -> stringResource(R.string.add_app_insecure)
                 refused == text -> AppAddress.notYourComputer
