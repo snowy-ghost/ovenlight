@@ -396,11 +396,11 @@ tailnet policy grants the `cache-network-maps` node attribute, which Tailscale e
 on request. Until Tailscale's servers answer (in moments, or for as long as they can't be
 reached), such a node still lets in a guest whose device you deleted in the admin console,
 or whose tag or access you took away there, while the computer was asleep or off. Removing
-a guest in Ovenlight isn't affected. Connector 1.2.0 never starts on a saved map.
+a guest in Ovenlight isn't affected. Connector 1.1.5 never starts on a saved map.
 
 Connector 1.1.4 and earlier run Tailscale's peer API server on each app's node. Through
 it, a guest's device could have the node look up names on your computer's own networks,
-such as your router's DNS or a company's. It reached no app and no data. Connector 1.2.0
+such as your router's DNS or a company's. It reached no app and no data. Connector 1.1.5
 builds Tailscale without that server, as the phones do ([On the phone](#on-the-phone)).
 
 ## The proxy
@@ -721,7 +721,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   an upload's unguessable URL, unless the app's own answers to the person invited name it.
   A leaked link opens the starter until the invite is claimed or canceled, as it can
   already join, since either empties it in the same round. If an update's trial fails and
-  connector 1.1.4 or earlier goes back, a claim or cancel made under that version empties
+  connector 1.1.5 or earlier goes back, a claim or cancel made under that version empties
   the starter when the update is tried again the next night, even if that trial fails too.
   Past the invite's expiry Ovenlight no longer opens it, but other software holding the
   link still can, until the owner's computer next reaches the relay or the name's hold
