@@ -42,9 +42,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -614,6 +617,12 @@ private fun InviteScannerView(found: (String) -> Unit, cancel: () -> Unit) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             if (permitted && !unavailable) {
                 CameraScanner(found, unavailable = { unavailable = true })
+                // A shade under the status bar, so its light icons read over a bright scene.
+                val shade = Color.Black.copy(alpha = 0.6f)
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(shade))
+                    Box(Modifier.fillMaxWidth().height(16.dp).background(Brush.verticalGradient(listOf(shade, Color.Transparent))))
+                }
             } else {
                 Column(
                     Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
