@@ -995,6 +995,8 @@ func TestMailboxScenarios(t *testing.T) {
 			kimPhone.want = mailbox.KindRemoved
 			if got := s.manifest(kimPhone); got.Kind != mailbox.KindRemoved {
 				t.Fatalf("after Kim was removed: %+v", got)
+			} else if string(got.Whoami) != "null" {
+				t.Errorf("Kim's removed names %s, want no one (null)", got.Whoami)
 			}
 		}},
 		{"1 unpublished", func(t *testing.T, s *scene) {
@@ -2110,14 +2112,15 @@ func TestMailboxScenarios(t *testing.T) {
 		{"14 a start page refused", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
-			s.guest("coach", "Sam", samDev)
+			sam := s.guest("coach", "Sam", samDev)
 			tablet := s.phone("coach", samDev, "Sam", "b2", true)
 			s.round(0)
 			a := s.apps["coach"]
 			a.mu.Lock()
 			a.refuses = "Sam"
 			a.mu.Unlock()
-			// Refused 10 minutes apart, the start page ends the copy.
+			// Refused 10 minutes apart, the start page ends the copy. The round whose build
+			// found it so owes the off then (decide), naming Sam as the copy did.
 			for range 2 {
 				s.write("coach")
 				s.round(mailboxPace)
@@ -2125,6 +2128,8 @@ func TestMailboxScenarios(t *testing.T) {
 			tablet.want = mailbox.KindOff
 			if got := s.manifest(tablet); got.Kind != mailbox.KindOff {
 				t.Fatalf("after the start page was refused: %+v", got)
+			} else if whoamiAs(got) != "guest:"+sam {
+				t.Errorf("the off after the start page was refused names %q, want Sam", whoamiAs(got))
 			}
 		}},
 		{"14 a starter's start page refused", func(t *testing.T, s *scene) {
@@ -11362,22 +11367,35 @@ func TestMailboxOffNamesTheCopysPerson(t *testing.T) {
 	}
 }
 
+// A move to someone else: the slot holding Sam's copy, as someone the phone no longer
+// reaches the app as, owes an off naming the person it reaches it as now, Annie.
+func TestMailboxMovedPhonesOffNamesItsNewPerson(t *testing.T) {
+	s, _, annie, old := moveRenameScene(t)
+	if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Minute)
+	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+annie {
+		t.Errorf("a round after the move, Sam's phone's slot holds %s naming %q, want an off naming Annie", man.Kind, whoamiAs(man))
+	}
+}
+
 // Keep Warm off, then a move: the off that landed naming Sam goes again naming Annie, as
 // what it names is in its sum, so a phone that refused the first for its made, and still
 // holds Sam's copy, wipes it whatever the clocks say.
 func TestMailboxOffGoesAgainNamingTheMovedPhonesPerson(t *testing.T) {
-	s, sam, annie, old := moveRenameScene(t)
+	s, _, annie, old := moveRenameScene(t)
 	s.keepWarm("coach", keepWarmOff)
 	s.live(10 * time.Minute)
 	first := s.manifest(old.p)
-	if first.Kind != mailbox.KindOff || whoamiAs(first) != "guest:"+sam {
-		t.Fatalf("with Keep Warm off, Sam's slot holds %s naming %q, want off naming Sam", first.Kind, whoamiAs(first))
+	if first.Kind != mailbox.KindOff {
+		t.Fatalf("setup: with Keep Warm off, Sam's slot holds %s, want an off", first.Kind)
 	}
 	if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
 		t.Fatal(err)
 	}
 	s.round(time.Minute)
-	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+annie || man.Seq <= first.Seq {
-		t.Errorf("a round after the move, Sam's phone's slot holds %s naming %q at seq %d, want a new off naming Annie after %d", man.Kind, whoamiAs(man), man.Seq, first.Seq)
+	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || man.Seq <= first.Seq || whoamiAs(man) != "guest:"+annie {
+		t.Errorf("a round after the move, Sam's phone's slot holds %s at seq %d naming %q, want the off again after %d, naming Annie where the first named %q", man.Kind, man.Seq, whoamiAs(man), first.Seq, whoamiAs(first))
 	}
 }
