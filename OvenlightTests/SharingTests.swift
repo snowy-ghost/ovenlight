@@ -1622,7 +1622,13 @@ final class GuestCleanupTests: XCTestCase {
         router.present(.settings)
         router.sheetAppeared()
         guests.router = router
-        addTeardownBlock { @MainActor in (guests.router, guests.notice) = (launcher, nil) }
+        addTeardownBlock { @MainActor in
+            // The shared manager's queue goes empty, so a failure partway leaves no notice for later tests.
+            router.sheet = nil
+            router.sheetDismissed()
+            repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil
+            guests.router = launcher
+        }
         let riley = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.tailabc123.ts.net", slug: "echo-board",
                                                      membershipID: UUID().uuidString, sharedBy: "Riley"))
         let kim = try XCTUnwrap(registry.addShared(name: "Notes", host: "notes.tail0000.ts.net", slug: "notes",
