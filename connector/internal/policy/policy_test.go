@@ -360,12 +360,35 @@ func TestRefusalExplainsAndSuggests(t *testing.T) {
 	}
 	for _, want := range []string{
 		"tagged devices (ci, nas)", "subnet routes (advertised by nas)", "exit nodes (exit)",
-		`source: replace "*" with ["autogroup:member", "autogroup:shared", "tag:ci", "tag:server"]`,
+		`source: replace "*" with ["autogroup:member", "autogroup:shared", "tag:ci", "tag:server", "10.0.0.0/24"]`,
 		`destination: ["autogroup:member:*", "tag:ci:*", "tag:server:*", "10.0.0.0/24:*", "autogroup:internet:*"]`,
 		"ovenlight command again",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal doesn't mention %q:\n%s", want, err)
+		}
+	}
+}
+
+// As a source, "*" also covered traffic from approved subnets, so the hand edit's source
+// keeps a subnet route as its destination does. Following it, in grants or in acls, lets
+// the plan go ahead with nothing to narrow and no rule that lets your devices see guests.
+func TestFollowingTheSuggestionKeepsSubnets(t *testing.T) {
+	devices := with(Device{Name: "nas", Routes: []string{"192.168.1.0/24"}})
+	edit := regexp.MustCompile(`source: replace "\*" with (\[.*\])\n    destination: (\[.*\])\n`)
+	for in, rule := range map[string]string{
+		`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`:        `{"grants": [{"src": %s, "dst": %s, "ip": ["*"]}]}`,
+		`{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`: `{"acls": [{"action": "accept", "src": %s, "dst": %s}]}`,
+	} {
+		_, _, _, err := Plan([]byte(in), devices, caseConfig(oneApp, nil))
+		m := edit.FindStringSubmatch(fmt.Sprint(err))
+		if m == nil || m[1] != `["autogroup:member", "autogroup:shared", "192.168.1.0/24"]` {
+			t.Errorf("%s: err = %v", in, err)
+			continue
+		}
+		_, _, report, err := Plan(fmt.Appendf(nil, rule, m[1], m[2]), devices, caseConfig(oneApp, nil))
+		if err != nil || slices.ContainsFunc(report.Changes, func(c string) bool { return strings.HasPrefix(c, "Narrow ") }) || len(report.Exposed) > 0 {
+			t.Errorf("%s after the edit: err = %v, changes %v, exposed %v", in, err, report.Changes, report.Exposed)
 		}
 	}
 }

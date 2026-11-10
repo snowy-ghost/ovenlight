@@ -44,8 +44,8 @@ const (
 	// the owner shares devices with from other tailnets, who reach only the devices
 	// shared with them. Neither covers a tagged device, so no guest. Tailscale allows
 	// member as a src and as a dst, and shared as a src only: see the autogroups table
-	// in https://tailscale.com/kb/1337/policy-syntax#autogroups and the dst selectors
-	// in https://tailscale.com/kb/1538/grants-syntax.
+	// in https://tailscale.com/kb/1337/policy-syntax#autogroups and the source and
+	// destination selectors in https://tailscale.com/kb/1538/grants-syntax.
 	member = "autogroup:member"
 	shared = "autogroup:shared"
 )
@@ -1395,7 +1395,8 @@ func suggestion(d *doc, devices []Device, narrows []narrowing, rules bool) strin
 		if n.allowAll && !n.blocked {
 			continue
 		}
-		src := append([]string{member, shared}, tags...)
+		// As a source, "*" also covered traffic from approved subnets.
+		src := slices.Concat([]string{member, shared}, tags, subnets)
 		fmt.Fprintf(&b, "  In the admin console (Access controls), change %s:\n    source: replace \"*\" with %s\n", n.r.label(), quoteList(src))
 		if n.allowAll {
 			dst := slices.Concat([]string{member}, tags, subnets)

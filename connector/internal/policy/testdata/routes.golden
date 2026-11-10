@@ -4,7 +4,7 @@ Ovenlight won't change this policy on its own:
 
 Suggested manual edit:
   In the admin console (Access controls), change grants rule 1:
-    source: replace "*" with ["autogroup:member", "autogroup:shared"]
+    source: replace "*" with ["autogroup:member", "autogroup:shared", "192.168.1.0/24"]
     destination: ["autogroup:member", "192.168.1.0/24"]
   so your own devices, tagged devices, routes and the people you share devices with keep their access, while guest devices get none.
   If a rule above lets guest devices or unknown sources reach more, remove or narrow it.
