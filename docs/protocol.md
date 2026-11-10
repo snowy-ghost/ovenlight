@@ -395,22 +395,25 @@ Where the device goes depends on whether it is the only device its person has ev
   device takes the other person's ID, or a new one for someone new, and the old person's
   Keep Warm copies and recorded requests for the apps the device held are deleted, since
   they were made on it. Its feedback and notification registration move with it. With
-  Pilot Light the next mailbox round the relay takes, whatever the pace, wipes the copy
-  the phone holds, unless this computer lost its mailbox ledger since sending it
-  ([security.md](security.md#invites)). The phone fetches its new person's when it next
-  reaches this computer.
+  Pilot Light the next mailbox round the relay takes, whatever the pace or the clocks,
+  wipes the copy the phone holds, unless this computer lost its mailbox ledger since
+  sending it ([security.md](security.md#invites)). The phone fetches its new person's when
+  it next reaches this computer.
 
 Each guest phone keeps, for each app, the person ID its computer last took it for: the
 `userId` of the last `whoami` answer to reach it, a look's or an opening's. A copy never
 changes it, except that with none yet the first copy taken sets it. Only that person's
-copies come in or open. A `whoami` naming someone else closes any page showing the copy
-held, deletes it and fetches the new person's at once. A mailbox copy for anyone else is
-refused and deletes the copy held, since without the computer's clock a copy made before
-a move can't be told from one made after a move back. Its `seq` isn't spent, so it comes
-in if the phone's person later agrees. Within one person, a copy fetched directly
-replaces the one held, and a mailbox copy replaces it only under a higher `seq` and when
-it wasn't made before it. The person ID is kept outside the copies, so a relaunch,
-a 404 or an `off` leaves it, and it goes only with the app.
+copies come in or open. Each `off` names, as a copy's `whoami` does, the person the
+computer takes the phone for. One naming anyone else wipes the copy held, whatever its
+`made`, while one naming the phone's person is refused if it was made before that copy. A
+`whoami` naming someone else closes any page showing the copy held, deletes it and fetches
+the new person's at once. A mailbox copy for anyone else is refused and deletes the copy
+held, since without the computer's clock a copy made before a move can't be told from one
+made after a move back. Its `seq` isn't spent, so it comes in if the phone's person later
+agrees. Within one person, a copy fetched directly replaces the one held, and a mailbox
+copy replaces it only under a higher `seq` and when it wasn't made before it. The person
+ID is kept outside the copies, so a relaunch, a 404 or an `off` leaves it, and it goes
+only with the app.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still
