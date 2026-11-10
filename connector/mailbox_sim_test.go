@@ -2494,6 +2494,64 @@ func TestMailboxSimulatorOffAfterClockSetBack(t *testing.T) {
 	}
 }
 
+// A guest's copy lands while the relay's clock trails real time by 28 minutes, the
+// computer's clock goes back 5, and the phone moves on while it's away: to someone new
+// after another phone joined its person (seed 992624), or to one guest's person and then
+// another's within the pace. Each off made since is older than the copy the phone holds,
+// and names someone other than the person it holds it as, so the phone that reads its
+// slot wipes it (P1).
+func TestMailboxSimulatorMoveAfterClockSetBack(t *testing.T) {
+	for _, chain := range []bool{false, true} {
+		t.Run(map[bool]string{false: "joined, then to someone new", true: "to one guest, then another"}[chain], func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = -28 * time.Minute
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			g, other := m.guest(), m.guest()
+			var third *simPhone
+			if chain {
+				third = m.guest()
+			}
+			m.write("coach")
+			m.live(2 * time.Minute)
+			m.read(g)
+			was := m.heldOf(g).person
+			if was != m.personOf(g) {
+				t.Fatalf("setup: the guest's phone holds %q's copy, want %q's: %v", was, m.personOf(g), m.did)
+			}
+			m.note("clock set back")
+			m.mu.Lock()
+			m.back += 5 * time.Minute
+			m.mu.Unlock()
+			m.clock.step(-5 * time.Minute)
+			move := func(ref guestRef) {
+				t.Helper()
+				res, err := m.d.moveDevice(g.dev.DeviceID, ref)
+				if err != nil {
+					t.Fatal(err)
+				}
+				g.person, g.name = res.Person, res.To
+				m.live(time.Minute)
+			}
+			if chain {
+				move(guestRef{Person: other.person})
+				move(guestRef{Person: third.person})
+			} else {
+				if _, err := m.d.moveDevice(other.dev.DeviceID, guestRef{Person: g.person}); err != nil {
+					t.Fatal(err)
+				}
+				other.person = g.person
+				move(guestRef{To: "M362"})
+			}
+			m.read(g)
+			if h := m.heldOf(g); h.person != "" && h.person != m.personOf(g) {
+				t.Errorf("the phone moved to %s holds %s's copy, having refused its slot's off by %v (P1): %v", m.personOf(g), h.person, h.trail, m.did)
+			}
+		})
+	}
+}
+
 // A ledger lost while an app's node is down: the connector's rebuild finishes without
 // that node's slots, so an index may drop them or the bodies their copies name, but none
 // that a slot of a node that's up names (the index invariant). Once the node is back, its

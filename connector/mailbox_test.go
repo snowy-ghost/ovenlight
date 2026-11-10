@@ -11144,7 +11144,8 @@ func TestMailboxHoldInARepeatedPaceLastsToItsEnd(t *testing.T) {
 	}
 }
 
-// whoamiAs is the user ID a manifest's copy was built as, "" for a revocation.
+// whoamiAs is the user ID a manifest names: whom a copy was built as or an off is for, "" for
+// a removed.
 func whoamiAs(man mailbox.Manifest) string {
 	var who struct {
 		UserID string `json:"userId"`
@@ -11325,5 +11326,52 @@ func TestMailboxMoveDevicePokesTheMailbox(t *testing.T) {
 				t.Errorf("moving Sam's phone to %s left the poke's gen at %d", to, after)
 			}
 		})
+	}
+}
+
+// An off names the person its phone reaches the app as, exactly as the copy it takes back
+// named them in its whoami, for the owner's phone and a guest's, so both phones read the
+// two with one parse and compare it with whom the computer last took them for.
+func TestMailboxOffNamesTheCopysPerson(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	alex := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sam := s.phone("coach", samDev, "Sam", "b2", true)
+	s.live(time.Hour)
+	phones := map[string]*phone{"the owner's": alex, "Sam's": sam}
+	copied := map[string]string{}
+	for name, p := range phones {
+		if man := s.manifest(p); man.Kind != mailbox.KindCopy || whoamiAs(man) == "" {
+			t.Fatalf("setup: %s slot holds %s naming %q", name, man.Kind, whoamiAs(man))
+		} else {
+			copied[name] = whoamiAs(man)
+		}
+	}
+	s.keepWarm("coach", keepWarmOff)
+	s.live(10 * time.Minute)
+	for name, p := range phones {
+		if man := s.manifest(p); man.Kind != mailbox.KindOff || whoamiAs(man) != copied[name] {
+			t.Errorf("with Keep Warm off, %s slot holds %s naming %q, want off naming %q as its copy did", name, man.Kind, whoamiAs(man), copied[name])
+		}
+	}
+}
+
+// Keep Warm off, then a move: the off that landed naming Sam goes again naming Annie, as
+// what it names is in its sum, so a phone that refused the first for its made, and still
+// holds Sam's copy, wipes it whatever the clocks say.
+func TestMailboxOffGoesAgainNamingTheMovedPhonesPerson(t *testing.T) {
+	s, sam, annie, old := moveRenameScene(t)
+	s.keepWarm("coach", keepWarmOff)
+	s.live(10 * time.Minute)
+	first := s.manifest(old.p)
+	if first.Kind != mailbox.KindOff || whoamiAs(first) != "guest:"+sam {
+		t.Fatalf("with Keep Warm off, Sam's slot holds %s naming %q, want off naming Sam", first.Kind, whoamiAs(first))
+	}
+	if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Minute)
+	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+annie || man.Seq <= first.Seq {
+		t.Errorf("a round after the move, Sam's phone's slot holds %s naming %q at seq %d, want a new off naming Annie after %d", man.Kind, whoamiAs(man), man.Seq, first.Seq)
 	}
 }
