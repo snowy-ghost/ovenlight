@@ -1019,7 +1019,7 @@ struct PilotLightView: View {
                 // show its own. Those push Safari under this page's Back, a second way out whose
                 // Close shuts the whole sheet. These open in a sheet, as Settings opens the
                 // privacy policy.
-                Text(LocalizedStringKey(Self.policies))
+                Text(LocalizedStringKey("Renews until you cancel in Settings. " + Self.policies))
                     .font(.footnote)
                     .foregroundStyle(Color.secondaryText)
                     .multilineTextAlignment(.center)
@@ -1416,7 +1416,7 @@ struct PilotLightPitch: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label("While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.", systemImage: "moon.zzz")
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
-                Label("Ovenlight can notify you and the people you share an app with when your computer asks it to.", systemImage: "app.badge")
+                Label("Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
                 Label("Keeps Ovenlight open source.", systemImage: "heart")
             }
