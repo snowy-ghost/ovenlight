@@ -341,18 +341,21 @@ and not this phone, and their starter copies are built again for that person. Wh
 the phone takes another person's ID, its feedback moves with it, its notification
 registrations follow it, so the old person's notifications stop reaching it, and the old
 person's Keep Warm copies and recorded paths for its apps are deleted from this computer.
-With Pilot Light the next mailbox round wipes the copies it held as the old person,
-whatever the pace, unless this computer lost its mailbox ledger after sending them. Then
-the phone keeps them until the new person's copy reaches it, 30 days at most. In any
-case the phone deletes them as soon as it next reaches this computer at the app's saved
-address and learns it's someone else, even one on screen or while the app can't make the
-new person's. The phone keeps, for each app, the person this computer last took it for,
-and opens or takes only that person's copies: a mailbox copy for anyone else is refused
-and deletes the copy held, since a copy made before a move can't be told from one made
-after a move back. Its tags follow the new person's open invites. What it did inside an
-app as the old person stays in that app's own data, which Ovenlight can't reach. A phone
-can't be moved to someone you took off an app it holds, and one that joined through a
-review invite can't be moved at all.
+With Pilot Light the next mailbox round the relay takes wipes the copies it held as the
+old person, whatever the pace. The connector sends a wipe again until the relay takes
+it, every 5 minutes while the relay answers busy. Longer holds, after a refusal or once
+the day's room for revocations is spent, are under `GET /v1/pilot-light` in
+[protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
+ledger after sending the copies, the phone instead keeps them until the new person's
+copy reaches it, 30 days at most. In any case the phone deletes them as soon as it next
+reaches this computer at the app's saved address and learns it's someone else, even one
+on screen or while the app can't make the new person's. The phone keeps, for each app,
+the person this computer last took it for, and opens or takes only that person's copies:
+a mailbox copy for anyone else is refused and deletes the copy held, since a copy made
+before a move can't be told from one made after a move back. Its tags follow the new
+person's open invites. What it did inside an app as the old person stays in that app's
+own data, which Ovenlight can't reach. A phone can't be moved to someone you took off an
+app it holds, and one that joined through a review invite can't be moved at all.
 
 ## Revocation
 
