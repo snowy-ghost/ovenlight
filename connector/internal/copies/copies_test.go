@@ -1201,6 +1201,34 @@ func TestAMemberBackKeepsTheFileKeepCouldntRemove(t *testing.T) {
 	}
 }
 
+// A body goes only to a member who opened the app lately, as a copy does, even from a
+// store read back cold before any Keep. One who did still gets theirs.
+func TestABodyGoesOnlyToAMemberWhoOpenedLately(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, recipes)
+	opens(t, s, "sam", "/app.js", "")
+	sam, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.add(time.Hour)
+	opens(t, s, "lee", "/app.js", "")
+	lee, err := s.Build(t.Context(), "lee", host, nil, a.fetchAs("lee"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Flush()
+	c.add(requestTTL - 30*time.Minute)
+	again := newStore(s.dir)
+	again.Now = c.Now
+	if _, ok := again.Body("sam", sam.Entries[0].Body); ok {
+		t.Error("sam, who hasn't opened the app in 30 days, got a body of their copy")
+	}
+	if _, ok := again.Body("lee", lee.Entries[0].Body); !ok {
+		t.Error("lee, who opened the app lately, got no body of their copy")
+	}
+}
+
 func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	s, c := storeIn(t)
 	a := newApp(t, recipes)
