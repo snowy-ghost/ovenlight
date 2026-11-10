@@ -1,7 +1,6 @@
 // Package tsapi is the small part of Tailscale's API (v2) that sharing needs: the
-// policy file, devices and auth keys. It authenticates with an API
-// access token or an OAuth client (client-credentials flow) and never puts a secret in
-// an error or log line.
+// policy file, devices and auth keys. It authenticates with an API access token and
+// never puts it in an error or log line.
 package tsapi
 
 import (
@@ -16,7 +15,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -31,10 +29,6 @@ type Client struct {
 	tailnet string
 	http    *http.Client
 	creds   Credentials
-
-	mu       sync.Mutex
-	token    string // OAuth access token
-	tokenExp time.Time
 }
 
 // New returns a client for the credentials. hc may be nil.
@@ -107,47 +101,34 @@ func (c *Client) tailnetPath(rest string) string {
 	return "/api/v2/tailnet/" + url.PathEscape(c.tailnet) + rest
 }
 
-// do sends one request. With an OAuth client it fetches or refreshes the access token,
-// and retries once if the API says the cached one is no longer valid.
+// do sends one request.
 func (c *Client) do(ctx context.Context, method, path string, body []byte, header http.Header) (*http.Response, []byte, error) {
-	for attempt := 0; ; attempt++ {
-		auth, err := c.authorization(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		var rd io.Reader
-		if body != nil {
-			rd = bytes.NewReader(body)
-		}
-		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, rd)
-		if err != nil {
-			return nil, nil, err
-		}
-		for k, v := range header {
-			req.Header[k] = v
-		}
-		req.Header.Set("Authorization", auth)
-		req.Header.Set("User-Agent", "ovenlight-connector")
-		resp, err := c.http.Do(req)
-		if err != nil {
-			return nil, nil, fmt.Errorf("tailscale api: %s %s: %w", method, path, redactURLError(err))
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
-		resp.Body.Close()
-		if err != nil {
-			return nil, nil, fmt.Errorf("tailscale api: %s %s: reading the answer: %w", method, path, err)
-		}
-		if resp.StatusCode == http.StatusUnauthorized && c.creds.Type == TypeOAuth && attempt == 0 {
-			c.mu.Lock()
-			c.token = ""
-			c.mu.Unlock()
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return resp, data, &APIError{Method: method, Path: path, StatusCode: resp.StatusCode, Message: errorMessage(data)}
-		}
-		return resp, data, nil
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
 	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, rd)
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	req.Header.Set("Authorization", "Bearer "+c.creds.Token)
+	req.Header.Set("User-Agent", "ovenlight-connector")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("tailscale api: %s %s: %w", method, path, redactURLError(err))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	resp.Body.Close()
+	if err != nil {
+		return nil, nil, fmt.Errorf("tailscale api: %s %s: reading the answer: %w", method, path, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return resp, data, &APIError{Method: method, Path: path, StatusCode: resp.StatusCode, Message: errorMessage(data)}
+	}
+	return resp, data, nil
 }
 
 func errorMessage(data []byte) string {
@@ -172,46 +153,6 @@ func redactURLError(err error) error {
 		return ue.Err
 	}
 	return err
-}
-
-func (c *Client) authorization(ctx context.Context) (string, error) {
-	if c.creds.Type == TypeToken {
-		return "Bearer " + c.creds.Token, nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != "" && time.Now().Before(c.tokenExp) {
-		return "Bearer " + c.token, nil
-	}
-	form := url.Values{"client_id": {c.creds.ClientID}, "client_secret": {c.creds.ClientSecret}, "grant_type": {"client_credentials"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v2/oauth/token", strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("tailscale api: getting an OAuth token: %w", redactURLError(err))
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
-	if resp.StatusCode != http.StatusOK {
-		return "", &APIError{Method: http.MethodPost, Path: "/api/v2/oauth/token", StatusCode: resp.StatusCode, Message: errorMessage(data)}
-	}
-	var tok struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-	}
-	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
-		return "", errors.New("tailscale api: the OAuth token answer had no access token")
-	}
-	lifetime := time.Duration(tok.ExpiresIn) * time.Second
-	if lifetime <= 0 {
-		lifetime = time.Hour
-	}
-	c.token = tok.AccessToken
-	c.tokenExp = time.Now().Add(lifetime - min(lifetime/10, time.Minute)) // refresh a little early
-	return "Bearer " + c.token, nil
 }
 
 // ---------- policy ----------

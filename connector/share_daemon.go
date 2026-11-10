@@ -115,16 +115,15 @@ func (d *daemon) dropKey(api controlAPI, slug, id string) {
 }
 
 // mintOwnerKey makes an untagged key that logs a new unshared app node in as the
-// owner, so it needs no browser sign-in. It returns no key and no error when there is
-// nothing to try: only an API access token can make an untagged key (an OAuth client's
-// must be tagged). A key whose user isn't the owner is deleted, so another admin's
+// owner, so it needs no browser sign-in. It returns no key and no error when no
+// credential is stored. A key whose user isn't the owner is deleted, so another admin's
 // token can't take the node.
 func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if d.dev.Headscale != "" {
 		return tsapi.Key{}, nil
 	}
 	creds, err := tsapi.LoadCredentials(credentialsPath(d.configPath))
-	if errors.Is(err, tsapi.ErrNoCredentials) || (err == nil && creds.Type != tsapi.TypeToken) {
+	if errors.Is(err, tsapi.ErrNoCredentials) {
 		return tsapi.Key{}, nil
 	}
 	if err != nil {

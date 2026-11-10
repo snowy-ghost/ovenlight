@@ -24,13 +24,10 @@ import (
 type Fake struct {
 	Server *httptest.Server
 
-	Mu           sync.Mutex
-	Token        string // accepted API access token
-	ClientID     string // accepted OAuth client
-	ClientSecret string
-	TokenTTL     time.Duration     // lifetime of issued OAuth tokens
-	TokenUser    string            // user ID behind Token; keys minted with it belong to them
-	Users        map[string]string // user ID -> login name
+	Mu        sync.Mutex
+	Token     string            // accepted API access token
+	TokenUser string            // user ID behind Token; keys minted with it belong to them
+	Users     map[string]string // user ID -> login name
 
 	Policy  []byte
 	ETag    string
@@ -56,7 +53,6 @@ type Fake struct {
 	Requests     []string // "METHOD /path" for every authenticated request
 	PolicyWrites [][]byte
 	TagWrites    []string // "<device> <tag>,<tag>" for every tag change
-	tokens       map[string]time.Time
 	etagN        int
 	expiryOff    map[string]bool // device ID -> key expiry disabled
 }
@@ -72,11 +68,9 @@ type FakeKey struct {
 func New() *Fake {
 	f := &Fake{
 		Token:     "tskey-api-test",
-		TokenTTL:  time.Hour,
 		TokenUser: "u1",
 		Users:     map[string]string{"u1": "alex@example.com"},
 		Policy:    []byte(`{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`),
-		tokens:    map[string]time.Time{},
 		expiryOff: map[string]bool{},
 	}
 	f.newETag()
@@ -112,20 +106,6 @@ func (f *Fake) KeyExpiryDisabled(id string) bool {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	return f.expiryOff[id]
-}
-
-// IssuedTokens counts the OAuth access tokens handed out.
-func (f *Fake) IssuedTokens() int {
-	f.Mu.Lock()
-	defer f.Mu.Unlock()
-	return len(f.tokens)
-}
-
-// ForgetTokens invalidates every OAuth access token, as an expiry would.
-func (f *Fake) ForgetTokens() {
-	f.Mu.Lock()
-	defer f.Mu.Unlock()
-	f.tokens = map[string]time.Time{}
 }
 
 // RequestCount counts recorded requests with this "METHOD /path" prefix.
@@ -165,22 +145,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.Mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
 
-	if r.URL.Path == "/api/v2/oauth/token" {
-		r.Body = io.NopCloser(strings.NewReader(string(body)))
-		r.ParseForm()
-		if f.ClientID == "" || r.PostForm.Get("client_id") != f.ClientID || r.PostForm.Get("client_secret") != f.ClientSecret {
-			fail(w, http.StatusUnauthorized, "invalid client")
-			return
-		}
-		tok := "oauth-" + randHex(8)
-		f.tokens[tok] = time.Now().Add(f.TokenTTL)
-		writeJSON(w, http.StatusOK, map[string]any{"access_token": tok, "token_type": "Bearer", "expires_in": int(f.TokenTTL / time.Second)})
-		return
-	}
-
 	auth := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	exp, isOAuth := f.tokens[auth]
-	if !(auth != "" && auth == f.Token) && !(isOAuth && time.Now().Before(exp)) {
+	if auth == "" || auth != f.Token {
 		fail(w, http.StatusUnauthorized, "API token invalid")
 		return
 	}
@@ -319,16 +285,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		if f.DropKeyTags {
 			c.Tags = nil
 		}
-		userID := ""
-		if !isOAuth {
-			userID = f.TokenUser
-		} else if len(c.Tags) == 0 {
-			fail(w, http.StatusBadRequest, "keys made through OAuth must have tags")
-			return
-		}
 		now := time.Now().UTC().Truncate(time.Second)
 		k := FakeKey{
-			Key: tsapi.Key{ID: "k" + randHex(6), Description: req.Description, Created: now, UserID: userID,
+			Key: tsapi.Key{ID: "k" + randHex(6), Description: req.Description, Created: now, UserID: f.TokenUser,
 				Expires: now.Add(time.Duration(req.ExpirySeconds) * time.Second), Tags: c.Tags, Reusable: c.Reusable, Preauthorized: c.Preauthorized},
 			Secret: "tskey-auth-" + randHex(24),
 		}

@@ -1357,24 +1357,16 @@ func TestFirstLoginKeyOwnerFromNodes(t *testing.T) {
 	}
 }
 
-// An OAuth client can't make an untagged key and no credential makes none: both leave
-// the browser login, without calling the API.
+// No credential makes no key: the browser login, without calling the API.
 func TestFirstLoginKeyNeedsToken(t *testing.T) {
 	d, f := testDaemon(t)
-	f.ClientID, f.ClientSecret = "client", "tskey-client-test"
-	oauth := tsapi.Credentials{Type: tsapi.TypeOAuth, ClientID: f.ClientID, ClientSecret: f.ClientSecret, BaseURL: f.URL()}
-	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), oauth); err != nil {
+	if err := os.Remove(credentialsPath(d.configPath)); err != nil {
 		t.Fatal(err)
 	}
 	n := newNode(d, App{Slug: "notes", Port: 4400})
 	d.firstLoginKey(n, d.appOwner(d.cfg))
-	if err := os.Remove(credentialsPath(d.configPath)); err != nil {
-		t.Fatal(err)
-	}
-	m := newNode(d, App{Slug: "more", Port: 4401})
-	d.firstLoginKey(m, d.appOwner(d.cfg))
-	if n.authKey != "" || m.authKey != "" || f.RequestCount("POST") != 0 {
-		t.Errorf("keys %q %q, requests %v", n.authKey, m.authKey, f.Requests)
+	if n.authKey != "" || f.RequestCount("POST") != 0 {
+		t.Errorf("key %q, requests %v", n.authKey, f.Requests)
 	}
 }
 

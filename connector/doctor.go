@@ -866,7 +866,16 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 	for _, app := range cfg.Apps {
 		shareable = shareable || app.Shareable
 	}
+	creds, err := tsapi.LoadCredentials(credentialsPath(configPath))
+	refused := Check{ID: "sharing-credential", Status: statusFail, Fix: "ovenlight auth set", Actor: actorPerson, URL: consoleKeys}
+	if err != nil {
+		refused.Message = err.Error()
+	}
 	if !shareable && cfg.Owner == "" {
+		// A credential stored only to turn off app nodes' key expiry still has to load.
+		if err != nil && !errors.Is(err, tsapi.ErrNoCredentials) {
+			return []Check{refused}
+		}
 		return nil
 	}
 	var checks []Check
@@ -877,8 +886,8 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 		checks = append(checks, Check{ID: "sharing-owner", Status: statusOK, Message: "owner is " + cfg.Owner})
 	}
 	if reply == nil || !reply.Dev {
-		if creds, err := tsapi.LoadCredentials(credentialsPath(configPath)); err != nil {
-			checks = append(checks, Check{ID: "sharing-credential", Status: statusFail, Message: err.Error(), Fix: "ovenlight auth set", Actor: actorPerson, URL: consoleKeys})
+		if err != nil {
+			checks = append(checks, refused)
 		} else if devices, pol, err := credentialAccess(creds); err != nil {
 			checks = append(checks, Check{ID: "sharing-credential", Status: statusFail,
 				Message: "the Tailscale API credential (" + creds.Type + " " + creds.Fingerprint() + ") doesn't work: " + err.Error(),

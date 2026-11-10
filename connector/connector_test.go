@@ -1442,6 +1442,91 @@ func TestKeyExpiryOffForBrowserLogins(t *testing.T) {
 	}
 }
 
+// auth set refuses an OAuth client's secret, saying to use an API access token.
+func TestAuthSetRefusesAnOAuthClient(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString("tskey-client-kClient1-SECRETPART\n") // gitleaks:allow (a made-up test value)
+	w.Close()
+	was := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = was; r.Close() })
+	err = cmdAuth([]string{"set", "--config", config, "--state", filepath.Join(dir, "state")})
+	if !errors.Is(err, tsapi.ErrOAuthClient) || strings.Contains(err.Error(), "SECRETPART") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(credentialsPath(config)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("saved: %v", err)
+	}
+}
+
+// An OAuth client an earlier connector stored is refused with the same sentence everywhere:
+// doctor, with sharing set up or not, status, auth status and the key expiry an owner's
+// browser-signed-in node tries to turn off. auth remove still deletes it.
+func TestAnOAuthClientLeftStored(t *testing.T) {
+	d, f := testDaemon(t)
+	creds := credentialsPath(d.configPath)
+	old := map[string]string{"type": "oauth", "clientId": "kClient1", "clientSecret": "tskey-client-kClient1-SECRETPART", "baseURL": f.URL()} // gitleaks:allow (a made-up test value)
+	if err := jsonfile.Save(creds, old); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what, got string) {
+		t.Helper()
+		if !strings.Contains(got, tsapi.ErrOAuthClient.Error()) || strings.Contains(got, "SECRETPART") {
+			t.Errorf("%s: %s", what, got)
+		}
+	}
+
+	for _, cfg := range []*Config{
+		{Owner: "alex@example.com", Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}},
+		{Apps: []App{{Name: "Notes", Slug: "notes", Port: 4400}}}, // stored only for key expiry
+	} {
+		checks := sharingChecks(cfg, d.configPath, d.stateDir, nil)
+		if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "sharing-credential" && c.Status == statusFail }); i < 0 {
+			t.Errorf("doctor with owner %q: no failed credential check in %+v", cfg.Owner, checks)
+		} else {
+			refused("doctor with owner "+cfg.Owner, checks[i].Message)
+		}
+	}
+
+	state, err := os.MkdirTemp("", "ol") // no connector runs here
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	for _, args := range [][]string{nil, {"--json"}} {
+		out, _, err := captureOutput(t, func() error { return cmdStatus(append([]string{"--config", d.configPath, "--state", state}, args...)) })
+		refused(fmt.Sprintf("status %v (%v)", args, err), out)
+	}
+
+	n := newNode(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	expiry := time.Now().Add(90 * 24 * time.Hour)
+	n.owner, n.keyExpiry = "alex@example.com", &expiry
+	var logged []string
+	n.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	if n.wantsKeyExpiryOff() {
+		n.disableKeyExpiry()
+	}
+	refused("the node's log", strings.Join(logged, "\n"))
+
+	err = cmdAuth([]string{"status", "--config", d.configPath})
+	if err == nil || !strings.Contains(err.Error(), "can't be used") {
+		t.Errorf("auth status: %v", err)
+	} else {
+		refused("auth status", err.Error())
+	}
+	if _, _, err := captureOutput(t, func() error { return cmdAuth([]string{"remove", "--config", d.configPath}) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(creds); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("auth remove left it: %v", err)
+	}
+}
+
 // Closing a node stops its call to turn off key expiry.
 func TestKeyExpiryCallEndsWithTheNode(t *testing.T) {
 	d, f := testDaemon(t)
@@ -1625,7 +1710,7 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		{cmdRestart, []string{"coach", "extra"}, `unexpected argument "extra"`},
 		{cmdAuth, []string{"remove", "extra"}, `unexpected argument "extra"`},
 		{cmdAuth, []string{"status", "--check", "extra"}, `unexpected argument "extra"`},
-		{cmdAuth, []string{"set", "--oauth-client-id", "abc", "secret"}, "the secret is read from standard input"},
+		{cmdAuth, []string{"set", "--api-url", "http://127.0.0.1:1", "secret"}, "the secret is read from standard input"},
 		{cmdSetupSharing, []string{"--owner-label", "Sam", "Smith"}, `unexpected argument "Smith" after --owner-label "Sam"`},
 		{cmdShare, []string{"coach", "--to", "Sam", "Smith"}, `unexpected argument "Smith" after --to "Sam"`},
 		{cmdGuests, []string{"--all", "extra"}, `unexpected argument "extra"`},
