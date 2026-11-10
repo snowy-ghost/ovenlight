@@ -346,6 +346,48 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 	}
 }
 
+// A target that isn't a path gets 400 and never reaches the app: an opaque one would go on
+// as another host's absolute URL, which an app server may take for its Host.
+func TestProxyRefusesOpaqueTarget(t *testing.T) {
+	var hits atomic.Int32
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		io.WriteString(w, "app")
+	}))
+	t.Cleanup(app.Close)
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.app.Port = app.Listener.Addr().(*net.TCPAddr).Port
+	n.setOwner(d.cfg.Owner)
+	whoIsAs(n, ownerID)
+	front := httptest.NewServer(n) // a real server reads the raw request line
+	t.Cleanup(front.Close)
+	for _, c := range []struct {
+		target string
+		want   int
+	}{
+		{"z:http://evil.example/x", http.StatusBadRequest},
+		{"*", http.StatusBadRequest},
+		{"/x", http.StatusOK},
+		{"https://coach.tail1.ts.net/x", http.StatusOK},
+	} {
+		conn, err := net.Dial("tcp", front.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := hits.Load()
+		io.WriteString(conn, "GET "+c.target+" HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nConnection: close\r\n\r\n")
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		conn.Close()
+		if err != nil {
+			t.Fatalf("GET %s: %v", c.target, err)
+		}
+		if reached := hits.Load() != before; res.StatusCode != c.want || reached != (c.want == http.StatusOK) {
+			t.Errorf("GET %s: %d, reached the app = %v, want %d", c.target, res.StatusCode, reached, c.want)
+		}
+	}
+}
+
 func TestParsePageAndManifest(t *testing.T) {
 	page := parsePage(strings.NewReader(`<html><head>
 	  <meta name="theme-color" content="#eef2f4" media="(prefers-color-scheme: light)">
