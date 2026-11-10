@@ -8491,6 +8491,54 @@ func TestMailboxBusyBodyTakesThePacesFloor(t *testing.T) {
 	}
 }
 
+// A body the relay refuses before it counts the write, too large or with a server error,
+// spent nothing (see charged): it takes no pace's floor and no write off what's left.
+func TestMailboxAnUnchargedBodyRefusalTakesNoPaceFloor(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  *push.Error
+	}{
+		{"too large", &push.Error{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge}},
+		{"a server error", &push.Error{Status: http.StatusInternalServerError}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, _, _ := shortDay(t, 60, "Sam", "Kim")
+			s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if !strings.HasPrefix(name, push.BoxBody+"/") {
+					return nil
+				}
+				return c.err
+			})
+			from := s.requests()
+			s.write("coach")
+			s.live(mailboxPace - time.Minute)
+			box := s.d.pilot.box
+			box.mu.Lock()
+			writes, pace := box.writes, paceOf(box.nowLocked(s.clock.now()))
+			box.mu.Unlock()
+			s.relay.mu.Lock()
+			defer s.relay.mu.Unlock()
+			bodies := 0
+			for _, r := range s.relay.requests[from:] {
+				if strings.HasPrefix(r.Path, "/v1/box/"+push.BoxBody+"/") {
+					bodies++
+				}
+			}
+			if bodies == 0 {
+				t.Fatal("setup: no body went")
+			}
+			if writes.OwnerAt.Equal(pace) || writes.GuestAt.Equal(pace) {
+				t.Errorf("after %d bodies refused %s, a floor of the pace is taken: the owner's %v, the guests' %v", bodies, c.name, writes.OwnerAt.Equal(pace), writes.GuestAt.Equal(pace))
+			}
+			day := s.clock.now().UTC().Truncate(24 * time.Hour)
+			if want := s.relay.writes - s.relay.wrote[day]; writes.Left != want {
+				t.Errorf("after %d bodies refused %s, the connector reckons %d writes left, the relay %d", bodies, c.name, writes.Left, want)
+			}
+		})
+	}
+}
+
 // A busy copy spent a write even as its phone's first of the pace (see the test above), so
 // a second that comes back busy within that pace holds the next to the pace after, whatever
 // ends the job's failure wait sooner.
@@ -9770,6 +9818,28 @@ func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
 	s.converged()
 }
 
+// restartCopies is a restart for the app's Keep Warm copies: saved as its node's close
+// saves them, then read back from disk. copies.Open hands out the store cached in the
+// process until that one is deleted, so the folder steps aside while Delete drops it.
+func (s *scene) restartCopies(slug string) {
+	s.t.Helper()
+	n, dir := s.d.nodes[slug], copiesDir(s.d.stateDir, slug)
+	n.copies.Flush()
+	now := n.copies.Now
+	aside := dir + ".restart"
+	if err := os.Rename(dir, aside); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := n.copies.Delete(); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.Rename(aside, dir); err != nil {
+		s.t.Fatal(err)
+	}
+	n.copies = copies.Open(dir)
+	n.copies.Now = now
+}
+
 // A restart while the app's node is down keeps the off a person with no copy is owed: the
 // copies store says the app keeps them none, not a wait the restart forgot.
 func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
@@ -9802,6 +9872,7 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.d.pilot.box = box
+	s.restartCopies("coach")
 	s.refusePut(nil)
 	s.live(mailboxRetry + time.Minute)
 	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
