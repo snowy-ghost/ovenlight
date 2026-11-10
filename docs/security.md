@@ -118,9 +118,10 @@ a tag spelled in other case counts as the same tag.
 ### What it narrows
 
 On a tailnet that still allows everything (`"*"` to `"*"`), it narrows that rule to
-`autogroup:member` reaching `autogroup:member`, so guests neither inherit it nor see your
-devices (a device you can reach shows up as a peer to it). It narrows no other rule on
-its own.
+`autogroup:member` and `autogroup:shared` reaching `autogroup:member`: your devices still
+reach each other, the people you share devices with keep their access, and guests neither
+inherit it nor see your devices (a device you can reach shows up as a peer to it). It
+narrows no other rule on its own.
 
 ### What it refuses
 
@@ -407,6 +408,10 @@ builds Tailscale without that server, as the phones do ([On the phone](#on-the-p
 
 - HTTPS on port 443 with the node's real `ts.net` certificate, to `127.0.0.1:<port>`
   only.
+- **Target.** A request whose target's path doesn't start with exactly one `/` gets 400,
+  such as a `CONNECT` request's `host:port` or `//other.example/x`. An opaque target, or
+  a path starting `//`, would reach the app as another host's URL, which it may take for
+  its Host.
 - **Host.** The request must carry the node's own MagicDNS name; any other `Host` gets
   421. This blocks DNS rebinding.
 - **Cross-site requests** get 403, except top-level link navigations
@@ -423,8 +428,8 @@ builds Tailscale without that server, as the phones do ([On the phone](#on-the-p
   that answers without reading it can't take it for a request of its own, as long as the
   app honors that header ([app-contract.md](app-contract.md#read-each-request-body)).
 - `/__ovenlight/` never reaches the app.
-- **Admin API.** Owner only, after the same `Host` and cross-site checks, and requests
-  that change something need `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
+- **Admin API.** Owner only, after the same target, `Host` and cross-site checks, and
+  requests that change something need `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
 
 ## Keep Warm
 
