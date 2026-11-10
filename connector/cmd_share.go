@@ -99,7 +99,7 @@ func cmdShare(args []string) error {
 	fs, p := newFlags("share")
 	to := fs.String("to", "", "who the invite is for, as you'd call them")
 	existing := fs.Bool("existing", false, "the invite is for someone you already share with, named by --to")
-	person := fs.String("person", "", "the invite is for someone you already share with, by person ID (see `ovenlight guests`)")
+	person := fs.String("person", "", "the invite is for someone you already share with, by person `ID` (see ovenlight guests)")
 	cancelID := fs.String("cancel", "", "withdraw an unused invite, by its ID")
 	review := fs.Bool("review", false, "an invite for an app store's review: valid 90 days, on up to 10 devices")
 	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining as whoever types their name")
@@ -443,7 +443,7 @@ func keyFate(inv Invite) string {
 func cmdRevoke(args []string) error {
 	fs, p := newFlags("revoke")
 	app := fs.String("app", "", "remove the guest from this app only")
-	person := fs.String("person", "", "remove every device and open invite of this person, by person ID (see `ovenlight guests`)")
+	person := fs.String("person", "", "remove every device and open invite of this person, by person `ID` (see ovenlight guests)")
 	pos, err := parseArgs(fs, args, 1)
 	if err != nil {
 		return err
