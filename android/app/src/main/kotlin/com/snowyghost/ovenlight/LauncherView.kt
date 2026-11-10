@@ -104,8 +104,8 @@ data class LauncherState(
     val ownerEnabled: Boolean = false,
     /** The owner's node, Idle while Ovenlight isn't set up for their own computers. */
     val ownerState: NodeState = NodeState.Idle,
-    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
-    val ownerLockedOut: Boolean = false,
+    /** The owner's node's last status, null before it runs. */
+    val ownerStatus: TailnetStatus? = null,
     /** This phone as the owner's tailnet lists it, for the approval card. */
     val deviceName: String = "",
     /** The owner was connected before and didn't sign out, so a sign-in card means theirs ended. */
@@ -157,6 +157,9 @@ data class LauncherState(
     /** People & Sharing, for an owner who is connected and whose connectors Ovenlight found. */
     val showsSharing: Boolean get() = ownerEnabled && ownerState == NodeState.Ready && apps.any { !it.isShared && it.discovered }
 
+    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
+    val ownerLockedOut: Boolean get() = ownerStatus?.isLockedOut == true
+
     val pendingInvites: List<InviteLink> get() = memberships.flatMap { m -> m.pendingClaims.map { it.invite } }
 }
 
@@ -205,7 +208,7 @@ fun LauncherView(model: AppModel) {
             ownerEnabled = ownerEnabled,
             // The owner's own connection only once they set Ovenlight up for their computers.
             ownerState = if (ownerEnabled || ownerState.isStuck) ownerState else NodeState.Idle,
-            ownerLockedOut = ownerStatus?.isLockedOut == true,
+            ownerStatus = ownerStatus,
             deviceName = NodeManager.deviceName(ownerStatus, nodes.hostName),
             signedInBefore = nodes.owner.magicDNSSuffixSeen != null,
             phoneOffline = !online,

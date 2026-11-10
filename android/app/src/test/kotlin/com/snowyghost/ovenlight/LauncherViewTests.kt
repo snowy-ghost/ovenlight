@@ -226,8 +226,11 @@ class LauncherViewTests {
      */
     @Test
     fun testALockedOutOwnerIsToldOnTheLauncher() {
-        var lockedOut by mutableStateOf(true)
-        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerLockedOut = lockedOut)) } }
+        val lockedOut = TailnetStatus.decode(
+            """{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}""",
+        )
+        var status by mutableStateOf(lockedOut)
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status)) } }
         composeRule.checkAccessibility()
         val doctor = "Apps you publish with the Ovenlight connector on your computers show up here. If one doesn’t, run ovenlight doctor on its computer."
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertIsDisplayed()
@@ -235,7 +238,7 @@ class LauncherViewTests {
             "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.",
         ).assertIsDisplayed()
         composeRule.onNodeWithText(doctor).assertDoesNotExist()
-        lockedOut = false
+        status = TailnetStatus.decode("""{"BackendState":"Running"}""")
         composeRule.onNodeWithText("Locked out by Tailnet Lock").assertDoesNotExist()
         composeRule.onNodeWithText(doctor).assertIsDisplayed()
     }

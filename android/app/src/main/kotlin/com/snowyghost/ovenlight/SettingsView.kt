@@ -120,6 +120,13 @@ data class OwnerSettings(
     val connectedAs: String?
         get() = account?.takeIf { state == NodeState.Ready && !lockedOut }?.let { it.displayName.ifEmpty { it.loginName } }
     val summary: String get() = state.summary(lockedOut)
+
+    companion object {
+        /** As Settings shows the owner's node: its [state], and its account, tailnet and lock from its last [status]. */
+        fun of(state: NodeState, status: TailnetStatus?, hasNoAccount: Boolean = false, deviceName: String = "", hasFoundApps: Boolean = false) = OwnerSettings(
+            state, status?.account, status?.tailnet?.name?.takeIf { it.isNotEmpty() }, hasNoAccount, deviceName, hasFoundApps, lockedOut = status?.isLockedOut == true,
+        )
+    }
 }
 
 /** What Settings shows and what its rows do, so tests can drive it without an [AppModel]. */
@@ -185,14 +192,12 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
             }
             SharedOwner(membership.id, membership.ownerName, apps.filter { it.membershipID == membership.id }.map { it.name }, joining)
         },
-        owner = if (!ownerEnabled) null else OwnerSettings(
-            state = nodeState,
-            account = status?.account,
-            tailnet = status?.tailnet?.name?.takeIf { it.isNotEmpty() },
+        owner = if (!ownerEnabled) null else OwnerSettings.of(
+            nodeState,
+            status,
             hasNoAccount = nodes.ownerHasNoAccount,
             deviceName = nodes.deviceName,
             hasFoundApps = apps.any { !it.isShared && it.discovered },
-            lockedOut = status?.isLockedOut == true,
         ),
         version = version,
         setLockAfter = { seconds ->
