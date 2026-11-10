@@ -8565,7 +8565,7 @@ func TestMailboxBusyFirstCopyCountsAgainstItsPace(t *testing.T) {
 	if b != 2 {
 		t.Fatalf("setup: %d copies came back busy, want 2", b)
 	}
-	if s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", s.clock.now().Add(mailboxPace-time.Minute)) {
+	if at := s.clock.now().Add(mailboxPace - time.Minute); s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", at, s.d.pilot.relayTime(at)) {
 		t.Error("after two busy copies within a pace, the phone's pace lets a third go before it ends")
 	}
 }
@@ -9190,6 +9190,100 @@ func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
 				t.Errorf("%s's copy held to the relay's pace of %s didn't go as it began, the clock set back 10 minutes %v before the loop looked", guests[held].name, next.Format("15:04"), late)
 			}
 		})
+	}
+}
+
+// A guest's copy held to the relay's next pace for the budget, in a round whose bodies
+// upload as the wall clock is set back, is held from after the jump: the next round's
+// setBack moves it back no further, so it isn't built until that pace.
+func TestMailboxABudgetHoldAcrossAClockSetBackWaitsForTheRelaysPace(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	var back atomic.Int64 // the relay's clock stays put
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") && back.CompareAndSwap(0, int64(10*time.Minute)) {
+			s.clock.step(-10 * time.Minute)
+		}
+	}
+	s.relay.mu.Unlock()
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // the clock set back as the first copy's bodies upload
+	went := func(g *phone) bool { return slices.Contains(s.manifestPuts(from), slotOf(t, g.device)) }
+	held := slices.IndexFunc(guests, func(g *phone) bool { return !went(g) })
+	if back.Load() == 0 || held < 0 {
+		t.Fatalf("the round set the clock back %v, and both guests' copies went %v", time.Duration(back.Load()), held < 0)
+	}
+	a := s.apps["coach"]
+	builds := func() (n int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, asked := range a.asked {
+			if asked == guests[held].name+" /" {
+				n++
+			}
+		}
+		return n
+	}
+	built := builds()
+	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+	next := paceOf(relay()).Add(mailboxPace)
+	for relay().Add(10 * time.Second).Before(next) {
+		s.tick(10 * time.Second)
+	}
+	if got := builds() - built; got != 0 {
+		t.Errorf("%s's copy held to the relay's pace of %s built %d times before it, the clock set back 10 minutes in the round that held it", guests[held].name, next.Format("15:04"), got)
+	}
+	s.live(2 * time.Minute)
+	if !went(guests[held]) {
+		t.Errorf("%s's copy didn't go at the relay's pace of %s", guests[held].name, next.Format("15:04"))
+	}
+}
+
+// A guest's copy held to the relay's next pace for the budget isn't built before it when
+// the wall clock is set forward: its release is in the relay's time.
+func TestMailboxBudgetHoldAfterAClockSetForwardWaitsForTheRelaysPace(t *testing.T) {
+	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
+	var back atomic.Int64 // the relay's clock stays put
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+	s.relay.mu.Unlock()
+	s.clock.add(paceOf(s.clock.now()).Add(mailboxPace).Sub(s.clock.now()))
+	from := s.requests()
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	went := func(g *phone) bool { return slices.Contains(s.manifestPuts(from), slotOf(t, g.device)) }
+	held := slices.IndexFunc(guests, func(g *phone) bool { return !went(g) })
+	if held < 0 {
+		t.Fatal("both guests' copies went in a short pace")
+	}
+	a := s.apps["coach"]
+	builds := func() (n int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, asked := range a.asked {
+			if asked == guests[held].name+" /" {
+				n++
+			}
+		}
+		return n
+	}
+	built := builds()
+	back.Store(int64(-10 * time.Minute))
+	s.clock.step(10 * time.Minute)
+	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+	next := paceOf(relay()).Add(mailboxPace)
+	for relay().Add(10 * time.Second).Before(next) {
+		s.tick(10 * time.Second)
+	}
+	if got := builds() - built; got != 0 {
+		t.Errorf("%s's copy held to the relay's pace of %s built %d times before it, the clock set forward 10 minutes", guests[held].name, next.Format("15:04"), got)
+	}
+	s.live(2 * time.Minute)
+	if !went(guests[held]) {
+		t.Errorf("%s's copy didn't go at the relay's pace of %s", guests[held].name, next.Format("15:04"))
 	}
 }
 

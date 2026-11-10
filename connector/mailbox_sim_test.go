@@ -1919,18 +1919,18 @@ func (m *sim) watch() {
 		if p.at.Equal(p.copied) {
 			m.landings[key] = p.gen
 		}
-		seen, gen := m.holds[key], m.holdGens[key]
-		if !p.early || p.at.Equal(p.copied) || seen.Equal(p.at) || !p.at.Add(mailboxPace).After(m.clock.now()) {
+		seen := m.holds[key]
+		if p.until.IsZero() || seen.Equal(p.until) || !p.until.After(m.d.pilot.relayTime(m.clock.now())) {
 			continue
 		}
-		m.holds[key], m.holdGens[key] = p.at, p.gen
-		// A clock set back moves an early pace back, keeping its round and its release (see
-		// mailboxState.setBack): a landing's is no hold, and one seen before was judged as it
-		// came, a spent day's while the day read spent.
-		if spent || m.landings[key] == p.gen || gen == p.gen && p.at.Before(seen) {
+		m.holds[key], m.holdGens[key] = p.until, p.gen
+		// A hold's release is in the relay's time, which a clock set back doesn't move (see
+		// boxRound.hold): a landing's is no hold, and one seen before was judged as it came, a
+		// spent day's while the day read spent.
+		if spent || m.landings[key] == p.gen {
 			continue
 		}
-		release := p.at.Add(mailboxPace + m.back + m.skew)
+		release := p.until
 		if early := release.Add(mailboxPace / 2).Truncate(mailboxPace).Sub(release); early > 5*time.Second {
 			m.fail("pace %s, slot %s: a copy held back goes again at %s, %v before the relay's next pace (ruling 5)", paceName(now), key, release.UTC().Format("15:04:05"), early)
 		}
@@ -2017,7 +2017,7 @@ func (m *sim) watch() {
 		probe := m.probeIDs[w.copy]
 		for _, o := range m.slots {
 			p, q := m.d.pilot.box.paced["coach "+o.who], m.paces["coach "+o.who]
-			if probe && p.early && !p.at.Equal(p.copied) && p.at.Add(mailboxPace).After(m.clock.now()) && p.at.Equal(q.at) && p.gen == q.gen && p.copied.Equal(q.copied) {
+			if probe && p.until.After(m.d.pilot.relayTime(m.clock.now())) && p.until.Equal(q.until) && p.gen == q.gen && p.copied.Equal(q.copied) {
 				continue
 			}
 			if s.guest && o.guest && o != s && s.landedN > 0 && !o.since.IsZero() && o.sinceN < s.landedN && !o.landedC.After(s.landedC.Add(-mailboxPace)) {
