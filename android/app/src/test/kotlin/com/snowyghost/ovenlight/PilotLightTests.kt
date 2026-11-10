@@ -2088,6 +2088,15 @@ class PilotLightTests {
         assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
     }
 
+    /** A wait counts from 0 up to the connector's longest, 8 days, as the connector counts one, so no computer can send one the line can't say. */
+    @Test
+    fun testAWaitPastTheLongestCountedReadsAsTheLongest() {
+        for ((seconds, line) in listOf("9223372036854775807" to "Sam waited 8 days to join.", "-9223372036854775808" to "Sam waited less than a minute to join.")) {
+            val decoded = status("""[{"slug":"recipes","waits":[{"name":"Sam","seconds":$seconds,"at":"2026-10-23T18:30:00Z"}]}]""")
+            assertEquals(seconds, line, PilotLightCopy.counts(decoded.status.apps[0]))
+        }
+    }
+
     /** A notification the relay's phone line held back is counted, so the line never says nothing was missed, and it isn't one Pilot Light would have helped with. */
     @Test
     fun testAHeldBackNotificationIsCountedNotMissed() {

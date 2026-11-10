@@ -35,6 +35,27 @@ class DiscoveryTests {
         assertNull("icons elsewhere can't be fetched through the node", offHost.iconURL)
     }
 
+    /**
+     * A theme color past the 16 characters the color reader takes is none, from ovenlight.json,
+     * a web manifest or an apps.json saved before, so no computer can grow the file every
+     * launch reads.
+     */
+    @Test
+    fun testAnOversizedThemeColorIsNotSaved() {
+        val widest = "#0e6b66" + " ".repeat(9)
+        val longer = "$widest "
+        fun manifest(theme: String) =
+            OvenlightManifest.parse("""{"name":"A","version":1,"themeColor":"$theme"}""".toByteArray())?.themeColor
+        fun webManifest(theme: String) =
+            ManifestParser.metadata("""{"theme_color":"$theme"}""".toByteArray(), URI("https://a.tailabc123.ts.net/manifest.json")).themeColorHex
+        fun saved(theme: String) = ovenlightJSON.decodeFromString(
+            WebApp.serializer(),
+            """{"id":"${java.util.UUID.randomUUID()}","startURL":"https://a.tailabc123.ts.net/","dataStoreID":"${java.util.UUID.randomUUID()}","themeColorHex":"$theme"}""",
+        ).themeColorHex
+        assertEquals(listOf(widest, widest, widest), listOf(manifest(widest), webManifest(widest), saved(widest)))
+        assertEquals(listOf(null, null, null), listOf(manifest(longer), webManifest(longer), saved(longer)))
+    }
+
     @Test
     fun testMergeDeDupesByHostAndKeepsUserNames() {
         val manual = WebApp(name = "My coach", startURL = URI("https://interview-coach.tailabc123.ts.net/"), manifestName = null)

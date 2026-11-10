@@ -113,10 +113,13 @@ data class OwnerSettings(
     val deviceName: String = "",
     /** Apps found on the owner's computers, which Sign out and Stop using my own computers remove, so either asks first. */
     val hasFoundApps: Boolean = false,
+    /** See [TailnetStatus.isLockedOut]. */
+    val lockedOut: Boolean = false,
 ) {
     /** Who "Connected as" names: only once connected with an account. */
     val connectedAs: String?
-        get() = account?.takeIf { state == NodeState.Ready }?.let { it.displayName.ifEmpty { it.loginName } }
+        get() = account?.takeIf { state == NodeState.Ready && !lockedOut }?.let { it.displayName.ifEmpty { it.loginName } }
+    val summary: String get() = state.summary(lockedOut)
 }
 
 /** What Settings shows and what its rows do, so tests can drive it without an [AppModel]. */
@@ -189,6 +192,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
             hasNoAccount = nodes.ownerHasNoAccount,
             deviceName = nodes.deviceName,
             hasFoundApps = apps.any { !it.isShared && it.discovered },
+            lockedOut = status?.isLockedOut == true,
         ),
         version = version,
         setLockAfter = { seconds ->
@@ -392,7 +396,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             row { shape ->
                 SettingsRow(
                     shape, stringResource(R.string.settings_your_computers), icon = R.drawable.ic_computer,
-                    supporting = owner.connectedAs?.let { stringResource(R.string.settings_connected_as, it) } ?: owner.state.summary,
+                    supporting = owner.connectedAs?.let { stringResource(R.string.settings_connected_as, it) } ?: owner.summary,
                 )
             }
             if (owner.state == NodeState.AwaitingApproval) {
@@ -430,7 +434,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
         }
     }
     SettingsGroup(header = stringResource(R.string.settings_advanced)) {
-        row { shape -> SettingsRow(shape, stringResource(R.string.settings_status), supporting = owner.state.summary) }
+        row { shape -> SettingsRow(shape, stringResource(R.string.settings_status), supporting = owner.summary) }
         owner.account?.let { account -> row { shape -> SettingsRow(shape, stringResource(R.string.settings_tailscale_account), supporting = account.loginName) } }
         owner.tailnet?.let { tailnet -> row { shape -> SettingsRow(shape, stringResource(R.string.settings_tailnet), supporting = tailnet) } }
         row { shape -> SettingsRow(shape, stringResource(R.string.settings_this_phone), supporting = owner.deviceName) }

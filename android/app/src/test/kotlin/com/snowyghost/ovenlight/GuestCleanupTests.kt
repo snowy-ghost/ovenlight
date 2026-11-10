@@ -255,6 +255,25 @@ class GuestCleanupTests {
         assertFalse(JoinError.KeyUsed.isRetryable)
     }
 
+    /**
+     * A guest's phone that Tailnet Lock keeps out joins, and its claim goes unanswered: only the
+     * owner signing it lets it in, so the failure says so, and Try again stays.
+     */
+    @Test
+    fun testAJoinOnALockedOutNodeSaysWhoMustSignIt() {
+        assertEquals(JoinError.LockedOut, JoinError.Network.onNode(lockedOut = true))
+        assertEquals(JoinError.Network, JoinError.Network.onNode(lockedOut = false))
+        assertEquals("the connector answered", JoinError.NotInvited, JoinError.NotInvited.onNode(lockedOut = true))
+        assertTrue(JoinError.LockedOut.isRetryable)
+        assertTrue(JoinError.LockedOut.keepsInvite)
+        assertEquals("Riley needs to sign this phone", JoinError.LockedOut.title("Riley", "Echo Board"))
+        assertEquals(
+            "Riley’s Tailscale network uses Tailnet Lock, which keeps a new phone out until Riley signs it from one of their signing devices. Ask Riley to sign it, then try again.",
+            JoinError.LockedOut.message("Riley", "Echo Board"),
+        )
+        assertEquals("Riley needs to sign this phone", JoinPhase.Failed(JoinError.LockedOut).stopReason("Riley", "Echo Board"))
+    }
+
     @Test
     fun testCancelingStopsOnlyTheNodeRegisteringWithThatInvite() {
         val m = membership("a", claiming = listOf(echo, notes), joined = false)

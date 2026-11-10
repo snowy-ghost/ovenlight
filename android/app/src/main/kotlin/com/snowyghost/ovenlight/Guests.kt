@@ -13,7 +13,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/** Why joining someone's app didn't work. Every message is neutral: guests see them. */
+/**
+ * Why joining someone's app didn't work. Guests see them, so every message is neutral but
+ * [LockedOut]'s, which names the Tailnet Lock that keeps the owner's network shut to this phone.
+ */
 enum class JoinError {
     /** The control server refused the key because it was used before. */
     KeyUsed,
@@ -31,6 +34,12 @@ enum class JoinError {
 
     /** Couldn't reach the owner's network or app in time. The invite is kept to retry. */
     Network,
+
+    /**
+     * As [Network], on a node Tailnet Lock keeps out ([TailnetStatus.isLockedOut]): only the owner
+     * signing it lets it in. The invite is kept to retry.
+     */
+    LockedOut,
     Canceled,
 
     /** The invite is for one of this phone's own apps. */
@@ -50,7 +59,7 @@ enum class JoinError {
     ;
 
     /** Kept for Try Again: nothing says the invite itself is bad. */
-    val isRetryable: Boolean get() = this == Network
+    val isRetryable: Boolean get() = this == Network || this == LockedOut
 
     /** Whether the invite waits to be joined again, rather than going with the failure. */
     val keepsInvite: Boolean get() = isRetryable || this == Stuck
@@ -61,6 +70,9 @@ enum class JoinError {
      */
     fun registering(group: Boolean): JoinError = if (group && this in setOf(KeyRefused, Expired, KeyUsed)) GroupFull else this
 
+    /** As joining fails on a node that runs and that Tailnet Lock may keep out. */
+    fun onNode(lockedOut: Boolean): JoinError = if (this == Network && lockedOut) LockedOut else this
+
     fun title(owner: String, app: String): String = when (this) {
         KeyUsed -> "This invite was already used"
         // A connector expires an invite's key once it's claimed, so "expired" also means used.
@@ -69,6 +81,7 @@ enum class JoinError {
         UsedOnAnotherDevice -> "This invite was used on another phone"
         SomeoneElses -> "This invite is for someone else"
         Network -> "Can’t reach $owner’s $app"
+        LockedOut -> "$owner needs to sign this phone"
         Canceled -> "Joining canceled"
         OwnApp -> "$app is already yours"
         WrongNetwork -> "This invite leads somewhere else"
@@ -82,6 +95,7 @@ enum class JoinError {
         KeyRefused, NotInvited -> "$owner may have canceled it. Ask $owner for a new one."
         SomeoneElses -> "This phone already joined $owner’s apps under another name. Ask $owner to invite that name instead."
         Network -> "Check that you’re online. $owner’s computer may also be asleep or offline. Try again in a moment."
+        LockedOut -> ConnectionCopy.signThis(owner)
         Canceled -> "Nothing was added to Ovenlight."
         OwnApp -> "This invite is for one of your own apps. Open it from your apps instead."
         WrongNetwork -> "It didn’t lead to $owner’s $app, so Ovenlight added nothing. Ask $owner for a new one."

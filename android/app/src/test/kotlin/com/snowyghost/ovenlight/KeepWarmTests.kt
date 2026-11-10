@@ -395,6 +395,31 @@ class KeepWarmTests {
     }
 
     /**
+     * A manifest holding a number no double holds, or one JSON doesn't have, is refused as it
+     * comes, keeping the copy before it, and one already on disk opens as no copy, leaving its
+     * bodies, as on the iPhone, whose JSONSerialization can't write such a number back.
+     */
+    @Test
+    fun testACopyHoldingANumberNoDoubleHoldsIsRefused() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val body = recipeBox[0].body
+        for (number in listOf("-1e999", "1e999", "NaN", "-Infinity")) {
+            val raw = """{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","n":$number},""" +
+                """"entries":[{"path":"/","status":200,"headers":{},"body":"${sha(body)}","size":${body.toByteArray().size}}]}"""
+            val id = saveCopy(listOf(recipeBox[0]), store)
+            assertThrows(number, IllegalArgumentException::class.java) { store.commit(raw.toByteArray(), Instant.now(), id) }
+            assertNotNull("the copy before it, $number", store.copy(id))
+            val folder = store.directory(id)
+            val file = """{"fetched":"${CopyManifest.formatDate(Instant.now())}","manifest":$raw}"""
+            File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "${folder.name}/copy.json"))
+            assertNull(number, store.copy(id))
+            store.collect(id, CopyManifest(CopyManifest.VERSION, Instant.now(), emptyList()))
+            assertTrue(number, store.hasBody(sha(body), id))
+        }
+    }
+
+    /**
      * Tiles draw from the stamp on the main thread, so it reads none of a copy's entries once
      * the seal is open, and a copy too old to show goes as the stamp finds it.
      */
@@ -2021,12 +2046,14 @@ class KeepWarmTests {
         for (app in listOf(fetched, asked)) keys.key(app.host, owner = true, create = true)
         val mailbox = Mailbox("https://relay.example/", { relayAsks.send(Unit); FetchResponse(404) }, shared, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), sealing)
         val refresh = MailboxRefresh(mailbox, keys, sealing, shared, apps = { listOf(fetched, asked) }, accessEnded = {}, backgroundScope, hasPilotLight = { true })
+        // The fetch starts in the background scope, which runCurrent runs and advanceUntilIdle
+        // leaves, and asks off the test's thread: the test waits for its job, not the clock.
         suspend fun asks(app: WebApp, now: Instant): Boolean {
             refresh.fetchIfDue(app, now)
-            val ask = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { relayAsks.receive() } } != null
+            testScheduler.runCurrent()
             KeepWarmSession.fetches[app.dataStoreID]?.join()
-            testScheduler.advanceUntilIdle()
-            return ask
+            testScheduler.runCurrent()
+            return relayAsks.tryReceive().isSuccess
         }
         val now = Instant.now()
         assertTrue("the mailbox, for a copy fetched a day ahead", asks(fetched, now))

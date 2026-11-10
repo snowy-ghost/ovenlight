@@ -104,6 +104,8 @@ data class LauncherState(
     val ownerEnabled: Boolean = false,
     /** The owner's node, Idle while Ovenlight isn't set up for their own computers. */
     val ownerState: NodeState = NodeState.Idle,
+    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
+    val ownerLockedOut: Boolean = false,
     /** This phone as the owner's tailnet lists it, for the approval card. */
     val deviceName: String = "",
     /** The owner was connected before and didn't sign out, so a sign-in card means theirs ended. */
@@ -203,6 +205,7 @@ fun LauncherView(model: AppModel) {
             ownerEnabled = ownerEnabled,
             // The owner's own connection only once they set Ovenlight up for their computers.
             ownerState = if (ownerEnabled || ownerState.isStuck) ownerState else NodeState.Idle,
+            ownerLockedOut = ownerStatus?.isLockedOut == true,
             deviceName = NodeManager.deviceName(ownerStatus, nodes.hostName),
             signedInBefore = nodes.owner.magicDNSSuffixSeen != null,
             phoneOffline = !online,
@@ -284,7 +287,7 @@ fun LauncherView(state: LauncherState) {
                     )
                 } else {
                     HomeScreenGrid(
-                        apps = state.apps, ownerEnabled = state.ownerEnabled, icon = state.icon, iconRevisions = state.iconRevisions,
+                        apps = state.apps, ownerEnabled = state.ownerEnabled, lockedOut = state.ownerLockedOut, icon = state.icon, iconRevisions = state.iconRevisions,
                         offline = state.offline, copies = state.copies, open = state.open, move = state.move,
                         addApp = { state.present(RootSheet.AddApp) }, openLink = state.openLink,
                         modifier = Modifier.weight(1f), covered = state.covered,
@@ -363,7 +366,7 @@ private fun HomeTopBar(state: LauncherState) {
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                TailnetStatusPill(state.ownerState, state.phoneOffline, state.retry)
+                TailnetStatusPill(state.ownerState, state.ownerLockedOut, state.phoneOffline, state.retry)
             }
             Box {
                 var expanded by remember { mutableStateOf(false) }
@@ -393,16 +396,17 @@ private sealed interface Pill {
     data object Connecting : Pill
     data object Offline : Pill
     data class Failed(val message: String) : Pill
-    data class Stuck(val message: String) : Pill
+    /** Nothing to try: stuck, or locked out. */
+    data class Notice(val message: String) : Pill
 }
 
 /**
  * Connecting, or You're offline while the phone has no network, or a failure with a retry, in a
  * small pill between the corner controls, fading from one to the next. Nothing when connected or
- * off; signing in and approval have a card instead.
+ * off; signing in and approval have a card instead. Ready and [lockedOut] isn't connected.
  */
 @Composable
-private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: () -> Unit) {
+private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline: Boolean, retry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // Only after a beat busy, as an app's placeholder waits, so a quick reconnect never shows it.
     var busyAWhile by remember { mutableStateOf(false) }
@@ -415,8 +419,9 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
     }
     val shown = when {
         state.isBusy -> if (!busyAWhile) null else if (phoneOffline) Pill.Offline else Pill.Connecting
-        state.isStuck -> Pill.Stuck(ConnectionCopy.stuck)
+        state.isStuck -> Pill.Notice(ConnectionCopy.stuck)
         state is NodeState.Failed -> Pill.Failed(state.message)
+        state == NodeState.Ready && lockedOut -> Pill.Notice(ConnectionCopy.lockedOut)
         else -> null
     }
     val pill = Modifier.minimumInteractiveComponentSize().height(32.dp).clip(CircleShape).background(colors.surfaceContainerHigh)
@@ -441,7 +446,7 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
                 Text(if (current == Pill.Offline) ConnectionCopy.offline else ConnectionCopy.connecting, style = text, color = colors.onSurfaceVariant, maxLines = 1)
             }
             // Nothing to try, and the message is the instruction.
-            is Pill.Stuck -> Row(
+            is Pill.Notice -> Row(
                 block.semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {

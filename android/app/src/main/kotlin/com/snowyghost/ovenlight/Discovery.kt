@@ -43,7 +43,9 @@ data class OvenlightManifest(
             if (manifest.version < 1) return null
             val name = InviteLink.label(manifest.name) ?: return null
             val target = manifest.shareTarget?.takeIf { it.size <= ShareTarget.maxSaved }
-            return manifest.copy(name = name, shareTarget = target, readShareTarget = "shareTarget" in tree)
+            return manifest.copy(
+                name = name, slug = WebApp.keptSlug(manifest.slug), themeColor = WebApp.keptThemeColor(manifest.themeColor), shareTarget = target, readShareTarget = "shareTarget" in tree,
+            )
         }
     }
 }

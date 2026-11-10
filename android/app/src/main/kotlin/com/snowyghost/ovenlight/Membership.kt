@@ -406,6 +406,20 @@ internal fun parseJSON(text: String): JsonElement = decodeJSON(JsonElement.seria
 internal fun parseJSON(data: ByteArray, maxDepth: Int = MAX_JSON_DEPTH): JsonElement = decodeJSON(JsonElement.serializer(), strictUTF8(data), maxDepth)
 
 /**
+ * Whether each number in a parsed tree is spelled as JSON spells one and is finite as a double.
+ * kotlinx keeps a number's text as it came, so this refuses one that isn't (-1e999, NaN), which
+ * the iPhone's JSON reader takes as infinity or refuses.
+ */
+internal fun JsonElement.numbersFitDoubles(): Boolean = when (this) {
+    is JsonObject -> values.all { it.numbersFitDoubles() }
+    is JsonArray -> all { it.numbersFitDoubles() }
+    is JsonNull -> true
+    is JsonPrimitive -> isString || content == "true" || content == "false" || (jsonNumber.matches(content) && content.toDouble().isFinite())
+}
+
+private val jsonNumber = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?""")
+
+/**
  * A date as iOS saves one: seconds since 2001-01-01 UTC, as a double. A double carries today's
  * dates to the microsecond exactly, so dates are read to the microsecond and [savedNow] is one.
  */

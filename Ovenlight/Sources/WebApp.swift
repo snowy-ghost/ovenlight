@@ -60,6 +60,21 @@ struct WebApp: Codable, Identifiable, Hashable {
 
     /// True unless the user renamed the app.
     var hasDefaultName: Bool { name.isEmpty || name == host || name == manifestName }
+
+    /// The longest theme color `Color(hex:)` reads. A longer string can't be a color, and
+    /// isn't kept in the file every launch reads.
+    static let maxThemeColor = 16
+
+    /// A theme color from a computer or that file, to keep: none past `maxThemeColor`.
+    static func keptThemeColor(_ text: String?) -> String? {
+        text.flatMap { $0.utf8.count <= maxThemeColor ? $0 : nil }
+    }
+
+    /// A slug from a computer, an invite or that file, to keep: only one the connector would
+    /// name (`AdminApp.slugPattern`).
+    static func keptSlug(_ text: String?) -> String? {
+        text.flatMap { $0.range(of: AdminApp.slugPattern, options: .regularExpression) != nil ? $0 : nil }
+    }
 }
 
 extension WebApp {
@@ -75,11 +90,11 @@ extension WebApp {
         // A shared app without its membership would count as the owner's own.
         membershipID = try c.decodeIfPresent(String.self, forKey: .membershipID)
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        themeColorHex = try? c.decodeIfPresent(String.self, forKey: .themeColorHex)
+        themeColorHex = Self.keptThemeColor(try? c.decodeIfPresent(String.self, forKey: .themeColorHex))
         iconFile = try? c.decodeIfPresent(String.self, forKey: .iconFile)
         discovered = (try? c.decodeIfPresent(Bool.self, forKey: .discovered)) ?? false
         manifestName = try? c.decodeIfPresent(String.self, forKey: .manifestName)
-        slug = try? c.decodeIfPresent(String.self, forKey: .slug)
+        slug = Self.keptSlug(try? c.decodeIfPresent(String.self, forKey: .slug))
         sharedBy = try? c.decodeIfPresent(String.self, forKey: .sharedBy)
         isNew = (try? c.decodeIfPresent(Bool.self, forKey: .isNew)) ?? false
         shareTarget = try? c.decodeIfPresent(ShareTarget.self, forKey: .shareTarget)
@@ -163,7 +178,7 @@ enum ManifestParser {
             return Metadata()
         }
         let name = (json["name"] as? String) ?? (json["short_name"] as? String)
-        let theme = json["theme_color"] as? String
+        let theme = WebApp.keptThemeColor(json["theme_color"] as? String)
         var best: (size: Int, url: URL)?
         for icon in (json["icons"] as? [[String: Any]]) ?? [] {
             guard let src = icon["src"] as? String,

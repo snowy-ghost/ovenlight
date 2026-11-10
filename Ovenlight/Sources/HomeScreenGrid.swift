@@ -68,6 +68,8 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
     /// Set up for the owner's own machines: the empty grid invites their apps. A guest's
     /// stays blank while the first invite joins.
     let ownerEnabled: Bool
+    /// Tailnet Lock keeps the owner's node out (`TailnetStatus.isLockedOut`), so no app of theirs can show.
+    var lockedOut = false
     @Binding var isEditing: Bool
     let isOffline: (WebApp) -> Bool
     /// For an offline app that opens as its Keep Warm copy: when the copy was made.
@@ -101,7 +103,9 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
 
     private static var space: String { "home" }
 
-    private static var emptyFooter: AttributedString {
+    /// Under the empty grid: where the owner's apps come from, or what keeps them out.
+    static func emptyFooter(lockedOut: Bool) -> AttributedString {
+        guard !lockedOut else { return AttributedString(ConnectionCopy.lockedOutDetail) }
         var text = try! AttributedString(markdown: "Apps you publish with the [Ovenlight connector](https://ovenlight.app/support#own-computer) on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.")
         for run in text.runs where run.link != nil { text[run.range].underlineStyle = .single }
         return text
@@ -139,7 +143,7 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                         // labels' color, which stays legible where the light is brightest, its
                         // link too, underlined.
                         if apps.isEmpty && ownerEnabled {
-                            Text(Self.emptyFooter)
+                            Text(Self.emptyFooter(lockedOut: lockedOut))
                                 .font(.footnote)
                                 .foregroundStyle(.primary)
                                 .tint(.primary)

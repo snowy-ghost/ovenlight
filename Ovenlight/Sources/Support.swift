@@ -82,7 +82,7 @@ struct MailDraft: Identifiable, Equatable {
     static func contactUs() -> MailDraft {
         let node = NodeManager.shared
         return contactUs(version: Bundle.main.versionString, iOS: UIDevice.current.systemVersion,
-                         computers: node.ownerEnabled ? connection(node.state, listedOffline: false) : nil)
+                         computers: node.ownerEnabled ? connection(node.state, lockedOut: node.owner.isLockedOut, listedOffline: false) : nil)
     }
 
     /// Report a Problem for one app: what it is and where it comes from, how its connection
@@ -103,15 +103,15 @@ struct MailDraft: Identifiable, Equatable {
         let refused = !app.isShared && NodeManager.shared.route(for: app.startURL) == .refused
         return problemReport(appName: app.name, host: app.host, sharedBy: app.sharedBy,
                              connection: refused ? "Refused (on no known tailnet)"
-                                 : NodeManager.shared.node(for: app).map { connection($0.state, listedOffline: $0.isListedOffline(app.host)) },
+                                 : NodeManager.shared.node(for: app).map { connection($0.state, lockedOut: $0.isLockedOut, listedOffline: $0.isListedOffline(app.host)) },
                              opening: WebViewPool.shared.opening(of: app.id),
                              version: Bundle.main.versionString, iOS: UIDevice.current.systemVersion)
     }
 
     /// The state as shown, then in detail as the log has it (no sign-in link), and whether
     /// the network lists the app's computer as offline.
-    static func connection(_ state: NodeState, listedOffline: Bool) -> String {
-        "\(state.summary) (\(state.logDescription)\(listedOffline ? ", computer listed offline" : ""))"
+    static func connection(_ state: NodeState, lockedOut: Bool, listedOffline: Bool) -> String {
+        "\(state.summary(lockedOut: lockedOut)) (\(state.logDescription)\(listedOffline ? ", computer listed offline" : ""))"
     }
 }
 

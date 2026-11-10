@@ -26,11 +26,20 @@ struct AdminApp: Decodable, Equatable, Identifiable {
 }
 
 extension AdminApp {
+    /// A slug as the connector names one (`slugPattern`, connector/config.go). An app's tile
+    /// falls back to an address built from it, so an app with another slug is left out. `\z`,
+    /// since ICU's `$` also matches before a final newline.
+    static let slugPattern = #"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z"#
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         slug = try c.decode(String.self, forKey: .slug)
+        guard slug.range(of: Self.slugPattern, options: .regularExpression) != nil else {
+            throw DecodingError.dataCorruptedError(forKey: .slug, in: c, debugDescription: "not a slug")
+        }
         name = try c.decode(String.self, forKey: .name)
-        url = try? c.decodeIfPresent(String.self, forKey: .url)
+        // Only an address that names a host, which the tile opens.
+        url = (try? c.decodeIfPresent(String.self, forKey: .url)).flatMap { URL(string: $0)?.host != nil ? $0 : nil }
         online = (try? c.decodeIfPresent(Bool.self, forKey: .online)) ?? false
         shareable = (try? c.decodeIfPresent(Bool.self, forKey: .shareable)) ?? false
         guests = (try? c.decodeIfPresent(Int.self, forKey: .guests)) ?? 0
