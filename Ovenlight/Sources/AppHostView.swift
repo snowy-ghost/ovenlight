@@ -514,6 +514,7 @@ struct NodeActionOverlay: View {
                 Text(ConnectionCopy.signIn(toOpen: appName))
                     .font(.headline)
                     .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
                 primary("Sign In", action: connect)
             case .ownerApproval:
                 OwnerApprovalPrompt(approve: connect)

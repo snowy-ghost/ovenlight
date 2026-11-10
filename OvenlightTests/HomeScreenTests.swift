@@ -305,10 +305,10 @@ final class TapAndVoiceOverTests: XCTestCase {
 
     private func settle() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5)) }
 
-    /// The frame of the element VoiceOver reads as `label`.
-    private func frame<Root: View>(of label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
-        func find(_ element: NSObject) -> CGRect? {
-            if element.isAccessibilityElement, element.accessibilityLabel == label { return element.accessibilityFrame }
+    /// The element VoiceOver reads as `label`.
+    private func element<Root: View>(_ label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> NSObject {
+        func find(_ element: NSObject) -> NSObject? {
+            if element.isAccessibilityElement, element.accessibilityLabel == label { return element }
             let count = element.accessibilityElementCount()
             let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
                 : (0..<count).compactMap { element.accessibilityElement(at: $0) }
@@ -317,6 +317,23 @@ final class TapAndVoiceOverTests: XCTestCase {
             return nil
         }
         return try XCTUnwrap(find(try show(root).view), "no \(label)", file: file, line: line)
+    }
+
+    private func frame<Root: View>(of label: String, in root: Root, file: StaticString = #filePath, line: UInt = #line) throws -> CGRect {
+        try element(label, in: root, file: file, line: line).accessibilityFrame
+    }
+
+    /// These screens' titles are headings, as every other screen's are, for VoiceOver's headings rotor.
+    func testTitlesAreHeadings() throws {
+        let titles: [(String, AnyView)] = [
+            ("Can’t Use This Invite", AnyView(JoinFlowView(request: JoinRequest(invite: .failure(.notAnInvite))))),
+            (ConnectionCopy.signIn(toOpen: "Book Club"),
+             AnyView(NodeActionOverlay(appName: "Book Club", action: .signIn, connect: {}, retry: {}, close: {}))),
+            ("When your computer sleeps, Pilot Light stays lit.", AnyView(PilotLightPitch())),
+        ]
+        for (title, screen) in titles {
+            XCTAssertTrue(try element(title, in: screen).accessibilityTraits.contains(.header), title)
+        }
     }
 
     /// The invite scanner's Cancel, its only way out, takes a tap 44 points tall, not only one

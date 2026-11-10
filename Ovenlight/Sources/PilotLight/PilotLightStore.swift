@@ -1426,6 +1426,7 @@ struct PilotLightPitch: View {
             Text("When your computer sleeps, Pilot Light stays lit.")
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 12) {
                 Label("While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.", systemImage: "moon.zzz")
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")

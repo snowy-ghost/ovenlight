@@ -37,6 +37,7 @@ struct JoinFlowView: View {
                     ContentUnavailableView {
                         Label {
                             Text("Can’t Use This Invite").font(.display(.title2))
+                                .accessibilityAddTraits(.isHeader)
                         } icon: {
                             Image(systemName: "exclamationmark.circle")
                         }
