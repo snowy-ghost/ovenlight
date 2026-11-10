@@ -256,7 +256,7 @@ class SettingsViewTests {
         show { SettingsState(owner = OwnerSettings(NodeState.Idle, deviceName = "pixel-9"), reconnect = { reconnects++ }, stopUsingMyOwnComputers = { signedOut++ }) }
         inEveryLook {
             assertShows("Your computers", "Reconnect", "Sign out")
-            assertEquals(2, composeRule.onAllNodesWithText(NodeState.Idle.summary).fetchSemanticsNodes().size)
+            assertEquals(2, composeRule.onAllNodesWithText(NodeState.Idle.summary(lockedOut = false)).fetchSemanticsNodes().size)
             assertLacks("Stop using my own computers")
         }
         row("Reconnect").performClick()
@@ -302,7 +302,7 @@ class SettingsViewTests {
         show { SettingsState(owner = OwnerSettings(NodeState.Starting, hasNoAccount = true, deviceName = "pixel-9"), stopUsingMyOwnComputers = { stopped = true }) }
         inEveryLook {
             assertShows("Your computers", "Stop using my own computers", "Advanced", "Status", "This phone", "pixel-9")
-            assertEquals(2, composeRule.onAllNodesWithText(NodeState.Connecting.summary).fetchSemanticsNodes().size)
+            assertEquals(2, composeRule.onAllNodesWithText(NodeState.Connecting.summary(lockedOut = false)).fetchSemanticsNodes().size)
             assertLacks("Use my own computers", "Sign in to your computers", "Sign out", "Approve this phone", "Tailscale account", "Tailnet")
         }
         row("Stop using my own computers").performClick()
@@ -315,7 +315,7 @@ class SettingsViewTests {
         var signedIn: URI? = null
         show { SettingsState(owner = OwnerSettings(NodeState.NeedsLogin(login), hasNoAccount = true, deviceName = "pixel-9"), signIn = { signedIn = it }) }
         inEveryLook {
-            assertShows("Sign in to your computers", "Stop using my own computers", "Advanced", NodeState.NeedsLogin(login).summary, "pixel-9")
+            assertShows("Sign in to your computers", "Stop using my own computers", "Advanced", NodeState.NeedsLogin(login).summary(lockedOut = false), "pixel-9")
             assertLacks("Your computers", "Use my own computers", "Sign out", "Approve this phone", "Tailscale account")
         }
         row("Sign in to your computers").performClick()
@@ -330,7 +330,7 @@ class SettingsViewTests {
         }
         inEveryLook {
             assertShows("Your computers", "Approve this phone", "Sign out", "Tailscale account", "dimitri@example.com")
-            assertEquals(2, composeRule.onAllNodesWithText(NodeState.AwaitingApproval.summary).fetchSemanticsNodes().size)
+            assertEquals(2, composeRule.onAllNodesWithText(NodeState.AwaitingApproval.summary(lockedOut = false)).fetchSemanticsNodes().size)
             assertLacks("Stop using my own computers", "Sign in to your computers")
         }
         row("Approve this phone").performClick()
@@ -348,7 +348,7 @@ class SettingsViewTests {
         inEveryLook {
             assertShows(
                 "Your computers", "Connected as Dimitri", "Sign out",
-                "Advanced", "Status", NodeState.Ready.summary, "Tailscale account", "Tailnet", "This phone", "pixel-9",
+                "Advanced", "Status", NodeState.Ready.summary(lockedOut = false), "Tailscale account", "Tailnet", "This phone", "pixel-9",
             )
             assertEquals(2, composeRule.onAllNodesWithText("dimitri@example.com").fetchSemanticsNodes().size)
             assertLacks("Approve this phone", "Stop using my own computers", "Sign in to your computers", "Use my own computers")
