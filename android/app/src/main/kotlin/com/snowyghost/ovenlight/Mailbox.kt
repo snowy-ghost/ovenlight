@@ -35,8 +35,9 @@ import okhttp3.Request
  * sequence number that stops rollback, a starter's expiry and invite (the ID of the invite it
  * was made for), and where each body is sealed. The formats are the connector's
  * (connector/seal), whose vectors android/core's tests open. [person] is the one it's for, as
- * its whoami names them, read as [CopyManifest.person] is: every `off` names the person the
- * computer takes this phone for, and one that names no one isn't decoded.
+ * its whoami names them, read as [CopyManifest.person] is, and an empty `userId` no one, as whoami
+ * reads it ([NodeManager.userID]): every `off` names the person the computer takes this phone
+ * for, and one that names no one isn't decoded.
  */
 class MailboxManifest(
     val kind: String, val host: String, val seq: Long, val made: Instant, val expires: Instant?, val invite: String?, val entries: List<Entry>,
@@ -60,7 +61,7 @@ class MailboxManifest(
                 json.requiredString("kind"), json.requiredString("host"), json.requiredInt("seq"), json.requiredDate("made"), json.date("expires"),
                 json.string("invite"),
                 EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
-                (json["whoami"] as? JsonObject)?.string("userId"),
+                (json["whoami"] as? JsonObject)?.string("userId")?.takeIf { it.isNotEmpty() },
             )
         }.getOrNull()?.takeIf { it.kind != "off" || it.person != null }
     }
