@@ -3062,3 +3062,54 @@ func TestMailboxSimulatorRelayStepBackAfterARevocationAnswer(t *testing.T) {
 		t.Errorf("%s's slot doesn't hold the written copy two paces on: %v", g.dev.DeviceID, m.did)
 	}
 }
+
+// A guest's phone takes a new key at the same name just after an early copy, as another
+// guest's phone registers (seed 993437). The connector paces a device across its keys
+// (job.paced), so the new key's first copy waits out the device's pace while the other
+// guest's phone takes two, and send orders the new slot, which the relay holds nothing at,
+// by the device's last copy tried (rule 6). That is no overtaking (invariant 3).
+func TestMailboxSimulatorNewKeyWaitsOutItsDevicesPace(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	a := m.guest()
+	m.write("coach")
+	m.live(20 * time.Minute)
+	// Into a fresh pace, then a copy that isn't early and one that is.
+	now := m.relayNow()
+	m.live(now.Truncate(mailboxPace).Add(mailboxPace + time.Minute).Sub(now))
+	m.write("coach")
+	m.live(3 * time.Minute)
+	m.write("coach")
+	m.live(3 * time.Minute)
+	m.mu.Lock()
+	before := len(m.puts)
+	m.mu.Unlock()
+	b := m.guest()
+	m.newKey(a)
+	for range 5 {
+		m.write("coach")
+		m.live(3 * time.Minute)
+	}
+	// Setup: the other guest's phone took two copies before the new key's first.
+	slot := slotOf(t, m.phones[len(m.phones)-1].device)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	others, landed := 0, false
+	for _, w := range m.puts[before:] {
+		if w.kind != mailbox.KindCopy || !w.counts || w.refused || w.busy || w.stale {
+			continue
+		}
+		if landed = w.slot == slot; landed {
+			break
+		}
+		if w.who == b.dev.DeviceID {
+			others++
+		}
+	}
+	if !landed || others < 2 {
+		t.Fatalf("setup: %s took %d copies before the new key's first (landed %v): %v", b.dev.DeviceID, others, landed, m.did)
+	}
+}
