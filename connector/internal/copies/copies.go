@@ -622,13 +622,14 @@ type result struct {
 
 // replay asks the app for every path, a few at a time, within maxCopy and maxManifest. A
 // path that failed this time keeps its last answer, when the copy had one from the last
-// requestTTL. A path that's gone doesn't, since the member may no longer be allowed it.
-// The start page, once the member has opened it, is ErrNoCopy when it's gone and was
-// already refusedSince refusalGrace ago, and otherwise keeps its last answer as if it had
-// failed, which it reports as refused, as do the paths gone with it, since the refusal may
-// be a moment's. A build with nothing new and something failed is ErrUnavailable, or
-// ErrNoAnswer when no request got a response, so the member's last copy stays. It also
-// returns the paths the app answered, and the ones no longer worth asking.
+// requestTTL whose body is still on disk. A path that's gone doesn't, since the member may
+// no longer be allowed it. The start page, once the member has opened it, is ErrNoCopy
+// when it's gone and was already refusedSince refusalGrace ago, and otherwise keeps its
+// last answer as if it had failed, which it reports as refused, as do the paths gone with
+// it, since the refusal may be a moment's. A build with nothing new and something
+// failed is ErrUnavailable, or ErrNoAnswer when no request got a response, so the
+// member's last copy stays. It also returns the paths the app answered, and the ones no
+// longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
 	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
 	b := &budget{left: maxCopy, manifest: maxManifest - int64(len(whoami))}
@@ -649,7 +650,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	}
 	// keep is what the copy keeps of an answer or a failure, in turn: an answer past the
 	// budget, or whose body can't be written, failed, and a failed request keeps its last
-	// answer, if it's recent enough and the budget still holds it.
+	// answer, if it's recent enough, its body is still on disk and the budget holds it.
 	now := s.Now()
 	keep := func(i int, res result, body []byte) result {
 		if res.outcome == kept && !b.take(res.entry) {
@@ -658,8 +659,8 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			b.give(res.entry)
 			res = result{outcome: failed}
 		}
-		if res.outcome == failed {
-			if e, ok := last[requests[i].Path]; ok && now.Sub(requests[i].Answered) <= requestTTL && b.take(&e) {
+		if e, ok := last[requests[i].Path]; res.outcome == failed && ok && now.Sub(requests[i].Answered) <= requestTTL {
+			if _, err := os.Stat(filepath.Join(s.dir, "bodies", e.Body)); err == nil && b.take(&e) {
 				res.entry = &e
 			}
 		}

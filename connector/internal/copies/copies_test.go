@@ -610,6 +610,39 @@ func TestFailuresKeepTheLastAnswer(t *testing.T) {
 	}
 }
 
+// A failed path keeps its last answer only while its body is still on disk: a copy that
+// names a body the connector can't hand out is a page the phone can't open.
+func TestAFailedPathWhoseBodyIsGoneDropsItsLastAnswer(t *testing.T) {
+	s, c := storeIn(t)
+	var broken atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/app.js" && broken.Load() {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	opens(t, s, "sam", "/app.js", "")
+	opens(t, s, "sam", "/about", "")
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(first, "/app.js") == nil {
+		t.Fatalf("first build: %+v, %v", first, err)
+	}
+	if err := os.Remove(filepath.Join(s.dir, "bodies", entry(first, "/app.js").Body)); err != nil {
+		t.Fatal(err)
+	}
+	c.add(Fresh)
+	broken.Store(true)
+	second, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(second, "/about") == nil {
+		t.Fatalf("second build: %+v, %v", second, err)
+	}
+	if e := entry(second, "/app.js"); e != nil {
+		_, ok := s.Body("sam", e.Body)
+		t.Errorf("a failed path's last answer, its body gone from disk, was kept: %+v, Body says it's there %v", *e, ok)
+	}
+}
+
 func entry(man *Manifest, path string) *Entry {
 	for i := range man.Entries {
 		if man.Entries[i].Path == path {
