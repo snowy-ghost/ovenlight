@@ -355,21 +355,22 @@ day's room for revocations is spent, are under `GET /v1/pilot-light` in
 ledger after sending the copies, the phone instead keeps them until the new person's copy
 reaches it, 30 days at most. In any case the phone deletes them as soon as it next reaches
 this computer at the app's saved address and learns it's someone else, even one on screen
-or while the app can't make the new person's. Until the mailbox's next round, within
-about 15 minutes, a phone moved twice, or moved while the mailbox holds a wipe naming its
-last person (Keep Warm turned off and on again, say), still holds a wipe naming someone
-else. If it reaches this computer meanwhile as the new person and fetches that person's
-copy directly, that wipe deletes the copy once. The move's own wipe can do the same if
-the phone fetched the copy before the wipe was made, or within a minute after (longer
-while the relay is busy), since that copy can be older than the wipe. Either way the copy
-comes back at the phone's next fetch from this computer or with the mailbox's next copy.
-The phone keeps, for each app, the person this computer last took it for, and opens or
-takes only that person's copies: a mailbox copy for anyone else is refused and deletes
-the copy held, since a copy made before a move can't be told from one made after a move
-back. Its tags follow the new person's open invites. What it did inside an app as the old
-person stays in that app's own data, which Ovenlight can't reach. A phone can't be moved
-to someone you took off an app it holds, and one that joined through a review invite
-can't be moved at all.
+or while the app can't make the new person's. A phone moved twice, or moved while the
+mailbox holds a wipe naming its last person (Keep Warm turned off and on again, say),
+still holds a wipe naming someone else until the mailbox takes the one naming the new
+person: seconds after the move, or 5 minutes or more while the relay is busy. If it
+reaches this computer meanwhile as the new person and fetches that person's copy
+directly, that wipe deletes the copy once. The move's own wipe can do the same if the
+phone fetched the copy before the wipe was made, or within a minute after (longer while
+the relay is busy), since that copy can be older than the wipe. Either way the copy comes
+back at the phone's next fetch from this computer or with the mailbox's next copy. The
+phone keeps, for each app, the person this computer last took it for, and opens or takes
+only that person's copies: a mailbox copy for anyone else is refused and deletes the copy
+held, since a copy made before a move can't be told from one made after a move back. Its
+tags follow the new person's open invites. What it did inside an app as the old person
+stays in that app's own data, which Ovenlight can't reach. A phone can't be moved to
+someone you took off an app it holds, and one that joined through a review invite can't
+be moved at all.
 
 ## Revocation
 
