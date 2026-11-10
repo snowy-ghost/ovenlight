@@ -94,7 +94,7 @@ data class CopyManifest(
         /**
          * The person a copy's or a mailbox manifest's whoami names, by their ID (`userId`): null
          * for none, one that isn't a string, or an empty one, which names no one, as whoami reads
-         * it ([NodeManager.userID]).
+         * it ([GuestProbe.userID]).
          */
         fun person(whoami: JsonElement?): String? = (whoami as? JsonObject)?.string("userId")?.takeIf { it.isNotEmpty() }
 

@@ -16,7 +16,7 @@ struct CopyManifest: Decodable, Equatable {
 
     /// A copy's or a mailbox manifest's whoami, read only for the person's ID (`userId`): nil for
     /// none, one that isn't a string, or an empty one, which names no one, as whoami reads it
-    /// (`NodeManager.said`).
+    /// (`GuestProbe.said`).
     struct Person: Decodable, Equatable {
         var id: String?
 
