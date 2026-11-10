@@ -534,6 +534,8 @@ struct SharedByCaption: View {
 struct PendingInvitesBanner: View {
     @EnvironmentObject private var node: NodeManager
     @ObservedObject private var guests = GuestManager.shared
+    /// False while something covers the launcher (`announcing`).
+    var shown = true
     let open: (InviteLink) -> Void
 
     var body: some View {
@@ -568,11 +570,16 @@ struct PendingInvitesBanner: View {
         .ovenlightGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        // Why a join stopped, as it shows. The join's own screen says it while it shows.
+        .announcing(stopReason(invite), shown: shown && !guests.shownJoins.contains(invite.invite))
+    }
+
+    private func stopReason(_ invite: InviteLink) -> String? {
+        guests.phases[invite.invite]?.stopReason(owner: invite.owner, app: invite.name)
     }
 
     private func status(_ invite: InviteLink) -> String {
-        guests.phases[invite.invite]?.stopReason(owner: invite.owner, app: invite.name)
-            ?? ConnectionCopy.joining(owner: invite.owner, app: invite.name)
+        stopReason(invite) ?? ConnectionCopy.joining(owner: invite.owner, app: invite.name)
     }
 }
 

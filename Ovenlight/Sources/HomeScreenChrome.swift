@@ -100,6 +100,8 @@ struct TailnetStatusPill: View {
     let state: NodeState
     /// The phone has no network, so a node coming up can't.
     var offline = false
+    /// False while something covers the launcher (`announcing`).
+    var shown = true
     let retry: () -> Void
 
     /// Busy for a beat: a quick reconnect, coming back after a minute away, shows nothing.
@@ -114,6 +116,12 @@ struct TailnetStatusPill: View {
                 try? await Task.sleep(for: .milliseconds(700))
                 if !Task.isCancelled { withAnimation(.smooth) { busyAWhile = true } }
             }
+            // A failure is said as it shows. Connecting stays quiet.
+            .announcing(failure, shown: shown)
+    }
+
+    private var failure: String? {
+        if case .failed(let message) = state { message } else { nil }
     }
 
     @ViewBuilder private var pill: some View {

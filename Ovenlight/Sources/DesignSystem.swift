@@ -264,10 +264,11 @@ extension View {
 
     /// Says a status to VoiceOver as it appears or changes, since VoiceOver otherwise reads
     /// only what has focus. With `initially`, also one already there as the view appears, which
-    /// VoiceOver's reading of the new screen mustn't cut off. Nil says nothing.
-    func announcing(_ status: String?, initially: Bool = false) -> some View {
+    /// VoiceOver's reading of the new screen mustn't cut off. Nil says nothing, and so does a
+    /// change while not `shown`: the lock covers the view, or a screen over it says its own.
+    func announcing(_ status: String?, initially: Bool = false, shown: Bool = true) -> some View {
         onChange(of: status, initial: initially) { old, status in
-            guard let status else { return }
+            guard let status, shown else { return }
             var words = AttributedString(status)
             if initially, old == status { words.accessibilitySpeechAnnouncementPriority = .high }
             Announcer.post(words)

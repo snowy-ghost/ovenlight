@@ -22,11 +22,13 @@ struct LauncherView: View {
 
     var body: some View {
         let welcome = registry.apps.isEmpty && !node.ownerEnabled && GuestManager.shared.shownMemberships.isEmpty
+        // Its status changes go unsaid under the lock and under an open app, which says its own.
+        let shown = !lock.isLocked && router.openApp == nil
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
                 // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, offline: !network.isSatisfied) {
+                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, offline: !network.isSatisfied, shown: shown) {
                     Task { await node.owner.restart() }
                 }
             } menuItems: {
@@ -53,7 +55,7 @@ struct LauncherView: View {
                 VStack(spacing: 0) {
                     TailnetBanner(state: node.ownerEnabled ? node.state : .idle, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
                                   connect: { router.present(.login($0)) }, approve: { router.present(.approve) })
-                    PendingInvitesBanner { router.present(.join(JoinRequest(invite: .success($0)))) }
+                    PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
                 }

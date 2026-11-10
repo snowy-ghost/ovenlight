@@ -336,6 +336,25 @@ final class TapAndVoiceOverTests: XCTestCase {
         }
     }
 
+    /// The top bar's failure is said as it shows, and not while something covers the launcher.
+    func testAFailedPillIsSaidWhileTheLauncherShows() throws {
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        let host = try show(TailnetStatusPill(state: .connecting, retry: {}))
+        host.rootView = TailnetStatusPill(state: .failed("Can’t connect."), retry: {})
+        settle()
+        XCTAssertEqual(said, ["Can’t connect."])
+
+        said = []
+        host.rootView = TailnetStatusPill(state: .connecting, shown: false, retry: {})
+        settle()
+        host.rootView = TailnetStatusPill(state: .failed("Can’t connect."), shown: false, retry: {})
+        settle()
+        XCTAssertEqual(said, [])
+    }
+
     /// The invite scanner's Cancel, its only way out, takes a tap 44 points tall, not only one
     /// on its word.
     func testTheScannersCancelTakesAWholeTap() throws {
