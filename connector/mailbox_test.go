@@ -5399,6 +5399,57 @@ func TestMailboxRebuildDropsWhatDidntLand(t *testing.T) {
 	}
 }
 
+// A copy the round builds and then drops, as the index that ends a rebuild takes its slot
+// off the relay, went nowhere: it costs its phone no pace, so the next round sends it.
+// Here the owner's two phones share a job, and the first one's copy ends it as the relay
+// holds it.
+func TestMailboxRebuildClearingDropGoesTheNextRound(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	tablet := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+	a1, a2 := s.phone("coach", ownerID, "Alex", "a1", true), s.phone("coach", tablet, "Alex", "e5", true)
+	s.converged()
+	slot := slotOf(t, a2.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+		}
+		return nil
+	})
+	s.loseLedger()
+	s.clock.add(time.Second)
+	s.write("coach")
+	s.live(time.Hour)
+	rb := s.d.pilot.box.ledger.Read().Rebuilding
+	if rb == nil || !rb.Slots[slotOf(t, a1.device)] || rb.Slots[slot] || !s.current(a1) {
+		t.Fatalf("setup: the rebuild %+v", rb)
+	}
+	// The index refused past the rebuild's deadline and the jobs' longest wait, so the
+	// round whose index ends it builds both copies.
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/box/index" {
+			return &push.Error{Status: http.StatusServiceUnavailable}
+		}
+		return nil
+	})
+	s.live(rb.Until.Sub(s.clock.now()) + mailboxRetryMax + 5*time.Minute)
+	s.refuseFor(nil)
+	s.refusePut(nil)
+	indexes, puts := len(s.relay.calls("/v1/box/index")), s.putsTo(slot)
+	for i := 0; len(s.relay.calls("/v1/box/index")) == indexes; i++ {
+		if i == 6 { // the round after a refused index waits mailboxRetry
+			t.Fatal("setup: no index once the relay answered it again")
+		}
+		s.tick(time.Minute)
+	}
+	if s.d.pilot.box.ledger.Read().Rebuilding != nil || s.relay.object(slot) != nil || s.putsTo(slot) != puts {
+		t.Fatal("setup: the round whose index ended the rebuild sent the tablet's copy, or the relay still holds its slot")
+	}
+	s.tick(time.Minute)
+	if s.relay.object(slot) == nil || !s.current(a2) {
+		t.Errorf("a minute after the index took the tablet's slot off, its copy hasn't gone: the next round in %v", s.nextRound().Sub(s.clock.now()))
+	}
+}
+
 // A copy whose start page redirects to a page it can't keep, as / to a no-store /home, is
 // a dead end: an off goes over the phone's last copy instead.
 func TestMailboxSendsNoDeadEndCopy(t *testing.T) {
