@@ -98,7 +98,7 @@ enum JoinError: Error, Equatable {
         case .keyRefused, .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
         case .someoneElses: "This \(ConnectionCopy.device) already joined \(owner)’s apps under another name. Ask \(owner) to invite that name instead."
         case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment."
-        case .lockedOut: "\(owner)’s Tailscale network uses Tailnet Lock, which keeps a new \(ConnectionCopy.device) out until \(owner) signs it from one of their signing devices. Ask \(owner) to sign it, then try again."
+        case .lockedOut: ConnectionCopy.signThis(owner: owner)
         case .canceled: "Nothing was added to Ovenlight."
         case .ownApp: "This invite is for one of your own apps. Open it from your apps instead."
         case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight added nothing. Ask \(owner) for a new one."

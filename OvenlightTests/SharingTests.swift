@@ -2801,21 +2801,26 @@ final class GuestCopyTests: XCTestCase {
     }
 
     /// The owner's own app on a node Tailnet Lock keeps out says to sign this iPhone; an app
-    /// someone shared keeps a guest's words, whose fix is the join's.
+    /// someone shared says who must sign it, in the join's words.
     @MainActor
     func testTheOwnersCantReachOnALockedOutNodeSaysToSignIt() {
-        let signIt = "Your Tailscale network uses Tailnet Lock, so this \(ConnectionCopy.device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
-        XCTAssertEqual(ConnectionCopy.cantReachDetail(sharedBy: nil, lockedOut: true), signIt)
-        XCTAssertEqual(ConnectionCopy.cantReachDetail(sharedBy: nil, lockedOut: false),
-                       "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again.")
-        XCTAssertEqual(ConnectionCopy.cantReachDetail(sharedBy: "Riley", lockedOut: true), ConnectionCopy.cantReachDetail(sharedBy: "Riley"))
+        let device = ConnectionCopy.device
+        let signIt = "Your Tailscale network uses Tailnet Lock, so this \(device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
+        let rileySignsIt = "Riley’s Tailscale network uses Tailnet Lock, which keeps a new \(device) out until Riley signs it from one of their signing devices. Ask Riley to sign it, then try again."
+        let asleep = "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
+        let rileysAsleep = "Riley’s computer may be asleep or offline. Try again in a moment, or let Riley know."
+        let own = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        var shared = own
+        (shared.membershipID, shared.sharedBy) = ("m1", "Riley")
         let node = MembershipNode(id: "locked-out-test") { nil }
         node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}"#.utf8)))
-        let own = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
         XCTAssertEqual(WebCoordinator(app: own, node: node).cantReachDetail, signIt)
-        XCTAssertEqual(WebCoordinator(app: own, node: nil).cantReachDetail, ConnectionCopy.cantReachDetail(sharedBy: nil))
+        XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, rileySignsIt)
+        XCTAssertEqual(JoinError.lockedOut.message(owner: "Riley", app: "Notes"), rileySignsIt, "as the join says it")
+        XCTAssertEqual(WebCoordinator(app: own, node: nil).cantReachDetail, asleep)
         node.pretend(status: nil)
-        XCTAssertEqual(WebCoordinator(app: own, node: node).cantReachDetail, ConnectionCopy.cantReachDetail(sharedBy: nil), "signed, or stopped")
+        XCTAssertEqual(WebCoordinator(app: own, node: node).cantReachDetail, asleep, "signed, or stopped")
+        XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, rileysAsleep, "signed, or stopped")
     }
 
     /// A trial server's join sheet, the holder's and a friend's, within what the mark may

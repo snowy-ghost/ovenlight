@@ -199,7 +199,8 @@ struct TailnetStatus: Decodable, Equatable {
     var peers: [Peer]
     var users: [String: User]
     var tailnet: Tailnet?
-    /// The node's health warnings, as Tailscale words them.
+    /// The node's health warnings, as Tailscale words them, sorted: it lists them in no fixed
+    /// order, and a poll that changes nothing must be equal.
     var health: [String]
 
     enum CodingKeys: String, CodingKey {
@@ -217,7 +218,7 @@ struct TailnetStatus: Decodable, Equatable {
         peers = try c.decodeIfPresent([String: Peer].self, forKey: .peers).map { $0.sorted { $0.key < $1.key }.map(\.value) } ?? []
         users = try c.decodeIfPresent([String: User].self, forKey: .users) ?? [:]
         tailnet = try c.decodeIfPresent(Tailnet.self, forKey: .tailnet)
-        health = try c.decodeIfPresent([String].self, forKey: .health) ?? []
+        health = (try c.decodeIfPresent([String].self, forKey: .health) ?? []).sorted()
     }
 
     static func decode(_ data: Data) -> TailnetStatus? {
