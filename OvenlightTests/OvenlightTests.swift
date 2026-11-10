@@ -647,6 +647,20 @@ final class PageOverSheetsTests: XCTestCase {
         XCTAssertFalse(coordinator.isOnTop)
     }
 
+    /// Under the lock, VoiceOver and Voice Control reach only the lock screen: Ovenlight's own
+    /// window is out of their reach, and back in it with the unlock.
+    func testUnderTheLockOnlyTheLockScreenIsInReach() throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        overlay.update(isLocked: false, isActive: true)
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let main = try XCTUnwrap(OverlayPresenter.pageWindow)
+        XCTAssertFalse(main.accessibilityElementsHidden)
+        overlay.update(isLocked: true, isActive: true)
+        XCTAssertTrue(main.accessibilityElementsHidden, "the launcher is in reach under the lock")
+        overlay.update(isLocked: false, isActive: true)
+        XCTAssertFalse(main.accessibilityElementsHidden, "the launcher is out of reach after the unlock")
+    }
+
     /// A script can click a call link without end: past a few in a row, an ask comes first.
     func testCallLinksCountWithThePagesDialogs() async throws {
         let (coordinator, top, _) = try pageOnTop()
