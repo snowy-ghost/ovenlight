@@ -547,7 +547,13 @@ func (m *sim) foundNone(person string) bool {
 // registration is gone, which wipes its copy too.
 func (m *sim) holdsOff(p *simPhone) (string, bool) {
 	man, ok := m.open(p)
-	return man.Kind, ok && (man.Kind == mailbox.KindOff || man.Kind == mailbox.KindRemoved && p.person == "")
+	return man.Kind, isOff(p, man, ok)
+}
+
+// isOff is whether man, p's slot as it opened (ok if it held one), is a record that takes
+// the copy back (see holdsOff).
+func isOff(p *simPhone, man mailbox.Manifest, ok bool) bool {
+	return ok && (man.Kind == mailbox.KindOff || man.Kind == mailbox.KindRemoved && p.person == "")
 }
 
 // invite opens an invite no one claims, whose starter the mailbox keeps.
@@ -1921,6 +1927,19 @@ func (m *sim) open(p *simPhone) (mailbox.Manifest, bool) {
 	return m.openAs(p, m.relay.object(slotOf(m.t, p.device)))
 }
 
+// peek is open for a check that leaves the run's path as it was: slotOf's ParseKey seals
+// to the key to check it, which draws from the seed's random stream, so a new check names
+// the slot from the key alone (see slotName).
+func (m *sim) peek(p *simPhone) (mailbox.Manifest, bool) {
+	return m.openAs(p, m.relay.object(slotName(p.device)))
+}
+
+// slotName is the slot slotOf names, without the seal that checks the key.
+func slotName(dv device) string {
+	raw, _ := base64.StdEncoding.DecodeString(dv.key)
+	return push.BoxManifest + "/" + seal.SlotName(raw)
+}
+
 func (m *sim) openAs(p *simPhone, sealed []byte) (mailbox.Manifest, bool) {
 	var man mailbox.Manifest
 	if sealed == nil {
@@ -2222,10 +2241,13 @@ func (m *sim) converge(ran time.Duration) {
 		return
 	}
 	regs := m.d.pilot.reg.All()
-	owes, wrong := map[*simPhone]string{}, map[*simPhone]bool{}
+	// It names and opens slots by peek, so the run takes the path it would without it.
+	owes, wrong, kinds := map[*simPhone]string{}, map[*simPhone]bool{}, map[*simPhone]string{}
 	var copies []*simPhone
 	for _, p := range m.phones {
-		man, ok := m.open(p)
+		slot := slotName(p.device)
+		man, ok := m.peek(p)
+		kinds[p] = man.Kind
 		wrong[p] = p.had && ok && man.Kind == mailbox.KindCopy && m.userID(man) != m.personOf(p)
 		switch {
 		case p.gone >= 0:
@@ -2233,11 +2255,11 @@ func (m *sim) converge(ran time.Duration) {
 				owes[p] = "its removed record"
 			}
 		case p.had && m.keepsNone(p):
-			if _, off := m.holdsOff(p); !off {
+			if !isOff(p, man, ok) {
 				owes[p] = "off"
 			}
-		case m.named(p) && !m.keepsNone(p) && m.refused != p.name && holdsKey(regs, p) && !m.removedBack(p, regs):
-			if !m.current(p) {
+		case m.named(p) && !m.keepsNone(p) && m.refused != p.name && holdsKey(regs, p) && !m.removedBackAt(p, regs, func() string { return slot }):
+			if !m.currentIn(p, man, ok) {
 				copies = append(copies, p)
 				owes[p] = fmt.Sprintf("%s's copy as the app answers now (%d writes)", m.personOf(p), m.apps["coach"].writes.Load())
 			}
@@ -2263,14 +2285,13 @@ func (m *sim) converge(ran time.Duration) {
 		if !ok {
 			continue
 		}
-		key := slotOf(m.t, p.device)
+		key := slotName(p.device)
 		b := m.behind[key]
 		if b.owes != owed {
 			b = simBehind{owes: owed}
 		}
 		if b.since += ran; b.since > time.Hour {
-			kind, _ := m.holdsOff(p)
-			m.fail("%s was owed %s for %v of the loop since saves worked and the relay answered, and its slot holds %q (convergence)", p.dev.DeviceID, owed, b.since, kind)
+			m.fail("%s was owed %s for %v of the loop since saves worked and the relay answered, and its slot holds %q (convergence)", p.dev.DeviceID, owed, b.since, kinds[p])
 		}
 		behind[key] = b
 	}
@@ -2313,12 +2334,18 @@ func holdsKey(regs []push.Registration, p *simPhone) bool {
 // save which forgot the registration, each lead there. A removal sent while the connector
 // held its registration earns nothing.
 func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
+	return m.removedBackAt(p, regs, func() string { return slotOf(m.t, p.device) })
+}
+
+// removedBackAt is removedBack with p's slot named by slot, asked for each put as
+// removedBack's slotOf always was, so a check can name it without a draw (see peek).
+func (m *sim) removedBackAt(p *simPhone, regs []push.Registration, slot func() string) bool {
 	i := slices.IndexFunc(regs, func(r push.Registration) bool { return r.Key == p.key })
 	if p.person != "" || i < 0 {
 		return false
 	}
 	for _, w := range slices.Backward(m.puts) {
-		if w.slot != slotOf(m.t, p.device) || !w.counts || w.refused || w.stale || w.busy {
+		if w.slot != slot() || !w.counts || w.refused || w.stale || w.busy {
 			continue
 		}
 		if w.kind != mailbox.KindRemoved {
@@ -2334,6 +2361,11 @@ func (m *sim) removedBack(p *simPhone, regs []push.Registration) bool {
 // current is whether the phone's slot holds its person's copy as the app answers now.
 func (m *sim) current(p *simPhone) bool {
 	man, ok := m.open(p)
+	return m.currentIn(p, man, ok)
+}
+
+// currentIn is current for man, p's slot as it opened.
+func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool) bool {
 	sum := sha256.Sum256([]byte(m.greeting("coach", p.name)))
 	return ok && man.Kind == mailbox.KindCopy && m.userID(man) == m.personOf(p) && len(man.Entries) > 0 && man.Entries[0].Body == hex.EncodeToString(sum[:])
 }
