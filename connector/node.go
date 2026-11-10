@@ -34,6 +34,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
 
 // devOptions point the connector at a local control server (Headscale) for testing.
@@ -497,7 +498,8 @@ func reshareCommand(slug string) string {
 
 // wantsKeyExpiryOff reports whether the connector should turn off the running node's key
 // expiry: it logged in with the owner's untagged key, or it is an untagged node of the
-// owner's whose key still expires (a browser login) and an API credential is stored.
+// owner's whose key still expires (a browser login) and an API credential is stored. A
+// stored one that doesn't load counts, so disableKeyExpiry logs why.
 func (n *appNode) wantsKeyExpiryOff() bool {
 	if n.untaggedKey {
 		return true
@@ -519,7 +521,7 @@ func (n *appNode) wantsKeyExpiryOff() bool {
 		return false
 	}
 	_, err := d.api()
-	return err == nil
+	return !errors.Is(err, tsapi.ErrNoCredentials)
 }
 
 // keyExpiryRetry is how often watch tries again to turn off key expiry until it works,

@@ -202,9 +202,9 @@ link, which would sign the node in untagged.
 ## The API credential
 
 `ovenlight auth set` reads the secret from standard input, never the command line. It
-takes a Tailscale API access token, which is what sharing needs: an OAuth client can't
-share apps. Tailscale lets an OAuth client mint an auth key only for the exact full set
-of tags the client holds, or for tags its own tags own
+takes only a Tailscale API access token and refuses an OAuth client's secret, since a
+client can't share apps. Tailscale lets an OAuth client mint an auth key only for the
+exact full set of tags the client holds, or for tags its own tags own
 ([Tailscale](https://tailscale.com/kb/1068/tags)). `autogroup:admin` alone owns each
 app's two tags ([What it adds](#what-it-adds)), and Ovenlight mints each of sharing's
 keys with one tag, the app's or its guests'. A client given both tags is refused each
@@ -214,17 +214,20 @@ The credential is checked against the API, and refused if its tailnet has none o
 running connector's shareable apps (with none shareable, none of its apps), then stored
 in `credentials.json` beside the app list,
 readable only by you ([On the computer](#on-the-computer)); the connector
-refuses to use one anyone else can read. `auth status` shows its type (with the
-client ID for an OAuth client), a fingerprint, the tailnet and the API URL, never the
-secret; `auth status --check` also tries it against the API. `auth remove` deletes it.
+refuses to use one anyone else can read. `auth status` shows its type, a fingerprint, the
+tailnet and the API URL, never the secret; `auth status --check` also tries it against the
+API. `auth remove` deletes it. A stored credential the connector can't use, such as an
+OAuth client from an earlier connector or a file anyone else can read, is refused wherever
+it's read, and `status`, `auth status` and `doctor` say why (`sharing.credentialError` in
+`status --json`) until you store a token or remove it.
 
-With an API access token whose user is the owner (not an OAuth client), a new app that
-isn't shareable logs in as you with a single-use, 10-minute key instead of the browser
-(the first app on a fresh install still signs in through the browser). Its key expiry is
-then turned off; a failed attempt is logged and tried again every hour until it works, so
-a new credential takes effect without a restart. A node of yours that signed in through
-the browser gets the same once it runs, while a credential is stored. `doctor` warns when
-a node's key expires within 30 days.
+With an API access token whose user is the owner, a new app that isn't shareable logs in
+as you with a single-use, 10-minute key instead of the browser (the first app on a fresh
+install still signs in through the browser). Its key expiry is then turned off; a failed
+attempt is logged and tried again every hour until it works, so a new credential takes
+effect without a restart. A node of yours that signed in through the browser gets the same
+once it runs, while a credential is stored. `doctor` warns when a node's key expires
+within 30 days.
 
 ## Invites
 

@@ -48,7 +48,7 @@ Usage:
   ovenlight update now --index <file>             install the release a canary index names, at once (testing a release)
 
 Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which records you as the owner):
-  ovenlight auth set [--oauth-client-id <id>]     reads the secret from stdin
+  ovenlight auth set                              reads the secret from stdin
   ovenlight auth status [--check]
   ovenlight auth remove
   ovenlight publish --slug <slug> --shareable [--owner <login>] [--owner-label <name>]
@@ -980,7 +980,8 @@ type appStatus struct {
 type sharingSummary struct {
 	Owner          string         `json:"owner,omitempty"`
 	OwnerLabel     string         `json:"ownerLabel,omitempty"`
-	Credential     string         `json:"credential,omitempty"` // type and fingerprint, never the secret
+	Credential     string         `json:"credential,omitempty"`      // type and fingerprint, never the secret
+	CredentialErr  string         `json:"credentialError,omitempty"` // why a stored credential can't be used
 	Guests         int            `json:"guests"`
 	Invites        int            `json:"pendingInvites"`
 	ReviewInvites  int            `json:"reviewInvites"` // of the invites out, those for a store's review
@@ -1050,6 +1051,8 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 	s.Owner, s.OwnerLabel = cfg.Owner, cfg.OwnerLabel
 	if creds, err := tsapi.LoadCredentials(credentialsPath(p.config)); err == nil {
 		s.Credential = creds.Type + " " + creds.Fingerprint()
+	} else if !errors.Is(err, tsapi.ErrNoCredentials) {
+		s.CredentialErr = err.Error()
 	}
 	if st, err := loadSharingState(sharingPath(p.state)); err != nil {
 		s.StateError = err.Error()
@@ -1234,14 +1237,19 @@ func cmdStatus(args []string) error {
 			fmt.Printf(", %d group links open", s.GroupInvites)
 		}
 		fmt.Println(".")
-		if s.Credential == "" {
+		switch {
+		case s.CredentialErr != "": // said below, as without sharing
+		case s.Credential == "":
 			fmt.Println("  No Tailscale API credential: invites and revoking need one (ovenlight auth set).")
-		} else if s.SyncError != "" {
+		case s.SyncError != "":
 			fmt.Printf("  Not synced with the tailnet: %s\n", s.SyncError)
 		}
 		if s.PolicyWarning != "" {
 			fmt.Printf("  Warning: %s (ovenlight doctor says what to change).\n", s.PolicyWarning)
 		}
+	}
+	if s.CredentialErr != "" {
+		fmt.Printf("  The stored Tailscale API credential can't be used: %s\n", s.CredentialErr)
 	}
 	if s.StateError != "" {
 		fmt.Printf("  Can't read the guest records: %s\n", s.StateError)

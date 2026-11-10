@@ -182,9 +182,9 @@ its HTTPS certificate, which can take up to a minute the first time (`publish` w
 it when the node is already signed in), and the connector renews it before it runs out.
 
 An app's sign-in expires on your tailnet's key expiry schedule (180 days by default), and
-`doctor` warns 30 days ahead. A stored API credential ([Share an app](#share-an-app))
-turns key expiry off, and with an API access token, later apps sign in as you without the
-browser (the first still needs its login link).
+`doctor` warns 30 days ahead. A stored API access token ([Share an app](#share-an-app))
+turns key expiry off and lets later apps sign in as you without the browser (the first
+still needs its login link).
 
 These commands help along the way, and [Commands](#commands) lists every one:
 
@@ -403,7 +403,7 @@ ovenlight auth set
 ```
 
 Tokens expire after at most 90 days; run `auth set` again with a new one. An OAuth client
-can't share apps ([why](security.md#the-api-credential)).
+can't take its place ([why](security.md#the-api-credential)).
 
 Then make each app shareable:
 
@@ -817,10 +817,8 @@ the installed connector's ([What it installs](#what-it-installs)).
 
 ### Sharing
 
-- `ovenlight auth set [--oauth-client-id <id>]`: stores a Tailscale API access token,
-  asking for it with input hidden ([Share an app](#share-an-app)). With
-  `--oauth-client-id` it stores an OAuth client's secret instead, which can't share apps
-  ([why](security.md#the-api-credential)).
+- `ovenlight auth set`: stores a Tailscale API access token, asking for it with input
+  hidden ([Share an app](#share-an-app)).
 - `ovenlight auth status [--check]`: which credential is stored, and with `--check`,
   whether Tailscale's API still accepts it.
 - `ovenlight auth remove`: deletes the stored credential. Revoke it in the admin console
