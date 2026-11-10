@@ -679,7 +679,7 @@ struct AddAppView: View {
                     .ovenlightRows()
                 } else {
                     Section {
-                        Text(AppAddress.signInFirst)
+                        Text(AppAddress.beforeConnected(ownerEnabled: node.ownerEnabled, state: node.state))
                         if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {

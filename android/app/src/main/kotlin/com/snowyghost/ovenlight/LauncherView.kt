@@ -732,7 +732,7 @@ fun AddAppDialog(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.launcher_add_app)) },
         text = {
-            if (ownerSuffix == null) return@AlertDialog DialogText(AppAddress.signInFirst)
+            if (ownerSuffix == null) return@AlertDialog DialogText(AppAddress.beforeConnected(ownerEnabled, ownerState))
             val warning = when {
                 text.trimmingWhitespace().lowercase().startsWith("http://") -> stringResource(R.string.add_app_insecure)
                 refused == text -> AppAddress.notYourComputer

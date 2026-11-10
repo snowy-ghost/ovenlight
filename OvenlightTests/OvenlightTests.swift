@@ -1957,6 +1957,18 @@ final class StatusBarTintTests: XCTestCase {
 }
 
 final class AppAddressTests: XCTestCase {
+    /// While the owner's computers connect, Add App says it waits for them; signed out, or with
+    /// owner mode off, it says to connect.
+    func testWhileTheComputersConnectAddAppSaysSo() {
+        for state: NodeState in [.starting, .connecting, .retrying(attempt: 1)] {
+            XCTAssertEqual(AppAddress.beforeConnected(ownerEnabled: true, state: state), AppAddress.stillConnecting)
+            XCTAssertEqual(AppAddress.beforeConnected(ownerEnabled: false, state: state), AppAddress.signInFirst)
+        }
+        for state: NodeState in [.idle, .needsLogin(URL(string: "https://login.example/a")!), .awaitingApproval, .failed("x")] {
+            XCTAssertEqual(AppAddress.beforeConnected(ownerEnabled: true, state: state), AppAddress.signInFirst)
+        }
+    }
+
     func testAddsHTTPSToABareHostAndKeepsPortAndPath() {
         XCTAssertEqual(AppAddress.url(from: "  alex-mac.tailabc123.ts.net:8443/app ")?.absoluteString,
                        "https://alex-mac.tailabc123.ts.net:8443/app")
