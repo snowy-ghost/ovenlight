@@ -620,6 +620,7 @@ struct LauncherWelcome: View {
                     .controlSize(.large)
                 Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
                     .tint(Color.overLight)
+                    .fontWeight(.semibold)
             }
             .padding(.top, 14)
             Text(Self.setup)
@@ -628,6 +629,7 @@ struct LauncherWelcome: View {
                 .padding(.top, 14)
             ShareLink(item: Self.site) { Label(Self.share, systemImage: "square.and.arrow.up").minimumHitArea() }
                 .tint(Color.overLight)
+                .fontWeight(.semibold)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)
