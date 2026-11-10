@@ -15,7 +15,8 @@ const ledger = JSON.parse(readFileSync(ledgerFile, "utf8"));
 const slots = ledger.slots ?? {};
 const sent = (key) => slots[key]?.sent !== undefined;
 async function get(name) {
-  const response = await fetch(new URL(`v1/box/${name}`, relay));
+  // The relay serves box objects only to the User-Agent `Ovenlight`, as the phones send it.
+  const response = await fetch(new URL(`v1/box/${name}`, relay), { headers: { "User-Agent": "Ovenlight" } });
   if (response.status !== 200) throw new Error(`${name}: HTTP ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
