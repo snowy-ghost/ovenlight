@@ -3353,7 +3353,7 @@ final class JSONDepthTests: XCTestCase {
             ("claim", { x in Claim.interpret(status: 200, body: Data(#"{"app":"recipes","x":\#(x)}"#.utf8)) != .retry }),
             ("whoami", { x in GuestProbe.said(Data(#"{"role":"guest","user":"Sam","userId":"guest:p-sam","x":\#(x)}"#.utf8)).userID != nil }),
             ("mailbox", { x in
-                MailboxManifest.decode(Data(#"{"version":1,"kind":"off","host":"\#(host)","seq":1,"made":"2026-10-11T14:02:07Z","entries":[],"x":\#(x)}"#.utf8)) != nil
+                MailboxManifest.decode(Data(#"{"version":1,"kind":"copy","host":"\#(host)","seq":1,"made":"2026-10-11T14:02:07Z","entries":[],"x":\#(x)}"#.utf8)) != nil
             }),
             ("purchase proof", { x in
                 let payload = Data(#"{"originalTransactionId":"7","x":\#(x)}"#.utf8).base64EncodedString()

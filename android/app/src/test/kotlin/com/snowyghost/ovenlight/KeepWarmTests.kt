@@ -1786,11 +1786,12 @@ class KeepWarmTests {
                 when (move) {
                     0 -> who = people[1 - people.indexOf(who)]
                     1 -> {
-                        // The connector's round: the off record or the person's copy, under a higher seq.
+                        // The connector's round: the off record or the person's copy, under a higher seq,
+                        // each for the person it takes the phone for.
                         slotPerson = if (random.nextBoolean()) null else who
                         slotSeq++
                         val person = slotPerson
-                        if (person != null) box.serveCopy(clock.toString(), slotSeq, person) else box.serveOff(clock.toString(), slotSeq)
+                        if (person != null) box.serveCopy(clock.toString(), slotSeq, person) else box.serveOff(clock.toString(), slotSeq, who)
                     }
                     2, 3 -> {
                         phone.person = who
@@ -1851,8 +1852,8 @@ class KeepWarmTests {
         /** Serves the vectors' copy as the app's computer would make it at [made], under [seq], built for [person]. */
         fun serveCopy(made: String, seq: Long, person: String) = serve(remade("copy", made, seq, person, app.host), seq)
 
-        /** Serves an `off` record made at [made], under [seq]. */
-        fun serveOff(made: String, seq: Long) = serve(remade("off", made, seq, host = app.host), seq)
+        /** Serves an `off` record for [person], made at [made], under [seq]. */
+        fun serveOff(made: String, seq: Long, person: String) = serve(remade("off", made, seq, person, app.host), seq)
 
         private fun serve(plain: ByteArray, seq: Long) {
             answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(plain, key), mapOf("ETag" to "\"$seq\""))
