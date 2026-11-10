@@ -8964,7 +8964,7 @@ func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T
 	}
 	// Half an hour past the relay's midnight, no PUT has told this day's writes yet.
 	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
-	var probe string
+	var probe string // the relay's lock guards it, as it does the refusal that sets it
 	s.refusePut(func(name string, _ []byte) *push.Error {
 		if probe == "" {
 			probe = name
@@ -8976,8 +8976,11 @@ func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T
 	tablet := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "a3", true)
 	s.write("zeta")
 	s.round(mailboxAfterWrite)
-	if probe != slotOf(t, tablet.device) || s.current(zeta) {
-		t.Fatalf("setup: the round's probe went to %s, not the new phone's slot %s, or zeta's copy went with it", probe, slotOf(t, tablet.device))
+	s.relay.mu.Lock()
+	went := probe
+	s.relay.mu.Unlock()
+	if went != slotOf(t, tablet.device) || s.current(zeta) {
+		t.Fatalf("setup: the round's probe went to %s, not the new phone's slot %s, or zeta's copy went with it", went, slotOf(t, tablet.device))
 	}
 	s.relay.mu.Lock()
 	s.relay.date = func() time.Time { return s.clock.now().Add(-20 * time.Minute) }
