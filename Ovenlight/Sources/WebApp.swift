@@ -69,6 +69,12 @@ struct WebApp: Codable, Identifiable, Hashable {
     static func themeColor(_ text: String?) -> String? {
         text.flatMap { $0.utf8.count <= maxThemeColor ? $0 : nil }
     }
+
+    /// A slug from a computer, an invite or that file, to keep: only one the connector would
+    /// name (`AdminApp.slugPattern`).
+    static func keptSlug(_ text: String?) -> String? {
+        text.flatMap { $0.range(of: AdminApp.slugPattern, options: .regularExpression) != nil ? $0 : nil }
+    }
 }
 
 extension WebApp {
@@ -88,7 +94,7 @@ extension WebApp {
         iconFile = try? c.decodeIfPresent(String.self, forKey: .iconFile)
         discovered = (try? c.decodeIfPresent(Bool.self, forKey: .discovered)) ?? false
         manifestName = try? c.decodeIfPresent(String.self, forKey: .manifestName)
-        slug = try? c.decodeIfPresent(String.self, forKey: .slug)
+        slug = Self.keptSlug(try? c.decodeIfPresent(String.self, forKey: .slug))
         sharedBy = try? c.decodeIfPresent(String.self, forKey: .sharedBy)
         isNew = (try? c.decodeIfPresent(Bool.self, forKey: .isNew)) ?? false
         shareTarget = try? c.decodeIfPresent(ShareTarget.self, forKey: .shareTarget)

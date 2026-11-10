@@ -72,7 +72,7 @@ data class AdminApp(
 
     companion object {
         /** A slug as the connector names one (`slugPattern`, connector/config.go). An app's tile falls back to an address built from it, so an app with another slug is left out. */
-        private val slugPattern = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+        val slugPattern = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
         val decoder = ObjectDecoder("AdminApp") { fields ->
             AdminApp(

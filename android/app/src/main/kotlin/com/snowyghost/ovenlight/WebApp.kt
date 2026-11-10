@@ -82,6 +82,9 @@ data class WebApp(
 
         /** A theme color from a computer or that file, to keep: none past [MAX_THEME_COLOR]. */
         fun keptThemeColor(text: String?): String? = text?.takeIf { it.length <= MAX_THEME_COLOR }
+
+        /** A slug from a computer, an invite or that file, to keep: only one the connector would name ([AdminApp.slugPattern]). */
+        fun keptSlug(text: String?): String? = text?.takeIf(AdminApp.slugPattern::matches)
     }
 
     /**
@@ -112,7 +115,7 @@ data class WebApp(
                 iconFile = fields.string("iconFile"),
                 discovered = fields.boolean("discovered") ?: false,
                 manifestName = fields.string("manifestName"),
-                slug = fields.string("slug"),
+                slug = keptSlug(fields.string("slug")),
                 sharedBy = fields.string("sharedBy"),
                 isNew = fields.boolean("isNew") ?: false,
                 shareTarget = fields["shareTarget"]?.let { runCatching { ovenlightJSON.decodeFromJsonElement(ShareTarget.serializer(), it) }.getOrNull() },

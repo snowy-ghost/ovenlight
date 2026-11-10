@@ -2002,6 +2002,30 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(second.apps[0].dataStoreID, app.dataStoreID)
     }
 
+    /// An app's slug is kept only as the connector names one, from ovenlight.json, an invite or
+    /// the saved list, so no computer can grow the file every launch reads.
+    func testASlugTheConnectorWouldntNameIsNotSaved() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let longest = String(repeating: "a", count: 63)
+        let kept = ["echo-board", "a", longest], dropped = ["Coach", "a b", "echo\n", "-a", "a_b", longest + "a"]
+        func manifest(_ slug: String) throws -> String? {
+            OvenlightManifest.parse(try JSONSerialization.data(withJSONObject: ["name": "A", "version": 1, "slug": slug]))?.slug
+        }
+        func saved(_ slug: String) throws -> String? {
+            try JSONDecoder().decode(WebApp.self, from: JSONSerialization.data(withJSONObject: [
+                "id": UUID().uuidString, "startURL": "https://a.tailabc123.ts.net/", "dataStoreID": UUID().uuidString, "slug": slug,
+            ])).slug
+        }
+        let registry = makeRegistry(dir)
+        func shared(_ slug: String) -> String? {
+            registry.addShared(name: "A", host: "\(UUID().uuidString.lowercased()).taildef456.ts.net", slug: slug,
+                               membershipID: "m1", sharedBy: "Riley")?.slug
+        }
+        for slug in kept { XCTAssertEqual([try manifest(slug), try saved(slug), shared(slug)], [slug, slug, slug]) }
+        for slug in dropped { XCTAssertEqual([try manifest(slug), try saved(slug), shared(slug)], [nil, nil, nil], slug) }
+    }
+
     /// Add App with an address already listed gives back the owner's app there, which then
     /// opens, rather than a second tile with its own empty storage. A shared app on that
     /// host is someone else's and doesn't count.
