@@ -1619,7 +1619,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			// The rule is send's. A copy may overdraw the pace's budget, which the paces
 			// after it take up. Before the relay's first answer since the start there's no
 			// word (see knowsLocked): the copy goes as the probe.
-			budget, left, floors, known := p.box.budget(now, r.proof)
+			budget, left, floors, known := p.box.budget(relayNow, r.proof)
 			asGuest = guest(t) == 1
 			goes := known && writes(t) <= left && (budget > 0 || floors && p.box.floor(now, asGuest))
 			if !known && !probing {
@@ -1933,7 +1933,7 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		now := p.relayTime(p.now())
 		p.box.mu.Lock()
 		zero := false
-		if p.box.knowsLocked(p.box.nowLocked(now), r.proof) {
+		if p.box.knowsLocked(now, r.proof) {
 			zero = p.box.writes.Left == 1
 			p.box.writes.Left = max(p.box.writes.Left-1, 0)
 		}
@@ -1955,10 +1955,10 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, floors, known bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	now = b.nowLocked(now)
 	if !b.knowsLocked(now, proof) {
 		return 0, 0, false, false
 	}
+	now = b.nowLocked(now)
 	if at := paceOf(now); !at.Equal(b.writes.PaceAt) {
 		// Taken at the pace's first copy, so revocations before it aren't charged to the pace
 		// while later ones are. A day's or proof's first answer starts the pace in store
@@ -1977,12 +1977,13 @@ func (b *mailboxState) budget(now time.Time, proof string) (budget, left int, fl
 	return share - (b.writes.PaceLeft - b.writes.Left), b.writes.Left, room < b.writes.Left, true
 }
 
-// nowLocked is the relay's time at now as the ledger reads it, the one instant its day and
-// pace both come from: now, but never in the pace before the one the budget last began,
-// where it is that pace's start. So a relay clock that steps back across a pace's start
-// begins neither that pace nor, once it comes forward, this one again, each with a share
-// and floors of its own, and stays in that pace's day, the next day's first pace's too. A
-// step back further is the relay's clock set right, and now's pace begins. b.mu is held.
+// nowLocked is the relay's time at now as the ledger reads it, which its pace and the
+// paces left in its day come from: now, but never in the pace before the one the budget
+// last began, where it is that pace's start. So a relay clock that steps back across a
+// pace's start begins neither that pace nor, once it comes forward, this one again, each
+// with a share and floors of its own, and stays in that pace's day, the next day's first
+// pace's too. A step back further is the relay's clock set right, and now's pace begins.
+// Which day the writes left are for is the relay's own (see knowsLocked). b.mu is held.
 func (b *mailboxState) nowLocked(now time.Time) time.Time {
 	if at := b.writes.PaceAt; now.Before(at) && !now.Before(at.Add(-mailboxPace)) {
 		return at
@@ -1991,8 +1992,12 @@ func (b *mailboxState) nowLocked(now time.Time) time.Time {
 }
 
 // knowsLocked is whether the writes left are the relay's word under proof for its UTC day
-// at now. Before the relay's first answer since the start, the computer's clock stands in
-// for the relay's, so which day now falls in is a guess and there's no word. b.mu is held.
+// at now, as its clock reads it and its answers count it, so never held back into the
+// pace the ledger reached (see nowLocked): an answer in the minutes a relay clock stepped
+// back across 00:00 repeats is the word for them, and the next day's is asked once the
+// relay's clock is back in it. Before the relay's first answer since the start, the
+// computer's clock stands in for the relay's, so which day now falls in is a guess and
+// there's no word. b.mu is held.
 func (b *mailboxState) knowsLocked(now time.Time, proof string) bool {
 	return b.heard && b.writes.For == proofSum(proof) && b.writes.Day == now.Unix()/86_400
 }
@@ -2095,9 +2100,10 @@ func dayEnd(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add
 func (b *mailboxState) copies(now time.Time, proof string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	known := b.knowsLocked(now, proof)
 	now = b.nowLocked(now)
 	switch {
-	case !b.knowsLocked(now, proof):
+	case !known:
 		return ""
 	case b.writes.Left <= 0:
 		return copiesWaiting

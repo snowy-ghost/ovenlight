@@ -8371,6 +8371,47 @@ func TestMailboxBudgetKeepsTheLastPaceWhenTheRelaysClockStepsBackOverMidnight(t 
 	}
 }
 
+// A relay clock that steps back from the next day's first pace into the day before, where
+// none of that day's writes are left, sends one copy alone to learn it, then none until the
+// relay's clock is back in the pace it had reached: its word is for the day its clock is in.
+func TestMailboxBudgetDoesNotReprobeAClampedPreviousDay(t *testing.T) {
+	s, _, _, _ := shortDay(t, 2_000)
+	before := s.clock.now().UTC().Truncate(24 * time.Hour)
+	midnight := before.Add(24 * time.Hour)
+	s.clock.add(midnight.Add(time.Minute).Sub(s.clock.now()))
+	s.write("coach")
+	s.live(2 * time.Minute) // the next day's first pace, begun on the relay's word for it
+	s.d.pilot.box.mu.Lock()
+	got := s.d.pilot.box.writes
+	s.d.pilot.box.mu.Unlock()
+	if !got.PaceAt.Equal(midnight) || got.Day != midnight.Unix()/86_400 {
+		t.Fatalf("setup: the budget's pace %v of day %d", got.PaceAt, got.Day)
+	}
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(-14 * time.Minute) } // back before 00:00
+	s.relay.wrote[before] = s.relay.writes                                          // with none of that day's writes left
+	s.relay.mu.Unlock()
+	from := s.requests()
+	var phones []*phone
+	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+	for i := 0; i == 0 || relay().Add(time.Minute).Before(midnight); i++ {
+		phones = append(phones, s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nIPad%d", i)}, "Alex", fmt.Sprintf("%04x", 0xe000+i), true))
+		s.live(time.Minute)
+	}
+	if len(phones) < 3 {
+		t.Fatalf("setup: %d rounds before the relay's 00:00", len(phones))
+	}
+	if puts := s.manifestPuts(from); len(puts) != 1 {
+		t.Errorf("%d copies went in the %d minutes the relay's clock repeated before 00:00, with none of that day's writes left: %v", len(puts), len(phones), puts)
+	}
+	s.live(mailboxPace)
+	for i, p := range phones {
+		if !s.current(p) {
+			t.Errorf("the owner's phone %d's copy didn't go once the relay's clock was back in the next day", i)
+		}
+	}
+}
+
 // The pace the budget began holds while the relay's clock is back in the pace before it,
 // and its day with it, also when that pace is the next day's first. Back further, or
 // forward past it, now's pace begins with a whole share of the writes left.
@@ -8393,7 +8434,7 @@ func TestMailboxBudgetHoldsItsPaceOnlyForTheOneBefore(t *testing.T) {
 		{"back into the pace before", noon, noon.Add(-time.Minute), 50, true, noon},                          // 4,800 over 48 paces, 50 spent
 		{"back two paces", noon, noon.Add(-mailboxPace - time.Minute), 95, true, noon.Add(-2 * mailboxPace)}, // 4,750 over 50
 		{"forward a pace", noon, noon.Add(mailboxPace + time.Minute), 102, true, noon.Add(mailboxPace)},      // 4,750 over 47, rounded up
-		{"back from the next day's first pace", midnight, midnight.Add(-time.Minute), 0, false, midnight},    // that pace's day, which the writes left aren't for
+		{"back from the next day's first pace", midnight, midnight.Add(-time.Minute), 0, true, midnight},     // the relay's day the writes left are for, that pace's share spent
 	} {
 		box.writes = mailbox.Writes{Left: 4_750, Day: noon.Unix() / 86_400, For: proofSum("proof"), Computers: 1, PaceAt: c.began, PaceLeft: 4_800}
 		if budget, _, _, known := box.budget(c.now, "proof"); budget != c.budget || known != c.known || !box.writes.PaceAt.Equal(c.pace) {
