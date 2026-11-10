@@ -57,7 +57,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	// The seed replays the run: the phones' keys, and so their slots' names and order, come
 	// from it too.
 	cryptotest.SetGlobalRandom(t, uint64(seed))
-	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
+	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
 		holds: map[string]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
@@ -83,6 +83,7 @@ type sim struct {
 	// The phones' side (see simHeld) draws from a stream of its own, so a seed's steps stay as they were.
 	orng    *rand.Rand
 	nrng    *rand.Rand           // the renames' stream (see rename), for the same reason
+	arng    *rand.Rand           // and a phone's adding the app again at a new name (see readd)
 	holding map[string]*simHeld  // by device and the name it holds the app at (see simPhone.at)
 	names   []string             // the names the node has had, the first first, set under mu
 	preLost map[[32]byte]bool    // the slot objects the relay held at a restart without the ledger
@@ -281,6 +282,7 @@ func (m *sim) step() {
 	if m.nrng.IntN(20) == 0 {
 		m.rename()
 	}
+	m.readd()
 	switch k := m.rng.IntN(32); {
 	case k < 4:
 		m.guest()
@@ -414,6 +416,28 @@ func (m *sim) rename() {
 	nodeUp(n, host)
 }
 
+// readd has, at each step it can, a guest's phone that held a copy at a name the node had
+// before come back to the app at its name now, as invited again, and the app then refuse
+// that person and change: the build as them finds no copy, and the slot the phone still
+// reads at the old name, with no registration and at a host the node no longer has, owes
+// its off.
+func (m *sim) readd() {
+	var at []*simPhone
+	for _, p := range m.phones {
+		if p.gone < 0 && p.had && p.person != "" && !m.named(p) {
+			at = append(at, p)
+		}
+	}
+	if len(at) == 0 || m.refused != "" {
+		return
+	}
+	p := at[m.arng.IntN(len(at))]
+	m.newKey(p)
+	m.refuseAs(p, []string{"refuses", "answers no-store to"}[m.arng.IntN(2)])
+	m.note("write")
+	m.write("coach")
+}
+
 // starterAt is the starter whose invite's name is name: at the name its link carries, or
 // at another the node has had, where the connector builds the invite's starter while the
 // node has it (see boxRound.planStarters).
@@ -467,12 +491,21 @@ func (m *sim) setKeepWarm(keepWarm string) {
 // refuse has the app refuse a person's start page, or redirect it to a no-store page, or,
 // while it does, answer them again.
 func (m *sim) refuse() {
-	how, name, was := "answers", "", m.refused
-	if p := m.pick(m.rng.IntN(3) > 0); m.refused == "" && p != nil {
-		how, name, was = []string{"refuses", "answers no-store to"}[m.rng.IntN(2)], p.name, p.name
+	p := m.pick(m.rng.IntN(3) > 0)
+	switch {
+	case m.refused == "" && p != nil:
+		m.refuseAs(p, []string{"refuses", "answers no-store to"}[m.rng.IntN(2)])
+	case m.refused != "":
+		m.refuseAs(nil, "answers")
 	}
-	if was == "" {
-		return
+}
+
+// refuseAs has the app refuse p's person's start page, or answer it no-store, as how
+// says, or with a nil p answer the person it refuses again.
+func (m *sim) refuseAs(p *simPhone, how string) {
+	name, was := "", m.refused
+	if p != nil {
+		name, was = p.name, p.name
 	}
 	m.note("the app %s %s's start page", how, was)
 	m.refused = name
@@ -776,10 +809,13 @@ func (m *sim) startAgain() {
 // took since, as when invited there again, the phone adds the app a second time: the new
 // key's entry joins, and the old one keeps reading its slot.
 func (m *sim) rekey() {
-	p := m.pick(m.rng.IntN(3) > 0)
-	if p == nil {
-		return
+	if p := m.pick(m.rng.IntN(3) > 0); p != nil {
+		m.newKey(p)
 	}
+}
+
+// newKey has p's phone take a new key at the node's name now (see rekey).
+func (m *sim) newKey(p *simPhone) {
 	m.made++
 	q := &simPhone{phone: &phone{device: newDevice(m.t, fmt.Sprintf("%02x", m.made)), app: "coach", name: p.name, want: mailbox.KindCopy}, dev: p.dev, person: p.person, gone: -1, host: m.d.node("coach").DNSName()}
 	rec := m.send("coach", p.dev, http.MethodPost, pushPath, q.device.body(true))
