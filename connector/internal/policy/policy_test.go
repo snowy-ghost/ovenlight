@@ -371,24 +371,29 @@ func TestRefusalExplainsAndSuggests(t *testing.T) {
 }
 
 // As a source, "*" also covered traffic from approved subnets, so the hand edit's source
-// keeps a subnet route as its destination does. Following it, in grants or in acls, lets
-// the plan go ahead with nothing to narrow and no rule that lets your devices see guests.
+// keeps a subnet route as its destination does, unless the route is in the tailnet's own
+// ranges (a 4via6 route here), where as a source it would match guest devices. Following
+// it, in grants or in acls, lets the plan go ahead with nothing to narrow. Only a route in
+// the tailnet's ranges, kept in the destination, draws the note that guests see the rule.
 func TestFollowingTheSuggestionKeepsSubnets(t *testing.T) {
-	devices := with(Device{Name: "nas", Routes: []string{"192.168.1.0/24"}})
+	lan := with(Device{Name: "nas", Routes: []string{"192.168.1.0/24"}})
 	edit := regexp.MustCompile(`source: replace "\*" with (\[.*\])\n    destination: (\[.*\])\n`)
 	for in, rule := range map[string]string{
 		`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`:        `{"grants": [{"src": %s, "dst": %s, "ip": ["*"]}]}`,
 		`{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`: `{"acls": [{"action": "accept", "src": %s, "dst": %s}]}`,
 	} {
-		_, _, _, err := Plan([]byte(in), devices, caseConfig(oneApp, nil))
-		m := edit.FindStringSubmatch(fmt.Sprint(err))
-		if m == nil || m[1] != `["autogroup:member", "autogroup:shared", "192.168.1.0/24"]` {
-			t.Errorf("%s: err = %v", in, err)
-			continue
-		}
-		_, _, report, err := Plan(fmt.Appendf(nil, rule, m[1], m[2]), devices, caseConfig(oneApp, nil))
-		if err != nil || slices.ContainsFunc(report.Changes, func(c string) bool { return strings.HasPrefix(c, "Narrow ") }) || len(report.Exposed) > 0 {
-			t.Errorf("%s after the edit: err = %v, changes %v, exposed %v", in, err, report.Changes, report.Exposed)
+		for _, devices := range [][]Device{lan, append(slices.Clone(lan), Device{Name: "site", Routes: []string{"fd7a:115c:a1e0:b1a:0:7::/96"}})} {
+			_, _, _, err := Plan([]byte(in), devices, caseConfig(oneApp, nil))
+			m := edit.FindStringSubmatch(fmt.Sprint(err))
+			if m == nil || m[1] != `["autogroup:member", "autogroup:shared", "192.168.1.0/24"]` {
+				t.Errorf("%s with %d devices: err = %v", in, len(devices), err)
+				continue
+			}
+			_, _, report, err := Plan(fmt.Appendf(nil, rule, m[1], m[2]), devices, caseConfig(oneApp, nil))
+			exposed := len(devices) > len(lan)
+			if err != nil || slices.ContainsFunc(report.Changes, func(c string) bool { return strings.HasPrefix(c, "Narrow ") }) || (len(report.Exposed) > 0) != exposed {
+				t.Errorf("%s with %d devices, after the edit: err = %v, changes %v, exposed %v", in, len(devices), err, report.Changes, report.Exposed)
+			}
 		}
 	}
 }

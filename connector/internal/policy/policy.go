@@ -1395,8 +1395,14 @@ func suggestion(d *doc, devices []Device, narrows []narrowing, rules bool) strin
 		if n.allowAll && !n.blocked {
 			continue
 		}
-		// As a source, "*" also covered traffic from approved subnets.
-		src := slices.Concat([]string{member, shared}, tags, subnets)
+		// As a source, "*" also covered traffic from approved subnets. One in the tailnet's
+		// own ranges would match guest devices there, so it stays out.
+		src := slices.Concat([]string{member, shared}, tags)
+		for _, s := range subnets {
+			if classifySource(s, d.hosts) == srcNoGuests {
+				src = append(src, s)
+			}
+		}
 		fmt.Fprintf(&b, "  In the admin console (Access controls), change %s:\n    source: replace \"*\" with %s\n", n.r.label(), quoteList(src))
 		if n.allowAll {
 			dst := slices.Concat([]string{member}, tags, subnets)
