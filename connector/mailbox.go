@@ -318,8 +318,10 @@ func (d *daemon) mailboxLoop() {
 // nextSeq is the seq for a manifest's PUT now: past the slot's last, and past every seq
 // this connector sent since it started, so a PUT whose answer was lost before the ledger
 // noted its seq can't make the relay refuse the next as stale after a clock set back. It's
-// never below the time in Unix milliseconds, so it stays ahead even after the ledger is
-// lost.
+// never below the time in Unix milliseconds, so after the ledger is lost it stays ahead of
+// every seq that went at the clock, but not of one a jump sent a day ahead that the ledger
+// never saved: the relay refuses the next stale, and it goes again a day further each
+// round (see boxRound.jump).
 func (b *mailboxState) nextSeq(last int64, now time.Time) int64 {
 	b.seq = max(last+1, b.seq+1, now.UnixMilli())
 	return b.seq
