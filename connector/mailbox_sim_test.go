@@ -167,9 +167,9 @@ type sim struct {
 	paces        map[string]pace      // the mailbox's paces as the last watch left them
 	landings     map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
 	ahead        bool                 // whether the relay holds an index seq more than a day ahead
-	from         int64                // the seq of the round under way's first index, 0 from a start until one comes (see bounded)
-	since        int                  // the seqs sent since
-	indexStale   bool                 // whether the relay refused that index stale, so the next is its at-once resend
+	high         int64                // the highest seq the relay was sent since the start (see bounded)
+	base         int64                // the round under way's base
+	fresh        bool                 // whether the round under way has sent no seq yet
 	slow         time.Duration        // how long each body takes to upload
 	drifted      time.Time            // when the relay's clock last drifted
 	slots        map[string]*simSlot  // by slot
@@ -1197,7 +1197,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.d.pilot = p
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
-	m.from, m.indexStale = 0, false                          // its seqs start from its ledger's (see bounded)
+	m.high, m.base, m.fresh = 0, 0, true                     // its seqs start from its ledger's (see bounded)
 	m.relay.mu.Unlock()
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
@@ -1310,6 +1310,9 @@ func (m *sim) live(d time.Duration) {
 				m.tried[dev] = now
 			}
 		}
+		m.relay.mu.Lock()
+		m.base, m.fresh = max(m.high, was.Add(time.Minute).UnixMilli()), true
+		m.relay.mu.Unlock()
 		m.tick(time.Minute)
 		ran := m.indexes() > indexes
 		if ran {
@@ -2564,34 +2567,28 @@ func (m *sim) paced() {
 
 // bounded checks the stale-seq bound as each request comes, under the relay's lock with
 // the request last in its log: the connector's seqs grow at most a day a round, by the one
-// jump a round takes when the relay answers stale (boxRound.jump), so no seq goes more than
-// a day past its round's first index, plus two for each seq sent since (put's nextSeq, and
-// send's before it for a manifest's at-once resend after a stale answer). A round's index
-// goes first, under the seqs so far or the clock, whichever is later, which takes in the
-// time since the round before, and an index refused stale goes again at once in the same
-// round. It is the accepted bound on a revocation sent under seqs lost ahead, which lands a
-// round later for each day they ran ahead (the redesign doc's step 4, and item 20 of
-// ovenlight-private's docs/plans/2026-11-04-after-1.1.0.md). A start lowers the seqs to its
-// ledger's, and while the ledger rebuilds no index goes, so until the next one nothing is
-// judged.
-func (m *sim) bounded(mode string) {
-	f := m.relay
-	c := f.requests[len(f.requests)-1]
+// jump a round takes when the relay answers stale (boxRound.jump), so none goes more than a
+// day past its round's base. That is the highest of the seqs sent since the start, the
+// round's clock and the round's first seq, which goes before any stale answer: the seqs at
+// the round's start, as near as the relay sees them, since a start lowers them to its
+// ledger's. A minute's slack takes in the seqs, a millisecond apart, the relay never saw:
+// written ahead in the ledger, or sent while it was down. It is the accepted bound on a
+// revocation sent under seqs lost ahead, which lands a round later for each day they ran
+// ahead (the redesign doc's step 4, and item 20 of ovenlight-private's
+// docs/plans/2026-11-04-after-1.1.0.md).
+func (m *sim) bounded() {
+	c := m.relay.requests[len(m.relay.requests)-1]
 	seq, err := strconv.ParseInt(c.Seq, 10, 64)
 	if err != nil {
 		return
 	}
-	if c.Path == "/v1/box/index" && !m.indexStale {
-		names, _ := c.Body["names"].([]any)
-		m.from, m.since = seq, 0
-		m.indexStale = mode != "cut" && mode != "spent" && len(names) <= maxBoxObjects && seq <= f.indexed[c.Connector]
-		return
+	if m.fresh {
+		m.base, m.fresh = max(m.base, seq), false
 	}
-	m.indexStale = false
-	m.since++
-	if m.from != 0 && seq > m.from+(24*time.Hour).Milliseconds()+2*int64(m.since) {
-		m.fail("%s went under a seq %v past its round's first index (stale-seq bound)", c.Path, time.Duration(seq-m.from)*time.Millisecond)
+	if m.base != 0 && seq > m.base+(24*time.Hour+time.Minute).Milliseconds() {
+		m.fail("%s went under a seq %v past its round's base (stale-seq bound)", c.Path, time.Duration(seq-m.base)*time.Millisecond)
 	}
+	m.high = max(m.high, seq)
 }
 
 // gate is the relay's refuseFor in mode: a cut breaks every request, and an index the relay
@@ -2601,7 +2598,7 @@ func (m *sim) bounded(mode string) {
 // with the request last in its log.
 func (m *sim) gate(mode string) func(string) *push.Error {
 	return func(path string) *push.Error {
-		m.bounded(mode)
+		m.bounded()
 		if mode == "cut" {
 			return errCut
 		}
