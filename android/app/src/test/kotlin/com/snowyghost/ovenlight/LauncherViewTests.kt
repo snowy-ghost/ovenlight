@@ -220,6 +220,26 @@ class LauncherViewTests {
         assertEquals(listOf(AppLinks.ownComputersHelp), links)
     }
 
+    /**
+     * A ready node Tailnet Lock keeps out isn't shown as connected: the pill says so, and the
+     * empty grid says how to let this phone in rather than pointing at the computers.
+     */
+    @Test
+    fun testALockedOutOwnerIsToldOnTheLauncher() {
+        var lockedOut by mutableStateOf(true)
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerLockedOut = lockedOut)) } }
+        composeRule.checkAccessibility()
+        val doctor = "Apps you publish with the Ovenlight connector on your computers show up here. If one doesn’t, run ovenlight doctor on its computer."
+        composeRule.onNodeWithText("Locked out by Tailnet Lock").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText(doctor).assertDoesNotExist()
+        lockedOut = false
+        composeRule.onNodeWithText("Locked out by Tailnet Lock").assertDoesNotExist()
+        composeRule.onNodeWithText(doctor).assertIsDisplayed()
+    }
+
     @Test
     fun testGridOfOwnAndSharedApps() {
         val opened = mutableListOf<WebApp>()

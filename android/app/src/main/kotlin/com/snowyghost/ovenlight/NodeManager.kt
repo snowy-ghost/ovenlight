@@ -179,7 +179,7 @@ data class TailnetStatus(
     @SerialName("Peer") private val peersByKey: Map<String, Peer> = emptyMap(),
     @SerialName("User") val users: Map<String, User> = emptyMap(),
     @SerialName("CurrentTailnet") val tailnet: Tailnet? = null,
-    /** The node's health warnings, as Tailscale words them. */
+    /** The node's health warnings, as Tailscale words them, sorted by [decode]: it lists them in no fixed order, and a poll that changes nothing must be equal. */
     @SerialName("Health") val health: List<String> = emptyList(),
 ) {
     @Serializable
@@ -216,7 +216,7 @@ data class TailnetStatus(
 
     companion object {
         fun decode(json: String): TailnetStatus? = try {
-            ovenlightJSON.decodeFromString(serializer(), json)
+            ovenlightJSON.decodeFromString(serializer(), json).let { it.copy(health = it.health.sorted()) }
         } catch (_: Exception) {
             null
         }

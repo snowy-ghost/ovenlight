@@ -95,7 +95,7 @@ enum class JoinError {
         KeyRefused, NotInvited -> "$owner may have canceled it. Ask $owner for a new one."
         SomeoneElses -> "This phone already joined $owner’s apps under another name. Ask $owner to invite that name instead."
         Network -> "Check that you’re online. $owner’s computer may also be asleep or offline. Try again in a moment."
-        LockedOut -> "$owner’s Tailscale network uses Tailnet Lock, which keeps a new phone out until $owner signs it from one of their signing devices. Ask $owner to sign it, then try again."
+        LockedOut -> ConnectionCopy.signThis(owner)
         Canceled -> "Nothing was added to Ovenlight."
         OwnApp -> "This invite is for one of your own apps. Open it from your apps instead."
         WrongNetwork -> "It didn’t lead to $owner’s $app, so Ovenlight added nothing. Ask $owner for a new one."

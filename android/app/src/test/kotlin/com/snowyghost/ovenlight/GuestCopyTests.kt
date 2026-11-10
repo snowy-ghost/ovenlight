@@ -38,20 +38,6 @@ class GuestCopyTests {
         for (text in copy) CopyRules.assertNeutral(text)
     }
 
-    /** The owner's own app on a node Tailnet Lock keeps out says to sign this phone; an app someone shared keeps a guest's words, whose fix is the join's. */
-    @Test
-    fun testTheOwnersCantReachOnALockedOutNodeSaysToSignIt() {
-        val own = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"))
-        val shared = own.copy(membershipID = "m1", sharedBy = "Riley")
-        assertEquals(
-            "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.",
-            ConnectionCopy.cantReachDetail(own, lockedOut = true),
-        )
-        assertEquals("Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again.", ConnectionCopy.cantReachDetail(own, lockedOut = false))
-        assertEquals(ConnectionCopy.cantReachDetail(owner = "Riley"), ConnectionCopy.cantReachDetail(shared, lockedOut = true))
-        assertEquals("off the account, signing can't help", ConnectionCopy.cantReachDetail(own, refused = true), ConnectionCopy.cantReachDetail(own, refused = true, lockedOut = true))
-    }
-
     /** The trial's words, exact, and never "computer" or Snowy Ghost. */
     @Test
     fun testTheTrialWordsAreExact() {

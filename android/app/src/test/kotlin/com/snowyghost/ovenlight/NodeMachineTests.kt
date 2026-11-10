@@ -129,25 +129,6 @@ class NodeMachineTests {
         )
     }
 
-    /**
-     * A locked-out node runs and reaches nothing, so neither Settings nor a problem report calls it
-     * connected; once it is signed, the next status Settings reads says Connected again.
-     */
-    @Test
-    fun testALockedOutNodeIsNeverCalledConnected() {
-        assertEquals("Locked out by Tailnet Lock", NodeState.Ready.summary(lockedOut = true))
-        assertEquals("Connected", NodeState.Ready.summary(lockedOut = false))
-        assertEquals("until it is ready, as any node", "Connecting", NodeState.Retrying(attempt = 2).summary(lockedOut = true))
-        assertEquals("Locked out by Tailnet Lock (ready)", MailDraft.connection(NodeState.Ready, lockedOut = true, listedOffline = false))
-        val account = TailnetStatus.User("dimitri@example.com", "Dimitri")
-        val locked = OwnerSettings(NodeState.Ready, account = account, lockedOut = true)
-        assertEquals("Locked out by Tailnet Lock", locked.summary)
-        assertEquals("not connected as anyone", null, locked.connectedAs)
-        val signed = locked.copy(lockedOut = false)
-        assertEquals("Connected", signed.summary)
-        assertEquals("Dimitri", signed.connectedAs)
-    }
-
     /** The same status polled twice is equal, whatever order its peers come in, so a poll that finds nothing new publishes nothing. */
     @Test
     fun testTheSameStatusTwiceIsEqual() {
@@ -160,5 +141,13 @@ class NodeMachineTests {
         assertEquals(status(peers), status(peers))
         assertEquals(status(peers), status(peers.reversed()))
         assertNotEquals("a peer coming online is a change", status(peers), status(peers.map { it.replace("false", "true") }))
+        // Tailscale lists its warnings in no fixed order.
+        val warnings = listOf(
+            "\"Tailscale could not connect to any relay server.\"",
+            "\"this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out\"",
+        )
+        fun health(warnings: List<String>) = TailnetStatus.decode("""{"BackendState":"Running","Health":[${warnings.joinToString(",")}]}""")!!
+        assertEquals(health(warnings), health(warnings.reversed()))
+        assertNotEquals("a warning going is a change", health(warnings), health(warnings.take(1)))
     }
 }

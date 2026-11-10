@@ -213,11 +213,11 @@ object TrialWords {
 }
 
 /**
- * Words for connection states that anyone may see. Only the locked-out pair ([lockedOut],
- * [lockedOutDetail]) names Tailscale, so a guest, who never signs in, can be shown every other
- * one; the owner's own apps get their own words for a few. Copy that asks the owner to act on
- * their Tailscale account lives only in the sign-in card, Settings, the approval prompt over the
- * owner's apps and [lockedOutDetail].
+ * Words for connection states that anyone may see. Only the locked-out ones ([lockedOut],
+ * [lockedOutDetail] and [signThis]) name Tailscale, so a guest, who never signs in, can be shown
+ * every other one; the owner's own apps get their own words for a few. Copy that asks the owner to
+ * act on their Tailscale account lives only in the sign-in card, Settings, the approval prompt over
+ * the owner's apps and [lockedOutDetail].
  */
 object ConnectionCopy {
     const val connecting = "Connecting…"
@@ -236,11 +236,12 @@ object ConnectionCopy {
     /**
      * [cantReachDetail], or for the owner's own app what to do: on its computer, or when its route
      * is [refused] or its node is [lockedOut], on this phone. When the phone's own connection never
-     * came up, it says so.
+     * came up, it says so. On a node Tailnet Lock keeps out, an app someone shared says who must
+     * sign this phone.
      */
     fun cantReachDetail(app: WebApp, refused: Boolean = false, neverConnected: Boolean = false, lockedOut: Boolean = false) = when {
         neverConnected -> notConnected
-        app.isShared -> cantReachDetail(app.sharedBy)
+        app.isShared -> app.sharedBy?.takeIf { lockedOut }?.let(::signThis) ?: cantReachDetail(app.sharedBy)
         refused -> "${app.name} isn’t on the account you’re signed in to. Sign in with the account it’s on, or remove it."
         lockedOut -> lockedOutDetail
         else -> "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again."
@@ -250,6 +251,10 @@ object ConnectionCopy {
     const val lockedOut = "Locked out by Tailnet Lock"
     const val lockedOutDetail =
         "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
+
+    /** A guest's node is locked out: only [owner] can let it in ([JoinError.LockedOut]). */
+    fun signThis(owner: String) =
+        "$owner’s Tailscale network uses Tailnet Lock, which keeps a new phone out until $owner signs it from one of their signing devices. Ask $owner to sign it, then try again."
 
     // The chrome's label, its handle's tag, its TalkBack click label and its dialog's text, while
     // a live page's own calls can't reach its computer (see CallWatch). The dialog's title is
