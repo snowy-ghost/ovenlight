@@ -764,15 +764,18 @@ fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<String, JoinPhas
     Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (invite in invites.distinctBy { it.invite }) {
             key(invite.invite) {
-                val stopped = phases[invite.invite]?.stopReason(invite.owner, invite.name)
+                val phase = phases[invite.invite]
+                val stopped = phase?.stopReason(invite.owner, invite.name)
                 val app = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
                 Surface(onClick = { open(invite) }, shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIconView(app, image = null, size = 36.dp)
                         Column(Modifier.weight(1f)) {
                             Text(invite.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                            // TalkBack says why it stopped as that shows. A name taken is said by its alert.
                             Text(
                                 stopped ?: ConnectionCopy.joining(invite.owner, invite.name),
+                                Modifier.semantics { if (phase is JoinPhase.Failed) liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                             )
                         }

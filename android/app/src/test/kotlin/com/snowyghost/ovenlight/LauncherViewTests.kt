@@ -421,6 +421,49 @@ class LauncherViewTests {
         assertTrue("Try again takes a tap $tall tall", tall >= 48.dp)
     }
 
+    /**
+     * As on the iPhone: the top bar's failure is said as it shows, and not while a screen or an
+     * app covers the launcher. Under the lock the launcher isn't there at all
+     * (testUnderTheLockOnlyTheLockScreenIsInReach).
+     */
+    @Test
+    fun testAFailedPillIsSaidWhileTheLauncherShows() {
+        var ownerState by mutableStateOf<NodeState>(NodeState.Connecting)
+        var covered by mutableStateOf(false)
+        composeRule.setContent {
+            OvenlightTheme { LauncherView(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = ownerState, covered = covered, retry = {})) }
+        }
+        composeRule.runOnIdle { ownerState = NodeState.Failed(ConnectionCopy.couldNotStart) }
+        assertAnnounced(ConnectionCopy.couldNotStart)
+
+        composeRule.runOnIdle { ownerState = NodeState.Connecting; covered = true }
+        composeRule.runOnIdle { ownerState = NodeState.Failed(ConnectionCopy.couldNotStart) }
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+    }
+
+    /**
+     * The banner says why a join stopped as that shows. A name taken is left to its alert, which
+     * says it, and a join under way to its spinner. Covered by the join's own screen, which says
+     * why, the banner is out of reach (testAFailedPillIsSaidWhileTheLauncherShows).
+     */
+    @Test
+    fun testTheBannerSaysWhyAJoinStoppedAndLeavesANameTakenOneToItsAlert() {
+        val joining = invite("i1", "House Guide")
+        val failed = invite("i2", "Book Club")
+        val taken = invite("i3", "Garden Log")
+        show(
+            LauncherState(
+                memberships = listOf(membership(joining, failed, taken)),
+                phases = mapOf("i1" to JoinPhase.Joining, "i2" to JoinPhase.Failed(JoinError.Network), "i3" to JoinPhase.NameTaken("Sam")),
+            ),
+        )
+        fun live(text: String) = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasText(text, substring = true)
+        composeRule.onNode(live(JoinError.Network.title("Riley", "Book Club"))).assertExists()
+        composeRule.onNodeWithText(ConnectionCopy.nameTakenTitle, substring = true).assertIsDisplayed()
+        composeRule.onNode(live(ConnectionCopy.nameTakenTitle)).assertDoesNotExist()
+        composeRule.onNode(live(ConnectionCopy.joining("Riley", "House Guide"))).assertDoesNotExist()
+    }
+
     /** These screens' titles are headings, as every other screen's are, for TalkBack's headings navigation. */
     @Test
     fun testTitlesAreHeadings() {
