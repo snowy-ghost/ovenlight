@@ -11444,6 +11444,56 @@ func TestMailboxMovedPhonesOffNamesItsNewPerson(t *testing.T) {
 	}
 }
 
+// An off a move sent holds its slot until the new person's copy lands there: a move on
+// before that copy sends an off naming the person after it, as a move from a copy does,
+// since the phone may have fetched the first person's copy directly meanwhile. That off
+// goes until it lands, as when the relay answers its first try busy and the connector
+// starts again before the next.
+func TestMailboxALandedOffGoesAgainWhenItsPhoneMovesOn(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("busy=%v", busy), func(t *testing.T) {
+			s, _, annie, old := moveRenameScene(t)
+			kim := s.guest("coach", "Kim", kimDev)
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			first := s.manifest(old.p)
+			if first.Kind != mailbox.KindOff || whoamiAs(first) != "guest:"+annie {
+				t.Fatalf("setup: after the move to Annie, Sam's phone's slot holds %s naming %q, want an off naming Annie", first.Kind, whoamiAs(first))
+			}
+			refused := 0
+			if busy {
+				key := slotOf(t, old.p.device)
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name != key || refused > 0 {
+						return nil
+					}
+					refused++
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+				})
+			}
+			if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: kim}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			if busy {
+				s.restart()
+				s.live(time.Hour)
+			}
+			if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+kim || man.Seq <= first.Seq {
+				t.Errorf("after the move on to Kim (%d tries refused), the slot holds %s naming %q at seq %d, want a new off naming Kim after %d", refused, man.Kind, whoamiAs(man), man.Seq, first.Seq)
+			}
+			// Once it names Kim, it stands aside for Kim's copy.
+			s.send("coach", kimDev, http.MethodGet, "/home", "")
+			s.live(20 * time.Minute)
+			if kind, as := s.slotHolds(old.p); kind != mailbox.KindCopy || as != "guest:"+kim {
+				t.Errorf("once the app keeps Kim a copy, the slot holds %s as %q, want Kim's copy", kind, as)
+			}
+		})
+	}
+}
+
 // Keep Warm off, then a move: the off that landed naming Sam goes again naming Annie, as
 // what it names is in its sum, so a phone that refused the first for its made, and still
 // holds Sam's copy, wipes it whatever the clocks say.
