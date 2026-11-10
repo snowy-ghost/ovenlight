@@ -10036,22 +10036,28 @@ func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
 }
 
 // restartCopies is a restart for the app's Keep Warm copies: saved as its node's close
-// saves them, then read back from disk. copies.Open hands out the store cached in the
-// process until that one is deleted, so the folder steps aside while Delete drops it.
-func (s *scene) restartCopies(slug string) {
+// saves them, or, after a crash, not at all, then read back from disk. copies.Open hands
+// out the store cached in the process until that one is deleted, so the folder steps aside
+// while Delete drops it, its members and their timers with it.
+func (s *scene) restartCopies(slug string, crash bool) {
 	s.t.Helper()
 	n, dir := s.d.nodes[slug], copiesDir(s.d.stateDir, slug)
-	n.copies.Flush()
+	if !crash {
+		n.copies.Flush()
+	}
 	now := n.copies.Now
 	aside := dir + ".restart"
-	if err := os.Rename(dir, aside); err != nil {
-		s.t.Fatal(err)
+	moved := os.Rename(dir, aside) // nothing to step aside before the store first saves
+	if moved != nil && !errors.Is(moved, os.ErrNotExist) {
+		s.t.Fatal(moved)
 	}
 	if err := n.copies.Delete(); err != nil {
 		s.t.Fatal(err)
 	}
-	if err := os.Rename(aside, dir); err != nil {
-		s.t.Fatal(err)
+	if moved == nil {
+		if err := os.Rename(aside, dir); err != nil {
+			s.t.Fatal(err)
+		}
 	}
 	n.copies = copies.Open(dir)
 	n.copies.Now = now
@@ -10089,7 +10095,7 @@ func TestMailboxRestartWhileTheNodeIsDownKeepsAnOffOwed(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.d.pilot.box = box
-	s.restartCopies("coach")
+	s.restartCopies("coach", false)
 	s.refusePut(nil)
 	s.live(mailboxRetry + time.Minute)
 	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
