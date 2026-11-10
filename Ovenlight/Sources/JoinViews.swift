@@ -574,7 +574,8 @@ struct PendingInvitesBanner: View {
         .announcing(said(invite), shown: shown && !guests.shownJoins.contains(invite.invite))
     }
 
-    /// A name taken is left to its alert (`GuestNotice.nameTaken`), which says it.
+    /// A name taken is left to its alert (`GuestNotice.nameTaken`), which says it. A relaunch
+    /// brings it back on the row with no alert, and it isn't said again.
     private func said(_ invite: InviteLink) -> String? {
         if case .nameTaken? = guests.phases[invite.invite] { return nil }
         return stopReason(invite)
