@@ -467,14 +467,16 @@ private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () ->
                     } else {
                         // Each line its own paragraph, indented by its spaces, so a line too long for the
                         // screen wraps under its own text. A paragraph style starts a new line by itself.
-                        val text = remember(paragraph, space) {
-                            buildAnnotatedString {
-                                for ((indent, line) in Acknowledgements.lines(paragraph)) {
-                                    withStyle(ParagraphStyle(textIndent = TextIndent(space * indent, space * indent))) { append(Acknowledgements.unbroken(line)) }
+                        val texts = remember(paragraph, space) {
+                            Acknowledgements.stops(paragraph).map { lines ->
+                                buildAnnotatedString {
+                                    for ((indent, line) in lines) {
+                                        withStyle(ParagraphStyle(textIndent = TextIndent(space * indent, space * indent))) { append(Acknowledgements.unbroken(line)) }
+                                    }
                                 }
                             }
                         }
-                        Text(text, style = style, modifier = Modifier.padding(horizontal = 16.dp))
+                        Column(Modifier.padding(horizontal = 16.dp)) { for (text in texts) Text(text, style = style) }
                     }
                 }
             }
