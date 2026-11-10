@@ -915,16 +915,18 @@ func (s *Store) writeBody(m *member, hash string, body []byte) error {
 // replace to fail a write. removeMember is jsonfile.Remove, likewise.
 var writeFile, writeMember, removeMember = jsonfile.WriteFile, jsonfile.WriteFile, jsonfile.Remove
 
-// Body returns where the body with this hash is kept, if the member's current copy
-// names it: no member fetches another's answers by guessing their hash.
+// Body returns where the body with this hash is kept, if the member opened the app within
+// requestTTL, as Build and Keeps ask, and their current copy names it: no member fetches
+// another's answers by guessing their hash. It makes no member, as Keeps doesn't.
 func (s *Store) Body(userID, hash string) (string, bool) {
 	if !isHash(hash) {
 		return "", false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := s.memberLocked(userID)
-	if m == nil || m.Manifest == nil || !slices.ContainsFunc(m.Manifest.Entries, func(e Entry) bool { return e.Body == hash }) {
+	s.loadLocked()
+	m := s.members[userID]
+	if s.deleted || m == nil || !m.openedLately(s.Now()) || m.Manifest == nil || !slices.ContainsFunc(m.Manifest.Entries, func(e Entry) bool { return e.Body == hash }) {
 		return "", false
 	}
 	return filepath.Join(s.dir, "bodies", hash), true
