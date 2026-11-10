@@ -55,6 +55,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -484,6 +485,32 @@ class LauncherViewTests {
             composeRule.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading), useUnmergedTree = true).assertExists(title)
         }
     }
+
+    /**
+     * Under the lock, TalkBack and a keyboard reach only the lock screen: the launcher is out of
+     * the activity's window, and back in it with the unlock.
+     */
+    @Test
+    fun testUnderTheLockOnlyTheLockScreenIsInReach() {
+        // A fresh install starts unlocked, as after a launch unlocked.
+        var saved = false
+        val lock = LockManager(MemoryStore(), hasSavedData = { saved }, now = { 0L })
+        saved = true
+        val unlock = stringResourceText(R.string.lock_unlock)
+        composeRule.setContent { OvenlightTheme { LockGate(lock, onUnlock = {}) { LauncherView(LauncherState(apps = apps)) } } }
+        composeRule.onNodeWithContentDescription("More").assertExists()
+        composeRule.onNodeWithText(unlock).assertDoesNotExist()
+
+        composeRule.runOnIdle { lock.lock() }
+        composeRule.onNodeWithText(unlock).assertExists()
+        composeRule.onNodeWithContentDescription("More").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(sharedTile, substring = true).assertDoesNotExist()
+
+        runBlocking { lock.unlock(object : Authenticator { override suspend fun authenticate() = Authenticator.Result.Success }) }
+        composeRule.onNodeWithContentDescription("More").assertExists()
+    }
+
+    private fun stringResourceText(id: Int) = ApplicationProvider.getApplicationContext<Context>().getString(id)
 
     /** Stuck, a retry does nothing, so the pill offers none, nor does the card over an app (below), and the message is whole even on a narrow phone. */
     @Test
