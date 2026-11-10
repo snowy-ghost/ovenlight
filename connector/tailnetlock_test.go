@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"tailscale.com/derp/derpserver"
+	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
@@ -40,6 +41,7 @@ import (
 func TestTailnetLockedOut(t *testing.T) {
 	netns.SetEnabled(false) // as tsnet's own tests run, on loopback
 	t.Cleanup(func() { netns.SetEnabled(true) })
+	envknob.SetenvForTest(t, "TS_DISABLE_PORTMAPPER", "true") // no node asks this computer's router for a port
 	control := &testcontrol.Server{
 		DERPMap:                 testDERP(t),
 		DNSConfig:               &tailcfg.DNSConfig{Proxied: true},
