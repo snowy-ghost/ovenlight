@@ -346,7 +346,7 @@ person's Keep Warm copies and recorded paths for its apps are deleted from this 
 With Pilot Light the next mailbox round the relay takes wipes the copies it held as the
 old person, whatever the pace. The connector sends a wipe again until the relay takes it.
 While the relay answers busy or not at all, it waits 5 minutes between tries, or longer
-when the relay asks for that. Longer holds, after a refusal or once the day's room for
+when the relay asks for that. The holds after a refusal, or once the day's room for
 revocations is spent, are under `GET /v1/pilot-light` in
 [protocol.md](protocol.md#port-8443-the-admin-api). If this computer lost its mailbox
 ledger after sending the copies, the phone instead keeps them until the new person's copy
