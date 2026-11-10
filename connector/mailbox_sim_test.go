@@ -2153,14 +2153,20 @@ func (m *sim) watch() {
 		}
 		// No overtaking among guests (invariant 3). A probe goes as the first copy due, whatever
 		// the budget, while one the budget held before its round waits for the next pace all
-		// the same (see boxRound.hold): the probe passing it takes it no turn.
+		// the same (see boxRound.hold): the probe passing it takes it no turn. A slot nothing
+		// landed at since the ledger started over, as a new key's, goes by its phone's last
+		// copy tried since the start, across the device's keys, as send orders it (see ordered).
 		probe := m.probeIDs[w.copy]
 		for _, o := range m.slots {
 			p, q := m.d.pilot.box.paced["coach "+o.who], m.paces["coach "+o.who]
 			if probe && p.until.After(m.d.pilot.relayTime(m.clock.now())) && p.until.Equal(q.until) && p.gen == q.gen && p.copied.Equal(q.copied) {
 				continue
 			}
-			if s.guest && o.guest && o != s && s.landedN > 0 && !o.since.IsZero() && o.sinceN < s.landedN && !o.landedC.After(s.landedC.Add(-mailboxPace)) {
+			last := o.landedC
+			if o.landedN == 0 {
+				last = m.tried[o.who]
+			}
+			if s.guest && o.guest && o != s && s.landedN > 0 && !o.since.IsZero() && o.sinceN < s.landedN && !last.After(s.landedC.Add(-mailboxPace)) {
 				m.fail("pace %s, slot %s: landed at %s and again now, while %s, stale since %s with its last copy a pace older, landed none (invariant 3)",
 					paceName(now), s.who, s.landed.UTC().Format("15:04:05"), o.who, o.since.UTC().Format("15:04:05"))
 			}
