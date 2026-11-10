@@ -1578,7 +1578,7 @@ func (m *sim) answered() {
 // takes a new key (see rekey): the phones' side of the mailbox, which P1 to P3 judge in
 // place of what the slots held. It reads its slot as Mailbox.swift and Mailbox.kt take it.
 type simHeld struct {
-	person, whoami string    // the copy's person, "" for none, and whom the app last answered the phone as
+	person, whoami string    // the copy's person, "" for none, and whom the app last answered the phone as (person(of:))
 	made, fetched  time.Time // the copy's Made, and the instant it ages from, in real time
 	old            bool      // the copy came before a restart without the ledger, which may leave it to its 30 days
 	took, removed  bool      // whether it took a copy since that restart, and applied removed since its last copy
@@ -1624,7 +1624,8 @@ func (m *sim) woken(token, record string) {
 
 // take applies a manifest of p's slot as the phone does: one under a host other than the
 // one the phone holds the app at, or with a seq below the last taken, is refused, off or
-// removed wipes the copy (an off made before it is refused), and a copy 30 days old or of
+// removed wipes the copy (an off naming no one is refused, and one naming the person the
+// phone holds the copy as is refused if made before it), and a copy 30 days old or of
 // another person than the app last answered as is refused, the latter taking the copy held
 // with it. Only a fetch takes a copy, never a wake.
 func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
@@ -1641,10 +1642,22 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 	}
 	switch man.Kind {
 	case mailbox.KindOff, mailbox.KindRemoved:
-		// Both phones weigh an off against the copy's made or, if sooner, when it came.
-		if man.Kind == mailbox.KindOff && h.person != "" && h.fetched.After(man.Made) {
-			h.trail = max(h.trail, h.fetched.Sub(man.Made))
-			return
+		if man.Kind == mailbox.KindOff {
+			// Both phones take an off only when it names someone. One for the person the
+			// computer last took them for (its whoami, or before any the copy's) is weighed
+			// against the copy's made or, if sooner, when it came. Another person's wipes the
+			// copy whatever the clocks say.
+			who, of := m.userID(man), h.whoami
+			if of == "" {
+				of = h.person
+			}
+			if who == "" {
+				return
+			}
+			if h.person != "" && who == of && h.fetched.After(man.Made) {
+				h.trail = max(h.trail, h.fetched.Sub(man.Made))
+				return
+			}
 		}
 		h.person, h.seq, h.removed = "", man.Seq, h.removed || man.Kind == mailbox.KindRemoved
 	case mailbox.KindCopy:

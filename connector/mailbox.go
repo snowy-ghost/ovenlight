@@ -700,7 +700,7 @@ func (r *boxRound) plan() {
 			slot.App, slot.Host = reg.App, reg.Host
 		}
 		w, person := r.desire(key, slot)
-		if r.wants(key, slot, w); w != mailbox.KindCopy {
+		if r.wants(key, slot, w, person); w != mailbox.KindCopy {
 			continue
 		}
 		if host := r.hosts[slot.App]; host != "" && host != slot.Host {
@@ -785,11 +785,12 @@ func (r *boxRound) keeps(person string, slot mailbox.Slot) bool {
 // mailboxBackstop later.
 func onRelay(slot mailbox.Slot) bool { return slot.Kind != "" || len(slot.Bodies) > 0 }
 
-// wants has the slot want w, and sends the revocation it owes, if any (see revoke).
-func (r *boxRound) wants(key string, slot mailbox.Slot, w string) {
+// wants has the slot want w, and sends the revocation it owes, if any, for person, whom
+// desire found its phone reaches the app as (see revoke).
+func (r *boxRound) wants(key string, slot mailbox.Slot, w, person string) {
 	r.want[key] = w
 	if w == mailbox.KindRemoved || w == mailbox.KindOff {
-		r.revoke(key, slot, w)
+		r.revoke(key, slot, w, person)
 	}
 }
 
@@ -930,11 +931,12 @@ func (r *boxRound) consider(j *job) {
 	}
 }
 
-// revoke has the slot hold the revocation of kind: sent unless the relay holds it, and
-// dropped mailbox.RevocationKept after the slot came to owe it, landed or not, since the
-// phone keeps no copy that long once it lost access. A slot whose recipient isn't known is
-// dropped: there's nothing to seal for.
-func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
+// revoke has the slot hold the revocation of kind, an off naming person: sent unless the
+// relay holds it, and dropped mailbox.RevocationKept after the slot came to owe it, landed
+// or not, since the phone keeps no copy that long once it lost access. A slot whose
+// recipient isn't known is dropped: there's nothing to seal for. An off that landed goes
+// again once a move changes its person, since its sum covers whom it names.
+func (r *boxRound) revoke(key string, slot mailbox.Slot, kind, person string) {
 	var pushKey []byte
 	var err error
 	if slot.For != nil {
@@ -944,7 +946,7 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
 		r.want[key] = wantGone
 		return
 	}
-	t := revocation(key, slot.App, slot.Host, kind, pushKey, slot.For)
+	t := revocation(key, slot.App, slot.Host, kind, person, pushKey, slot.For)
 	switch {
 	case !slot.Owed.IsZero() && r.now.Sub(slot.Owed) >= mailbox.RevocationKept:
 		r.want[key] = wantGone
@@ -1173,7 +1175,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 	for _, key := range slices.Sorted(maps.Keys(r.want)) {
 		if slot, ok := r.rec.Slots[key]; ok && slot.App == app && (r.want[key] == mailbox.KindCopy || r.want[key] == wantUnnamed) {
 			if w, person := r.desire(key, slot); w != r.want[key] && !built[person] {
-				r.wants(key, slot, w)
+				r.wants(key, slot, w, person)
 			}
 		}
 	}
@@ -1436,8 +1438,20 @@ func roleOf(reg push.Registration) Role {
 	return RoleGuest
 }
 
-func revocation(key, app, host, kind string, pushKey []byte, to *mailbox.Recipient) *boxTarget {
-	return &boxTarget{key: key, app: app, man: mailbox.Manifest{Version: 1, Kind: kind, Host: host, Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
+// revocation is a removed or an off for the phone at key. An off's whoami names person, the
+// user ID desire found the phone reaches the app as, which a copy's whoami names too (see
+// memberCaller): a phone holding a copy as anyone else wipes it whatever the clocks say,
+// and weighs one naming its own person against its copy's made. desire owes an off only to
+// a phone that reaches the app as someone, so every off names a person. A removed names no
+// one.
+func revocation(key, app, host, kind, person string, pushKey []byte, to *mailbox.Recipient) *boxTarget {
+	whoami := json.RawMessage("null")
+	if kind == mailbox.KindOff {
+		whoami, _ = push.Marshal(struct {
+			UserID string `json:"userId"`
+		}{person})
+	}
+	return &boxTarget{key: key, app: app, man: mailbox.Manifest{Version: 1, Kind: kind, Host: host, Whoami: whoami, Entries: []mailbox.Entry{}},
 		seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, to: to}
 }
 
@@ -1787,8 +1801,9 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	man.Seq = seq
 	if man.Made.IsZero() {
 		made := r.now
-		// Both phones refuse an off made before the copy they hold, as it came: the relay's
-		// clock, which a wall clock set back since doesn't move, keeps a revocation after it.
+		// Both phones refuse an off for the person they hold a copy as that was made before
+		// that copy, as it came: the relay's clock, which a wall clock set back since doesn't
+		// move, keeps a revocation after it.
 		if relayNow := r.d.pilot.relayTime(r.now); t.revocation() && relayNow.After(made) {
 			made = relayNow
 		}

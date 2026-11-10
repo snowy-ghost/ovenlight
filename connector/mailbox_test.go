@@ -7907,7 +7907,7 @@ func TestMailboxFitMakesRoomForARevocation(t *testing.T) {
 		rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}}
 	r.targets = []*boxTarget{
 		{key: push.BoxManifest + "/alex", app: "coach", man: mailbox.Manifest{Kind: mailbox.KindCopy}},
-		revocation(push.BoxManifest+"/sam", "notes", "notes.tail1.ts.net", mailbox.KindRemoved, nil, nil),
+		revocation(push.BoxManifest+"/sam", "notes", "notes.tail1.ts.net", mailbox.KindRemoved, "", nil, nil),
 	}
 	r.fit()
 	if !r.tooLarge["coach"] || len(r.targets) != 1 || !r.targets[0].revocation() {
