@@ -336,6 +336,24 @@ final class TapAndVoiceOverTests: XCTestCase {
         }
     }
 
+    /// Settings' lock row is one control named for the lock, its choice the value, as the
+    /// system's picker read: VoiceOver says both, and Voice Control takes the name alone.
+    func testTheLockRowIsNamedWithItsChoiceAsTheValue() throws {
+        let lock = LockManager()
+        let previous = lock.lockAfterSeconds
+        defer { lock.lockAfterSeconds = previous }
+        lock.lockAfterSeconds = 300
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = SettingsView()
+            .environmentObject(NodeManager.shared)
+            .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
+            .environmentObject(Router())
+            .environmentObject(lock)
+        let row = try element("Require \(lock.biometry.name)", in: settings)
+        XCTAssertEqual(row.accessibilityValue, "After 5 Minutes")
+    }
+
     /// The top bar's failure is said as it shows, and not while something covers the launcher.
     func testAFailedPillIsSaidWhileTheLauncherShows() throws {
         var said: [String] = []

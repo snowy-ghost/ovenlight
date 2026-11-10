@@ -874,7 +874,7 @@ struct SettingsView: View {
         } label: {
             LabeledContent {
                 HStack(spacing: 4) {
-                    Text(Self.lockAfterChoices.first { $0.seconds == lockAfterSeconds }?.name ?? "")
+                    Text(lockAfterName)
                     Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.medium))
                         .accessibilityHidden(true)
                 }
@@ -885,6 +885,13 @@ struct SettingsView: View {
         }
         // A menu tints its label with the accent; the rows' labels are the primary color.
         .tint(.primary)
+        // Named as the picker was, its choice the value: a menu reads its whole label as its name.
+        .accessibilityLabel(Text("Require \(lock.biometry.name)"))
+        .accessibilityValue(Text(lockAfterName))
+    }
+
+    private var lockAfterName: String {
+        Self.lockAfterChoices.first { $0.seconds == lockAfterSeconds }?.name ?? ""
     }
 
     private var lockAfterLabel: some View {
