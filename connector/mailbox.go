@@ -732,7 +732,7 @@ func (r *boxRound) plan() {
 // mailbox.Slot.MayHold) holds off once the app keeps that person none, by Keep Warm or by
 // the copies store (see keeps), live or not: that one rule is rules 5, 7 and
 // 8's off. A live slot otherwise takes its person's copy, so a build finds whether the app
-// keeps them one, and an off that landed stays until that copy does.
+// keeps them one, and an off that landed naming that person stays until that copy does.
 func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	reg, isLive := r.live[key]
 	app, published := r.cfg.Find(slot.App)
@@ -754,9 +754,11 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		// A removal it reaches the app past (invited again) turns off: the phone may hold
 		// anyone's copy, and keeps its access.
 		return mailbox.KindOff, person
-	case slot.Kind == mailbox.KindOff && slot.Sum != "" && slot.Sum != revocation(key, slot.App, slot.Host, mailbox.KindOff, person, nil, slot.For).sum():
+	case slot.Kind == mailbox.KindOff && slot.Sum != revocation(key, slot.App, slot.Host, mailbox.KindOff, person, nil, slot.For).sum():
 		// An off that landed naming someone else, as when the phone moved on before the
-		// first move's copy landed: it may hold a copy it fetched as that person since.
+		// first move's copy landed. The phone may hold a copy it fetched as that person
+		// since, so an off naming this one goes until it lands. An empty Sum, after a write
+		// that failed or an off the relay lost, counts as naming someone else.
 		return mailbox.KindOff, person
 	case landed && (!isLive || byConfig):
 		// No copy follows the off it may hold, which stays for its month.
