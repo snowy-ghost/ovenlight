@@ -1930,6 +1930,26 @@ final class GuestCleanupTests: XCTestCase {
                        .failed("Ovenlight lost its connection."))
     }
 
+    /// With owner mode off and no sign-in, as after Stop Using My Own Computers, one of the owner's
+    /// apps asks for the sign-in: a name on a tailnet goes through the owner's node, and any other
+    /// name, refused, takes the owner's node's screen. Only on a tailnet known is it on another account.
+    func testAnOwnersAppBeforeTheirSignInAsksForIt() {
+        let owner = "owner"
+        let onTailnet = app("coach.tailabc123.ts.net", in: nil)
+        XCTAssertEqual(Routing.node(for: onTailnet, owner: owner, ownerSuffix: nil) { _ in "guest" }, owner)
+        let elsewhere = app("house-guide.example.internal", in: nil)
+        XCTAssertNil(Routing.node(for: elsewhere, owner: owner, ownerSuffix: nil) { _ in "guest" }, "refused")
+        XCTAssertEqual(Routing.route(host: "house-guide.example.internal", ownerSuffix: nil), .refused)
+        XCTAssertEqual(NodeActionOverlay.coverNode(nil, owner: owner, app: elsewhere, refused: true, ownerSuffix: nil), owner)
+        XCTAssertEqual(NodeActionOverlay.action(for: .idle, app: elsewhere, ownerEnabled: false), .signIn)
+        XCTAssertNil(NodeActionOverlay.coverNode(nil, owner: owner, app: elsewhere, refused: true, ownerSuffix: "tailabc123.ts.net"),
+                     "on another account")
+        var shared = app("echo.tailabc123.ts.net", in: "a")
+        shared.sharedBy = "Riley"
+        XCTAssertNil(NodeActionOverlay.coverNode(nil, owner: owner, app: shared, refused: true, ownerSuffix: nil), "a guest's")
+        XCTAssertEqual(NodeActionOverlay.coverNode("guest", owner: owner, app: onTailnet, refused: false, ownerSuffix: nil), "guest", "its own")
+    }
+
     /// A live page that loaded gets the node's screen for sign-in, approval and a stuck node, as
     /// its copy does, since its calls' look ends at them. Another failure stays quiet, for the
     /// page's own Can't reach, and a load error says its own.
