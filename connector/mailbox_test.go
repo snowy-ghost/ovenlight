@@ -8959,19 +8959,20 @@ func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T
 	}
 	// Half an hour past the relay's midnight, no PUT has told this day's writes yet.
 	s.clock.add(s.clock.now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + 30*time.Minute).Sub(s.clock.now()))
-	cut := true
-	s.refusePut(func(string, []byte) *push.Error {
-		if cut {
-			cut = false
+	var probe string
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if probe == "" {
+			probe = name
 			return errCut // the probe, which gets no answer
 		}
 		return nil
 	})
-	s.write("coach")
+	// A new phone's copy, with none since the start, goes first (see send), as the probe.
+	tablet := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "a3", true)
 	s.write("zeta")
 	s.round(mailboxAfterWrite)
-	if s.current(coach) || s.current(zeta) {
-		t.Fatal("setup: a copy went in the round whose probe got no answer")
+	if probe != slotOf(t, tablet.device) || s.current(zeta) {
+		t.Fatalf("setup: the round's probe went to %s, not the new phone's slot %s, or zeta's copy went with it", probe, slotOf(t, tablet.device))
 	}
 	s.relay.mu.Lock()
 	s.relay.date = func() time.Time { return s.clock.now().Add(-20 * time.Minute) }
@@ -8983,8 +8984,8 @@ func TestMailboxProbeHoldGoesTheNextRoundWhateverTheRelaysFirstDate(t *testing.T
 		t.Fatalf("setup: the relay's clock reads %v behind the computer's", behind)
 	}
 	s.live(2 * time.Minute)
-	if !s.current(coach) && !s.current(zeta) {
-		t.Error("2 minutes after the relay first dated its clock 20 minutes behind, the copy the probe held didn't go")
+	if !s.current(zeta) {
+		t.Error("2 minutes after the relay first dated its clock 20 minutes behind, zeta's copy, which the unanswered probe held, didn't go")
 	}
 }
 
