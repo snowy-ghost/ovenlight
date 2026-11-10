@@ -52,9 +52,10 @@ struct CopyManifest: Decodable, Equatable {
     /// be. An entry this build can't use (a path off the app's own origin, a status a copy
     /// doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
     /// out, and costs only itself, as does a header whose value holds a control character, which
-    /// would split the reply it is written into.
+    /// would split the reply it is written into. Its whoami is written again for the app, so a
+    /// manifest JSONSerialization can't write is none.
     static func decode(_ data: Data) -> CopyManifest? {
-        guard var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data.shallowJSON()), manifest.version == version else { return nil }
+        guard data.isWritableJSON, var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data.shallowJSON()), manifest.version == version else { return nil }
         var paths = Set<String>()
         manifest.entries = manifest.entries.filter { entry in
             entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
@@ -170,25 +171,37 @@ struct CopyStore: Sendable {
     /// The store's copy, unless there's none, it's too old, which is then deleted, or it was
     /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
-        guard let (fetched, manifest, raw) = readCopy(storeID) else { return nil }
+        guard let (fetched, manifest, whoami) = readCopy(storeID) else { return nil }
         guard Self.young(fetched, now: now) else {
             expire(storeID, now: now)
             return nil
         }
-        let whoami = (raw as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
         return Copy(manifest: manifest, whoami: whoami, directory: directory(for: storeID))
     }
 
     /// The store's copy file as `commit` wrote it, whatever its age: when it was fetched, its
-    /// manifest, and the manifest as it came. Nil when there's none, it can't be read, or it
-    /// was built for someone else.
-    private func readCopy(_ storeID: UUID) -> (fetched: Date, manifest: CopyManifest, raw: Any)? {
-        guard let data = try? Data(contentsOf: copyFile(storeID)),
-              let file = try? JSONSerialization.jsonObject(with: data.shallowJSON(limit: Self.fileDepth)) as? [String: Any],
-              let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
-              let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
-              let manifest = CopyManifest.decode(manifestData), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
-        return (fetched, manifest, raw)
+    /// manifest, and the manifest's whoami, read from the manifest's bytes as they came. Nil
+    /// when there's none, it can't be read, or it was built for someone else.
+    private func readCopy(_ storeID: UUID) -> (fetched: Date, manifest: CopyManifest, whoami: [String: Any])? {
+        guard let data = try? Data(contentsOf: copyFile(storeID)), let (fetched, raw) = Self.unwrap(data),
+              let manifest = CopyManifest.decode(raw), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
+        let whoami = (try? JSONSerialization.jsonObject(with: raw) as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
+        return (fetched, manifest, whoami)
+    }
+
+    private static let filePrefix = Data(#"{"fetched":""#.utf8), fileManifest = Data(#"","manifest":"#.utf8)
+
+    /// `copy.json`: when a manifest was fetched, and its bytes as they came.
+    private static func wrap(_ raw: Data, fetched: Date) -> Data {
+        filePrefix + Data(ISO8601DateFormatter().string(from: fetched).utf8) + fileManifest + raw + Data("}".utf8)
+    }
+
+    private static func unwrap(_ file: Data) -> (fetched: Date, manifest: Data)? {
+        guard file.starts(with: filePrefix), file.last == UInt8(ascii: "}"),
+              let middle = file.range(of: fileManifest, in: file.startIndex + filePrefix.count..<file.endIndex),
+              let fetched = AdminAPI.parseDate(String(decoding: file[(file.startIndex + filePrefix.count)..<middle.lowerBound], as: UTF8.self))
+        else { return nil }
+        return (fetched, Data(file[middle.upperBound..<(file.endIndex - 1)]))
     }
 
     /// What `warm` reads of `copy.json`, which `commit` checked whole: the dates and the
@@ -314,10 +327,8 @@ struct CopyStore: Sendable {
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
               person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID)
         else { throw CocoaError(.fileWriteUnknown) }
-        let stamp = ISO8601DateFormatter().string(from: fetched)
-        let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
         try prepare(storeID)
-        try file.write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
+        try Self.wrap(raw, fetched: fetched).write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
         // After the copy, so a write cut short leaves it older, never newer, than the copy.
         try? Data(String(min(manifest.made, fetched).timeIntervalSince1970).utf8)
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
