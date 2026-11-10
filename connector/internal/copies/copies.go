@@ -120,7 +120,8 @@ type member struct {
 	pending  []string           // bodies the build under way wrote or found, which no copy names yet
 	failed   error              // the last build's error, while it is recent (failedAt)
 	failedAt time.Time
-	stale    bool // the app was written to since the build under way or the last one began
+	stale    bool      // the app was written to since the build under way or the last one began
+	saved    *Manifest // the copy the member's file names, which a restart reads back
 }
 
 // Store holds one app's copies under dir: members/<SHA-256 of the user ID>.json, and the
@@ -906,8 +907,9 @@ func (s *Store) writeBody(m *member, hash string, body []byte) error {
 	return writeFile(path, body)
 }
 
-// writeFile writes a body: jsonfile.WriteFile, which tests replace to fail a write.
-var writeFile = jsonfile.WriteFile
+// writeFile writes a body and writeMember a member's file: jsonfile.WriteFile, which tests
+// replace to fail a write.
+var writeFile, writeMember = jsonfile.WriteFile, jsonfile.WriteFile
 
 // Body returns where the body with this hash is kept, if the member's current copy
 // names it: no member fetches another's answers by guessing their hash.
@@ -1017,22 +1019,26 @@ func (s *Store) Flush() {
 	}
 	var changed []*member
 	var data [][]byte
+	var mans []*Manifest
 	for _, m := range s.members {
 		if !m.dirty {
 			continue
 		}
 		if b, err := json.Marshal(m); err == nil {
 			m.dirty = false
-			changed, data = append(changed, m), append(data, b)
+			changed, data, mans = append(changed, m), append(data, b), append(mans, m.Manifest)
 		}
 	}
 	s.mu.Unlock()
 	for i, m := range changed {
-		if jsonfile.WriteFile(s.memberPath(m.UserID), data[i]) != nil {
-			s.mu.Lock()
+		err := writeMember(s.memberPath(m.UserID), data[i])
+		s.mu.Lock()
+		if err != nil {
 			s.changedLocked(m)
-			s.mu.Unlock()
+		} else {
+			m.saved = mans[i]
 		}
+		s.mu.Unlock()
 	}
 }
 
@@ -1080,13 +1086,14 @@ func (s *Store) loadLocked() {
 		if err != nil || json.Unmarshal(data, &m) != nil || m.UserID == "" || s.memberPath(m.UserID) != f {
 			continue
 		}
+		m.saved = m.Manifest
 		s.members[m.UserID] = &m
 	}
 }
 
-// collect deletes the bodies no member's copy names and no member's build under way
-// wrote, and the temporary member files a crash left mid-write. No body or member file
-// is written meanwhile.
+// collect deletes the bodies no member's copy names, in memory or in their file, and no
+// member's build under way wrote, and the temporary member files a crash left mid-write.
+// No body or member file is written meanwhile.
 func (s *Store) collect() {
 	s.files.Lock()
 	defer s.files.Unlock()
@@ -1103,11 +1110,13 @@ func (s *Store) collect() {
 		for _, hash := range m.pending {
 			named[hash] = true
 		}
-		if m.Manifest == nil {
-			continue
-		}
-		for _, e := range m.Manifest.Entries {
-			named[e.Body] = true
+		for _, man := range []*Manifest{m.Manifest, m.saved} {
+			if man == nil {
+				continue
+			}
+			for _, e := range man.Entries {
+				named[e.Body] = true
+			}
 		}
 	}
 	s.mu.Unlock()

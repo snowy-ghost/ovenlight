@@ -1043,6 +1043,67 @@ func TestCollectRemovesHalfWrittenMemberFiles(t *testing.T) {
 	}
 }
 
+// A member whose file can't be saved keeps the bodies of the copy their file names, so a
+// restart finds it whole. Once a save works, the next build collects them.
+func TestAFailedSaveKeepsTheSavedCopysBodies(t *testing.T) {
+	s, c := storeIn(t)
+	var version atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s, version %d", r.URL.Path, version.Load())
+	})
+	opens(t, s, "sam", "/app.js", "")
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Flush() // the build saves after its caller has the copy
+
+	version.Add(1)
+	failed := make(chan struct{}, 1)
+	writeMember = func(string, []byte) error {
+		select {
+		case failed <- struct{}{}:
+		default:
+		}
+		return errors.New("disk full")
+	}
+	t.Cleanup(func() { writeMember = jsonfile.WriteFile })
+	c.add(Fresh)
+	if second, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil || entry(second, "/").Body == entry(first, "/").Body {
+		t.Fatalf("second build: %+v, %v", second, err)
+	}
+	<-failed
+	s.collect() // as the build does next
+	again := newStore(s.dir)
+	again.mu.Lock()
+	again.loadLocked()
+	saved := again.members["sam"].Manifest
+	again.mu.Unlock()
+	if saved == nil || entry(saved, "/").Body != entry(first, "/").Body {
+		t.Fatalf("the saved copy: %+v", saved)
+	}
+	for _, e := range saved.Entries {
+		if _, err := os.Stat(filepath.Join(s.dir, "bodies", e.Body)); err != nil {
+			t.Errorf("the saved copy's %s: %v", e.Path, err)
+		}
+	}
+
+	writeMember = jsonfile.WriteFile
+	c.add(Fresh)
+	third, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range first.Entries {
+		removedSoon(t, filepath.Join(s.dir, "bodies", e.Body))
+	}
+	for _, e := range third.Entries {
+		if _, ok := s.Body("sam", e.Body); !ok {
+			t.Errorf("the new copy's %s can't be read", e.Path)
+		}
+	}
+}
+
 func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	s, c := storeIn(t)
 	a := newApp(t, recipes)
