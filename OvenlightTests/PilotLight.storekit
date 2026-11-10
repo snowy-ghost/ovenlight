@@ -87,7 +87,7 @@
           "localizations" : [
             {
               "description" : "Notifications and apps that open while computers sleep.",
-              "displayName" : "Pilot Light",
+              "displayName" : "Pilot Light Yearly",
               "locale" : "en_US"
             }
           ],
@@ -114,7 +114,7 @@
           "localizations" : [
             {
               "description" : "Notifications and apps that open while computers sleep.",
-              "displayName" : "Pilot Light",
+              "displayName" : "Pilot Light Monthly",
               "locale" : "en_US"
             }
           ],
