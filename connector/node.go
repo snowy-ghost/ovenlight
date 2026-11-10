@@ -26,9 +26,9 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/envknob"
-	"tailscale.com/health/healthmsg"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tka"
 	"tailscale.com/tsnet"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
@@ -91,7 +91,10 @@ type appNode struct {
 	loggedURL string
 	noLinkAt  time.Time  // when the node began waiting for login without a link; zero when it isn't
 	loginErr  string     // tsnet's last login error, from its health warnings
-	lockedOut string     // tsnet's health warning while Tailnet Lock hasn't signed the node's key
+	lockSign  string     // while Tailnet Lock hasn't signed the running node: the command that signs it
+	lockOn    bool       // the running node's tailnet has Tailnet Lock on
+	lockedOut []string   // the devices Tailnet Lock keeps from the running node (see applyLock)
+	lockMore  int        // and how many more it keeps out
 	noLinkLog bool       // the log has said why no link came, since noLinkAt
 	reached   bool       // the node has had a network map this run
 	expired   bool       // the node's key has expired
@@ -345,13 +348,59 @@ func (n *appNode) watch() {
 // the node is running.
 func (n *appNode) refreshStatus() bool {
 	ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
+	defer cancel()
 	st, err := n.lc.Status(ctx)
-	cancel()
 	if err != nil {
 		return false
 	}
+	// Before applyStatus, so the node never shows its name and tags as running before it
+	// shows whether Tailnet Lock keeps it locked out. A failed read keeps the last one.
+	if st.BackendState != "Running" {
+		n.applyLock(nil)
+	} else if lock, err := n.lc.TailnetLockStatus(ctx); err == nil {
+		n.applyLock(lock)
+	}
 	return n.applyStatus(st)
 }
+
+// applyLock records what Tailnet Lock says of the running node, nil when it isn't
+// running: whether the lock is on; while the node is locked out, the command that signs
+// it, as `tailscale lock status` gives it, which signs each later key of the node too;
+// and the devices the lock keeps from the node because nobody has signed them, the first
+// maxLockedOut by name and the rest counted. A device kept out for another reason, such
+// as an old key it has since rotated, isn't one.
+func (n *appNode) applyLock(lock *ipnstate.TailnetLockStatus) {
+	sign, on := "", lock != nil && lock.Enabled
+	if on && !lock.NodeKeySigned && lock.NodeKey != nil && !lock.PublicKey.IsZero() {
+		sign = "tailscale lock sign " + lock.NodeKey.String() + " " + lock.PublicKey.CLIString()
+	}
+	var out []string
+	more := 0
+	if on {
+		for _, p := range lock.FilteredPeers {
+			// A signature, if not a valid one, isn't a device nobody signed (an old key since
+			// rotated, say). The name is the one the device's owner chose, as control relays
+			// it: kept to a DNS label's 63 bytes, without control characters, and fenced by
+			// the surfaces (see fenceStatus).
+			if p.NodeKeySignature.SigKind == tka.SigInvalid {
+				out = append(out, cmp.Or(logText(strings.Split(p.Name, ".")[0], 63), p.NodeKey.ShortString()))
+			}
+		}
+		slices.Sort(out) // FilteredPeers comes in map order: sorted, each refresh names the same devices
+		if len(out) > maxLockedOut {
+			out, more = out[:maxLockedOut], len(out)-maxLockedOut
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if sign != "" && n.lockSign == "" {
+		n.logf("locked out by Tailnet Lock until it is signed: %s", sign)
+	}
+	n.lockSign, n.lockOn, n.lockedOut, n.lockMore = sign, on, out, more
+}
+
+// maxLockedOut is how many of the devices Tailnet Lock keeps from a node it names.
+const maxLockedOut = 10
 
 // applyStatus records the node's status, as refreshStatus reads it. A node's first name
 // brings a mailbox round, since a round before it left the app's copies as they were.
@@ -378,19 +427,11 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 	n.backend = st.BackendState
 	n.authURL = st.AuthURL
 	n.loginErr = ""
-	locked := ""
 	for _, h := range st.Health {
 		if e, ok := strings.CutPrefix(h, loginErrorHealth); ok {
 			n.loginErr = e
 		}
-		if h == healthmsg.LockedOut {
-			locked = h
-		}
 	}
-	if locked != "" && n.lockedOut == "" {
-		n.logf("%s", locked)
-	}
-	n.lockedOut = locked
 	if st.Self != nil {
 		n.reached = n.reached || st.Self.InNetworkMap
 		n.expired = st.Self.Expired || st.Self.KeyExpiry != nil && time.Now().After(*st.Self.KeyExpiry)
@@ -812,7 +853,7 @@ var metaClient = &http.Client{
 // NodeStatus is one app's live state, as `status` and `doctor` report it.
 type NodeStatus struct {
 	appInfo
-	State     string     `json:"state"` // starting, needs-login, needs-approval, running, serving, stopped
+	State     string     `json:"state"` // starting, needs-login, needs-approval, locked-out, running, serving, stopped
 	Backend   string     `json:"backend"`
 	DNSName   string     `json:"dnsName,omitempty"`
 	URL       string     `json:"url,omitempty"`
@@ -830,6 +871,10 @@ type NodeStatus struct {
 	Error     string     `json:"error,omitempty"`
 	Cert      string     `json:"certificate,omitempty"`      // fetching, ready or failed, once the node serves HTTPS
 	CertErr   string     `json:"certificateError,omitempty"` // why the last try to get it failed
+	LockSign  string     `json:"lockSign,omitempty"`         // locked out: the command that signs the node (see applyLock)
+	Lock      bool       `json:"tailnetLock,omitempty"`      // the tailnet has Tailnet Lock on
+	LockedOut []string   `json:"lockedOutDevices,omitempty"` // the devices the lock keeps from the app until signed
+	LockMore  int        `json:"lockedOutMore,omitempty"`    // and how many more, past the first maxLockedOut
 }
 
 func (n *appNode) status() NodeStatus {
@@ -840,8 +885,11 @@ func (n *appNode) status() NodeStatus {
 		owner = n.owner
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
-		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: cmp.Or(n.lockedOut, n.lastErr), Cert: n.cert, CertErr: n.certErr}
+		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr, LockSign: n.lockSign,
+		Lock: n.lockOn, LockedOut: slices.Clone(n.lockedOut), LockMore: n.lockMore}
 	switch {
+	case n.lockSign != "": // running, and serving if it can, but no device can reach it
+		s.State = "locked-out"
 	// tsnet keeps serving when the node loses its login, though nobody can reach it then.
 	case n.serving && n.backend != "NeedsLogin" && n.backend != "NeedsMachineAuth":
 		s.State = "serving"

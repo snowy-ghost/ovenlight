@@ -1076,6 +1076,9 @@ func waitTagged(n *appNode, app App, stop <-chan struct{}) (string, error) {
 	for time.Now().Before(deadline) {
 		st := n.status()
 		if slices.Contains(st.Tags, policy.AppTag(app.Slug)) && st.Backend == "Running" && st.DNSName != "" {
+			if st.State == "locked-out" { // publish says how to sign it
+				return fmt.Sprintf("%s's new shareable app node (%s) waits to be signed before anyone can reach it", app.Name, policy.AppTag(app.Slug)), nil
+			}
 			return fmt.Sprintf("%s runs as a shareable app node (%s) at https://%s/", app.Name, policy.AppTag(app.Slug), st.DNSName), nil
 		}
 		select {
@@ -1361,7 +1364,7 @@ const phonePolicyWarning = "Your tailnet policy lets guest devices reach more th
 // policyFix is the manual edit that keeps guest devices to their apps again, naming the
 // open links anyone holding them can join with.
 func policyFix(st *sharingState) string {
-	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member, or to the users, groups and tags that need it. " +
+	fix := "In the Tailscale admin console (Access controls), make the change each finding names: for a rule, change its source to autogroup:member and autogroup:shared, or to the users, groups and tags that need it. " +
 		"Then remove the guest devices `ovenlight guests` lists as never having claimed an invite (Machines in the admin console)."
 	var links []string
 	for _, inv := range st.openLinks() {

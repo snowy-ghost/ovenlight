@@ -1274,7 +1274,7 @@ object PilotLightCopy {
     val pitch = listOf(
         "While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.",
         "Hear when your computer can’t be reached.",
-        "Ovenlight can notify you and the people you share an app with when your computer asks it to.",
+        "Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.",
         "Sealed on your computer, so nobody in between can read them.",
         "Keeps Ovenlight open source.",
     )

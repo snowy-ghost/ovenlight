@@ -1005,8 +1005,12 @@ class PushRegistration(
 
         private fun base64URL(data: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(data)
 
-        /** The relay's seq in its answer, null for none. */
-        private fun seq(answer: FetchResponse): Long? = runCatching { decodeJSON(Seq.serializer(), answer.body).seq }.getOrNull()
+        /**
+         * The relay's seq in its answer, taken only as the relay takes one, a whole number from 0
+         * through 2^53 - 1, so the next seq can't wrap: null for none or any other.
+         */
+        private fun seq(answer: FetchResponse): Long? =
+            runCatching { decodeJSON(Seq.serializer(), answer.body).seq }.getOrNull()?.takeIf { it in 0..(1L shl 53) - 1 }
 
         /** A PUT's body: the address, how it proves itself ([proof]: a challenge and a new secret, or the secret), the seq and the grant hashes. */
         private fun put(address: String, seq: Long, grants: List<Pair<String, String>>, vararg proof: Pair<String, JsonElement>): JsonObject =

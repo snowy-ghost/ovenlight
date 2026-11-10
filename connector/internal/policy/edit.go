@@ -93,6 +93,22 @@ func (l layout) lines(items []item, ind string, trailing bool) string {
 	return b.String()
 }
 
+// commentAbove writes comment on a line of its own above the value at start, at its
+// indentation, as lines does for an item it adds. A value that shares its line, or a
+// policy on one line, gets none, as inline writes no comments. Nor does a value with the
+// comment already on the line directly above, as one narrowed, then put back by hand.
+func (l layout) commentAbove(start int, comment string) []edit {
+	ind, ownLine := lineIndent(l.src, start)
+	if !ownLine || !l.multiline {
+		return nil
+	}
+	above := strings.TrimSuffix(strings.TrimSuffix(string(l.src[:start-len(ind)]), "\n"), "\r")
+	if strings.TrimSpace(above[strings.LastIndex(above, "\n")+1:]) == comment {
+		return nil
+	}
+	return []edit{{pos: start, text: comment + "\n" + ind}}
+}
+
 func inline(items []item) string {
 	texts := make([]string, len(items))
 	for i, it := range items {
@@ -106,7 +122,7 @@ func inline(items []item) string {
 // indentation of the root object's members.
 func (l layout) tagOwnersMember(entries []item) item {
 	return item{
-		comment: "// Ovenlight: tags for shared app nodes and the guests invited to them (ovenlight setup-sharing).",
+		comment: "// Ovenlight: tags for shared app nodes and the guests invited to them.",
 		text:    `"tagOwners": {` + l.lines(entries, l.unit+l.unit, l.trailing) + "\n" + l.unit + "}",
 	}
 }

@@ -100,13 +100,17 @@ func (n *appNode) decide(c *caller) {
 	}
 }
 
-// checkRequest refuses, before asking who is calling, a Host that isn't this node's
-// name (DNS rebinding, Host poisoning) and requests a browser makes on another site's
-// behalf. Identity comes from the device, not a cookie, so any page open on an
-// admitted device could otherwise act as that device and read the answers.
+// checkRequest refuses, before asking who is calling, a target that isn't a path (an
+// opaque one, or one that starts with //, reaches the app as another host's URL, which
+// it may take for its Host), a Host that isn't this node's name (DNS rebinding, Host
+// poisoning) and requests a browser makes on another site's behalf. Identity comes from
+// the device, not a cookie, so any page open on an admitted device could otherwise act
+// as that device and read the answers.
 func (n *appNode) checkRequest(r *http.Request) (int, string) {
 	name := n.DNSName()
 	switch {
+	case r.URL.Opaque != "" || !strings.HasPrefix(r.URL.Path, "/") || strings.HasPrefix(r.URL.EscapedPath(), "//"):
+		return http.StatusBadRequest, "Ask for a path that starts with a single /."
 	case !sameHost(r.Host, name):
 		return http.StatusMisdirectedRequest, "Use this app's tailnet name."
 	case !fromThisSite(r, name):

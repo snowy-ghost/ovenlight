@@ -37,7 +37,6 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
 	"tailscale.com/envknob"
 	"tailscale.com/health"
-	"tailscale.com/health/healthmsg"
 	"tailscale.com/ipn/ipnstate"
 )
 
@@ -321,7 +320,6 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 		{"/__ovenlight/x", false},
 		{"/__ovenlight/", false},
 		{"/__ovenlight", false},
-		{"//__ovenlight/whoami", false},
 		{"/./__ovenlight/x", false},
 		{"/x/../__ovenlight/x", false},
 		{"/x/%2e%2e/__ovenlight/x", false},
@@ -333,6 +331,7 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 		{"/__ovenlight;x/whoami", false},
 		{"/__ovenlight./x", false},
 		{"/__ovenlight%2e/x", false},
+		{"/%2F__ovenlight/whoami", false},
 		{"/__ovenlightx", true},
 		{"/app/__ovenlight/", true},
 	} {
@@ -342,6 +341,55 @@ func TestProxyKeepsTheOwnNamespaceFromTheApp(t *testing.T) {
 		reached := hits.Load() != before
 		if reached != c.reached || (!c.reached && rec.Code != http.StatusNotFound) {
 			t.Errorf("GET %s: %d, reached the app = %v, want reached = %v", c.path, rec.Code, reached, c.reached)
+		}
+	}
+}
+
+// A target that isn't a path gets 400 and never reaches the app: an opaque one, or one
+// that starts with //, would go on as another host's absolute URL, which an app server
+// may take for its Host.
+func TestProxyRefusesOpaqueTarget(t *testing.T) {
+	var hits atomic.Int32
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		io.WriteString(w, "app")
+	}))
+	t.Cleanup(app.Close)
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.app.Port = app.Listener.Addr().(*net.TCPAddr).Port
+	n.setOwner(d.cfg.Owner)
+	whoIsAs(n, ownerID)
+	front := httptest.NewServer(n) // a real server reads the raw request line
+	t.Cleanup(front.Close)
+	for _, c := range []struct {
+		target string
+		want   int
+	}{
+		{"z:http://evil.example/x", http.StatusBadRequest},
+		{"*", http.StatusBadRequest},
+		{"//evil.example/x", http.StatusBadRequest},
+		{"///evil.example/x", http.StatusBadRequest},
+		{"https://coach.tail1.ts.net//evil.example/x", http.StatusBadRequest},
+		{"//x/__ovenlight/claim", http.StatusBadRequest},
+		{"//__ovenlight/whoami", http.StatusBadRequest},
+		{"/x", http.StatusOK},
+		{"/a//b", http.StatusOK},
+		{"https://coach.tail1.ts.net/x", http.StatusOK},
+	} {
+		conn, err := net.Dial("tcp", front.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := hits.Load()
+		io.WriteString(conn, "GET "+c.target+" HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nConnection: close\r\n\r\n")
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		conn.Close()
+		if err != nil {
+			t.Fatalf("GET %s: %v", c.target, err)
+		}
+		if reached := hits.Load() != before; res.StatusCode != c.want || reached != (c.want == http.StatusOK) {
+			t.Errorf("GET %s: %d, reached the app = %v, want %d", c.target, res.StatusCode, reached, c.want)
 		}
 	}
 }
@@ -1950,24 +1998,6 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 	}
 	if fix := restartLoginFix(&paths{config: "/tmp/c.json", state: "/tmp/s"}); strings.Contains(fix, "install script") || !strings.Contains(fix, "--state /tmp/s") {
 		t.Errorf("other paths: %s", fix)
-	}
-}
-
-// A node Tailnet Lock hasn't signed says so, in tsnet's words, in status and doctor.
-func TestNodeLockedOut(t *testing.T) {
-	app := App{Name: "Coach", Slug: "coach", Port: 4317}
-	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
-	n.applyStatus(&ipnstate.Status{BackendState: "Running", Health: []string{healthmsg.LockedOut}})
-	st := n.status()
-	if st.Error != healthmsg.LockedOut {
-		t.Errorf("status error %q", st.Error)
-	}
-	if c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{}, plain)[0]; c.Status != statusFail || c.Message != healthmsg.LockedOut {
-		t.Errorf("doctor: %+v", c)
-	}
-	n.applyStatus(&ipnstate.Status{BackendState: "Running"})
-	if st := n.status(); st.Error != "" {
-		t.Errorf("once signed: %q", st.Error)
 	}
 }
 
