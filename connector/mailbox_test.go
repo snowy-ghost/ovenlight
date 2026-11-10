@@ -11365,6 +11365,29 @@ func TestMailboxOffNamesTheCopysPerson(t *testing.T) {
 // Keep Warm off, then a move: the off that landed naming Sam goes again naming Annie, as
 // what it names is in its sum, so a phone that refused the first for its made, and still
 // holds Sam's copy, wipes it whatever the clocks say.
+// An off a move sent holds its slot until the new person's copy lands there: a move on
+// before that copy sends an off naming the person after it, as a move from a copy does,
+// since the phone may have fetched the first person's copy directly meanwhile.
+func TestMailboxALandedOffGoesAgainWhenItsPhoneMovesOn(t *testing.T) {
+	s, _, annie, old := moveRenameScene(t)
+	kim := s.guest("coach", "Kim", kimDev)
+	if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: annie}); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Minute)
+	first := s.manifest(old.p)
+	if first.Kind != mailbox.KindOff || whoamiAs(first) != "guest:"+annie {
+		t.Fatalf("setup: after the move to Annie, Sam's phone's slot holds %s naming %q, want an off naming Annie", first.Kind, whoamiAs(first))
+	}
+	if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: kim}); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Minute)
+	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || whoamiAs(man) != "guest:"+kim || man.Seq <= first.Seq {
+		t.Errorf("a round after the move on to Kim, the slot holds %s naming %q at seq %d, want a new off naming Kim after %d", man.Kind, whoamiAs(man), man.Seq, first.Seq)
+	}
+}
+
 func TestMailboxOffGoesAgainNamingTheMovedPhonesPerson(t *testing.T) {
 	s, sam, annie, old := moveRenameScene(t)
 	s.keepWarm("coach", keepWarmOff)
