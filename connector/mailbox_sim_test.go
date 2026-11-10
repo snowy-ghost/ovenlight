@@ -3183,3 +3183,40 @@ func TestMailboxSimulatorNewKeyChecks(t *testing.T) {
 		}
 	}
 }
+
+// The seqs a jump took days ahead are lost to a mailbox.json that can't be saved (seed
+// 994624): the relay holds a guest's off under them, and the connector starts again from
+// its last save, which knows none of them. The guest's removal is then refused stale in the
+// round, its at-once resend too, and goes again after mailboxRetry a day further, a round
+// for each day the lost seqs ran ahead (the redesign doc's step 4). answered exempts that
+// wait, and the removal lands within it.
+func TestMailboxSimulatorStaleRemovalAfterARestart(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	g := m.guest()
+	m.write("coach")
+	m.live(2 * time.Minute)
+	m.disk("mailbox.json")
+	// The relay holds an index seq 49 hours past the connector's (fault 20), so the backstop's
+	// round and the next jump a day each, and the off goes under the second.
+	conn := m.d.pilot.connectorID()
+	m.relay.mu.Lock()
+	m.relay.indexed[conn] = max(m.relay.indexed[conn], m.d.pilot.box.seq, m.clock.now().UnixMilli()) + (49 * time.Hour).Milliseconds()
+	m.relay.mu.Unlock()
+	m.live(mailboxBackstop)
+	m.live(mailboxRetry)
+	m.setKeepWarm(keepWarmOff)
+	m.live(mailboxRetry)
+	if kind, off := m.holdsOff(g); !off || !g.had || m.d.pilot.box.seq < m.clock.now().Add(24*time.Hour).UnixMilli() {
+		t.Fatalf("setup: the guest's slot holds %q, had %v, seqs run %v ahead: %v", kind, g.had, time.Duration(m.d.pilot.box.seq-m.clock.now().UnixMilli())*time.Millisecond, m.did)
+	}
+	m.restart(false, false)
+	m.drop(g)
+	m.live(mailboxPace)
+	if man, ok := m.open(g); !ok || man.Kind != mailbox.KindRemoved {
+		t.Errorf("the guest's slot holds %q a pace after the removal, want removed: %v", man.Kind, m.did)
+	}
+}
