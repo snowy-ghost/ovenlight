@@ -357,9 +357,9 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal` when the
   connector couldn't send it, and 503 `unavailable` when it can't send now. That's while
   Pilot Light's relay can't be reached or turns the request down for another reason,
-  while the owner's purchase is already in use on its 10 computers, or while the app's
-  node or the computer's apps are still starting. A 503 with `Retry-After` means the
-  phones' push service failed every send just now, at least one for a reason that may pass.
+  while the owner's purchase is already in use on its 10 computers, or while the
+  computer's apps are still starting. A 503 with `Retry-After` means the phones' push
+  service failed every send just now, at least one for a reason that may pass.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
   messages an hour to one person and 600 an hour in all.
