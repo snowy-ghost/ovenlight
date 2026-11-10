@@ -520,13 +520,10 @@ struct InviteScannerView: View {
 struct SharedByCaption: View {
     let owner: String
 
-    @Environment(\.colorSchemeContrast) private var contrast
-
     var body: some View {
         Text(ConnectionCopy.sharedBy(owner))
             .font(.caption2)
-            // Over the light, secondary text stays faint even with Increase Contrast.
-            .foregroundStyle(contrast == .increased ? HierarchicalShapeStyle.primary : .secondary)
+            .foregroundStyle(Color.overLight)
             .lineLimit(1)
     }
 }
@@ -605,7 +602,7 @@ struct LauncherWelcome: View {
                 .accessibilityAddTraits(.isHeader)
             Text(Self.message)
                 .font(.subheadline)
-                .foregroundStyle(Color.secondaryText)
+                .foregroundStyle(Color.overLight)
             VStack(spacing: 14) {
                 Button(action: join) { Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity) }
                     .font(.headline)
@@ -613,13 +610,15 @@ struct LauncherWelcome: View {
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
                 Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
+                    .tint(Color.overLight)
             }
             .padding(.top, 14)
             Text(Self.setup)
                 .font(.subheadline)
-                .foregroundStyle(Color.secondaryText)
+                .foregroundStyle(Color.overLight)
                 .padding(.top, 14)
             ShareLink(item: Self.site) { Label(Self.share, systemImage: "square.and.arrow.up").minimumHitArea() }
+                .tint(Color.overLight)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)

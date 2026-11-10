@@ -830,8 +830,16 @@ extension Color {
     static let onEmber = Color("OnEmber")
     /// Secondary content text (details, row values): `.secondary` is about 3.2:1 on the warm
     /// paper, this is 4.5:1 or more on it, its rows and the system backgrounds, light and dark.
-    /// With Increase Contrast, 4.5:1 or more over the welcome's light too.
+    /// Over the lamp's light, `overLight`.
     static let secondaryText = Color("SecondaryText")
+    /// Secondary text and text links drawn straight on the lamp's light (the welcome, the
+    /// tiles' captions), 4.5:1 or more on its brightest: in light, `secondaryText` as Increase
+    /// Contrast draws it; in dark, the primary label, since near the light's core no grey
+    /// reaches 4.5:1. On glass over the light, `.primary` (`ovenlightGlass`).
+    static let overLight = Color(UIColor { trait in
+        trait.userInterfaceStyle == .dark ? .label
+            : UIColor(named: "SecondaryText")!.resolvedColor(with: trait.modifyingTraits { $0.accessibilityContrast = .high })
+    })
     /// The system's secondary label, darker in light mode (left alone in dark and with
     /// Increase Contrast): 3.2:1 on the warm paper, this 4.7:1, in the same hue. For warnings
     /// and form footers, whose words have to stay legible beside the row text.
