@@ -571,7 +571,13 @@ struct PendingInvitesBanner: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         // Why a join stopped, as it shows. The join's own screen says it while it shows.
-        .announcing(stopReason(invite), shown: shown && !guests.shownJoins.contains(invite.invite))
+        .announcing(said(invite), shown: shown && !guests.shownJoins.contains(invite.invite))
+    }
+
+    /// A name taken is left to its alert (`GuestNotice.nameTaken`), which says it.
+    private func said(_ invite: InviteLink) -> String? {
+        if case .nameTaken? = guests.phases[invite.invite] { return nil }
+        return stopReason(invite)
     }
 
     private func stopReason(_ invite: InviteLink) -> String? {
