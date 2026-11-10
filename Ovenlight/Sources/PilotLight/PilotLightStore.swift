@@ -755,9 +755,22 @@ struct PilotLightStatus: Decodable, Equatable {
         var tooLarge: Bool
 
         struct Wait: Decodable, Equatable {
+            /// The longest wait the connector counts (`maxWait`, connector/pilot_counts.go): a
+            /// longer one reads as it, and one below none as none.
+            static let maxSeconds = 8 * 24 * 60 * 60
+
             var name: String
             var seconds: Int
             var at: Date?
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                name = try c.decode(String.self, forKey: .name)
+                seconds = min(max(try c.decode(Int.self, forKey: .seconds), 0), Self.maxSeconds)
+                at = try c.decodeIfPresent(Date.self, forKey: .at)
+            }
+
+            private enum CodingKeys: String, CodingKey { case name, seconds, at }
         }
 
         init(from decoder: Decoder) throws {
