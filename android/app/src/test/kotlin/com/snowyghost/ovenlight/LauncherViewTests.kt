@@ -425,8 +425,9 @@ class LauncherViewTests {
 
     /**
      * As on the iPhone: the top bar's failure is said as it shows, and not while a screen or an
-     * app covers the launcher. Under the lock the launcher isn't there at all
-     * (testUnderTheLockOnlyTheLockScreenIsInReach).
+     * app covers the launcher (testTheLauncherIsQuietUnderAScreen). The iPhone keeps it unsaid
+     * under its other sheets too, Add App and sign-in, which here are a dialog and a Custom Tab.
+     * Under the lock the launcher isn't there at all (testUnderTheLockOnlyTheLockScreenIsInReach).
      */
     @Test
     fun testAFailedPillIsSaidWhileTheLauncherShows() {
@@ -441,6 +442,19 @@ class LauncherViewTests {
         composeRule.runOnIdle { ownerState = NodeState.Connecting; covered = true }
         composeRule.runOnIdle { ownerState = NodeState.Failed(ConnectionCopy.couldNotStart) }
         composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+    }
+
+    /**
+     * The top bar's failure and the invites banner's go unsaid under Settings, People & Sharing,
+     * an app's People, Share and a Join screen, as under an open app, and are said again once
+     * the launcher shows.
+     */
+    @Test
+    fun testTheLauncherIsQuietUnderAScreen() {
+        assertFalse(LauncherState.covered(null, null))
+        assertTrue(LauncherState.covered(null, recipes))
+        val screens = listOf(RootSheet.Settings(), RootSheet.Sharing(), RootSheet.People("m1", "notes"), RootSheet.Share, RootSheet.Join(JoinRequest()))
+        for (screen in screens) assertTrue("said under ${screen.id}", LauncherState.covered(screen, null))
     }
 
     /**

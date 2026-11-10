@@ -20,10 +20,15 @@ struct LauncherView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// Whether the launcher says its status changes: not under the lock, an open app, which says
+    /// its own, or a sheet, which covers it as Android's screens do.
+    static func statusSaid(locked: Bool, openApp: WebApp?, sheet: RootSheet?) -> Bool {
+        !locked && openApp == nil && sheet == nil
+    }
+
     var body: some View {
         let welcome = registry.apps.isEmpty && !node.ownerEnabled && GuestManager.shared.shownMemberships.isEmpty
-        // Its status changes go unsaid under the lock and under an open app, which says its own.
-        let shown = !lock.isLocked && router.openApp == nil
+        let shown = Self.statusSaid(locked: lock.isLocked, openApp: router.openApp, sheet: router.sheet)
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {

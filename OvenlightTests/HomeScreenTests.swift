@@ -373,6 +373,19 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(said, [])
     }
 
+    /// The top bar's failure and the invites banner's go unsaid under Settings, People & Sharing,
+    /// an app's People, Share and a Join screen, as under an open app, and are said again once
+    /// the launcher shows.
+    func testTheLauncherIsQuietUnderAScreen() {
+        XCTAssertTrue(LauncherView.statusSaid(locked: false, openApp: nil, sheet: nil))
+        XCTAssertFalse(LauncherView.statusSaid(locked: true, openApp: nil, sheet: nil))
+        XCTAssertFalse(LauncherView.statusSaid(locked: false, openApp: WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!), sheet: nil))
+        let screens: [RootSheet] = [.settings, .sharing, .people(machineID: "m1", slug: "notes"), .share, .join(JoinRequest())]
+        for screen in screens {
+            XCTAssertFalse(LauncherView.statusSaid(locked: false, openApp: nil, sheet: screen), "said under \(screen.id)")
+        }
+    }
+
     /// The invite scanner's Cancel, its only way out, takes a tap 44 points tall, not only one
     /// on its word.
     func testTheScannersCancelTakesAWholeTap() throws {

@@ -161,6 +161,11 @@ data class LauncherState(
     val ownerLockedOut: Boolean get() = ownerStatus?.isLockedOut == true
 
     val pendingInvites: List<InviteLink> get() = memberships.flatMap { m -> m.pendingClaims.map { it.invite } }
+
+    companion object {
+        /** [covered]: under a screen or an open app, as the iPhone's sheets and app keep its launcher unsaid (`LauncherView.statusSaid`). */
+        fun covered(sheet: RootSheet?, openApp: WebApp?): Boolean = sheet?.isScreen == true || openApp != null
+    }
 }
 
 /** The home screen of apps (LauncherView.swift), from the model. */
@@ -217,7 +222,7 @@ fun LauncherView(model: AppModel) {
             offline = offline,
             copies = copies,
             iconRevisions = iconRevisions,
-            covered = sheet?.isScreen == true || openApp != null,
+            covered = LauncherState.covered(sheet, openApp),
             icon = { IconDecoder.load(registry.iconFile(it)) },
             lock = model.lock::lock,
             present = model.router::present,
