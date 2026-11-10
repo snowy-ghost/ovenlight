@@ -1717,7 +1717,8 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			} else {
 				r.failed("uploading to the mailbox", err)
 			}
-			if e := (*push.Error)(nil); t.placeholder() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests {
+			if e := (*push.Error)(nil); t.job == nil && errors.As(err, &e) && e.Status == http.StatusTooManyRequests {
+				// A revocation or empty starter waits out its own 429, its kind alone (see waiting).
 				p.box.waits[t.key] = wait{stamp: r.stamp(), wait: max(e.RetryAfter, time.Minute), kind: t.man.Kind}
 			}
 			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
@@ -1737,9 +1738,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			log.Printf("[%s] Pilot Light: the mailbox refused the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
 			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: time.Hour, kind: t.man.Kind}
 		case t.job == nil:
+			// Busy, stale or no answer: it goes again after mailboxRetry, or the relay's Retry-After if
+			// that's longer. Its slot still owes it all the while (see mailboxPlan).
 			log.Printf("[%s] Pilot Light: sending the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
 			r.undone = true
-			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: mailboxRetry, kind: t.man.Kind}
+			retry := mailboxRetry
+			if e := (*push.Error)(nil); errors.As(err, &e) {
+				retry = max(retry, e.RetryAfter)
+			}
+			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: retry, kind: t.man.Kind}
 		case !taken && objectRefused(err):
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			r.fare(t.job, jobLasting)

@@ -6777,6 +6777,44 @@ func TestMailboxBusyRevocation(t *testing.T) {
 	}
 }
 
+// A revocation the relay answers busy waits for that answer's Retry-After when it's
+// longer than mailboxRetry, and stays owed all the while.
+func TestMailboxBusyRevocationWaitsForItsRetryAfter(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, tablet.device)
+	var tries atomic.Int64
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot && tries.Add(1) == 1 {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: 30 * time.Minute}
+		}
+		return nil
+	})
+	s.remove(sam)
+	s.round(time.Second)
+	busy := s.clock.now()
+	if tries.Load() != 1 {
+		t.Fatalf("%d tries of Sam's removal in its round", tries.Load())
+	}
+	for s.clock.now().Before(busy.Add(30*time.Minute - time.Minute)) {
+		s.live(time.Minute)
+		if slot := s.d.pilot.box.ledger.Read().Slots[slot]; slot.Owed.IsZero() {
+			t.Fatalf("Sam's removal owed no more %v after the relay answered it busy: %+v", s.clock.now().Sub(busy), slot)
+		}
+	}
+	if got := tries.Load(); got != 1 {
+		t.Errorf("Sam's removal went again within the 30 minutes the relay asked: %d tries", got)
+	}
+	s.live(2 * time.Minute)
+	tablet.want = mailbox.KindRemoved
+	if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved || tries.Load() != 2 {
+		t.Errorf("Sam's slot after the Retry-After: %+v, %d tries", got, tries.Load())
+	}
+}
+
 // Stale manifests move the seqs a day ahead once a round, however many there are, so a
 // relay that keeps answering stale can't run them toward the relay's 16 digits.
 func TestMailboxStaleJumpsOnceARound(t *testing.T) {
