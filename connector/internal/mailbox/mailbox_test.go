@@ -98,7 +98,7 @@ func TestVectorsForThePhone(t *testing.T) {
 		for _, m := range []Manifest{
 			{Version: 1, Kind: KindCopy, Host: host, Seq: 1761244200000, Made: made, Whoami: whoami, Entries: []Entry{entry}},
 			{Version: 1, Kind: KindRemoved, Host: host, Seq: 1761244260000, Made: made.Add(time.Minute), Whoami: json.RawMessage("null"), Entries: []Entry{}},
-			{Version: 1, Kind: KindOff, Host: host, Seq: 1761244320000, Made: made.Add(2 * time.Minute), Whoami: json.RawMessage("null"), Entries: []Entry{}},
+			{Version: 1, Kind: KindOff, Host: host, Seq: 1761244320000, Made: made.Add(2 * time.Minute), Whoami: json.RawMessage(`{"userId":"guest:5ac9f2d1e0"}`), Entries: []Entry{}},
 		} {
 			plain, _ := json.Marshal(m)
 			sealed, err := seal.SealManifest(pub, plain)
