@@ -439,6 +439,22 @@ func TestNarrowingAgainKeepsOneLine(t *testing.T) {
 	}
 }
 
+// A declarative-sharing source, tag://<tailnet>/<tag>, names another tailnet's devices,
+// which narrowing doesn't cut off: it neither blocks narrowing nor joins the hand edit.
+func TestExternalTagSourceDoesntBlockNarrowing(t *testing.T) {
+	const external = `{"src": ["tag://friends/server"], "dst": ["tag:nas"], "ip": ["tcp:445"]}`
+	in := `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, ` + external + `]}`
+	proposed, _, report, err := Plan([]byte(in), untaggedDevices, caseConfig(oneApp, nil))
+	if err != nil || !strings.Contains(string(proposed), external) || !slices.ContainsFunc(report.Changes, func(c string) bool { return strings.HasPrefix(c, "Narrow grants rule 1 ") }) {
+		t.Errorf("err = %v, changes %v:\n%s", err, report.Changes, proposed)
+	}
+	_, _, _, err = Plan([]byte(in), with(Device{Name: "nas", Tags: []string{"tag:nas"}}), caseConfig(oneApp, nil))
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || strings.Contains(err.Error(), "tag://") || strings.Contains(err.Error(), "rules that use tags") {
+		t.Errorf("with a tagged device: err = %v", err)
+	}
+}
+
 // A rule an earlier connector narrowed to autogroup:member reaching autogroup:member,
 // under its own line, reads as already narrowed: nothing changes, in grants or in acls.
 func TestEarlierNarrowingStays(t *testing.T) {

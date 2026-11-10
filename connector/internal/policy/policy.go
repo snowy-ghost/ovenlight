@@ -1294,6 +1294,8 @@ func union(r rule, tags []string) ([]string, []string) {
 }
 
 // otherTags are the tags on devices, and used as rule sources, that aren't Ovenlight's.
+// A declarative-sharing source, tag://<tailnet>/<tag>, names another tailnet's devices,
+// which narrowing doesn't touch, so it isn't one.
 func otherTags(d *doc, devices []Device) (tagged []string, tagRules []string, tags []string) {
 	set := map[string]bool{}
 	for _, dev := range devices {
@@ -1310,7 +1312,7 @@ func otherTags(d *doc, devices []Device) (tagged []string, tagRules []string, ta
 	}
 	for _, r := range d.rules {
 		for _, s := range r.src {
-			if strings.HasPrefix(s.value, "tag:") && !isOvenlightTag(s.value) {
+			if strings.HasPrefix(s.value, "tag:") && !strings.HasPrefix(s.value, "tag://") && !isOvenlightTag(s.value) {
 				tagRules = append(tagRules, r.label())
 				set[s.value] = true
 				break
