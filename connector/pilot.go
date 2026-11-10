@@ -62,9 +62,9 @@ const (
 	// minutes of wall time, and the relay's push fetches carry no timeout of their own.
 	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
-	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
-	// which bypasses hold. A day after the first look at a held alert the relay forgets
-	// it, and that look comes at most every and a minute after the refusal.
+	// every minute while the relay may hold a watch, or else askRenewal's hourly ask
+	// (which bypasses hold: see askRenewal). A day after the first look at a held alert the
+	// relay forgets it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
 	// relayAhead is how far ahead of the computer's clock the relay's time is taken for a
 	// stamp, and stampAhead how far ahead of the relay's time a stamp goes on from the last
@@ -537,8 +537,7 @@ func (p *pilot) current() (proof string, held bool) {
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
 // nothing past refusedWhile. The heartbeat holds its own requests (see heartbeat): its
 // check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
-// bypasses it too, asking hourly within refusedWhile so a relay fault that's fixed lifts
-// the hold.
+// bypasses it too (see askRenewal).
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -660,7 +659,8 @@ const recheckEvery = 7 * 24 * time.Hour
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
 // hands it on again (see setProof), as a Play purchase back from account hold keeps its
 // token, or hourly while its run of refusals is under refusedWhile old and no check-in
-// asks, so a relay fault that's fixed lifts the hold within the hour.
+// asks, so a relay fault that's fixed lifts the hold within the hour. That is why it
+// sends with no push.Relay.Hold, which would answer a refused purchase in the relay's place.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
@@ -1295,7 +1295,7 @@ func (d *daemon) heartbeatLoop() {
 	for {
 		p.noteAwake()
 		d.heartbeat()
-		ctx, cancel := d.untilStop(30 * time.Second)
+		ctx, cancel := d.opContext(30*time.Second, d.pilot.ending)
 		d.allClear(ctx)   // after the check-in, whose answer may have said the alert went
 		p.askRenewal(ctx) // after the check-in, whose answer may have said it renewed
 		cancel()
@@ -1310,24 +1310,6 @@ func (d *daemon) heartbeatLoop() {
 		case <-p.poke:
 		}
 	}
-}
-
-// untilStop is a context for one of the loop's requests to the relay, which ends as the
-// connector stops or is uninstalled, so the loop goes on to its last request before the
-// process exits.
-func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	stopping, ending := d.stopping(), d.pilot.ending
-	go func() {
-		select {
-		case <-stopping:
-			cancel()
-		case <-ending:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
 }
 
 // noteAwake notes that the heartbeat loop runs now.
@@ -1431,7 +1413,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	if grace > 0 {
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second) // the connector is stopping
 	} else {
-		ctx, cancel = d.untilStop(30 * time.Second)
+		ctx, cancel = d.opContext(30*time.Second, d.pilot.ending)
 	}
 	defer cancel()
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
