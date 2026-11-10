@@ -787,6 +787,10 @@ func (m *sim) rekey() {
 		o.replaced = true
 		m.phones = slices.DeleteFunc(m.phones, func(r *simPhone) bool { return r == o })
 		m.replaced = append(m.replaced, o)
+		// No phone reads the retired slot, so it is stale for no one (invariant 1).
+		if s := m.slots[slotOf(m.t, o.device)]; s != nil {
+			s.since = time.Time{}
+		}
 		delete(m.slots, slotOf(m.t, o.device))
 		// The phone wipes its copy store there as it takes the new key, so its new slot starts
 		// with nothing to answer for. The app at another name keeps its own.
@@ -1972,6 +1976,11 @@ func (m *sim) watch() {
 			m.ordered(w, now)
 			m.unlearned[w.slot] = w.mode == "lose"
 			delete(m.dropped, w.slot)
+		}
+		// A body the relay charged and refused, over quota while full or busy, takes the pace's
+		// floor as one that went (see boxRound.send), so the pace held nothing (invariant 1).
+		if w.kind == "body" && w.counts && !w.refused && (w.busy || w.mode == "full") {
+			m.landed = true
 		}
 		if w.kind != mailbox.KindCopy && w.kind != mailbox.KindStarter || !w.counts || w.refused || w.busy {
 			continue
