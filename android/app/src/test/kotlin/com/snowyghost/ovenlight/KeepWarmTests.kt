@@ -496,6 +496,30 @@ class KeepWarmTests {
     }
 
     /**
+     * A copy whose whoami's `userId` is empty names no one, as whoami reads no one: the first copy
+     * into a store leaves it no one's, read again too, so the next copy names its person and
+     * another person's is refused after it. Taken for a person, `""` would spend the record's
+     * create-only write on no one: the next copy couldn't name Sam, and Annie's would come in over his.
+     */
+    @Test
+    fun testACopyWithAnEmptyUserIdNamesNoOne() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        recipeBox.forEach { store.writeBody(it.body.toByteArray(), sha(it.body), id) }
+        store.commit(manifest(recipeBox, person = ""), Instant.now(), id)
+        assertNull(store.person(id))
+        val relaunched = CopyStore(store.root, seal).readStamp(id)
+        assertNotNull(relaunched)
+        assertNull("read again, the copy is someone's", relaunched?.person)
+        store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id)
+        assertEquals("the copy naming no one took the record", "guest:p-sam", store.person(id))
+        assertThrows("Annie's copy came in over Sam's", IllegalArgumentException::class.java) {
+            store.commit(manifest(recipeBox, made = "2026-10-11T16:00:00Z", person = "guest:p-annie"), Instant.now(), id)
+        }
+    }
+
+    /**
      * A store made since launch outlives the sweep, which can run while a starter copy is filled
      * and before its app names the store; the sweep at the next launch takes it.
      */
