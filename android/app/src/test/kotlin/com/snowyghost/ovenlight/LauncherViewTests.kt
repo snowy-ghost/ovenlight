@@ -421,6 +421,27 @@ class LauncherViewTests {
         assertTrue("Try again takes a tap $tall tall", tall >= 48.dp)
     }
 
+    /** These screens' titles are headings, as every other screen's are, for TalkBack's headings navigation. */
+    @Test
+    fun testTitlesAreHeadings() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var screen by mutableStateOf(0)
+        composeRule.setContent {
+            OvenlightTheme {
+                when (screen) {
+                    0 -> JoinFlowScreen(JoinRequest(Result.failure(InviteLink.ParseError.NotAnInvite)), JoinState(), onClose = {})
+                    1 -> NodeActionCard(recipes, NodeActionOverlay.Action.SignIn, "pixel-9", {}, {}, {})
+                    else -> PilotLightScreen(PilotLightScreenState(), onBack = {})
+                }
+            }
+        }
+        val titles = listOf(context.getString(R.string.join_cant_use), ConnectionCopy.signIn(toOpen = recipes.name), PilotLightCopy.HEADLINE)
+        for ((index, title) in titles.withIndex()) {
+            composeRule.runOnIdle { screen = index }
+            composeRule.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading), useUnmergedTree = true).assertExists(title)
+        }
+    }
+
     /** Stuck, a retry does nothing, so the pill offers none, nor does the card over an app (below), and the message is whole even on a narrow phone. */
     @Test
     @Config(qualifiers = "w280dp-h915dp")
