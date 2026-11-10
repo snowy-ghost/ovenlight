@@ -219,15 +219,20 @@ final class PushRegistration: NSObject, ObservableObject {
         syncRelay()
     }
 
-    /// A fresh invite to an app already listed (`AppRegistry.addShared`): its key is made
-    /// anew in one step, so the relay's set trades the old grant for the new one in one PUT,
-    /// never passing through an empty set, and the registration after the claim takes the new
-    /// key to the connector.
-    func renewKey(of app: WebApp) {
+    /// A fresh invite to an app already listed (`GuestManager.claimed`): a record sealed to its
+    /// key, from before the owner removed this person and invited them back, then opens
+    /// nowhere. The key is made anew in one step, inside `wipe`, which first deletes the copies
+    /// sealed to the old one (`KeepWarmSession.wipe`), so the relay's set trades the old grant
+    /// for the new one in one PUT, never passing through an empty set, and the registration
+    /// after the claim takes the new key to the connector. A key the Keychain didn't take goes,
+    /// and the next registration makes one (`due`), as does a saved key that won't open.
+    /// Nothing for a host with no key saved here.
+    func renewKey(of app: WebApp, wipe: (_ rekey: () -> Void) async -> Void) async {
         let host = PushKeys.normalized(app.host)
-        guard PushKeys.key(for: host, owner: !app.isShared, create: false) != nil else { return }
-        PushKeys.delete(host: host)
-        _ = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true)
+        guard PushKeys.saved(host: host) else { return }
+        await wipe {
+            if PushKeys.replace(host: host, owner: !app.isShared, muted: off.contains(host)) == nil { PushKeys.delete(host: host) }
+        }
         syncRelay()
     }
 
@@ -366,7 +371,7 @@ final class PushRegistration: NSObject, ObservableObject {
         let unread = pending.filter { $0.value.body == nil }
         guard !unread.isEmpty, let keys = read ?? PushKeys.all() else { return false }
         for (slot, _) in unread {
-            let host = String(slot.prefix { $0 != " " })
+            let host = Self.host(ofSlot: slot)
             guard let key = keys.first(where: { $0.account == PushKeys.account(host) })?.key else {
                 drop(slot)
                 continue
@@ -375,7 +380,7 @@ final class PushRegistration: NSObject, ObservableObject {
             all[slot]?.body = Self.removal(key: PushKeys.publicKey(of: key))
             pending = all
         }
-        for host in Set(unread.keys.map { String($0.prefix { $0 != " " }) }) { PushKeys.delete(host: host) }
+        for host in Set(unread.keys.map(Self.host(ofSlot:))) { PushKeys.delete(host: host) }
         return true
     }
 
@@ -387,6 +392,9 @@ final class PushRegistration: NSObject, ObservableObject {
     nonisolated static func slot(_ host: String, through membershipID: String?) -> String {
         membershipID.map { "\(host) \($0)" } ?? host
     }
+
+    /// The host a `slot` waits for.
+    nonisolated static func host(ofSlot slot: String) -> String { String(slot.prefix { $0 != " " }) }
 
     /// Sends each removal still owed, through the node that reaches its computer. One is done
     /// once the connector answers, but for its own failure (5xx) and others the owner's node
@@ -415,7 +423,7 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         guard node.state == .ready, let session = node.makeSession(timeout: 20) else { return nil }
         let task = Task {
-            let outcome = await Self.post(body, to: String(slot.prefix { $0 != " " }), session: session)
+            let outcome = await Self.post(body, to: Self.host(ofSlot: slot), session: session)
             session.finishTasksAndInvalidate()
             sending[slot] = nil
             removing.remove(slot)
@@ -520,7 +528,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// answer said it has Pilot Light: it's one for the whole iPhone, so owners comparing what
     /// their computers keep could otherwise tie its apps together. It goes with the app's grant,
     /// once the relay holds that (`address(for:)`), which it's sent if it doesn't, as for a key
-    /// made anew under a host already known (`AppRegistry.addShared`). Due each time Ovenlight
+    /// made anew under a host already known (`renewKey`). Due each time Ovenlight
     /// comes to the front and again whenever it changes, as when the relay takes the grant.
     /// Nil while none is due.
     /// None while the binding can't be trusted, as one without its address would clear the
@@ -530,7 +538,7 @@ final class PushRegistration: NSObject, ObservableObject {
         // A removal still waiting for its key holds back every slot at the host, which a guest
         // app added again through another membership would otherwise register under.
         guard sending[slot] == nil, pending[slot] == nil, !untrusted,
-              !pending.contains(where: { $0.value.body == nil && $0.key.prefix { $0 != " " } == host }),
+              !pending.contains(where: { $0.value.body == nil && Self.host(ofSlot: $0.key) == host }),
               let key = PushKeys.key(for: host, owner: !app.isShared, muted: off.contains(host), create: true) else { return nil }
         let to = notifies.contains(host) ? address(for: key) : nil
         if notifies.contains(host), to == nil, binding?.secret != nil || claimDue { syncRelay(atLook: true) }

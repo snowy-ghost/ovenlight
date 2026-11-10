@@ -480,6 +480,15 @@ hold() {
 }
 # The first app Ovenlight opens shows its pill with a one-time tip, in a popup of its own: closed here.
 close_tip() { if await_text ${1:-10} "Got it"; then tap_text "Got it"; sleep 1; fi; }
+# Waits up to $1 seconds for an app to open by itself once its join lands: its one-time tip, or its handle once the tip is closed.
+await_opened() {
+  local i
+  for i in $(seq 1 $1); do
+    screen_text | grep -xE 'Got it|Show app menu' >/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
 # Waits up to $1 seconds until every one of the other arguments is on screen.
 await_text() {
   local seconds=$1; shift
@@ -649,12 +658,13 @@ if [[ $SCENARIO == guests ]]; then
   key_of() { python3 -c 'import sys, urllib.parse; print(urllib.parse.parse_qs(sys.argv[1].split("#", 1)[1])["key"][0])' "$1"; }
   keys=()
   question="Join Owen’s Recipes?"
-  # Joins from the question, through the claim, and checks the connector counts the guest.
+  # Joins from the question, through the claim, which opens Recipes by itself, and checks the connector counts the guest.
   join() { # name how
     tap_text Join || fail "$2: no Join button: $(screen_text | tr '\n' '|')"
     local start=$SECONDS
-    await_text 120 "Recipes is ready" "Open Recipes" || { shot guests-failed; fail "$2: never joined: $(screen_text | tr '\n' '|')"; }
-    note "$2: joined and claimed in $((SECONDS - start)) s"
+    await_opened 120 || { shot guests-failed; fail "$2: never joined and opened Recipes: $(screen_text | tr '\n' '|')"; }
+    absent "$2: the join screen stayed over Recipes" -xF "Open Recipes" -- screen_text
+    note "$2: joined and claimed in $((SECONDS - start)) s, and Recipes opened"
     c guests --config $D/config.json --state $D/st > $D/guests.txt 2>&1 || true
     grep -q "$1" $D/guests.txt || fail "$2: the connector doesn't list $1: $(cat $D/guests.txt)"
   }
@@ -669,7 +679,6 @@ if [[ $SCENARIO == guests ]]; then
   shot guests-question
   join Sam "by App Link"
   shot guests-joined
-  tap_text "Open Recipes"
   close_tip
   await_text 40 "Recipe Box" || { shot guests-failed; fail "Recipes never loaded for the guest: $(screen_text | tr '\n' '|')"; }
   note "Recipes opened for the guest"
@@ -753,7 +762,10 @@ print(html.unescape(text.group(1)) if text else "")
   join Kim "$how"
 
   say "guests: Leave, from the app's menu"
-  tap_text Close
+  close_tip 5
+  tap_text "Show app menu"
+  await_text 5 "All apps" || fail "the handle didn't bring the pill back: $(screen_text | tr '\n' '|')"
+  tap_text "All apps"
   await_text 10 "Recipes, from Owen" || fail "no Recipes on the launcher: $(screen_text | tr '\n' '|')"
   tile=($(bounds text "Recipes, from Owen"))
   a shell input swipe $(((tile[0] + tile[2]) / 2)) $(((tile[1] + tile[3]) / 2)) $(((tile[0] + tile[2]) / 2)) $(((tile[1] + tile[3]) / 2)) 800
@@ -2093,8 +2105,7 @@ if [[ $SCENARIO == sharing ]]; then
   a shell "am start -n $PKG/.MainActivity -a android.intent.action.VIEW -d '$riley_link'" >/dev/null
   await_text 20 "Join Riley’s Garden?" || { shot sharing-failed; fail "the invite didn't ask to join: $(screen_text | tr '\n' '|')"; }
   tap_text Join
-  await_text 90 "Garden is ready" || { shot sharing-failed; fail "the phone didn't join Riley's Garden: $(screen_text | tr '\n' '|')"; }
-  tap_text "Open Garden"
+  await_opened 90 || { shot sharing-failed; fail "the phone didn't join Riley's Garden and open it: $(screen_text | tr '\n' '|')"; }
   close_tip
   await_text 40 "Garden beds" || { shot sharing-failed; fail "Garden didn't open: $(screen_text | tr '\n' '|')"; }
   cr guests --json | python3 -c 'import json, re, sys; sys.exit(0 if any(g["name"] == "Dimitri" and not g.get("removedAt") for g in json.loads(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))["guests"]) else 1)' ||
@@ -2217,9 +2228,14 @@ sys.exit(0 if found else 1)
   hide_keyboard
   tap_text Join || fail "no Join after the name was taken: $(screen_text | tr '\n' '|')"
   start=$SECONDS
-  await_text 120 "Recipes is ready" "Open Recipes" || { shot groups-failed; fail "Ann never joined: $(screen_text | tr '\n' '|')"; }
+  await_opened 120 || { shot groups-failed; fail "Ann never joined and opened Recipes: $(screen_text | tr '\n' '|')"; }
+  note "joined as Ann in $((SECONDS - start)) s, and Recipes opened"
+  shot groups-opened
+  # The link again: joined, the screen says who joined and keeps its Open button.
+  a shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p $PKG -d '$link'" >/dev/null
+  await_text 20 "Recipes is ready" "Open Recipes" || { shot groups-failed; fail "the link again didn't say Recipes is ready: $(screen_text | tr '\n' '|')"; }
   await_matching 5 'You joined as Ann\.$' || { shot groups-failed; fail "the ready screen doesn't say who joined: $(screen_text | tr '\n' '|')"; }
-  note "joined as Ann in $((SECONDS - start)) s, and the ready screen says You joined as Ann."
+  note "the link again says Recipes is ready and You joined as Ann., with Open"
   shot groups-joined
 
   say "groups: the connector lists Ann and the link's joined count"

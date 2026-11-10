@@ -172,15 +172,16 @@ class AppModel(context: Context) {
         iconPNG = { withContext(Dispatchers.Default) { IconDecoder.png(it) } }, scope = scope,
     )
     val guests = GuestManager(
-        nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = push::renew,
+        nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = { app -> push.renew(app) { rekey -> mailbox.wipe(app, rekey) } },
         owesRemoval = push::owes, deviceRemoved = push::deviceRemoved,
     ).also { pool.guests = it }
 
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
-    val mailbox = MailboxRefresh(
+    val mailbox: MailboxRefresh = MailboxRefresh(
         box, pushKeys, Sealing.GoCore, CopyStore.shared, apps = { registry.apps }, accessEnded = guests::accessEnded, scope,
-        hasPilotLight = push::hasPilotLight, online = { TailnetCore.online.value }, closePages = { guests.closePages(listOf(it)) }, log = { OvenlightLog.i(it) },
+        hasPilotLight = push::hasPilotLight, online = { TailnetCore.online.value }, closePages = { guests.closePages(listOf(it)) }, copySession = nodes::copySession, log = { OvenlightLog.i(it) },
     ).also {
+        pushKeys.lost = it::lost
         pool.mailbox = it
         guests.starters = it
     }

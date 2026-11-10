@@ -165,7 +165,7 @@ if [ "$os" = Linux ]; then
   echo "installed the $label user service (log: $log; what bypasses it, such as a panic: journalctl --user -eu $label)"
   # Linger starts your user's services at boot and keeps them running with nobody logged in.
   user="$(id -un)"
-  if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" != yes ] && ! loginctl enable-linger "$user" 2>/dev/null; then
+  if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" != yes ] && ! loginctl --no-ask-password enable-linger "$user" 2>/dev/null; then
     echo "It runs only while you're logged in. To keep it serving with nobody logged in, and after a restart, run: sudo loginctl enable-linger $user"
   fi
   if [ -n "${WSL_DISTRO_NAME:-}" ]; then

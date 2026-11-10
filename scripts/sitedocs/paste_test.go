@@ -34,13 +34,17 @@ var (
 	fdCopy           = regexp.MustCompile(`\d>&\d`)
 	pipe             = regexp.MustCompile(`(?:^|[^|])\|(?:[^|]|$)`)
 	tarStream        = regexp.MustCompile(`\btar\s+-?[a-z]*f\s+-(?:[\s'"]|$)`)
+	linger           = regexp.MustCompile(`\bloginctl\s+(?:en|dis)able-linger\b`)
 )
+
+const bareLinger = "a linger command without sudo, which fails where polkit isn't installed"
 
 // shellBlockProblems lists, by line, what breaks when a shell block in a Markdown file
 // is pasted into a terminal (see pasteProblems). On a page whose laptop terminal is
 // PowerShell on Windows, that includes a block only Git Bash runs (see gitBashOnly) whose
 // lead-in doesn't name Git Bash. The lead-in is the nearest prose since the last heading
 // that names where to run: Git Bash, on your laptop, or on the server, which needs neither.
+// Inline code that turns linger on or off gives sudo too.
 func shellBlockProblems(src []byte) []string {
 	var problems, windows []string
 	powershell, place := false, ""
@@ -61,6 +65,11 @@ func shellBlockProblems(src []byte) []string {
 				place = "laptop"
 			case onServer.MatchString(s):
 				place = "server"
+			}
+		case *ast.CodeSpan:
+			if s := strings.TrimSpace(plainText(b, src)); linger.MatchString(s) && !strings.HasPrefix(s, "sudo ") {
+				line := bytes.Count(src[:b.FirstChild().(*ast.Text).Segment.Start], []byte("\n")) + 1
+				problems = append(problems, fmt.Sprintf("%d: %s", line, bareLinger))
 			}
 		case *ast.FencedCodeBlock:
 			lang := string(b.Language(src))
@@ -104,9 +113,10 @@ func gitBashOnly(block []string) string {
 
 // pasteProblems lists what breaks when a shell block is pasted into a terminal, by the
 // block's line numbers from first: a comment line (zsh doesn't take # as a comment when
-// typed), a <placeholder>, and any command after one that reads the terminal (sudo's
-// password, ssh without -n, a sign-in that waits), which that one would eat. A command
-// continued onto more lines counts as one, so a single && chain pastes whole.
+// typed), a <placeholder>, a linger command without sudo, and any command after one that
+// reads the terminal (sudo's password, ssh without -n, a sign-in that waits), which that
+// one would eat. A command continued onto more lines counts as one, so a single && chain
+// pastes whole.
 func pasteProblems(block []string, lang string, first int) []string {
 	var problems []string
 	type command struct{ line, lines int }
@@ -129,6 +139,9 @@ func pasteProblems(block []string, lang string, first int) []string {
 		}
 		if m := placeholder.FindString(t); m != "" {
 			problems = append(problems, fmt.Sprintf("%d: the placeholder %s", first+i, m))
+		}
+		if linger.MatchString(t) && !strings.HasPrefix(t, "sudo ") {
+			problems = append(problems, fmt.Sprintf("%d: %s", first+i, bareLinger))
 		}
 		cur = append(cur, t)
 		if m := heredoc.FindStringSubmatch(t); m != nil {
@@ -236,6 +249,8 @@ func TestPasteProblems(t *testing.T) {
 		"sudo tee f <<< x\nls":                  1,
 		"ssh pi@oven 'one\n  two'\nls":          1,
 		"printf '%s\\n' a \\\n  b\ncodex":       0,
+		"loginctl disable-linger":               1,
+		"sudo loginctl disable-linger":          0,
 	} {
 		if got := pasteProblems(strings.Split(block, "\n"), "sh", 1); len(got) != want {
 			t.Errorf("%q: %q, want %d problems", block, got, want)

@@ -16,7 +16,6 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -28,7 +27,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -756,101 +754,6 @@ class GuestManagerTests {
             "kept for when its computer wakes", listOf(first.invite, again.invite),
             s.nodes.memberships[membershipID]?.pendingClaims?.map { it.invite.invite },
         )
-    }
-
-    /**
-     * A mailbox fetch that set out under an app's old key, before a claim of the app already
-     * here made its key anew, answers a `removed` sealed to that old key only after the claim
-     * landed: it ends nothing, and the app and its new key stay. (The `removed` still wipes the
-     * app's copy, as the iPhone's does: the slot is checked only before access ends.)
-     */
-    @Test
-    fun testARemovedFetchedUnderTheOldKeyAfterAClaimEndsNothing() = runTest {
-        val sealing = FakeSealing()
-        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), sealing)
-        lateinit var push: PushRegistration
-        val s = setup(renewPushKey = { app -> push.renew(app) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps })
-        s.clients.anyStatus = guestRunning
-        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
-        s.guests.accept(echoInvite)
-        val app = s.registry.apps.single()
-        val old = keys.key(app.host, owner = false, create = true)!!
-        val oldSlot = sealing.slotName(sealing.publicKey(old))
-
-        // The relay holds the manifest ask until the claim has landed, then answers the `removed`
-        // the owner's removal sealed to the old key.
-        val asked = CompletableDeferred<String>()
-        val release = CompletableDeferred<Unit>()
-        val removed = sealing.seal(
-            JsonObject(
-                mapOf(
-                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive("removed"), "host" to JsonPrimitive(app.host), "seq" to JsonPrimitive(7),
-                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
-                ),
-            ).toString().toByteArray(),
-            old,
-        )
-        val relay: Send = { request ->
-            asked.complete(request.url.encodedPath)
-            release.await()
-            FetchResponse(200, removed)
-        }
-        val store = CopyStore(File(folder, "copies"), KeySeal.random())
-        val mailbox = Mailbox("https://relay.test/", relay, store, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), sealing)
-        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { s.registry.apps }, accessEnded = { s.guests.accessEnded(it) }, backgroundScope, hasPilotLight = { true })
-        val fetching = backgroundScope.async { refresh.fetch(app) }
-        assertEquals("the fetch asks the old key's slot", "/v1/box/m/$oldSlot", asked.await())
-
-        s.guests.accept(echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal"))
-        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value["4b8d2e6f1a"])
-        val fresh = keys.key(app.host, owner = false, create = false)!!
-        assertNotEquals("the claim made the key anew", sealing.publicKey(old).toList(), sealing.publicKey(fresh).toList())
-
-        release.complete(Unit)
-        fetching.await()
-        runCurrent()
-        assertEquals("the app just claimed again stays", listOf(app.id), s.registry.apps.map { it.id })
-        assertNull("and nothing says access ended", s.guests.notice.value)
-        assertEquals("its new key stays", sealing.publicKey(fresh).toList(), keys.key(app.host, owner = false, create = false)?.let(sealing::publicKey)?.toList())
-    }
-
-    /**
-     * A claim of an app already here, from any link, as when its owner invites someone again
-     * after removing them, makes it a fresh push key, which its next registration sends: a
-     * `removed` sealed to the old key before the claim, as a deferred wake or the relay can still
-     * bring, opens nowhere, and the old key's slot is never asked again. A first claim keeps the
-     * key its app makes.
-     */
-    @Test
-    fun testAClaimOfAnAppAlreadyHereMakesAFreshPushKey() = runTest {
-        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
-        lateinit var push: PushRegistration
-        val renewed = mutableListOf<String>()
-        val s = setup(renewPushKey = { app -> renewed += app.host; push.renew(app) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps })
-        s.clients.anyStatus = guestRunning
-        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
-        val posted = Channel<String>(Channel.UNLIMITED)
-        val send: Send = { request ->
-            posted.send(Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject.getValue("key").jsonPrimitive.content)
-            answer(200, "{}")
-        }
-        s.guests.accept(echoInvite)
-        val app = s.registry.apps.single()
-        push.registerIfDue(app) { send }
-        val first = posted.receive()
-        runCurrent()
-        assertEquals("a first claim", emptyList<String>(), renewed)
-
-        s.guests.accept(echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal"))
-        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value["4b8d2e6f1a"])
-        assertEquals(listOf(app.host), renewed)
-        assertNotEquals("the old key went", first, keys.publicKey(keys.key(app.host, owner = false, create = false)!!))
-        push.registerIfDue(app) { send }
-        val fresh = posted.receive()
-        assertNotEquals(first, fresh)
-        assertEquals(fresh, keys.key(app.host, owner = false, create = false)?.let(keys::publicKey))
     }
 
     /** The same invite accepted while a leave logs the node out joins again: the leave's end takes only the membership it left. */

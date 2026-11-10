@@ -64,6 +64,7 @@ testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above
 testOnlyABarDownOneSideHasAnEdge               # iPhone only: the iPhone Duo's cover runs its status bar down one side; Android's light follows the camera cutout (LightSource.of)
 testTheLightComesFromTheTopBesideABarDownOneSide # iPhone only, as above
 testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom # iPhone only: the handle under an island and the top iOS keeps for the status bar; Android's band holds the handle below the status bar on every phone (ChromeHandleHeight)
+testTheBandTakesThePagesBackgroundWithoutAThemeColor # iPhone only: WKWebView's under-page color, which a transparent view reports as WebKit's default. Android's band reads the page's background through script (AppChrome.kt)
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
 testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry or offer to time a reminder by
 testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
@@ -105,6 +106,8 @@ testAPageUnderThePrivacyCoverIsNotOnTop        # iPhone only: on Android an inac
 testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload of a form's result never resends it, since WebViewClient.onFormResubmission, which Ovenlight leaves alone, answers dontResend
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver
 testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder  # StoreKit only, as above: Android has no trial reminder to leave
+testAnOlderRefreshFinishingLastLeavesTheNewerRenewalRead  # StoreKit only: Android reads no renewal apart from the purchase Play hands over, and has no trial reminder to leave
+testACancelledRefreshLetsTheNextOneRun  # StoreKit only, as above
 testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custom Tabs have no Safari data to clear, since a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testASignInTakenAwayWithItsAppStillGoes  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
 testAPagesSafariViewAskedForDuringTheSignInsWaitWaitsForAClear  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs

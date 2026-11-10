@@ -4953,7 +4953,7 @@ func TestMailboxOwnerRowBackAfterAStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(p.counts.flush)
+	t.Cleanup(p.counts.close)
 	p.relay.Base, p.now = s.relay.URL, s.clock.now
 	s.d.pilot = p
 	s.d.sweepPush(nil)
@@ -6900,6 +6900,35 @@ func TestPilotCounts(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(d.stateDir, "pilot-counts.json")); err != nil || strings.Contains(string(data), "coach") {
 		t.Errorf("saved a week on: %s, %v", data, err)
+	}
+}
+
+// A save that fires after shutdown, as the first count's does when it wins the race to
+// the lock, writes nothing and waits for nothing: it must not recreate a state folder
+// that is going or gone, nor leave a midnight save running past the daemon.
+func TestPilotCountsSaveAfterCloseWritesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	c := openCounts(dir, time.Now)
+	c.refused("coach") // arms the save, due at once
+	c.close()
+	if _, err := os.Stat(filepath.Join(dir, "pilot-counts.json")); err != nil {
+		t.Fatalf("close saved nothing: %v", err)
+	}
+	if c.save != nil {
+		t.Error("close left a save waiting")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	c.flush() // the timer that fired before close stopped it
+	c.refused("coach")
+	c.close()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("a save after close wrote: %v", err)
+	}
+	if c.save != nil {
+		t.Error("a save after close armed another")
 	}
 }
 

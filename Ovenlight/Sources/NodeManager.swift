@@ -521,7 +521,7 @@ final class MembershipNode: ObservableObject {
             cachedSession = nil
             loginLostPolls = 0
             absence = PeerAbsence()
-            stale.nodeStarted()
+            stale.reset()
             guard !forLogout else { return }
             // The front proxy goes on to the new node, closing what went through the old one,
             // and live data stores pick up the route without recreating their web views.
@@ -894,7 +894,7 @@ final class MembershipNode: ObservableObject {
     }
 
     /// Each time Ovenlight comes back to the front (see `StaleNode`).
-    func cameToFront() { stale.cameToFront() }
+    func cameToFront() { stale.reset() }
 
     /// Restarts a stale node, and logs what its status said as the restart began, so the next one
     /// shows whether the map poll had ended or the path to its computers had broken: each
@@ -1235,9 +1235,9 @@ struct StaleNode {
     /// A restart `polled` asked for ran: the next waits `spacing`.
     mutating func restarted(now: ContinuousClock.Instant) { lastRestart = now }
 
-    mutating func cameToFront() { outOfPoll = 0 }
-
-    mutating func nodeStarted() { outOfPoll = 0 }
+    /// Ovenlight came back to the front, or the node started: the polls out of the map poll
+    /// count again from none.
+    mutating func reset() { outOfPoll = 0 }
 }
 
 /// The parts of the node's status a stale restart logs (see `StaleNode`).
@@ -1648,11 +1648,17 @@ final class NodeManager: ObservableObject {
     /// that closed the page on screen.
     @discardableResult
     func dropCopy(of app: WebApp) -> Bool {
-        guard KeepWarm.isAvailable(for: app), let node = node(for: app) else { return false }
+        guard let makeSession = copySession(for: app) else { return false }
         var closedOnScreen = false
         KeepWarmSession.dropCopy(of: app, close: { closedOnScreen = GuestManager.shared.closePages(of: [app]) },
-                                 makeSession: copySession(for: app, through: node))
+                                 makeSession: makeSession)
         return closedOnScreen
+    }
+
+    /// A session for `app`'s copy through its node, nil for an app Keep Warm can't serve or one with no node.
+    func copySession(for app: WebApp) -> (@MainActor () -> URLSession?)? {
+        guard KeepWarm.isAvailable(for: app), let node = node(for: app) else { return nil }
+        return copySession(for: app, through: node)
     }
 
     /// A session for `app`'s copy through `node`, none for the app open or opening: its page brings its own.

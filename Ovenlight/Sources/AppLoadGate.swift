@@ -304,3 +304,15 @@ enum ConnectionCopy {
         "This removes the app and everything it stored on this \(device). You’ll need a new invite from \(owner) to open it again."
     }
 }
+
+/// The join sheet's words for a trial server's invite: "trial" for the offer, "server" for the
+/// thing, within what the mark may change (`InviteLink.trial`).
+enum TrialWords {
+    /// The holder's own invite, with no `to`.
+    static let joinTitle = "Join your trial server?"
+    static let joinDetail = "It’s yours for 7 days."
+    /// A friend's, under `ConnectionCopy.joinTitle`.
+    static func friendDetail(owner: String, app: String) -> String {
+        "\(owner) shared \(app) with you. It runs on a 7-day trial server."
+    }
+}

@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 import SwiftUI
 import XCTest
@@ -13,6 +14,9 @@ private let universalLink = connectorLink.replacingOccurrences(of: "ovenlight://
 
 /// A group invite: version 2, no `to`, and `group=1`.
 private let groupLink = connectorLink.replacingOccurrences(of: "&to=Sam+Lee&v=1", with: "&group=1&v=2")
+
+/// A trial server's invite: `trial=1` before the version, which stays last.
+private let trialLink = connectorLink.replacingOccurrences(of: "&v=1", with: "&trial=1&v=1")
 
 final class InviteLinkTests: XCTestCase {
     private func parse(_ text: String, local: Bool = false) throws -> InviteLink {
@@ -93,7 +97,26 @@ final class InviteLinkTests: XCTestCase {
             XCTAssertEqual(try InviteLink.parse(text: "Open this link (\(connectorLink)\(end) on your iPhone", allowLocalHTTP: false).invite,
                            "3f9a1c2b7e", end)
             XCTAssertEqual(try InviteLink.parse(text: "Open \(universalLink)\(end)", allowLocalHTTP: false).invite, "3f9a1c2b7e", end)
+            let trial = try InviteLink.parse(text: "Open \(trialLink)\(end)", allowLocalHTTP: false)
+            XCTAssertEqual(trial.invite, "3f9a1c2b7e", end)
+            XCTAssertTrue(trial.isTrial, end)
         }
+    }
+
+    /// A trial server's invite carries `trial=1`, as the pool and the connector write it. Only
+    /// that marks one, and the rest of the link reads as without it.
+    func testOnlyTrialOneMarksATrial() throws {
+        let trial = try parse(trialLink)
+        XCTAssertTrue(trial.isTrial)
+        var plain = trial
+        plain.trial = nil
+        XCTAssertEqual(plain, try parse(connectorLink), "every other field as without the mark")
+        XCTAssertTrue(try parse(trialLink.replacingOccurrences(of: "ovenlight://join?", with: "https://ovenlight.app/join#")).isTrial)
+        for value in ["0", "yes", "", "true", "11"] {
+            XCTAssertFalse(try parse(trialLink.replacingOccurrences(of: "trial=1", with: "trial=\(value)")).isTrial, value)
+        }
+        XCTAssertFalse(try parse(connectorLink).isTrial, "no mark")
+        XCTAssertFalse(try parse(groupLink).isTrial)
     }
 
     func testChecksVersionControlAndRequiredFields() {
@@ -1638,6 +1661,43 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(guests.membershipID(for: waiting.invite))
     }
 
+    /// The join landing while its sheet shows opens the app once.
+    @MainActor
+    func testJoiningOpensTheApp() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let router = Router()
+        var opened: [UUID] = []
+        let watch = router.$openApp.compactMap { $0?.id }.sink { opened.append($0) }
+        defer { watch.cancel() }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: JoinFlowView(request: JoinRequest(invite: .success(invite)))
+            .environmentObject(registry).environmentObject(router))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0..<40 where !guests.shownJoins.contains(invite.invite) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(guests.shownJoins.contains(invite.invite), "the sheet is up")
+        XCTAssertEqual(opened, [])
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
+        // The app is here, so the join ends as joined even offline.
+        await guests.accept(invite)
+        XCTAssertEqual(guests.phases[invite.invite], .joined(app.id))
+        for _ in 0..<40 where opened.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(opened, [app.id])
+        // Anything else changing while it shows opens nothing more.
+        registry.rename(app.id, to: "Echo")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(opened, [app.id])
+        await guests.leave(membershipID)
+    }
+
     /// A lost login keeps the invites still waiting, as one accepted since the owner removed
     /// the device: the node signs in again with the first one's key, and only the apps go.
     @MainActor
@@ -1914,7 +1974,7 @@ final class StaleNodeTests: XCTestCase {
         for _ in 1...5 { XCTAssertFalse(poll()) }
         XCTAssertFalse(poll(canHear: false))
         for _ in 1...5 { XCTAssertFalse(poll()) }
-        stale.cameToFront()
+        stale.reset()
         for _ in 1...5 { XCTAssertFalse(poll()) }
         XCTAssertTrue(poll())
 
@@ -1936,7 +1996,7 @@ final class StaleNodeTests: XCTestCase {
         for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second))) }
         XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(60)))
         stale.restarted(now: at(60))
-        stale.nodeStarted()
+        stale.reset()
         for second in stride(from: 70, through: 650, by: 10) {
             XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second)), "out of its poll again at \(second) s")
         }
@@ -2419,7 +2479,7 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
                 XCTAssertEqual(status.alerts, true)
                 XCTAssertEqual(status.alertsDefault, true)
-                XCTAssertTrue(PilotLightComputers.showsSleepAlert(status, covered: true))
+                XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(status)], covered: true), ["h"])
                 XCTAssertEqual(status.quiet, QuietHours(from: "23:00", to: "07:00"))
                 XCTAssertEqual(status.utcOffset, -420)
                 XCTAssertEqual(status.computer, "Studio Mac")
@@ -2696,6 +2756,7 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.offline, ConnectionCopy.offlineDetail,
             NodeState.starting.summary, NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary,
             LauncherWelcome.title, LauncherWelcome.message,
+            TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes"),
         ]
         let report = MailDraft.problemReport(appName: "Echo", host: "echo.example.com", sharedBy: "Riley",
                                              connection: NodeState.ready.summary, version: "1.0 (3)", iOS: "26.5")
@@ -2703,6 +2764,20 @@ final class GuestCopyTests: XCTestCase {
         let errors: [JoinError] = [.keyUsed, .expired, .keyRefused, .notInvited, .usedOnAnotherDevice, .someoneElses, .network, .canceled, .ownApp, .wrongNetwork]
         copy += errors.flatMap { [$0.title(owner: "Riley", app: "Echo"), $0.message(owner: "Riley", app: "Echo")] }
         for text in copy { CopyRules.assertNeutral(text) }
+    }
+
+    /// A trial server's join sheet, the holder's and a friend's, within what the mark may
+    /// change (`InviteLink.trial`).
+    func testTheTrialWordsAreExact() {
+        XCTAssertEqual(TrialWords.joinTitle, "Join your trial server?")
+        XCTAssertEqual(TrialWords.joinDetail, "It\u{2019}s yours for 7 days.")
+        XCTAssertEqual(TrialWords.friendDetail(owner: "Riley", app: "Notes"), "Riley shared Notes with you. It runs on a 7-day trial server.")
+        XCTAssertEqual(TrialWords.friendDetail(owner: "Trial holder", app: "Notes"),
+                       "Trial holder shared Notes with you. It runs on a 7-day trial server.")
+        for text in [TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes")] {
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("computer"), text)
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("Snowy Ghost"), text)
+        }
     }
 }
 

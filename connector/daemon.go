@@ -303,7 +303,7 @@ func (d *daemon) shutdown() {
 	nodes.Wait()
 	d.mu.Unlock()
 	procs.Wait()
-	d.pilot.counts.flush()
+	d.pilot.counts.close()
 	if err := d.sh.saveOpened(); err != nil {
 		log.Printf("saving when guests last opened apps: %v", err)
 	}

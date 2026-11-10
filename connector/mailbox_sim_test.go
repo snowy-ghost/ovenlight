@@ -1111,7 +1111,7 @@ func (m *sim) restart(lost bool) {
 	if loaded := p.reg.All(); saved && !reflect.DeepEqual(loaded, held) {
 		m.fail("a start loaded a registry that differs from the one the last save left: held %d registrations, loaded %d (registry invariant)", len(held), len(loaded))
 	}
-	m.t.Cleanup(p.counts.flush)
+	m.t.Cleanup(p.counts.close)
 	p.relay.Base, p.now, p.wake.boot = m.relay.URL, m.clock.now, m.clock.sinceBoot
 	m.d.pilot = p
 	m.relay.mu.Lock()

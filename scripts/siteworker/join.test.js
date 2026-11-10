@@ -8,14 +8,14 @@ const source = readFileSync(new URL("../../site/join.js", import.meta.url), "utf
 const invite = "#v=1&control=https%3A%2F%2Fa.ts.net&key=k&app=a&invite=i&host=h&to=Sam";
 
 // Runs join.js on a fake page and returns its elements by id.
-function page(hostname, userAgent) {
-  const elements = {};
+function page(hostname, userAgent, hash = invite) {
+  const elements = { about: { id: "about", hidden: false, textContent: "Ovenlight opens apps friends run on their own computers." } };
   const element = (id) => (elements[id] ??= { id, hidden: false, textContent: "", href: "#", addEventListener() {} });
   vm.runInNewContext(source, {
     URLSearchParams,
     document: { getElementById: element, title: "" },
     navigator: { userAgent, maxTouchPoints: 5 },
-    location: { hostname, hash: invite },
+    location: { hostname, hash },
     window: { addEventListener() {} },
   });
   return element;
@@ -44,4 +44,13 @@ test("on open.ovenlight.app an Android phone gets Open in Ovenlight with its que
   const el = page("open.ovenlight.app", "Mozilla/5.0 (Linux; Android 15; Pixel 9)");
   assert.equal(el("open").hidden, false);
   assert.equal(el("have").hidden, false);
+});
+
+test("a trial's link says the app runs on a 7-day trial server, and others keep the usual line", () => {
+  const trial = "#app=notes&control=https%3A%2F%2Fa.ts.net&host=h&invite=i&key=k&name=Notes&owner=Riley&to=Kim&trial=1&v=1";
+  assert.equal(page("ovenlight.app", iPhone, trial)("about").textContent,
+    "Notes runs on a 7-day trial server. Ovenlight opens it full screen on your phone, behind its lock. There's no account to create.");
+  assert.equal(page("ovenlight.app", iPhone)("about").textContent, "Ovenlight opens apps friends run on their own computers.");
+  const group = "#app=a&control=c&group=1&host=h&invite=i&key=k&name=Notes&owner=Riley&trial=1&v=2";
+  assert.equal(page("ovenlight.app", iPhone, group)("about").textContent, "Ovenlight opens apps friends run on their own computers.");
 });

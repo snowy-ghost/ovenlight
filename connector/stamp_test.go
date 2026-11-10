@@ -796,7 +796,7 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 			case !reboot && rng.IntN(2) == 0:
 				w.daemon("stop to restart", d.endHeartbeat)
 			}
-			d.pilot.counts.flush()
+			d.pilot.counts.close()
 			if reboot {
 				n := 1 + rng.IntN(120)
 				if rng.IntN(20) == 0 {

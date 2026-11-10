@@ -40,7 +40,7 @@ enum PushKeys {
 
     /// A host as the keys are stored under it and as messages are checked against it.
     static func normalized(_ host: String) -> String {
-        var host = host.lowercased()
+        var host = host.lowercased().trimmingCharacters(in: .whitespaces)
         while host.hasSuffix(".") { host.removeLast() }
         return host
     }
@@ -96,6 +96,14 @@ enum PushKeys {
         return (items as? [[String: Any]])?.compactMap(appKey)
     }
 
+    /// Whether a key is saved for `host`, whether or not it opens.
+    static func saved(host: String) -> Bool {
+        var lookup = query(account(host))
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        lookup[kSecReturnAttributes as String] = true
+        return SecItemCopyMatching(lookup as CFDictionary, nil) == errSecSuccess
+    }
+
     /// One app's key, by its account, read alone.
     private static func find(_ account: String) -> AppKey? {
         var lookup = query(account)
@@ -118,6 +126,25 @@ enum PushKeys {
     static func publicKey(of key: Curve25519.KeyAgreement.PrivateKey) -> String {
         key.publicKey.rawRepresentation.base64EncodedString()
     }
+
+    /// The host's key made anew in one step, as a fresh invite to its app makes it, so the
+    /// host is never left without one. Nil when the Keychain didn't take it.
+    static func replace(host: String, owner: Bool, muted: Bool) -> Curve25519.KeyAgreement.PrivateKey? {
+        #if DEBUG
+        if replacing?(normalized(host)) == false { return nil }
+        #endif
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let status = SecItemUpdate(query(account(host)) as CFDictionary, [kSecValueData as String: key.rawRepresentation,
+                                                                         kSecAttrLabel as String: owner ? ownerLabel : "",
+                                                                         kSecAttrComment as String: muted ? mutedComment : ""] as CFDictionary)
+        return status == errSecSuccess ? key : nil
+    }
+
+    #if DEBUG
+    /// For tests: runs as a host's key is about to be made anew (`replace`), which fails when
+    /// it returns false.
+    nonisolated(unsafe) static var replacing: ((String) -> Bool)?
+    #endif
 
     /// An app removed from Ovenlight: what its connector still sends no longer opens.
     static func delete(host: String) { delete(account: account(host)) }

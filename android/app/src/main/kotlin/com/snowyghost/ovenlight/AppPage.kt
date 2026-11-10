@@ -1115,7 +1115,7 @@ class AppPage(
         val node = node ?: return
         if (keepWarm?.hasCopy != true || mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
         liveCheck?.cancel()
-        val back = SystemClock.uptimeMillis()
+        val back = SystemClock.elapsedRealtime()
         liveCheck = scope.launch {
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
@@ -1161,7 +1161,7 @@ class AppPage(
      * own requests pass without a word, such as a read an app sends as a POST.
      */
     private suspend fun refused() {
-        val touched = view.lastTouch?.let { SystemClock.uptimeMillis() - it < TOUCH_WINDOW_MILLIS } == true
+        val touched = view.lastTouch?.let { SystemClock.elapsedRealtime() - it < TOUCH_WINDOW_MILLIS } == true
         if (!touched && !isActing(view)) return
         mutableRefusedWrites.value += 1
     }
@@ -1532,8 +1532,8 @@ class AppPage(
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
         internal val CLEARING_WAIT = 5.seconds
 
-        /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]). */
-        private const val TOUCH_WINDOW_MILLIS = 10_000L
+        /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]), or a link for Claude goes to Claude's app ([handsToClaude]). */
+        internal const val TOUCH_WINDOW_MILLIS = 10_000L
 
         /**
          * Where the live app picks up after its copy: where the person moved on to in the copy,

@@ -121,6 +121,9 @@ final class KeepWarmSession {
     private static var dropping: Set<UUID> = []
     /// The stores whose revocation `revoking` applies, whose copy no page opens meanwhile.
     private static var revocations: Set<UUID> = []
+    /// Stores whose copy is going, with how many removals each: no fetch starts and no copy
+    /// opens for them (see `removing`).
+    private static var going: [UUID: Int] = [:]
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -137,7 +140,7 @@ final class KeepWarmSession {
     /// runs for each change the copy turns down. Its one caller opens one copy at a time (see
     /// `WebCoordinator.showCopy`).
     func open(appName: String, refused: @escaping @Sendable () -> Void = {}) async -> Date? {
-        guard server == nil, !Self.revocations.contains(app.dataStoreID) else { return nil }
+        guard server == nil, !Self.revocations.contains(app.dataStoreID), Self.going[app.dataStoreID] == nil else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
         abandoned = false
@@ -271,7 +274,7 @@ final class KeepWarmSession {
     /// due at once (`dropCopy`).
     static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
-        guard !away, showing[id] == nil else { return }
+        guard !away, showing[id] == nil, going[id] == nil else { return }
         if let last = asked[id], isRecent(last.at, now: now), afterLook || !last.byLook { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
         if let under = fetches[id] {
@@ -327,12 +330,36 @@ final class KeepWarmSession {
         Task {
             defer { dropping.remove(id) }
             // A fetch under way could bring the old copy back.
-            await stopFetching(id)
-            // A page still opening it as it closed counts until its open ends: `refreshCopies` drops it.
-            guard showing[id] == nil else { return }
-            if CopyStore.shared.stamp(for: id)?.person != CopyStore.shared.person(of: id) { CopyStore.shared.remove(id) }
+            let dropped = await removing([id]) {
+                // A page still opening it as it closed counts until its open ends: `refreshCopies` drops it.
+                guard showing[id] == nil else { return false }
+                if CopyStore.shared.stamp(for: id)?.person != CopyStore.shared.person(of: id) { CopyStore.shared.remove(id) }
+                return true
+            }
+            guard dropped else { return }
             asked[id] = nil
             refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
+        }
+    }
+
+    /// Deletes the copies of `apps`, which share their host's push key, and what the mailbox
+    /// staged for them, and then runs `rekey`, which makes that key anew, with no fetch under
+    /// way and none starting, and no copy opening, until it has run: a read under the old key
+    /// would bring back a copy sealed to it, which no revocation reaches once the connector
+    /// takes the new key. A page showing one of the copies closes first, through `close`, and
+    /// each app then brings a new copy through `makeSession` at once, as after a move
+    /// (`dropCopy`). Their data stores, and whom each copy was for, stay.
+    static func wipe(_ apps: [WebApp], in mailbox: Mailbox, close: ([WebApp]) -> Void,
+                     makeSession: (WebApp) -> (@MainActor () -> URLSession?)?, rekey: () -> Void) async {
+        await removing(apps.map(\.dataStoreID)) {
+            let shown = apps.filter { showing[$0.dataStoreID] != nil }
+            if !shown.isEmpty { close(shown) }
+            for app in apps { mailbox.deleteCopy(app.dataStoreID) }
+            rekey()
+        }
+        for app in apps {
+            asked[app.dataStoreID] = nil
+            if let makeSession = makeSession(app) { refreshIfDue(app: app, makeSession: makeSession, afterLook: true) }
         }
     }
 
@@ -347,16 +374,26 @@ final class KeepWarmSession {
     }
 
     /// Runs another fetch of a store's copy (the mailbox's) as one of these: never while a
-    /// page shows the copy or another fetch is under way (nil then), and ended by the copy
-    /// opening, the store going or the caller's cancellation.
+    /// page shows the copy, its copy is going or another fetch is under way (nil then), and
+    /// ended by the copy opening, the store going or the caller's cancellation.
     static func fetch<T: Sendable>(for id: UUID, _ work: @escaping @Sendable () async -> T) async -> T? {
-        guard showing[id] == nil, fetches[id] == nil else { return nil }
+        guard showing[id] == nil, going[id] == nil, fetches[id] == nil else { return nil }
         let task = Task.detached(operation: work)
         let tracked = Task { await withTaskCancellationHandler { _ = await task.value } onCancel: { task.cancel() } }
         fetches[id] = tracked
         let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if fetches[id] == tracked { fetches[id] = nil }
         return result
+    }
+
+    /// Runs `remove`, which deletes the stores' copies, once the fetches under way for them
+    /// have ended, with none starting and no copy opening meanwhile: a fetch could bring a copy
+    /// back, and a page would open one going under it.
+    static func removing<T>(_ ids: [UUID], _ remove: () async -> T) async -> T {
+        for id in ids { going[id, default: 0] += 1 }
+        defer { for id in ids { going[id] = going[id].flatMap { $0 > 1 ? $0 - 1 : nil } } }
+        for id in ids { await stopFetching(id) }
+        return await remove()
     }
 
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that

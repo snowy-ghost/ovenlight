@@ -392,16 +392,11 @@ func (n *Node) endpoints() []netip.Prefix {
 	return out
 }
 
-// inTailscaleRanges reports whether ip is in CGNAT or Tailscale's IPv6 range, where
-// the node's peers are.
-func inTailscaleRanges(ip netip.Addr) bool {
-	return tsaddr.CGNATRange().Contains(ip) || tsaddr.TailscaleULARange().Contains(ip)
-}
-
 // isPeer asks for a fresh status on a miss only for an address in Tailscale's ranges,
 // where a peer that just appeared would be: a public address costs no wait.
 func (n *Node) isPeer(ctx context.Context, ip netip.Addr) bool {
-	return n.peer(ctx, inTailscaleRanges(ip), func(p *ipnstate.PeerStatus) bool { return slices.Contains(p.TailscaleIPs, ip) }) != nil
+	tailnet := tsaddr.CGNATRange().Contains(ip) || tsaddr.TailscaleULARange().Contains(ip)
+	return n.peer(ctx, tailnet, func(p *ipnstate.PeerStatus) bool { return slices.Contains(p.TailscaleIPs, ip) }) != nil
 }
 
 // dial goes to any address that isn't on the internet (Tailscale's ranges, a peer's

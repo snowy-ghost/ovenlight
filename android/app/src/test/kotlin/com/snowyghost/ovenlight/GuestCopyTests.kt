@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import java.net.URI
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class GuestCopyTests {
@@ -34,6 +35,20 @@ class GuestCopyTests {
         copy += listOf(report.subject, report.body)
         copy += JoinError.entries.flatMap { listOf(it.title(owner = "Riley", app = "Echo"), it.message(owner = "Riley", app = "Echo")) }
         for (text in copy) CopyRules.assertNeutral(text)
+    }
+
+    /** The trial's words, exact, and never "computer" or Snowy Ghost. */
+    @Test
+    fun testTheTrialWordsAreExact() {
+        assertEquals("Join your trial server?", TrialWords.joinTitle)
+        assertEquals("It’s yours for 7 days.", TrialWords.joinDetail)
+        assertEquals("Riley shared Notes with you. It runs on a 7-day trial server.", TrialWords.friendDetail(owner = "Riley", app = "Notes"))
+        assertEquals("Trial holder shared Notes with you. It runs on a 7-day trial server.", TrialWords.friendDetail(owner = "Trial holder", app = "Notes"))
+        for (text in listOf(TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner = "Riley", app = "Notes"))) {
+            CopyRules.assertNeutral(text)
+            assertFalse(text, text.lowercase().contains("computer"))
+            assertFalse(text, text.lowercase().contains("snowy ghost"))
+        }
     }
 
     /** Android only: the owner's own apps say what to do about them; an app someone shared keeps a guest's words. */

@@ -522,7 +522,7 @@ class MembershipNode(
         cachedFetch = null
         loginLostPolls = 0
         absence = PeerAbsence()
-        stale.nodeStarted()
+        stale.reset()
         log("$id: node started")
         if (polls) pollJob = scope.launch { poll(current) }
     }
@@ -805,7 +805,7 @@ class MembershipNode(
     }
 
     /** Each time Ovenlight comes back to the front (see [StaleNode]). */
-    fun cameToFront() = stale.cameToFront()
+    fun cameToFront() = stale.reset()
 
     /**
      * Restarts a stale node (see [StaleNode]), and logs what its status said as the restart
@@ -1199,11 +1199,14 @@ class NodeManager(
 
     /** [app]'s computer takes this phone for someone else now ([CopyStore.see]): see [KeepWarmSession.dropCopy]. Whether that closed the page on screen. */
     fun dropCopy(app: WebApp): Boolean {
-        val node = node(app)?.takeIf { KeepWarm.isAvailable(app) } ?: return false
+        val makeSession = copySession(app) ?: return false
         var closedOnScreen = false
-        KeepWarmSession.dropCopy(app, { closedOnScreen = closePages(listOf(app)) }, copySession(app, node), scope)
+        KeepWarmSession.dropCopy(app, { closedOnScreen = closePages(listOf(app)) }, makeSession, scope)
         return closedOnScreen
     }
+
+    /** A session for [app]'s copy through its node (see below), null for an app that keeps no copy or has no node. */
+    fun copySession(app: WebApp): (() -> Send?)? = node(app)?.takeIf { KeepWarm.isAvailable(app) }?.let { copySession(app, it) }
 
     /** A session for [app]'s copy through [node], none for the app open or opening, whose page brings its own. */
     private fun copySession(app: WebApp, node: MembershipNode): () -> Send? = { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }
@@ -1428,11 +1431,8 @@ class StaleNode {
         lastRestart = now
     }
 
-    fun cameToFront() {
-        outOfPoll = 0
-    }
-
-    fun nodeStarted() {
+    /** Ovenlight came back to the front, or the node started: the polls out of the map poll count again from none. */
+    fun reset() {
         outOfPoll = 0
     }
 

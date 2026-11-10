@@ -406,7 +406,11 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     LaunchedEffect(phase) {
         if (phase != felt) {
             when (phase) {
-                is JoinPhase.Joined -> haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                is JoinPhase.Joined -> {
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    // The join landed while the screen shows: the app opens, which closes the screen.
+                    added?.let(state.open)
+                }
                 is JoinPhase.Failed -> haptics.performHapticFeedback(HapticFeedbackType.Reject)
                 else -> Unit
             }
@@ -540,12 +544,15 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                 detail(preflight.error.message(invite.owner, invite.name))
                             }
                             else -> {
-                                title(ConnectionCopy.joinTitle(invite.owner, invite.name))
+                                // A trial holder's invite has no `to` and isn't a group's; any other trial invite is a friend's.
+                                val holder = invite.isTrial && invite.to.isEmpty() && !invite.isGroup
+                                title(if (holder) TrialWords.joinTitle else ConnectionCopy.joinTitle(invite.owner, invite.name))
                                 // The address reads as code to a friend; TalkBack still says it.
-                                val text = if (invite.isGroup) {
-                                    ConnectionCopy.groupJoinDetail(invite.owner, invite.name)
-                                } else {
-                                    ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
+                                val text = when {
+                                    holder -> TrialWords.joinDetail
+                                    invite.isTrial -> TrialWords.friendDetail(invite.owner, invite.name)
+                                    invite.isGroup -> ConnectionCopy.groupJoinDetail(invite.owner, invite.name)
+                                    else -> ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
                                 }
                                 val spoken = "$text ${ConnectionCopy.appAddress(invite.host)}"
                                 detail(text, Modifier.semantics { contentDescription = spoken })
@@ -717,25 +724,29 @@ object LauncherWelcome {
 @Composable
 fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    CenteredScroll(modifier, contentPadding = 32.dp) {
-        Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(10.dp))
-        Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = join, modifier = Modifier.heightIn(min = 56.dp)) {
-            Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 8.dp))
-        }
-        Spacer(Modifier.height(14.dp))
-        TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
-        Spacer(Modifier.height(24.dp))
-        val context = LocalContext.current
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
-            )
-            IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
-                Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = colors.primary)
+    CenteredScroll(modifier) {
+        // The join screen's column: at most 640 dp, less 28 dp a side.
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(24.dp))
+            // The column's width, as the join screen's primary button.
+            Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(14.dp))
+            TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
+            Spacer(Modifier.height(24.dp))
+            val context = LocalContext.current
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+                IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
+                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = colors.primary)
+                }
             }
         }
     }

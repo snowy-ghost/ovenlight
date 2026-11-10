@@ -224,12 +224,15 @@ class Mailbox(
         stagingFolder(storeID).deleteRecursively()
     }
 
+    /** Deletes the store's copy and what was staged for it. */
+    fun deleteCopy(storeID: UUID) {
+        store.remove(storeID)
+        removeStaged(storeID)
+    }
+
     /** Deletes the store's copy and what was staged for it, with no fetch under way that could bring either back. */
     suspend fun removeCopy(storeID: UUID) = KeepWarmSession.removing(storeID) {
-        withContext(Dispatchers.IO) {
-            store.remove(storeID)
-            removeStaged(storeID)
-        }
+        withContext(Dispatchers.IO) { deleteCopy(storeID) }
     }
 
     /** Deletes what was staged for stores no app uses, as a removal cut short leaves it. */
@@ -263,8 +266,7 @@ class Mailbox(
         when (manifest.kind) {
             "removed", "off" -> {
                 untaken(manifest, record, target)?.let { return it }
-                store.remove(target.storeID)
-                removeStaged(target.storeID)
+                deleteCopy(target.storeID)
                 // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
                 ledger.set(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
                 return if (manifest.kind == "removed") Outcome.Removed else Outcome.Off
@@ -287,8 +289,7 @@ class Mailbox(
                 // Only the copies of the person the computer last took this phone for come in, and
                 // another's takes the copy here with it (CopyStore.person). The ledger stays.
                 if (store.person(target.storeID)?.let { it != copy.person } == true) {
-                    store.remove(target.storeID)
-                    removeStaged(target.storeID)
+                    deleteCopy(target.storeID)
                     return Outcome.Refused
                 }
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
@@ -501,6 +502,8 @@ class MailboxRefresh(
     private val online: () -> Boolean = { true },
     /** Closes the app's pages, on screen or kept by the pool, as when access ends (GuestManager.closePages). */
     private val closePages: (WebApp) -> Unit = {},
+    /** A session for the app's copy from its computer, null while its node isn't there (NodeManager.copySession). */
+    private val copySession: (WebApp) -> (() -> Send?)? = { null },
     private val log: (String) -> Unit = {},
 ) : Starters {
     /** When each store last asked the mailbox, this launch: a 304 or a 404 leaves its copy's time as it was. */
@@ -531,11 +534,37 @@ class MailboxRefresh(
 
     suspend fun fetch(app: WebApp): Mailbox.Outcome? {
         if (!hasPilotLight(app.host)) return null
-        val target = withContext(Dispatchers.IO) { target(app) } ?: return null
         val unlocked = !store.isLocked
-        val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.refresh(target, unlocked) } ?: return null
+        // The key is read in the fetch, so a new one (wipe) waits for it to end, or it never starts.
+        val (outcome, target) = KeepWarmSession.fetch(app.dataStoreID, scope) { target(app)?.let { mailbox.refresh(it, unlocked) to it } } ?: return null
         handle(outcome, app, target)
         return outcome
+    }
+
+    /**
+     * A claim of [app], already here, makes its host's push key anew with [rekey]
+     * (PushRegistration.renew): every app at the host loses its copy first, and asks its computer
+     * for a new one (KeepWarmSession.wipe).
+     */
+    suspend fun wipe(app: WebApp, rekey: suspend () -> Unit) {
+        val host = Discovery.normalizedHost(app.host)
+        val sharing = apps().filter { !it.isStarter && Discovery.normalizedHost(it.host) == host }
+        KeepWarmSession.wipe(sharing, { it.forEach(closePages) }, mailbox::deleteCopy, copySession, scope, rekey)
+    }
+
+    /**
+     * The push keys of [hosts] are broken for good (PushKeys.lost): their apps' copies go at once,
+     * before a new key takes the place of one, since no revocation could reach them. A copy on
+     * screen closes, and a fetch already under way, as another host's while the key sealing them
+     * all was made anew, ends before they go again, and each app then asks its computer for a new
+     * copy (KeepWarmSession.wipe): a broken key builds no [target], so no mailbox fetch brings
+     * one back. Any thread.
+     */
+    fun lost(hosts: Set<String>) {
+        val gone = apps().filter { !it.isStarter && Discovery.normalizedHost(it.host) in hosts }
+        if (gone.isEmpty()) return
+        gone.forEach { mailbox.deleteCopy(it.dataStoreID) }
+        scope.launch { KeepWarmSession.wipe(gone, { it.forEach(closePages) }, mailbox::deleteCopy, copySession, scope) {} }
     }
 
     /** Commits the copies staged while the phone was locked. */
@@ -544,8 +573,9 @@ class MailboxRefresh(
         for (app in apps()) {
             if (!currentCoroutineContext().isActive) return
             if (!mailbox.hasStaged(app.dataStoreID)) continue
-            val target = withContext(Dispatchers.IO) { target(app) } ?: continue
-            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.finishStaged(target) }?.let { handle(it, app, target) }
+            // The key is read in the fetch, as fetch's is.
+            val (outcome, target) = KeepWarmSession.fetch(app.dataStoreID, scope) { target(app)?.let { t -> mailbox.finishStaged(t)?.let { it to t } } } ?: continue
+            handle(outcome, app, target)
         }
     }
 

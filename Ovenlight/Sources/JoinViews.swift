@@ -224,6 +224,13 @@ private struct JoinInviteView: View {
             if name.isEmpty, invite.isGroup { name = guests.knownName(for: invite) ?? "" }
         }
         .onDisappear { guests.shownJoins.remove(invite.invite) }
+        // The join landing while the sheet shows opens the app. One already joined when the
+        // sheet came up keeps its Open button.
+        .onChange(of: phase) { old, new in
+            guard case .joined(let id) = new else { return }
+            if case .joined = old { return }
+            open(id)
+        }
         .announcing(announcement(for: phase))
         .sensoryFeedback(trigger: phase) { _, new in
             switch new {
@@ -305,9 +312,12 @@ private struct JoinInviteView: View {
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(error.message(owner: invite.owner, app: invite.name))
             case (nil, .ready):
-                title(ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
+                let holder = invite.isTrial && invite.to.isEmpty && !invite.isGroup
+                title(holder ? TrialWords.joinTitle : ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
                 // The address reads as code to a friend; VoiceOver still offers it.
-                detail(invite.isGroup ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
+                detail(holder ? TrialWords.joinDetail
+                       : invite.isTrial ? TrialWords.friendDetail(owner: invite.owner, app: invite.name)
+                       : invite.isGroup ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
                        : ConnectionCopy.joinDetail(owner: invite.owner, app: invite.name, to: invite.to))
                     .accessibilityHint(ConnectionCopy.appAddress(invite.host))
                 if invite.isGroup { nameField }
@@ -597,7 +607,7 @@ struct LauncherWelcome: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.secondaryText)
             VStack(spacing: 14) {
-                Button(ConnectionCopy.joinWithInvite, action: join)
+                Button(action: join) { Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity) }
                     .font(.headline)
                     .buttonStyle(.ovenlightProminent)
                     .buttonBorderShape(.capsule)

@@ -650,10 +650,12 @@ class PilotLightStore(
                 return@withLock restoreProblem
             }
             lastRestore = now()
+            val heard = updates
             restoreProblem = when (val purchases = billing().purchases()) {
                 is PlayPurchases.Failed -> purchases.problem
                 is PlayPurchases.Found -> {
-                    take(purchases.purchases)
+                    // Play's listener spoke while the question was out: its answer is the newer.
+                    if (updates == heard) take(purchases.purchases)
                     forward()
                     testPurchase(asking)
                     null
@@ -666,6 +668,8 @@ class PilotLightStore(
 
     private val restoring = Mutex()
     private var restoreAnswers = 0
+    /** How many purchase updates Play's listener has brought this launch. */
+    private var updates = 0
     private var restoreProblem: BillingProblem? = null
 
     /**
@@ -699,6 +703,7 @@ class PilotLightStore(
     private suspend fun updated(update: PurchaseUpdate) {
         when (update) {
             is PurchaseUpdate.Purchases -> {
+                updates++
                 take(update.purchases)
                 forward()
                 testPurchase(asking = true)
@@ -1231,15 +1236,9 @@ object PilotLightTest {
      */
     suspend fun post(relay: String, session: Send, body: String): Boolean {
         val request = Request.Builder().url("${relay}v1/test").post(body.toRequestBody("application/json".toMediaType())).build()
-        return try {
-            val response = session(request)?.takeIf { it.status == 200 } ?: return false
-            val result = parseJSON(response.body).jsonObject["result"]?.jsonObject
-            (result?.get("status") as? JsonPrimitive)?.content == "sent"
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
+        val response = fetchOrNull { session(request) }?.takeIf { it.status == 200 } ?: return false
+        val result = runCatching { parseJSON(response.body).jsonObject["result"]?.jsonObject }.getOrNull()
+        return (result?.get("status") as? JsonPrimitive)?.content == "sent"
     }
 
     /** A random message ID, as connectors make them. */

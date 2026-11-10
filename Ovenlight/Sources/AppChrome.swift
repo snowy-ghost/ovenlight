@@ -67,6 +67,9 @@ struct AppChrome: View {
     var label: CopyLabel?
     /// `bandBelowSafeArea`, for the handle.
     let band: CGFloat
+    /// Whether the one-time tip about the handle may show over this app. Off over a trial
+    /// server's, whose page the tip would cover as it opens: the tip stays due for the next app.
+    let teachesHandle: Bool
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,7 +78,8 @@ struct AppChrome: View {
     /// Hide on its own once the app loads, until the user takes charge of the chrome.
     @State private var autoHides = true
     // Known from the start, so a loaded app reopened while the tip is due doesn't hide first.
-    @State private var tipShowing = ChromeTip().shouldDisplay
+    @State private var tipDue = ChromeTip().shouldDisplay
+    private var tipShowing: Bool { teachesHandle && tipDue }
     /// The tip's popover is up. However it goes, by its close button or a tap outside, the
     /// tip is closed for good: a popover tapped away would otherwise leave the tip due and the
     /// pill out for the rest of the session.
@@ -122,14 +126,16 @@ struct AppChrome: View {
             hide()
         }
         .task {
+            // Never closed from here either, so it shows over the next app.
+            guard teachesHandle else { return }
             for await status in tip.statusUpdates {
                 if case .available = status {
-                    tipShowing = true
+                    tipDue = true
                     // While the tip is due, the chrome shows, so the tip can point at it.
                     if !isShown { withAnimation(.spring(duration: 0.35, bounce: 0.2)) { isShown = true } }
                     tipPresented = true
                 } else {
-                    tipShowing = false
+                    tipDue = false
                     tipPresented = false
                 }
             }
@@ -241,7 +247,7 @@ struct AppChrome: View {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) { isShown = true }
             if haptic { revealCount += 1 }
         }
-        if haptic { tip.invalidate(reason: .actionPerformed) }
+        if haptic, teachesHandle { tip.invalidate(reason: .actionPerformed) }
         autoHides = false
     }
 

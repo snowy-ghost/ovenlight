@@ -860,6 +860,26 @@ class PilotLightTests {
         assertFalse(store.unsettled)
     }
 
+    /** Play's purchase listener is newer than a restore's question still out: the purchase it brings outlasts that restore's older answer. */
+    @Test
+    fun testAPurchaseHeardWhileARestoreWaitsOutlastsItsOlderAnswer() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        // What Play had when the restore asked.
+        owned = emptyList()
+        val gate = CompletableDeferred<Unit>()
+        billing!!.purchasesGate = gate
+        val restore = async { store.restore(asking = false) }
+        runCurrent()
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        gate.complete(Unit)
+        restore.await()
+        runCurrent()
+        assertEquals("play:t1", store.ownProof)
+        assertTrue("the plans aren't offered again", store.isActive)
+    }
+
     /** Restores that overlap share one answer from Play, so the one empty answer an unacknowledged purchase survives isn't counted twice. */
     @Test
     fun testOverlappingRestoresShareOnePlayAnswer() = runTest {
