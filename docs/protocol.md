@@ -282,11 +282,12 @@ sent gets alerts (`alerts`, or `sleep` from the owner while the computer's sleep
 on) or wakes (`wakes`, for an app that keeps this person's copies in the mailbox), so its
 address would be used now. An Android phone starts Firebase only once an answer says
 `push`, which the iPhone ignores. Each phone remembers, across launches, which apps'
-computers last answered `notifies: true`, and asks the relay's mailbox only for those apps'
-copies. A change after the answer (Pilot Light starting or lapsing, the sleep alert, the
-app's Keep Warm) reaches the phone at its next registration, which comes each time
-Ovenlight comes to the front, and for every app once the phone hands a computer the
-purchase that turns its Pilot Light on.
+computers last answered `notifies: true`, and asks the relay's mailbox only for those
+apps' copies, with `User-Agent: Ovenlight` exactly: the relay answers any other
+User-Agent, or none, with a missing object's 404 `not_found`. A change after the answer
+(Pilot Light starting or lapsing, the sleep alert, the app's Keep Warm) reaches the phone
+at its next registration, which comes each time Ovenlight comes to the front, and for
+every app once the phone hands a computer the purchase that turns its Pilot Light on.
 
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the
