@@ -3051,6 +3051,40 @@ final class NodeMachineTests: XCTestCase {
         XCTAssertEqual(needsLogin.peers, [])
     }
 
+    /// Tailnet Lock keeps a node out with a warning in its Health whose words may change, and
+    /// whose link ends it.
+    func testALockedOutNodeIsKnownByTheLinkItsWarningEndsWith() throws {
+        func status(health: String) throws -> TailnetStatus {
+            try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":\#(health)}"#.utf8)))
+        }
+        XCTAssertTrue(try status(health: #"["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]"#).isLockedOut)
+        XCTAssertTrue(try status(health: #"["Tailscale can’t reach the network’s DNS servers.","Locked out. For more, see https://tailscale.com/s/locked-out"]"#).isLockedOut,
+                      "other words before the same link")
+        XCTAssertFalse(try status(health: "[]").isLockedOut)
+        XCTAssertFalse(try status(health: "null").isLockedOut)
+        XCTAssertFalse(try XCTUnwrap(TailnetStatus.decode(Data(#"{"BackendState":"Running"}"#.utf8))).isLockedOut)
+        XCTAssertFalse(try status(health: #"["Tailscale could not connect to any relay server. For more info, see https://tailscale.com/s/derp"]"#).isLockedOut,
+                       "another warning")
+    }
+
+    /// A locked-out node runs and reaches nothing, so neither Settings nor a problem report calls it
+    /// connected; once it is signed, the next poll that reads its status says Connected again.
+    @MainActor
+    func testALockedOutNodeIsNeverCalledConnected() {
+        XCTAssertEqual(NodeState.ready.summary(lockedOut: true), "Locked Out by Tailnet Lock")
+        XCTAssertEqual(NodeState.ready.summary(lockedOut: false), "Connected")
+        XCTAssertEqual(NodeState.retrying(attempt: 2).summary(lockedOut: true), "Connecting", "until it is ready, as any node")
+        XCTAssertEqual(MailDraft.connection(.ready, lockedOut: true, listedOffline: false), "Locked Out by Tailnet Lock (ready)")
+        let node = MembershipNode(id: "locked-out-test") { nil }
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.reachable)
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}"#.utf8)))
+        XCTAssertEqual(node.state, .ready, "no state of its own")
+        XCTAssertEqual(node.summary, "Locked Out by Tailnet Lock")
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":[]}"#.utf8)))
+        XCTAssertEqual(node.summary, "Connected", "signed")
+    }
+
     /// Polls repeat the same status while nothing changes, and only a change redraws: the
     /// peers must come out in the same order every time.
     func testTheSameStatusTwiceIsEqual() throws {

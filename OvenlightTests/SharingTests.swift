@@ -1734,6 +1734,21 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertFalse(JoinError.keyUsed.isRetryable)
     }
 
+    /// A guest's phone that Tailnet Lock keeps out joins, and its claim goes unanswered: only the
+    /// owner signing it lets it in, so the failure says so, and Try Again stays.
+    func testAJoinOnALockedOutNodeSaysWhoMustSignIt() {
+        XCTAssertEqual(JoinError.network.onNode(lockedOut: true), .lockedOut)
+        XCTAssertEqual(JoinError.network.onNode(lockedOut: false), .network)
+        XCTAssertEqual(JoinError.notInvited.onNode(lockedOut: true), .notInvited, "the connector answered")
+        XCTAssertTrue(JoinError.lockedOut.isRetryable)
+        XCTAssertTrue(JoinError.lockedOut.keepsInvite)
+        let device = ConnectionCopy.device
+        XCTAssertEqual(JoinError.lockedOut.title(owner: "Riley", app: "Echo Board"), "Riley Needs to Sign This \(device)")
+        XCTAssertEqual(JoinError.lockedOut.message(owner: "Riley", app: "Echo Board"),
+                       "Riley’s Tailscale network uses Tailnet Lock, which keeps a new \(device) out until Riley signs it from one of their signing devices. Ask Riley to sign it, then try again.")
+        XCTAssertEqual(JoinPhase.failed(.lockedOut).stopReason(owner: "Riley", app: "Echo Board"), "Riley Needs to Sign This \(device)")
+    }
+
     func testCancelingStopsOnlyTheNodeRegisteringWithThatInvite() {
         let m = membership("a", claiming: [echo, notes], joined: false)
         XCTAssertTrue(GuestCleanup.isRegistering(m, with: "i0"), "the first waiting invite's key registers the node")
@@ -2773,16 +2788,34 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.cantReachDetail(sharedBy: nil), ConnectionCopy.cantReachDetail(sharedBy: "Riley"),
             ConnectionCopy.signIn(toOpen: "Echo"), ConnectionCopy.cantOpen("Echo"), ConnectionCopy.pageFailed,
             ConnectionCopy.offline, ConnectionCopy.offlineDetail,
-            NodeState.starting.summary, NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary,
+            NodeState.starting.summary(lockedOut: false), NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary(lockedOut: false),
             LauncherWelcome.title, LauncherWelcome.message,
             TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes"),
         ]
         let report = MailDraft.problemReport(appName: "Echo", host: "echo.example.com", sharedBy: "Riley",
-                                             connection: NodeState.ready.summary, version: "1.0 (3)", iOS: "26.5")
+                                             connection: NodeState.ready.summary(lockedOut: false), version: "1.0 (3)", iOS: "26.5")
         copy += [report.subject, report.body]
         let errors: [JoinError] = [.keyUsed, .expired, .keyRefused, .notInvited, .usedOnAnotherDevice, .someoneElses, .network, .canceled, .ownApp, .wrongNetwork]
         copy += errors.flatMap { [$0.title(owner: "Riley", app: "Echo"), $0.message(owner: "Riley", app: "Echo")] }
         for text in copy { CopyRules.assertNeutral(text) }
+    }
+
+    /// The owner's own app on a node Tailnet Lock keeps out says to sign this iPhone; an app
+    /// someone shared keeps a guest's words, whose fix is the join's.
+    @MainActor
+    func testTheOwnersCantReachOnALockedOutNodeSaysToSignIt() {
+        let signIt = "Your Tailscale network uses Tailnet Lock, so this \(ConnectionCopy.device) can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again."
+        XCTAssertEqual(ConnectionCopy.cantReachDetail(sharedBy: nil, lockedOut: true), signIt)
+        XCTAssertEqual(ConnectionCopy.cantReachDetail(sharedBy: nil, lockedOut: false),
+                       "Your computer may be asleep or offline. Wake it, or run ovenlight doctor on it, then try again.")
+        XCTAssertEqual(ConnectionCopy.cantReachDetail(sharedBy: "Riley", lockedOut: true), ConnectionCopy.cantReachDetail(sharedBy: "Riley"))
+        let node = MembershipNode(id: "locked-out-test") { nil }
+        node.pretend(status: TailnetStatus.decode(Data(#"{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}"#.utf8)))
+        let own = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        XCTAssertEqual(WebCoordinator(app: own, node: node).cantReachDetail, signIt)
+        XCTAssertEqual(WebCoordinator(app: own, node: nil).cantReachDetail, ConnectionCopy.cantReachDetail(sharedBy: nil))
+        node.pretend(status: nil)
+        XCTAssertEqual(WebCoordinator(app: own, node: node).cantReachDetail, ConnectionCopy.cantReachDetail(sharedBy: nil), "signed, or stopped")
     }
 
     /// A trial server's join sheet, the holder's and a friend's, within what the mark may
@@ -2812,7 +2845,7 @@ final class SupportMailTests: XCTestCase {
             """)
         XCTAssertFalse(MailDraft.contactUs(version: "1.0.2 (27)", iOS: "26.5", computers: nil).body.contains("Your Computers"),
                        "not for someone who doesn't use their own computers")
-        XCTAssertEqual(MailDraft.connection(.ready, listedOffline: false), "\(NodeState.ready.summary) (ready)")
+        XCTAssertEqual(MailDraft.connection(.ready, lockedOut: false, listedOffline: false), "\(NodeState.ready.summary(lockedOut: false)) (ready)")
     }
 
     /// Opening says what failed after the gate opened: an error's domain and code, never its
@@ -2859,8 +2892,8 @@ final class SupportMailTests: XCTestCase {
 
     func testProblemReportSaysWhereTheConnectionAndOpeningAre() {
         let login = NodeState.needsLogin(URL(string: "https://login.tailscale.com/a/secret")!)
-        XCTAssertEqual(MailDraft.connection(login, listedOffline: false), "Not signed in (needsLogin)", "never the sign-in link")
-        let connection = MailDraft.connection(.retrying(attempt: 2), listedOffline: true)
+        XCTAssertEqual(MailDraft.connection(login, lockedOut: false, listedOffline: false), "Not signed in (needsLogin)", "never the sign-in link")
+        let connection = MailDraft.connection(.retrying(attempt: 2), lockedOut: false, listedOffline: true)
         XCTAssertEqual(connection, "Connecting (retrying(attempt: 2), computer listed offline)")
         let draft = MailDraft.problemReport(appName: "Echo", host: "echo.taildef456.ts.net", sharedBy: "Riley", connection: connection,
                                             opening: String(describing: AppLoadGate.unreachable), version: "1.0.2 (1)", iOS: "26.5")

@@ -1723,7 +1723,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if copyMade != nil {
             Task { [weak self] in
                 guard let self, await leaveCopy() else { return }
-                fail(ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy), Self.failure(ns))
+                fail(cantReachDetail, Self.failure(ns))
             }
             return
         }
@@ -1743,13 +1743,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             Task { [weak self] in
                 guard let self else { return }
                 if await showCopy(lookingForLive: false) == false {
-                    fail(ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy), Self.failure(ns))
+                    fail(cantReachDetail, Self.failure(ns))
                 }
             }
             return
         }
         if ns.domain == NSURLErrorDomain && Self.unreachable.contains(ns.code) {
-            fail(ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy), Self.failure(ns))
+            fail(cantReachDetail, Self.failure(ns))
         } else {
             // WebKit's own words ("The URL was blocked by a content blocker") mean nothing here.
             #if DEBUG
@@ -2200,12 +2200,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         dialogs.closed()
     }
 
+    /// Can't Reach's words for this app, which on a node Tailnet Lock keeps out say how to let it in.
+    var cantReachDetail: String { ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy, lockedOut: node?.isLockedOut == true) }
+
     /// Tells the person that their Reload, or a link they tapped, couldn't reach the app's
     /// computer; the page already on screen stays. Never over another alert, so they can't
     /// stack.
     private func alertCantReach(_ message: String? = nil) {
         guard !(topController is UIAlertController) else { return }
-        let alert = UIAlertController(title: ConnectionCopy.cantReach(app.name), message: message ?? ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy),
+        let alert = UIAlertController(title: ConnectionCopy.cantReach(app.name), message: message ?? cantReachDetail,
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, orElse: {})

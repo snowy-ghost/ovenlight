@@ -298,7 +298,8 @@ private struct JoinInviteView: View {
                 title(ConnectionCopy.nameTakenTitle)
                 detail(ConnectionCopy.nameTaken(taken))
                 nameField
-            case (.failed(let error), _) where error.isRetryable && guests.starterApp(for: invite.invite) != nil:
+            // The copy's line waits for the computer, where a locked-out phone waits to be signed.
+            case (.failed(let error), _) where error == .network && guests.starterApp(for: invite.invite) != nil:
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(ConnectionCopy.starterReady(owner: invite.owner, app: invite.name))
             case (.failed(let error), _):

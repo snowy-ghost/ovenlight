@@ -60,13 +60,15 @@ enum NodeState: Equatable {
         }
     }
 
-    var summary: String {
+    /// What Settings and a problem report call the state. A node Tailnet Lock keeps out runs and
+    /// reaches nothing, so it isn't called connected (`TailnetStatus.isLockedOut`).
+    func summary(lockedOut: Bool) -> String {
         switch self {
         case .idle: return "Off"
         case .starting, .connecting, .retrying: return "Connecting"
         case .needsLogin: return "Not signed in"
         case .awaitingApproval: return "Waiting for approval"
-        case .ready: return "Connected"
+        case .ready: return lockedOut ? ConnectionCopy.lockedOut : "Connected"
         case .failed(let message): return message
         }
     }
@@ -197,10 +199,12 @@ struct TailnetStatus: Decodable, Equatable {
     var peers: [Peer]
     var users: [String: User]
     var tailnet: Tailnet?
+    /// The node's health warnings, as Tailscale words them.
+    var health: [String]
 
     enum CodingKeys: String, CodingKey {
         case backendState = "BackendState", authURL = "AuthURL", selfNode = "Self", peers = "Peer"
-        case users = "User", tailnet = "CurrentTailnet"
+        case users = "User", tailnet = "CurrentTailnet", health = "Health"
     }
 
     init(from decoder: Decoder) throws {
@@ -213,11 +217,17 @@ struct TailnetStatus: Decodable, Equatable {
         peers = try c.decodeIfPresent([String: Peer].self, forKey: .peers).map { $0.sorted { $0.key < $1.key }.map(\.value) } ?? []
         users = try c.decodeIfPresent([String: User].self, forKey: .users) ?? [:]
         tailnet = try c.decodeIfPresent(Tailnet.self, forKey: .tailnet)
+        health = try c.decodeIfPresent([String].self, forKey: .health) ?? []
     }
 
     static func decode(_ data: Data) -> TailnetStatus? {
         try? JSONDecoder().decode(TailnetStatus.self, from: data.shallowJSON())
     }
+
+    /// Tailnet Lock keeps this node out until the network's owner signs it: it runs, and nothing
+    /// answers it. Tailscale's warning ends with its own link, which stays as the words before
+    /// it change.
+    var isLockedOut: Bool { health.contains { $0.hasSuffix("https://tailscale.com/s/locked-out") } }
 
     /// The signed-in account, for Settings.
     var account: User? {
@@ -365,6 +375,10 @@ final class MembershipNode: ObservableObject {
     }
 
     var isRunning: Bool { node != nil }
+
+    /// See `TailnetStatus.isLockedOut`, as the last poll read it. A stop clears it with the status.
+    var isLockedOut: Bool { status?.isLockedOut == true }
+    var summary: String { state.summary(lockedOut: isLockedOut) }
 
     // MARK: Lifecycle
 
@@ -1336,6 +1350,7 @@ final class NodeManager: ObservableObject {
 
     var state: NodeState { owner.state }
     var status: TailnetStatus? { owner.status }
+    var summary: String { owner.summary }
     /// This iPhone as the tailnet lists it (see `deviceName(in:)`).
     var deviceName: String { Self.deviceName(in: owner.status) }
     var discovered: [DiscoveredApp] { owner.discovered }

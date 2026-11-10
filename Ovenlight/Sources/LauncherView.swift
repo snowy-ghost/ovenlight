@@ -876,10 +876,10 @@ struct SettingsView: View {
     private var signedIn: Bool { !node.ownerHasNoAccount }
 
     private var computersSummary: String {
-        if node.state == .ready, let account = node.status?.account {
+        if node.state == .ready, node.status?.isLockedOut == false, let account = node.status?.account {
             return "Connected as \(account.displayName.isEmpty ? account.loginName : account.displayName)"
         }
-        return node.state.summary
+        return node.summary
     }
 
     /// Sign Out and Stop Using My Own Computers, one action (see `NodeManager.disableOwner`).
@@ -897,7 +897,7 @@ struct AdvancedSettingsView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Status", value: node.state.summary)
+                LabeledContent("Status", value: node.summary)
                 if let account = node.status?.account {
                     LabeledContent("Tailscale Account", value: account.loginName)
                 }

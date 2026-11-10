@@ -2,7 +2,8 @@ import Foundation
 import os
 import TailscaleKit
 
-/// Why joining someone's app didn't work. Every message is neutral: guests see them.
+/// Why joining someone's app didn't work. Guests see them, so every message is neutral but
+/// `lockedOut`'s, which names the Tailnet Lock that keeps the owner's network shut to this iPhone.
 enum JoinError: Error, Equatable {
     /// The control server refused the key because it was used before.
     case keyUsed
@@ -16,6 +17,9 @@ enum JoinError: Error, Equatable {
     case someoneElses
     /// Couldn't reach the owner's network or app in time. The invite is kept to retry.
     case network
+    /// As `network`, on a node Tailnet Lock keeps out (`TailnetStatus.isLockedOut`): only the
+    /// owner signing it lets it in. The invite is kept to retry.
+    case lockedOut
     case canceled
     /// The invite is for one of this iPhone's own apps.
     case ownApp
@@ -54,7 +58,7 @@ enum JoinError: Error, Equatable {
     }
 
     /// Kept for Try Again: nothing says the invite itself is bad.
-    var isRetryable: Bool { self == .network }
+    var isRetryable: Bool { self == .network || self == .lockedOut }
     /// Whether the invite waits to be joined again, rather than going with the failure.
     var keepsInvite: Bool { isRetryable || self == .stuck }
 
@@ -62,6 +66,11 @@ enum JoinError: Error, Equatable {
     /// last place is taken, so a refused, used or expired one means the group is full or ended.
     func registering(group: Bool) -> JoinError {
         group && [.keyRefused, .expired, .keyUsed].contains(self) ? .groupFull : self
+    }
+
+    /// As joining fails on a node that runs and that Tailnet Lock may keep out.
+    func onNode(lockedOut: Bool) -> JoinError {
+        self == .network && lockedOut ? .lockedOut : self
     }
 
     func title(owner: String, app: String) -> String {
@@ -73,6 +82,7 @@ enum JoinError: Error, Equatable {
         case .usedOnAnotherDevice: "This Invite Was Used on Another Phone"
         case .someoneElses: "This Invite Is for Someone Else"
         case .network: "Can’t Reach \(owner)’s \(app)"
+        case .lockedOut: "\(owner) Needs to Sign This \(ConnectionCopy.device)"
         case .stuck: "Can’t Finish Joining \(owner)’s \(app)"
         case .canceled: "Joining Canceled"
         case .ownApp: "\(app) Is Already Yours"
@@ -88,6 +98,7 @@ enum JoinError: Error, Equatable {
         case .keyRefused, .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
         case .someoneElses: "This \(ConnectionCopy.device) already joined \(owner)’s apps under another name. Ask \(owner) to invite that name instead."
         case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment."
+        case .lockedOut: "\(owner)’s Tailscale network uses Tailnet Lock, which keeps a new \(ConnectionCopy.device) out until \(owner) signs it from one of their signing devices. Ask \(owner) to sign it, then try again."
         case .canceled: "Nothing was added to Ovenlight."
         case .ownApp: "This invite is for one of your own apps. Open it from your apps instead."
         case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight added nothing. Ask \(owner) for a new one."
@@ -804,6 +815,8 @@ final class GuestManager: ObservableObject {
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
+        // Offline, being online is the first thing to fix.
+        let error = NetworkPath.shared.isSatisfied ? error.onNode(lockedOut: node.isLockedOut) : error
         log.notice("invite \(inviteID, privacy: .private(mask: .hash)) failed: \(String(describing: error), privacy: .public)")
         // An invite for an app already here that couldn't be claimed again (an old link)
         // still leaves the app; say so rather than fail.
