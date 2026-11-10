@@ -1613,6 +1613,37 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(GuestNotice.joinFailed(.expired, invite: invite, screenShown: true))
     }
 
+    /// Two shares ending together are each said: the second waits for the first to be answered.
+    @MainActor
+    func testTwoSharesEndingTogetherAreEachSaid() async throws {
+        let guests = GuestManager.shared, registry = try XCTUnwrap(guests.registry), launcher = guests.router
+        // Under a sheet, so both notices wait for it to close, as with an app open.
+        let router = Router()
+        router.present(.settings)
+        router.sheetAppeared()
+        guests.router = router
+        addTeardownBlock { @MainActor in (guests.router, guests.notice) = (launcher, nil) }
+        let riley = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.tailabc123.ts.net", slug: "echo-board",
+                                                     membershipID: UUID().uuidString, sharedBy: "Riley"))
+        let kim = try XCTUnwrap(registry.addShared(name: "Notes", host: "notes.tail0000.ts.net", slug: "notes",
+                                                   membershipID: UUID().uuidString, sharedBy: "Kim"))
+        // Each is told once its removal is done, in whichever order they finish.
+        let first = guests.accessEnded(for: [riley]), second = guests.accessEnded(for: [kim])
+        await first?.value
+        await second?.value
+        router.sheet = nil
+        router.sheetDismissed()
+        var said = [guests.notice?.message]
+        guests.notice = nil
+        guests.showWaitingNotice()
+        said.append(guests.notice?.message)
+        XCTAssertEqual(Set(said), [ConnectionCopy.noLongerShared(apps: ["Echo Board"], owner: "Riley"),
+                                   ConnectionCopy.noLongerShared(apps: ["Notes"], owner: "Kim")], "the second replaced the first")
+        guests.notice = nil
+        guests.showWaitingNotice()
+        XCTAssertNil(guests.notice)
+    }
+
     /// With no network, a join fails at once rather than after its 45 s wait, and keeps the
     /// invite for Try Again and the next return to Ovenlight.
     @MainActor

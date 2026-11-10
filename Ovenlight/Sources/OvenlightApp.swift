@@ -580,7 +580,12 @@ struct RootView: View {
                 .onAppear(perform: router.sheetAppeared)
         }
         .alert(guests.notice?.title ?? "", isPresented: Binding(
-            get: { guests.notice != nil }, set: { if !$0 { guests.notice = nil } }), presenting: guests.notice) { notice in
+            get: { guests.notice != nil }, set: { answered in
+                guard !answered else { return }
+                guests.notice = nil
+                // An alert can't present in the update that dismisses the one before it.
+                DispatchQueue.main.async { guests.showWaitingNotice() }
+            }), presenting: guests.notice) { notice in
             if let invite = notice.invite {
                 Button(ConnectionCopy.chooseName) { router.present(.join(JoinRequest(invite: .success(invite)))) }
                 Button("Not Now", role: .cancel) {}

@@ -53,6 +53,9 @@ class GuestManager(
     val phases: StateFlow<Map<String, JoinPhase>> = mutablePhases
     val notice = MutableStateFlow<Notice?>(null)
 
+    /** Notices that came while another showed, in the order they came. */
+    private val waitingNotices = ArrayDeque<Notice>()
+
     private val inFlight = mutableSetOf<String>()
 
     /** The last join queued for each membership; each waits for the one before. */
@@ -94,7 +97,7 @@ class GuestManager(
                 scope.launch {
                     val closed = moved.filter(nodes::dropCopy).firstOrNull() ?: return@launch
                     val notice = Notice.moved(closed, name)
-                    router.afterClear { this@GuestManager.notice.value = notice }
+                    show(notice)
                 }
             }
         }
@@ -413,7 +416,7 @@ class GuestManager(
                 store.update(membershipID) { it.nameTaken(inviteID) }
                 setPhase(inviteID, JoinPhase.NameTaken(taken))
                 Notice.nameTaken(taken, invite, screenShown = router.showsInvite(inviteID))?.let { notice ->
-                    router.afterClear { this@GuestManager.notice.value = notice }
+                    show(notice)
                 }
             }
             Claim.Step.Retry -> {
@@ -469,7 +472,7 @@ class GuestManager(
         // Gone for good with its screen closed, it says why once the screens have closed, as access ending does.
         if (invite != null && failure.phase is JoinPhase.Failed && !router.showsInvite(inviteID)) {
             val notice = Notice(error.title(invite.owner, invite.name), error.message(invite.owner, invite.name))
-            router.afterClear { this@GuestManager.notice.value = notice }
+            show(notice)
         }
     }
 
@@ -515,6 +518,16 @@ class GuestManager(
         }
     }
 
+    /** Shows [notice] once nothing covers the launcher, after any notice already showing, so two shares ending together are each said. */
+    private fun show(notice: Notice) {
+        router.afterClear { if (this.notice.value == null) this.notice.value = notice else waitingNotices.addLast(notice) }
+    }
+
+    /** Once the notice showing was answered, the next one waiting. */
+    fun showWaitingNotice() {
+        if (notice.value == null) waitingNotices.removeFirstOrNull()?.let(::show)
+    }
+
     // Access ending
 
     /** Checks with the app's connector, and takes the app away if it answers "not invited". */
@@ -558,7 +571,7 @@ class GuestManager(
             for (app in ended) registry.remove(app.id)
             collectOrphans()
             // The notice waits for the app and any sheet to close.
-            if (notice != null) router.afterClear { this@GuestManager.notice.value = notice }
+            if (notice != null) show(notice)
         }
     }
 

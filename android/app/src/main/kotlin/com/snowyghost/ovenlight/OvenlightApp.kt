@@ -1043,26 +1043,33 @@ private fun DialogLayer(model: AppModel) {
             )
         }
         shown != null -> {
-            val done = { model.guests.notice.value = null }
+            val done = {
+                model.guests.notice.value = null
+                model.guests.showWaitingNotice()
+            }
             CoversPage()
-            AlertDialog(
-                onDismissRequest = done,
-                title = { Text(shown.title) },
-                text = { DialogText(shown.message) },
-                confirmButton = {
-                    // A join waiting for another name brings its screen back to the name field.
-                    val invite = shown.invite
-                    if (invite != null) {
-                        TextButton(onClick = {
-                            done()
-                            router.present(RootSheet.Join(JoinRequest(Result.success(invite))))
-                        }) { Text(ConnectionCopy.chooseName) }
-                    } else {
-                        TextButton(onClick = done) { Text(stringResource(R.string.ok)) }
-                    }
-                },
-                dismissButton = shown.invite?.let { { TextButton(onClick = done) { Text(stringResource(R.string.not_now)) } } },
-            )
+            // A dialog of its own for each notice, which TalkBack says as it opens.
+            key(shown.id) {
+                AlertDialog(
+                    onDismissRequest = done,
+                    title = { Text(shown.title) },
+                    text = { DialogText(shown.message) },
+                    confirmButton = {
+                        // A join waiting for another name brings its screen back to the name field,
+                        // and a notice waiting shows once that closes.
+                        val invite = shown.invite
+                        if (invite != null) {
+                            TextButton(onClick = {
+                                router.present(RootSheet.Join(JoinRequest(Result.success(invite))))
+                                done()
+                            }) { Text(ConnectionCopy.chooseName) }
+                        } else {
+                            TextButton(onClick = done) { Text(stringResource(R.string.ok)) }
+                        }
+                    },
+                    dismissButton = shown.invite?.let { { TextButton(onClick = done) { Text(stringResource(R.string.not_now)) } } },
+                )
+            }
         }
         prompt != null -> {
             CoversPage()
