@@ -593,9 +593,18 @@ func (d *daemon) mailboxRound() bool {
 			box.last, box.indexed = now, names
 			if rb := r.rec.Rebuilding; rb != nil {
 				// The index dropped the copies and starters not landed since the ledger started
-				// over (see named): they go after the next, which finds them missing.
+				// over (see named): they go the next round, which finds them missing. They
+				// weren't built for, as a held one isn't (see hold), so they cost no pace.
 				r.cleared = true
-				r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool { return !t.revocation() && !rb.Slots[t.key] })
+				r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool {
+					if t.revocation() || rb.Slots[t.key] {
+						return false
+					}
+					if t.job != nil {
+						t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
+					}
+					return true
+				})
 			}
 		}
 	}
