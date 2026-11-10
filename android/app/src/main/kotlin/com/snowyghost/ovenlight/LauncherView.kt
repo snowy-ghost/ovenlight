@@ -431,9 +431,10 @@ private fun TailnetStatusPill(state: NodeState, lockedOut: Boolean, phoneOffline
     // A message takes the lines it needs.
     val block = Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh)
     val text = MaterialTheme.typography.labelLarge
-    // TalkBack reads it out as it comes and changes, as it does a sharing error.
+    // A failure is said as it shows, as a sharing error is. Connecting, offline and locked out stay
+    // quiet, as on the iPhone.
     AnimatedContent(
-        shown, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
+        shown, Modifier.semantics { if (state is NodeState.Failed) liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
     ) { current ->
         when (current) {
             null -> Unit

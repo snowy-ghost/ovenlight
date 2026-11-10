@@ -387,7 +387,8 @@ class LauncherViewTests {
     fun testStatusPillConnecting() {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting))
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertIsDisplayed()
-        assertAnnounced(ConnectionCopy.connecting)
+        // As on the iPhone, connecting stays quiet.
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
     }
 
     /** With no network, the owner's node can't come up: the pill says the phone is offline, without a spinner. */
@@ -396,7 +397,7 @@ class LauncherViewTests {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting, phoneOffline = true))
         composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
-        assertAnnounced(ConnectionCopy.offline)
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
     }
 
     @Test
