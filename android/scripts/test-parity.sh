@@ -42,6 +42,7 @@ testABindingReadWithoutItsDefaultsIsKeptAndPutsNothing # iPhone only: UserDefaul
 testABindingWhoseDefaultsWereLostIsTrustedAgainInFront # iPhone only: the binding's defaults flag beside its Keychain item, and Android's binding is one sealed file with no flag to lose
 testABindingThatWontReadNowIsKeptAndClaimsNothing # iPhone only: the Keychain's status split, which Android's sealed binding file covers in testARecordThatWontOpenSendsNothing's binding phase
 testAKeychainReadThatFailsLeavesTheRemovalOwed # iPhone only: a Keychain key names no host, so a later sweep finds the connector to tell from the hosts remembered beside the keys, and Android's keys file keeps each key's host with it
+testTheBindingIsKeptInTheAppsOwnKeychainGroup # iPhone only: the notification extension shares a Keychain group with the app, and Android has no extension process, its binding a sealed file in the app's own noBackupFilesDir
 testACertificateForTheHostOnly                  # iPhone only: Android's copy needs no certificate, since shouldInterceptRequest serves it
 testTheKeychainServesIt                         # iPhone only, as above
 testEachIdentityWithTheCertificateItServes      # iPhone only, as above

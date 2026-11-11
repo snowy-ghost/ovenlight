@@ -2038,6 +2038,14 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(relay.requests.dropFirst(before).map(\.path), ["/v1/phone/claim"])
     }
 
+    /// The binding's secret stays in the app's own Keychain group: the notification extension,
+    /// which holds only the keys' group, never needs it.
+    func testTheBindingIsKeptInTheAppsOwnKeychainGroup() throws {
+        let group = try XCTUnwrap(PushKeys.bindingItem[kSecAttrAccessGroup as String] as? String)
+        XCTAssertEqual(group, try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String) + "com.snowyghost.ovenlight")
+        XCTAssertNotEqual(group, PushKeys.accessGroup)
+    }
+
     /// Defaults that read empty, as at a launch prewarmed before the first unlock, are no
     /// sign of a new install: the binding stays, and goes untrusted, and no step reaches the
     /// relay, which would otherwise take a set with no app in it.
