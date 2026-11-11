@@ -1311,7 +1311,7 @@ class WebViewPoolTests {
         // The pill's one-time tip would keep the chrome out, with no handle to tap.
         PreferencesStore(context).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
         composeRule.setContent {
-            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null) }
+            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, explained = false) }
         }
         // The chrome is tucked away: the handle, tapped, brings the pill and its label out.
         composeRule.onNodeWithContentDescription("Show app menu", substring = true).performClick()
@@ -1460,6 +1460,36 @@ class WebViewPoolTests {
         appIsUp.set(true)
         waitFor("the live app, as the same look finds it") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         assertEquals(1, liveLoads.get())
+    }
+
+    /**
+     * Android only: a cookie an app's page sets is on disk once Ovenlight leaves, and once its
+     * page goes, rather than on WebView's own delay, so a sign-in outlives the process ending
+     * just after it.
+     */
+    @Test
+    fun testAPagesCookiesAreOnDiskOnceOvenlightLeavesOrThePageGoes() {
+        val app = recipes()
+        fun setCookie(): String {
+            val page = open(app) { live() }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            val name = "signin${UUID.randomUUID().toString().replace("-", "")}"
+            evaluate(page.view, "document.cookie = '$name=1; Max-Age=3600; Secure'")
+            assertTrue("the page's cookie is set", evaluate(page.view, "document.cookie").orEmpty().contains(name))
+            return name
+        }
+        fun onDisk(name: String) = File(context.dataDir, "app_webview").walk()
+            .filter { it.isFile && it.name.startsWith("Cookies") }
+            .any { it.readBytes().toString(Charsets.ISO_8859_1).contains(name) }
+
+        val left = setCookie()
+        // As MainActivity.onStop does.
+        onMain { pool.flushCookies() }
+        assertTrue("the cookie was on disk once Ovenlight left", onDisk(left))
+
+        val dropped = setCookie()
+        onMain { pool.discard(app.id) }
+        assertTrue("the cookie was on disk once its page went", onDisk(dropped))
     }
 
     /**
