@@ -19,7 +19,7 @@ change: Add one rule to grants: tag:ovenlight-guest-notes may reach only tag:ove
  		{"src": ["group:eng"], "dst": ["tag:server"], "ip": ["*"]},
  		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]}, // everyone reaches their own devices
  		{"src": ["tag:server"], "dst": ["tag:server"], "ip": ["tcp:5432"]},
-+		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
++		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 +		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]},
 +		// Ovenlight: guests invited to coach reach only its node, on port 443.
 +		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},
@@ -43,7 +43,7 @@ change: Add one rule to grants: tag:ovenlight-guest-notes may reach only tag:ove
 		{"src": ["group:eng"], "dst": ["tag:server"], "ip": ["*"]},
 		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]}, // everyone reaches their own devices
 		{"src": ["tag:server"], "dst": ["tag:server"], "ip": ["tcp:5432"]},
-		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
+		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]},
 		// Ovenlight: guests invited to coach reach only its node, on port 443.
 		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},

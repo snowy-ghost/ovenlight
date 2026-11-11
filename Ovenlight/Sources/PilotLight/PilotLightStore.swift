@@ -755,9 +755,22 @@ struct PilotLightStatus: Decodable, Equatable {
         var tooLarge: Bool
 
         struct Wait: Decodable, Equatable {
+            /// The longest wait the connector counts (`maxWait`, connector/pilot_counts.go): a
+            /// longer one reads as it, and one below none as none.
+            static let maxSeconds = 8 * 24 * 60 * 60
+
             var name: String
             var seconds: Int
             var at: Date?
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                name = try c.decode(String.self, forKey: .name)
+                seconds = min(max(try c.decode(Int.self, forKey: .seconds), 0), Self.maxSeconds)
+                at = try c.decodeIfPresent(Date.self, forKey: .at)
+            }
+
+            private enum CodingKeys: String, CodingKey { case name, seconds, at }
         }
 
         init(from decoder: Decoder) throws {
@@ -1019,7 +1032,7 @@ struct PilotLightView: View {
                 // show its own. Those push Safari under this page's Back, a second way out whose
                 // Close shuts the whole sheet. These open in a sheet, as Settings opens the
                 // privacy policy.
-                Text(LocalizedStringKey(Self.policies))
+                Text(LocalizedStringKey("Renews until you cancel in Settings. " + Self.policies))
                     .font(.footnote)
                     .foregroundStyle(Color.secondaryText)
                     .multilineTextAlignment(.center)
@@ -1413,10 +1426,11 @@ struct PilotLightPitch: View {
             Text("When your computer sleeps, Pilot Light stays lit.")
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 12) {
                 Label("While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.", systemImage: "moon.zzz")
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
-                Label("Ovenlight can notify you and the people you share an app with when your computer asks it to.", systemImage: "app.badge")
+                Label("Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
                 Label("Keeps Ovenlight open source.", systemImage: "heart")
             }

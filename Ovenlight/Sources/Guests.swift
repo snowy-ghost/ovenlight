@@ -2,7 +2,8 @@ import Foundation
 import os
 import TailscaleKit
 
-/// Why joining someone's app didn't work. Every message is neutral: guests see them.
+/// Why joining someone's app didn't work. Guests see them, so every message is neutral but
+/// `lockedOut`'s, which names the Tailnet Lock that keeps the owner's network shut to this iPhone.
 enum JoinError: Error, Equatable {
     /// The control server refused the key because it was used before.
     case keyUsed
@@ -16,6 +17,9 @@ enum JoinError: Error, Equatable {
     case someoneElses
     /// Couldn't reach the owner's network or app in time. The invite is kept to retry.
     case network
+    /// As `network`, on a node Tailnet Lock keeps out (`TailnetStatus.isLockedOut`): only the
+    /// owner signing it lets it in. The invite is kept to retry.
+    case lockedOut
     case canceled
     /// The invite is for one of this iPhone's own apps.
     case ownApp
@@ -54,7 +58,7 @@ enum JoinError: Error, Equatable {
     }
 
     /// Kept for Try Again: nothing says the invite itself is bad.
-    var isRetryable: Bool { self == .network }
+    var isRetryable: Bool { self == .network || self == .lockedOut }
     /// Whether the invite waits to be joined again, rather than going with the failure.
     var keepsInvite: Bool { isRetryable || self == .stuck }
 
@@ -62,6 +66,11 @@ enum JoinError: Error, Equatable {
     /// last place is taken, so a refused, used or expired one means the group is full or ended.
     func registering(group: Bool) -> JoinError {
         group && [.keyRefused, .expired, .keyUsed].contains(self) ? .groupFull : self
+    }
+
+    /// As joining fails on a node that runs and that Tailnet Lock may keep out.
+    func onNode(lockedOut: Bool) -> JoinError {
+        self == .network && lockedOut ? .lockedOut : self
     }
 
     func title(owner: String, app: String) -> String {
@@ -73,6 +82,7 @@ enum JoinError: Error, Equatable {
         case .usedOnAnotherDevice: "This Invite Was Used on Another Phone"
         case .someoneElses: "This Invite Is for Someone Else"
         case .network: "Can’t Reach \(owner)’s \(app)"
+        case .lockedOut: "\(owner) Needs to Sign This \(ConnectionCopy.device)"
         case .stuck: "Can’t Finish Joining \(owner)’s \(app)"
         case .canceled: "Joining Canceled"
         case .ownApp: "\(app) Is Already Yours"
@@ -88,6 +98,7 @@ enum JoinError: Error, Equatable {
         case .keyRefused, .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
         case .someoneElses: "This \(ConnectionCopy.device) already joined \(owner)’s apps under another name. Ask \(owner) to invite that name instead."
         case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment."
+        case .lockedOut: ConnectionCopy.signThis(owner: owner)
         case .canceled: "Nothing was added to Ovenlight."
         case .ownApp: "This invite is for one of your own apps. Open it from your apps instead."
         case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight added nothing. Ask \(owner) for a new one."
@@ -325,6 +336,8 @@ final class GuestManager: ObservableObject {
     /// Invites being accepted this session, by invite ID.
     @Published private(set) var phases: [String: JoinPhase] = [:]
     @Published var notice: GuestNotice?
+    /// Notices that came while another showed, in the order they came.
+    private var waitingNotices: [GuestNotice] = []
     /// Invites whose join screen shows, which says itself why a join failed.
     var shownJoins: Set<String> = []
     /// Where starter copies come from: tests serve their own.
@@ -373,7 +386,7 @@ final class GuestManager: ObservableObject {
             }
             guard let closed else { return }
             let notice = GuestNotice.moved(owner: closed.sharedBy ?? "Its owner", to: name, app: closed.name)
-            router?.afterClear { self.notice = notice }
+            show(notice)
         }
         // The connector can't say "not invited" through a path that's gone: the owner
         // stopped sharing an app with a guest who keeps another (see `GuestProbe.absentHosts`).
@@ -730,7 +743,7 @@ final class GuestManager: ObservableObject {
             }
             phases[inviteID] = .nameTaken(taken)
             if let notice = GuestNotice.nameTaken(taken, invite: invite, screenShown: shownJoins.contains(inviteID)) {
-                router?.afterClear { self.notice = notice }
+                show(notice)
             }
         case .retry:
             await openStarter(inviteID, in: membershipID, status: await node.currentStatus())
@@ -804,6 +817,8 @@ final class GuestManager: ObservableObject {
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
+        // Offline, being online is the first thing to fix.
+        let error = NetworkPath.shared.isSatisfied ? error.onNode(lockedOut: node.isLockedOut) : error
         log.notice("invite \(inviteID, privacy: .private(mask: .hash)) failed: \(String(describing: error), privacy: .public)")
         // An invite for an app already here that couldn't be claimed again (an old link)
         // still leaves the app; say so rather than fail.
@@ -823,7 +838,7 @@ final class GuestManager: ObservableObject {
         if let starter { await registry?.remove(starter.id) }
         // Its row in the launcher goes with it, so with its screen closed, a notice says why.
         if existing == nil, let invite, let notice = GuestNotice.joinFailed(error, invite: invite, screenShown: shownJoins.contains(inviteID)) {
-            router?.afterClear { self.notice = notice }
+            show(notice)
         }
         await collectOrphans()
     }
@@ -872,6 +887,20 @@ final class GuestManager: ObservableObject {
         }
     }
 
+    /// Shows `notice` once nothing covers the launcher, after any notice already showing, so
+    /// two shares ending together are each said.
+    private func show(_ notice: GuestNotice) {
+        router?.afterClear { [self] in
+            if self.notice == nil { self.notice = notice } else { waitingNotices.append(notice) }
+        }
+    }
+
+    /// Once the notice showing was answered, the next one waiting.
+    func showWaitingNotice() {
+        guard notice == nil, !waitingNotices.isEmpty else { return }
+        show(waitingNotices.removeFirst())
+    }
+
     // MARK: Access ending
 
     /// Checks with the app's connector, and takes the app away if it answers "not invited".
@@ -909,7 +938,7 @@ final class GuestManager: ObservableObject {
             for app in apps { await registry?.remove(app.id) }
             await collectOrphans()
             // An alert can't present over the app's cover or a sheet.
-            if let notice { router?.afterClear { self.notice = notice } }
+            if let notice { show(notice) }
         }
     }
 

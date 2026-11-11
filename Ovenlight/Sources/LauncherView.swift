@@ -20,13 +20,21 @@ struct LauncherView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// Whether the launcher says its status changes: not under the lock, an open app, which says
+    /// its own, or a sheet, which covers it as Android's screens do.
+    static func statusSaid(locked: Bool, openApp: WebApp?, sheet: RootSheet?) -> Bool {
+        !locked && openApp == nil && sheet == nil
+    }
+
     var body: some View {
         let welcome = registry.apps.isEmpty && !node.ownerEnabled && GuestManager.shared.shownMemberships.isEmpty
+        let shown = Self.statusSaid(locked: lock.isLocked, openApp: router.openApp, sheet: router.sheet)
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
                 // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, offline: !network.isSatisfied) {
+                TailnetStatusPill(state: node.ownerEnabled || node.state.isStuck ? node.state : .idle, lockedOut: node.owner.isLockedOut,
+                                  offline: !network.isSatisfied, shown: shown) {
                     Task { await node.owner.restart() }
                 }
             } menuItems: {
@@ -37,7 +45,7 @@ struct LauncherView: View {
             if welcome {
                 LauncherWelcome { router.present(.join(JoinRequest())) }
             } else {
-            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, isEditing: $isEditing,
+            HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, lockedOut: node.owner.isLockedOut, isEditing: $isEditing,
                            isOffline: { node.isOffline($0) },
                            copyMade: { node.copyMade(of: $0) },
                            open: { router.open($0) },
@@ -53,7 +61,7 @@ struct LauncherView: View {
                 VStack(spacing: 0) {
                     TailnetBanner(state: node.ownerEnabled ? node.state : .idle, signedInBefore: node.owner.magicDNSSuffixSeen != nil,
                                   connect: { router.present(.login($0)) }, approve: { router.present(.approve) })
-                    PendingInvitesBanner { router.present(.join(JoinRequest(invite: .success($0)))) }
+                    PendingInvitesBanner(shown: shown) { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
                     if node.ownerEnabled { PilotLightCard() }
                 }
@@ -224,7 +232,6 @@ struct TailnetBanner: View {
                     }
                     Text(copy.message)
                         .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Button { connect(url) } label: {
                         Text(copy.button)
@@ -275,7 +282,6 @@ struct OwnerApprovalPrompt: View {
             Text("Your Tailscale network asks you to approve each new device once. On the Machines page, find \(name), open its ••• menu and choose Approve. Ovenlight connects as soon as you do.")
                 .accessibilityLabel("Your Tailscale network asks you to approve each new device once. On the Machines page, find \(node.deviceName), open its three-dot menu and choose Approve. Ovenlight connects as soon as you do.")
                 .font(.subheadline)
-                .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: approve) {
                 Text("Open Machines Page")
@@ -678,7 +684,7 @@ struct AddAppView: View {
                     .ovenlightRows()
                 } else {
                     Section {
-                        Text(AppAddress.signInFirst)
+                        Text(AppAddress.beforeConnected(ownerEnabled: node.ownerEnabled, state: node.state))
                         if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {
@@ -744,7 +750,7 @@ struct SettingsView: View {
                     if typeSize.isAccessibilitySize {
                         lockAfterPicker.pickerStyle(.navigationLink)
                     } else {
-                        lockAfterPicker
+                        lockAfterMenu
                     }
                 } footer: {
                     FormFooter {
@@ -860,26 +866,61 @@ struct SettingsView: View {
 
     private var lockAfterPicker: some View {
         Picker(selection: Binding(get: { lockAfterSeconds }, set: { seconds in Task { await lock.setLockAfter(seconds) } })) {
-            Text("Immediately").tag(0)
-            Text("After 1 Minute").tag(60)
-            Text("After 5 Minutes").tag(300)
-            Text("After 15 Minutes").tag(900)
-            Text("Off").tag(LockManager.off)
+            ForEach(Self.lockAfterChoices, id: \.seconds) { Text($0.name).tag($0.seconds) }
         } label: {
-            Label { Text("Require \(lock.biometry.name)") } icon: {
-                SettingsSymbol(systemName: lock.biometry.symbol, color: .green)
-            }
+            lockAfterLabel
         }
     }
+
+    /// The picker in a menu of the row's own: a menu picker draws its value in the system's
+    /// secondary label, under 4.5:1 on the light rows, whatever color it's given.
+    private var lockAfterMenu: some View {
+        Menu {
+            lockAfterPicker.pickerStyle(.inline)
+        } label: {
+            LabeledContent {
+                HStack(spacing: 4) {
+                    Text(lockAfterName)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.medium))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(Color.secondaryText)
+            } label: {
+                lockAfterLabel
+            }
+        }
+        // A menu tints its label with the accent; the rows' labels are the primary color.
+        .tint(.primary)
+        // Named as the picker was, its choice the value: a menu reads its whole label as its name.
+        .accessibilityLabel(Text("Require \(lock.biometry.name)"))
+        .accessibilityValue(Text(lockAfterName))
+    }
+
+    private var lockAfterName: String {
+        Self.lockAfterChoices.first { $0.seconds == lockAfterSeconds }?.name ?? ""
+    }
+
+    private var lockAfterLabel: some View {
+        Label { Text("Require \(lock.biometry.name)") } icon: {
+            SettingsSymbol(systemName: lock.biometry.symbol, color: .green)
+        }
+    }
+
+    private static let lockAfterChoices: [(name: String, seconds: Int)] = [
+        ("Immediately", 0), ("After 1 Minute", 60), ("After 5 Minutes", 300), ("After 15 Minutes", 900), ("Off", LockManager.off),
+    ]
 
     /// Sign Out shows while an account is signed in, node up or not, Stop Using My Own Computers before one.
     private var signedIn: Bool { !node.ownerHasNoAccount }
 
-    private var computersSummary: String {
-        if node.state == .ready, let account = node.status?.account {
+    private var computersSummary: String { Self.computersSummary(node.owner) }
+
+    /// Your Computers' line: who it's connected as, once it is, or the node's summary.
+    static func computersSummary(_ node: MembershipNode) -> String {
+        if node.state == .ready, !node.isLockedOut, let account = node.status?.account {
             return "Connected as \(account.displayName.isEmpty ? account.loginName : account.displayName)"
         }
-        return node.state.summary
+        return node.summary
     }
 
     /// Sign Out and Stop Using My Own Computers, one action (see `NodeManager.disableOwner`).
@@ -897,7 +938,7 @@ struct AdvancedSettingsView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Status", value: node.state.summary)
+                LabeledContent("Status", value: node.summary)
                 if let account = node.status?.account {
                     LabeledContent("Tailscale Account", value: account.loginName)
                 }

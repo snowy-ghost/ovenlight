@@ -19,21 +19,22 @@ class GuestCopyTests {
             ConnectionCopy.feedbackTooMany, ConnectionCopy.feedbackNetwork, ConnectionCopy.feedbackOffline,
             ConnectionCopy.reportProblem, ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveTitle("Riley"),
             ConnectionCopy.leaveDetail("Riley"), ConnectionCopy.removeSharedDetail("Riley"),
-            AppAddress.signInFirst, AppAddress.notYourComputer,
+            AppAddress.signInFirst, AppAddress.stillConnecting, AppAddress.notYourComputer,
             ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart, ConnectionCopy.stuck,
             ConnectionCopy.connecting(to = "Echo"), ConnectionCopy.cantReach("Echo"),
             ConnectionCopy.cantReachDetail(owner = null), ConnectionCopy.cantReachDetail(owner = "Riley"),
             ConnectionCopy.signIn(toOpen = "Echo"), ConnectionCopy.pageFailed, ConnectionCopy.offline, ConnectionCopy.offlineDetail,
             ConnectionCopy.notConnected, ConnectionCopy.notResponding("Echo", owner = "Riley"), ConnectionCopy.notResponding("Echo", owner = null),
-            NodeState.Starting.summary, NodeMachine.next(NodeState.Ready, NodeEvent.Backend("Stopped", null)).summary,
+            NodeState.Starting.summary(lockedOut = false), NodeMachine.next(NodeState.Ready, NodeEvent.Backend("Stopped", null)).summary(lockedOut = false),
             LauncherWelcome.title, LauncherWelcome.message, LauncherWelcome.noInvite, LauncherWelcome.share,
         )
         val report = MailDraft.problemReport(
-            appName = "Echo", host = "echo.example.com", sharedBy = "Riley", connection = NodeState.Ready.summary,
+            appName = "Echo", host = "echo.example.com", sharedBy = "Riley", connection = NodeState.Ready.summary(lockedOut = false),
             version = "1.0 (3)", android = "16", webView = "145.0.7632.218", model = "Google Pixel 9",
         )
         copy += listOf(report.subject, report.body)
-        copy += JoinError.entries.flatMap { listOf(it.title(owner = "Riley", app = "Echo"), it.message(owner = "Riley", app = "Echo")) }
+        // All but LockedOut, whose words name the Tailnet Lock that keeps the phone out (testAJoinOnALockedOutNodeSaysWhoMustSignIt).
+        copy += (JoinError.entries - JoinError.LockedOut).flatMap { listOf(it.title(owner = "Riley", app = "Echo"), it.message(owner = "Riley", app = "Echo")) }
         for (text in copy) CopyRules.assertNeutral(text)
     }
 

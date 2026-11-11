@@ -872,8 +872,9 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
-    /// A request to the relay's /v1/phone routes: its status and the seq its answer carries.
-    /// Nil when the relay couldn't be reached.
+    /// A request to the relay's /v1/phone routes: its status and the seq its answer carries,
+    /// taken only as the relay takes one, a whole number from 0 through 2^53 - 1, so the next
+    /// seq can't overflow. Nil when the relay couldn't be reached.
     private func relay(_ method: String, path: String = "v1/phone", _ fields: [String: Any], session: URLSession) async -> (Int, Int?)? {
         guard let url = URL(string: path, relativeTo: PilotLightRelay.url) else { return nil }
         var request = URLRequest(url: url)
@@ -882,7 +883,8 @@ final class PushRegistration: NSObject, ObservableObject {
         request.httpBody = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
         guard let (data, response) = try? await session.cappedData(for: request, within: .seconds(10)),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
-        return (status, ((try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any])?["seq"] as? Int)
+        let seq = ((try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any])?["seq"] as? Int
+        return (status, seq.flatMap { (0...(1 << 53) - 1).contains($0) ? $0 : nil })
     }
 
     enum Outcome: Equatable {

@@ -36,9 +36,9 @@ extension OvenlightManifest {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
-        slug = try c.decodeIfPresent(String.self, forKey: .slug)
+        slug = WebApp.keptSlug(try c.decodeIfPresent(String.self, forKey: .slug))
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
-        themeColor = try c.decodeIfPresent(String.self, forKey: .themeColor)
+        themeColor = WebApp.keptThemeColor(try c.decodeIfPresent(String.self, forKey: .themeColor))
         shareTarget = try c.decodeIfPresent(ShareTarget.self, forKey: .shareTarget)
         version = try c.decode(Int.self, forKey: .version)
         readShareTarget = c.contains(.shareTarget)

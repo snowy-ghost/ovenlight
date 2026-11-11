@@ -7,7 +7,7 @@ change: Add one rule to grants: tag:ovenlight-guest-coach may reach only tag:ove
 +++ proposed policy
 @@ -1,9 +1,19 @@
  {
-+	// Ovenlight: tags for shared app nodes and the guests invited to them (ovenlight setup-sharing).
++	// Ovenlight: tags for shared app nodes and the guests invited to them.
 +	"tagOwners": {
 +		"tag:ovenlight-app-coach": ["autogroup:admin"],
 +		"tag:ovenlight-guest-coach": ["autogroup:admin"],
@@ -19,7 +19,7 @@ change: Add one rule to grants: tag:ovenlight-guest-coach may reach only tag:ove
  	"grants": [
  		{"src": ["group:a"], "dst": ["tag:x"], "ip": ["*"]},
  		{"src": ["group:b"], "dst": ["tag:y"], "ip": ["443"]},
-+		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
++		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 +		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]},
 +		// Ovenlight: guests invited to coach reach only its node, on port 443.
 +		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},
@@ -27,7 +27,7 @@ change: Add one rule to grants: tag:ovenlight-guest-coach may reach only tag:ove
  }
 == proposed
 {
-	// Ovenlight: tags for shared app nodes and the guests invited to them (ovenlight setup-sharing).
+	// Ovenlight: tags for shared app nodes and the guests invited to them.
 	"tagOwners": {
 		"tag:ovenlight-app-coach": ["autogroup:admin"],
 		"tag:ovenlight-guest-coach": ["autogroup:admin"],
@@ -39,7 +39,7 @@ change: Add one rule to grants: tag:ovenlight-guest-coach may reach only tag:ove
 	"grants": [
 		{"src": ["group:a"], "dst": ["tag:x"], "ip": ["*"]},
 		{"src": ["group:b"], "dst": ["tag:y"], "ip": ["443"]},
-		// Ovenlight: you reach your shared app nodes, and their admin port 8443 (ovenlight setup-sharing).
+		// Ovenlight: you reach your shared app nodes, and their admin port 8443.
 		{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]},
 		// Ovenlight: guests invited to coach reach only its node, on port 443.
 		{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},

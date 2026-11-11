@@ -40,4 +40,11 @@ extension Data {
         }
         return self
     }
+
+    /// Whether these bytes are JSON from outside the app that JSONSerialization can write
+    /// again: it reads -1e999 as negative infinity, which its writer refuses by raising an
+    /// exception no `try` catches. What the app keeps to write again must pass this first.
+    var isWritableJSON: Bool {
+        (try? JSONSerialization.jsonObject(with: shallowJSON())).map(JSONSerialization.isValidJSONObject) ?? false
+    }
 }

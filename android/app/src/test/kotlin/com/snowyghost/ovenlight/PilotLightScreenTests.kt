@@ -257,6 +257,18 @@ class PilotLightScreenTests {
         composeRule.runOnIdle { assertEquals(1, retried) }
     }
 
+    /** Android only: a restore that meets the plans' own problem says it once, under Restore purchases, with Try again still there. */
+    @Test
+    fun testARestoreThatMeetsThePlansProblemSaysItOnce() {
+        composeRule.setContent {
+            PilotLightScreen(PilotLightScreenState(plansProblem = BillingProblem.Offline, restore = { it(BillingProblem.Offline.message) }), onBack = {})
+        }
+        composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().performClick()
+        composeRule.onAllNodesWithText(BillingProblem.Offline.message).assertCountEquals(1)
+        composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasText(BillingProblem.Offline.message)).assertExists()
+        assertShows("Try again")
+    }
+
     /** A Restore purchases they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
     @Test
     fun testARestoreTheyTappedSaysWhatPlayFound() {

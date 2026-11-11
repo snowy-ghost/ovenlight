@@ -229,6 +229,8 @@ fun HomeScreenGrid(
     apps: List<WebApp>,
     /** Set up for the owner's own computers: the empty grid invites their apps. A guest's stays blank while the first invite joins. */
     ownerEnabled: Boolean,
+    /** Tailnet Lock keeps the owner's node out ([TailnetStatus.isLockedOut]), so no app of theirs can show. */
+    lockedOut: Boolean,
     icon: (WebApp) -> Bitmap?,
     iconRevisions: Map<UUID, Int>,
     /** Apps whose computer is offline. */
@@ -490,7 +492,7 @@ fun HomeScreenGrid(
                 // Its text starts where the slot's icon does.
                 if (ownerEnabled && apps.none { !it.isShared }) {
                     val inset = layout.sideMargin + (layout.columnWidth - layout.iconSize) / 2
-                    EmptyGridFooter(openLink, Modifier.padding(horizontal = inset.dp).padding(bottom = HomeGridLayout.rowGap.dp))
+                    EmptyGridFooter(lockedOut, openLink, Modifier.padding(horizontal = inset.dp).padding(bottom = HomeGridLayout.rowGap.dp))
                 }
             }
         }
@@ -625,7 +627,7 @@ fun AppIconView(app: WebApp, image: Bitmap?, size: Dp, modifier: Modifier = Modi
 
 /** A web manifest's theme color (`#RGB` or `#RRGGBB`), or null for anything else, as iOS reads it. */
 fun themeColor(hex: String?): Color? {
-    if (hex == null || hex.length > 16) return null
+    if (hex == null || hex.length > WebApp.MAX_THEME_COLOR) return null
     var text = hex.trimmingWhitespace()
     if (text.startsWith("#")) text = text.drop(1)
     if (text.length == 3) text = text.map { "$it$it" }.joinToString("")
@@ -683,9 +685,13 @@ private fun EmptyHomeSlot(size: Dp, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
-/** Under the empty slot, or apps someone shared: where the owner's apps come from, with the connector linked. */
+/** Under the empty slot, or apps someone shared: where the owner's apps come from, with the connector linked, or what keeps them out. */
 @Composable
-private fun EmptyGridFooter(openLink: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyGridFooter(lockedOut: Boolean, openLink: (String) -> Unit, modifier: Modifier = Modifier) {
+    if (lockedOut) {
+        Text(ConnectionCopy.lockedOutDetail, style = MaterialTheme.typography.bodySmall, color = labelColor, modifier = modifier.fillMaxWidth())
+        return
+    }
     val link = stringResource(R.string.launcher_connector)
     val text = stringResource(R.string.launcher_empty_footer, link)
     // Underlined, in the text's own color: on the light the ember measures 4.3:1 at worst, and 1.5:1 in the dark.

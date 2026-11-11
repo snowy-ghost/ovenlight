@@ -270,25 +270,30 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Root(model: AppModel, onUnlock: () -> Unit) {
-    val lock = model.lock
     OvenlightTheme {
-        val locked by lock.isLocked.collectAsState()
         val state by WebViewSetup.state.collectAsState()
         val context = LocalContext.current
-        // While locked, nothing is in the activity's window, so neither TalkBack nor a keyboard
-        // can reach what's behind the lock. What it held, text typed in a field among it, comes back.
-        val saved = rememberSaveableStateHolder()
-        if (!locked) {
-            saved.SaveableStateProvider("root") {
-                when (val s = state) {
-                    is WebViewSetup.State.NeedsUpdate -> WebViewUpdateScreen(s) { MailDraft.contactUs(context, model.nodes) }
-                    WebViewSetup.State.Ready -> RootView(model)
-                    WebViewSetup.State.Starting -> Unit
-                }
+        LockGate(model.lock, onUnlock) {
+            when (val s = state) {
+                is WebViewSetup.State.NeedsUpdate -> WebViewUpdateScreen(s) { MailDraft.contactUs(context, model.nodes) }
+                WebViewSetup.State.Ready -> RootView(model)
+                WebViewSetup.State.Starting -> Unit
             }
         }
-        LockWindow(lock, locked, onUnlock)
     }
+}
+
+/**
+ * [content] under the lock. While locked, nothing is in the activity's window, so neither
+ * TalkBack nor a keyboard can reach what's behind the lock. What it held, text typed in a field
+ * among it, comes back.
+ */
+@Composable
+internal fun LockGate(lock: LockManager, onUnlock: () -> Unit, content: @Composable () -> Unit) {
+    val locked by lock.isLocked.collectAsState()
+    val saved = rememberSaveableStateHolder()
+    if (!locked) saved.SaveableStateProvider("root", content)
+    LockWindow(lock, locked, onUnlock)
 }
 
 /**

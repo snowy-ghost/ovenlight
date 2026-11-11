@@ -218,6 +218,27 @@ final class CopyStoreTests: XCTestCase {
         }
     }
 
+    /// JSONSerialization reads -1e999 as negative infinity, which its writer refuses with an
+    /// exception no `try` catches. A manifest holding a number no double holds, or one JSON
+    /// doesn't have, is refused as it comes, keeping the copy before it, and one already on
+    /// disk opens as no copy, leaving its bodies.
+    func testACopyHoldingANumberNoDoubleHoldsIsRefused() throws {
+        let store = temporaryStore(self)
+        let body = Data(recipeBox[0].body.utf8)
+        for number in ["-1e999", "1e999", "NaN", "-Infinity"] {
+            let raw = Data((#"{"version":1,"made":"2026-10-11T14:02:07Z","whoami":{"userId":"guest:p-sam","n":\#(number)},"#
+                + #""entries":[{"path":"/","status":200,"headers":{},"body":"\#(sha(body))","size":\#(body.count)}]}"#).utf8)
+            let id = try saveCopy([recipeBox[0]], in: store)
+            XCTAssertThrowsError(try store.commit(manifest: raw, fetched: .now, for: id), number)
+            XCTAssertNotNil(store.copy(for: id), "the copy before it, \(number)")
+            try (Data(#"{"fetched":"\#(ISO8601DateFormatter().string(from: .now))","manifest":"#.utf8) + raw + Data("}".utf8))
+                .write(to: store.directory(for: id).appendingPathComponent("copy.json"))
+            XCTAssertNil(store.copy(for: id), number)
+            store.collect(id)
+            XCTAssertTrue(store.hasBody(sha(body), in: id), number)
+        }
+    }
+
     /// Tiles draw from the stamp on the main thread, so it reads none of a copy's entries,
     /// and a copy too old to show goes as warming finds it.
     func testStampReadsOnlyTheDates() throws {

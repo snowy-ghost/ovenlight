@@ -97,7 +97,16 @@ data class PilotLightStatus(
         val tooLarge: Boolean = false,
     ) {
         @Serializable
-        data class Wait(val name: String, val seconds: Int)
+        data class Wait(val name: String, val seconds: Int) {
+            companion object {
+                /** The longest wait the connector counts (`maxWait`, connector/pilot_counts.go): a longer one reads as it, as on the iPhone. */
+                const val MAX_SECONDS = 8 * 24 * 60 * 60
+
+                val decoder = ObjectDecoder("PilotLightWait") { fields ->
+                    Wait(fields.requiredString("name"), fields.requiredInt("seconds").coerceIn(0L, MAX_SECONDS.toLong()).toInt())
+                }
+            }
+        }
 
         /** Whether Pilot Light would have helped: what the card and the screen speak of. */
         val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0 || old > 0
@@ -138,7 +147,7 @@ data class PilotLightStatus(
                 slug = fields.string("slug") ?: throw kotlinx.serialization.SerializationException("slug"),
                 refused = count("refused"),
                 phoneLimit = count("phoneLimit"),
-                waits = fields["waits"]?.let { runCatching { EachDecoded.decode(it, AppCounts.Wait.serializer()).elements }.getOrNull() }.orEmpty(),
+                waits = fields["waits"]?.let { runCatching { EachDecoded.decode(it, AppCounts.Wait.decoder).elements }.getOrNull() }.orEmpty(),
                 missing = count("missing"),
                 old = count("old"),
                 copiesOff = count("copiesOff"),
@@ -1274,7 +1283,7 @@ object PilotLightCopy {
     val pitch = listOf(
         "While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.",
         "Hear when your computer can’t be reached.",
-        "Ovenlight can notify you and the people you share an app with when your computer asks it to.",
+        "Ovenlight can notify you and the people you share an app with when your computer asks it to, up to 15 phones for each computer.",
         "Sealed on your computer, so nobody in between can read them.",
         "Keeps Ovenlight open source.",
     )

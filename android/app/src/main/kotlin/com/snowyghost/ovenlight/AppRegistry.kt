@@ -162,7 +162,7 @@ class AppRegistry(
             DownloadShelf.drop(listed.id)
             val saved = update(listed.id) {
                 it.copy(
-                    name = if (it.hasDefaultName) name else it.name, manifestName = name, slug = slug, starterExpires = null, starterInvite = null,
+                    name = if (it.hasDefaultName) name else it.name, manifestName = name, slug = WebApp.keptSlug(slug), starterExpires = null, starterInvite = null,
                     dataStoreID = UUID.randomUUID(),
                 )
             }
@@ -170,7 +170,7 @@ class AppRegistry(
             return apps.first { it.id == listed.id }.takeIf { saved }
         }
         val app = WebApp(
-            name = name, startURL = URI("https://$normalized/"), manifestName = name, slug = slug,
+            name = name, startURL = URI("https://$normalized/"), manifestName = name, slug = WebApp.keptSlug(slug),
             membershipID = membershipID, sharedBy = sharedBy, isNew = true, dataStoreID = dataStoreID ?: UUID.randomUUID(),
             starterExpires = starterExpires, starterInvite = starterInvite,
         )

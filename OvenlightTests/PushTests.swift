@@ -1855,6 +1855,25 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(Set(registration.binding?.grants ?? []), [try grantHash(Self.chores.host, at: registration), try grantHash(Self.guide.host, at: registration)])
     }
 
+    /// A seq the relay answers outside its own rule for one, a whole number from 0 through
+    /// 2^53 - 1, is no seq: a 409 with one keeps the seq held, a 200 with one keeps the seq
+    /// that went, and the next PUT goes above it.
+    func testASeqTheRelayWouldRefuseIsNone() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let past = #"{"seq":9223372036854775807}"#
+        relay.answer = { request in request.method == "PUT" ? (409, past) : StubRelay.honest(request) }
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertEqual(registration.binding?.seq, 1, "the 409's seq was kept")
+        relay.answer = { request in request.method == "PUT" ? (200, past) : StubRelay.honest(request) }
+        await registration.syncRelay().value
+        XCTAssertEqual(registration.binding?.seq, 2, "the 200's seq was kept")
+        relay.answer = StubRelay.honest
+        registration.forget(Self.guide)
+        await settle(registration)
+        XCTAssertEqual(puts.dropFirst().map { $0.body["seq"] as? Int }, [2, 2, 3])
+    }
+
     /// The grant is HKDF-SHA256 of the app's push key's raw bytes, as the relay and the
     /// Android app derive it, and the relay keeps the SHA-256 of its 16 bytes' digest and the
     /// secret's 32 bytes' digest. The shared vector in docs/protocol.md.
@@ -2075,6 +2094,22 @@ final class PushGrantTests: XCTestCase {
         await settle(registration)
         XCTAssertEqual(puts.count, before + 1)
         XCTAssertNotNil(try registered(Self.guide, at: registration)["to"])
+    }
+
+    /// A 409 with no seq, or one the relay wouldn't take, is refused as a 429 is: one PUT, and
+    /// none again for the same set at a look.
+    func testAConflictWithNoSeqIsntPutAgainAtALook() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        relay.answer = { request in request.method == "PUT" ? (409, "") : StubRelay.honest(request) }
+        let before = puts.count
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertEqual(puts.count, before + 1, "one PUT")
+        for _ in 0..<3 {
+            _ = registration.due(Self.guide)
+            await settle(registration)
+        }
+        XCTAssertEqual(puts.count, before + 1, "none again at a look")
     }
 
     /// The relay holds at most 64 grants for an address: a set past that keeps the self key's,

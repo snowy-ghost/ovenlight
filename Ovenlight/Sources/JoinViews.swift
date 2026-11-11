@@ -37,6 +37,7 @@ struct JoinFlowView: View {
                     ContentUnavailableView {
                         Label {
                             Text("Can’t Use This Invite").font(.display(.title2))
+                                .accessibilityAddTraits(.isHeader)
                         } icon: {
                             Image(systemName: "exclamationmark.circle")
                         }
@@ -192,6 +193,7 @@ private struct JoinInviteView: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var router: Router
     @ObservedObject private var guests = GuestManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The name typed for a group invite, which starts as the one this phone has with its owner.
     @State private var name = ""
 
@@ -218,7 +220,7 @@ private struct JoinInviteView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .animation(.easeInOut(duration: 0.25), value: phase)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: phase)
         .onAppear {
             guests.shownJoins.insert(invite.invite)
             if name.isEmpty, invite.isGroup { name = guests.knownName(for: invite) ?? "" }
@@ -298,7 +300,8 @@ private struct JoinInviteView: View {
                 title(ConnectionCopy.nameTakenTitle)
                 detail(ConnectionCopy.nameTaken(taken))
                 nameField
-            case (.failed(let error), _) where error.isRetryable && guests.starterApp(for: invite.invite) != nil:
+            // The copy's line waits for the computer, where a locked-out phone waits to be signed.
+            case (.failed(let error), _) where error == .network && guests.starterApp(for: invite.invite) != nil:
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(ConnectionCopy.starterReady(owner: invite.owner, app: invite.name))
             case (.failed(let error), _):
@@ -520,13 +523,10 @@ struct InviteScannerView: View {
 struct SharedByCaption: View {
     let owner: String
 
-    @Environment(\.colorSchemeContrast) private var contrast
-
     var body: some View {
         Text(ConnectionCopy.sharedBy(owner))
             .font(.caption2)
-            // Over the light, secondary text stays faint even with Increase Contrast.
-            .foregroundStyle(contrast == .increased ? HierarchicalShapeStyle.primary : .secondary)
+            .foregroundStyle(Color.overLight)
             .lineLimit(1)
     }
 }
@@ -535,6 +535,8 @@ struct SharedByCaption: View {
 struct PendingInvitesBanner: View {
     @EnvironmentObject private var node: NodeManager
     @ObservedObject private var guests = GuestManager.shared
+    /// False while something covers the launcher (`announcing`).
+    var shown = true
     let open: (InviteLink) -> Void
 
     var body: some View {
@@ -555,7 +557,7 @@ struct PendingInvitesBanner: View {
             AppIconView(app: WebApp(name: invite.name, startURL: invite.appURL), image: nil, size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(invite.name).font(.subheadline.weight(.semibold))
-                Text(status(invite)).font(.footnote).foregroundStyle(Color.secondaryText)
+                Text(status(invite)).font(.footnote)
             }
             Spacer(minLength: 8)
             switch guests.phases[invite.invite] {
@@ -569,11 +571,23 @@ struct PendingInvitesBanner: View {
         .ovenlightGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        // Why a join stopped, as it shows. The join's own screen says it while it shows.
+        .announcing(said(invite), shown: shown && !guests.shownJoins.contains(invite.invite))
+    }
+
+    /// A name taken is left to its alert (`GuestNotice.nameTaken`), which says it. A relaunch
+    /// brings it back on the row with no alert, and it isn't said again.
+    private func said(_ invite: InviteLink) -> String? {
+        if case .nameTaken? = guests.phases[invite.invite] { return nil }
+        return stopReason(invite)
+    }
+
+    private func stopReason(_ invite: InviteLink) -> String? {
+        guests.phases[invite.invite]?.stopReason(owner: invite.owner, app: invite.name)
     }
 
     private func status(_ invite: InviteLink) -> String {
-        guests.phases[invite.invite]?.stopReason(owner: invite.owner, app: invite.name)
-            ?? ConnectionCopy.joining(owner: invite.owner, app: invite.name)
+        stopReason(invite) ?? ConnectionCopy.joining(owner: invite.owner, app: invite.name)
     }
 }
 
@@ -605,7 +619,7 @@ struct LauncherWelcome: View {
                 .accessibilityAddTraits(.isHeader)
             Text(Self.message)
                 .font(.subheadline)
-                .foregroundStyle(Color.secondaryText)
+                .foregroundStyle(Color.overLight)
             VStack(spacing: 14) {
                 Button(action: join) { Text(ConnectionCopy.joinWithInvite).frame(maxWidth: .infinity) }
                     .font(.headline)
@@ -613,13 +627,15 @@ struct LauncherWelcome: View {
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
                 Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
+                    .tint(Color.overLightLink)
             }
             .padding(.top, 14)
             Text(Self.setup)
                 .font(.subheadline)
-                .foregroundStyle(Color.secondaryText)
+                .foregroundStyle(Color.overLight)
                 .padding(.top, 14)
             ShareLink(item: Self.site) { Label(Self.share, systemImage: "square.and.arrow.up").minimumHitArea() }
+                .tint(Color.overLightLink)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)

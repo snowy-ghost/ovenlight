@@ -55,6 +55,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -220,6 +221,29 @@ class LauncherViewTests {
         assertEquals(listOf(AppLinks.ownComputersHelp), links)
     }
 
+    /**
+     * A ready node Tailnet Lock keeps out isn't shown as connected: the pill says so, and the
+     * empty grid says how to let this phone in rather than pointing at the computers.
+     */
+    @Test
+    fun testALockedOutOwnerIsToldOnTheLauncher() {
+        val lockedOut = TailnetStatus.decode(
+            """{"BackendState":"Running","Health":["this node is locked out; it will not have connectivity until it is signed. For more info, see https://tailscale.com/s/locked-out"]}""",
+        )
+        var status by mutableStateOf(lockedOut)
+        composeRule.setContent { OvenlightTheme { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = status)) } }
+        composeRule.checkAccessibility()
+        val doctor = "Apps you publish with the Ovenlight connector on your computers show up here. If one doesn’t, run ovenlight doctor on its computer."
+        composeRule.onNodeWithText("Locked out by Tailnet Lock").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Your Tailscale network uses Tailnet Lock, so this phone can’t reach your apps until you sign it. Find it marked Locked out on the Machines page and sign it from one of your signing devices, then try again.",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText(doctor).assertDoesNotExist()
+        status = TailnetStatus.decode("""{"BackendState":"Running"}""")
+        composeRule.onNodeWithText("Locked out by Tailnet Lock").assertDoesNotExist()
+        composeRule.onNodeWithText(doctor).assertIsDisplayed()
+    }
+
     @Test
     fun testGridOfOwnAndSharedApps() {
         val opened = mutableListOf<WebApp>()
@@ -363,7 +387,8 @@ class LauncherViewTests {
     fun testStatusPillConnecting() {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting))
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertIsDisplayed()
-        assertAnnounced(ConnectionCopy.connecting)
+        // As on the iPhone, connecting stays quiet.
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
     }
 
     /** With no network, the owner's node can't come up: the pill says the phone is offline, without a spinner. */
@@ -372,7 +397,7 @@ class LauncherViewTests {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting, phoneOffline = true))
         composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
-        assertAnnounced(ConnectionCopy.offline)
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
     }
 
     @Test
@@ -397,6 +422,110 @@ class LauncherViewTests {
         val tall = with(composeRule.density) { retry.height.toDp() }
         assertTrue("Try again takes a tap $tall tall", tall >= 48.dp)
     }
+
+    /**
+     * As on the iPhone: the top bar's failure is said as it shows, and not while a screen or an
+     * app covers the launcher (testTheLauncherIsQuietUnderAScreen). The iPhone keeps it unsaid
+     * under its other sheets too, Add App and sign-in, which here are a dialog and a Custom Tab.
+     * Under the lock the launcher isn't there at all (testUnderTheLockOnlyTheLockScreenIsInReach).
+     */
+    @Test
+    fun testAFailedPillIsSaidWhileTheLauncherShows() {
+        var ownerState by mutableStateOf<NodeState>(NodeState.Connecting)
+        var covered by mutableStateOf(false)
+        composeRule.setContent {
+            OvenlightTheme { LauncherView(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = ownerState, covered = covered, retry = {})) }
+        }
+        composeRule.runOnIdle { ownerState = NodeState.Failed(ConnectionCopy.couldNotStart) }
+        assertAnnounced(ConnectionCopy.couldNotStart)
+
+        composeRule.runOnIdle { ownerState = NodeState.Connecting; covered = true }
+        composeRule.runOnIdle { ownerState = NodeState.Failed(ConnectionCopy.couldNotStart) }
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+    }
+
+    /**
+     * The top bar's failure and the invites banner's go unsaid under Settings, People & Sharing,
+     * an app's People, Share and a Join screen, as under an open app, and are said again once
+     * the launcher shows.
+     */
+    @Test
+    fun testTheLauncherIsQuietUnderAScreen() {
+        assertFalse(LauncherState.covered(null, null))
+        assertTrue(LauncherState.covered(null, recipes))
+        val screens = listOf(RootSheet.Settings(), RootSheet.Sharing(), RootSheet.People("m1", "notes"), RootSheet.Share, RootSheet.Join(JoinRequest()))
+        for (screen in screens) assertTrue("said under ${screen.id}", LauncherState.covered(screen, null))
+    }
+
+    /**
+     * The banner says why a join stopped as that shows. A name taken is left to its alert, which
+     * says it, and a join under way to its spinner. Covered by the join's own screen, which says
+     * why, the banner is out of reach (testAFailedPillIsSaidWhileTheLauncherShows).
+     */
+    @Test
+    fun testTheBannerSaysWhyAJoinStoppedAndLeavesANameTakenOneToItsAlert() {
+        val joining = invite("i1", "House Guide")
+        val failed = invite("i2", "Book Club")
+        val taken = invite("i3", "Garden Log")
+        show(
+            LauncherState(
+                memberships = listOf(membership(joining, failed, taken)),
+                phases = mapOf("i1" to JoinPhase.Joining, "i2" to JoinPhase.Failed(JoinError.Network), "i3" to JoinPhase.NameTaken("Sam")),
+            ),
+        )
+        fun live(text: String) = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasText(text, substring = true)
+        composeRule.onNode(live(JoinError.Network.title("Riley", "Book Club"))).assertExists()
+        composeRule.onNodeWithText(ConnectionCopy.nameTakenTitle, substring = true).assertIsDisplayed()
+        composeRule.onNode(live(ConnectionCopy.nameTakenTitle)).assertDoesNotExist()
+        composeRule.onNode(live(ConnectionCopy.joining("Riley", "House Guide"))).assertDoesNotExist()
+    }
+
+    /** These screens' titles are headings, as every other screen's are, for TalkBack's headings navigation. */
+    @Test
+    fun testTitlesAreHeadings() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var screen by mutableStateOf(0)
+        composeRule.setContent {
+            OvenlightTheme {
+                when (screen) {
+                    0 -> JoinFlowScreen(JoinRequest(Result.failure(InviteLink.ParseError.NotAnInvite)), JoinState(), onClose = {})
+                    1 -> NodeActionCard(recipes, NodeActionOverlay.Action.SignIn, "pixel-9", {}, {}, {})
+                    else -> PilotLightScreen(PilotLightScreenState(), onBack = {})
+                }
+            }
+        }
+        val titles = listOf(context.getString(R.string.join_cant_use), ConnectionCopy.signIn(toOpen = recipes.name), PilotLightCopy.HEADLINE)
+        for ((index, title) in titles.withIndex()) {
+            composeRule.runOnIdle { screen = index }
+            composeRule.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading), useUnmergedTree = true).assertExists(title)
+        }
+    }
+
+    /**
+     * Under the lock, TalkBack and a keyboard reach only the lock screen: the launcher is out of
+     * the activity's window, and back in it with the unlock.
+     */
+    @Test
+    fun testUnderTheLockOnlyTheLockScreenIsInReach() {
+        // A fresh install starts unlocked, as after a launch unlocked.
+        var saved = false
+        val lock = LockManager(MemoryStore(), hasSavedData = { saved }, now = { 0L })
+        saved = true
+        val unlock = stringResourceText(R.string.lock_unlock)
+        composeRule.setContent { OvenlightTheme { LockGate(lock, onUnlock = {}) { LauncherView(LauncherState(apps = apps)) } } }
+        composeRule.onNodeWithContentDescription("More").assertExists()
+        composeRule.onNodeWithText(unlock).assertDoesNotExist()
+
+        composeRule.runOnIdle { lock.lock() }
+        composeRule.onNodeWithText(unlock).assertExists()
+        composeRule.onNodeWithContentDescription("More").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(sharedTile, substring = true).assertDoesNotExist()
+
+        runBlocking { lock.unlock(object : Authenticator { override suspend fun authenticate() = Authenticator.Result.Success }) }
+        composeRule.onNodeWithContentDescription("More").assertExists()
+    }
+
+    private fun stringResourceText(id: Int) = ApplicationProvider.getApplicationContext<Context>().getString(id)
 
     /** Stuck, a retry does nothing, so the pill offers none, nor does the card over an app (below), and the message is whole even on a narrow phone. */
     @Test

@@ -110,6 +110,14 @@ object NodeActionOverlay {
             else -> null
         }
     }
+
+    /**
+     * The node whose screen covers [app]: its own, or for one of the owner's apps [refused] before
+     * the owner's tailnet is known, the owner's, which asks for the sign-in that shows whether the
+     * app is on it. Once it is known, a refused app is on another account.
+     */
+    fun <Node : Any> coverNode(appNode: Node?, owner: Node, app: WebApp, refused: Boolean, ownerSuffix: String?): Node? =
+        if (appNode == null && refused && !app.isShared && ownerSuffix.isNullOrEmpty()) owner else appNode
 }
 
 /**
@@ -145,7 +153,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val error by page.loadError.collectAsState()
     val gate by page.gate.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
-    val nodeState = page.node?.state?.collectAsState()?.value
+    val appNode: MembershipNode? = page.node
+    val coverNode = NodeActionOverlay.coverNode(appNode, model.nodes.owner, app, refused = appNode == null, model.nodes.owner.magicDNSSuffixSeen)
+    val nodeState = coverNode?.state?.collectAsState()?.value
+    val lockedOut = page.node?.status?.collectAsState()?.value?.isLockedOut == true
     val iconRevisions by model.registry.iconRevisions.collectAsState()
     val icon = rememberIcon(app, iconRevisions[app.id] ?: 0) { IconDecoder.load(model.registry.iconFile(it)) }
     val cantReach by page.cantReachAlert.collectAsState()
@@ -172,11 +183,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     // The band under the status bar and the handle: the page's header, or until it loads the one from its last load.
     val header = if (loaded) color(look.header) else tint
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
-    val appNode: MembershipNode? = page.node
-    val retryNode: () -> Unit = { appNode?.let { node -> model.scope.launch { node.restart() } } }
+    val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
     val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled) {
-        ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected)
+        ConnectionCopy.cantReachDetail(app, refused = appNode == null, neverConnected = neverConnected, lockedOut = lockedOut)
     }
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
     // Behind three-button navigation: the page's background, or the covers' until it shows.
@@ -240,7 +250,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action)
+        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action, explained = showing != Cover.None && showing != Cover.Placeholder)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }
@@ -249,7 +259,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
         AlertDialog(
             onDismissRequest = { page.cantReachAlert.value = false },
             title = { Text(ConnectionCopy.cantReach(app.name)) },
-            text = { DialogText(ConnectionCopy.cantReachDetail(app, neverConnected = neverConnected)) },
+            text = { DialogText(ConnectionCopy.cantReachDetail(app, neverConnected = neverConnected, lockedOut = lockedOut)) },
             confirmButton = { TextButton(onClick = { page.cantReachAlert.value = false }) { Text(stringResource(R.string.ok)) } },
         )
     }

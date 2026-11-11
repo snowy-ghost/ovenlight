@@ -5,6 +5,21 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AppAddressTests {
+    /**
+     * While the owner's computers connect, Add app says it waits for them; signed out, or with
+     * owner mode off, it says to connect.
+     */
+    @Test
+    fun testWhileTheComputersConnectAddAppSaysSo() {
+        for (state in listOf(NodeState.Starting, NodeState.Connecting, NodeState.Retrying(1))) {
+            assertEquals(AppAddress.stillConnecting, AppAddress.beforeConnected(ownerEnabled = true, state))
+            assertEquals(AppAddress.signInFirst, AppAddress.beforeConnected(ownerEnabled = false, state))
+        }
+        for (state in listOf(NodeState.Idle, NodeState.NeedsLogin(java.net.URI("https://login.example/a")), NodeState.AwaitingApproval, NodeState.Failed("x"))) {
+            assertEquals(AppAddress.signInFirst, AppAddress.beforeConnected(ownerEnabled = true, state))
+        }
+    }
+
     @Test
     fun testAddsHTTPSToABareHostAndKeepsPortAndPath() {
         assertEquals("https://alex-mac.tailabc123.ts.net:8443/app", AppAddress.url(from = "  alex-mac.tailabc123.ts.net:8443/app ")?.toString())

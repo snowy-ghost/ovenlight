@@ -141,7 +141,7 @@ final class AppRegistry: ObservableObject {
             if apps[index].isStarter, starterExpires == nil {
                 if apps[index].hasDefaultName { apps[index].name = name }
                 apps[index].manifestName = name
-                apps[index].slug = slug
+                apps[index].slug = WebApp.keptSlug(slug)
                 apps[index].starterExpires = nil
                 apps[index].starterInvite = nil
                 // A starter is read-only, so nothing in its store is worth keeping.
@@ -158,7 +158,7 @@ final class AppRegistry: ObservableObject {
         app.starterExpires = starterExpires
         app.starterInvite = starterInvite
         app.manifestName = name
-        app.slug = slug
+        app.slug = WebApp.keptSlug(slug)
         app.membershipID = membershipID
         app.sharedBy = sharedBy
         app.isNew = true
@@ -419,7 +419,7 @@ extension Color {
     /// Every theme color is read here, on each draw: a string longer than a color can be is
     /// refused before it costs anything.
     init?(hex: String?) {
-        guard let text = hex, text.utf8.count <= 16 else { return nil }
+        guard let text = hex, text.utf8.count <= WebApp.maxThemeColor else { return nil }
         var hex = text.trimmingCharacters(in: .whitespaces)
         if hex.hasPrefix("#") { hex.removeFirst() }
         if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }

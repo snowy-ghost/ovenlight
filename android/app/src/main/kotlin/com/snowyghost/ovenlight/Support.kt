@@ -52,7 +52,7 @@ data class MailDraft(val to: String = AppLinks.supportEmail, val subject: String
         /** Contact us as things are now. */
         fun contactUs(context: Context, nodes: NodeManager): MailDraft = contactUs(
             version, Build.VERSION.RELEASE, webView(context), model,
-            computers = if (nodes.ownerEnabled.value) connection(nodes.owner.state.value, listedOffline = false) else null,
+            computers = if (nodes.ownerEnabled.value) connection(nodes.owner.state.value, lockedOut = nodes.owner.isLockedOut, listedOffline = false) else null,
         )
 
         /**
@@ -84,7 +84,7 @@ data class MailDraft(val to: String = AppLinks.supportEmail, val subject: String
          */
         fun problemReport(context: Context, nodes: NodeManager, pool: WebViewPool, app: WebApp): MailDraft = problemReport(
             appName = app.name, host = app.host, sharedBy = app.sharedBy,
-            connection = nodes.node(app)?.let { connection(it.state.value, it.isListedOffline(app.host)) }
+            connection = nodes.node(app)?.let { connection(it.state.value, lockedOut = it.isLockedOut, listedOffline = it.isListedOffline(app.host)) }
                 ?: "Refused (on no known tailnet)".takeUnless { app.isShared },
             opening = pool.opening(app.id),
             version = version,
@@ -101,8 +101,8 @@ data class MailDraft(val to: String = AppLinks.supportEmail, val subject: String
          * The state as shown, then in detail as the log has it (no sign-in link), and whether
          * the network lists the app's computer as offline.
          */
-        fun connection(state: NodeState, listedOffline: Boolean): String =
-            "${state.summary} (${state.logDescription}${if (listedOffline) ", computer listed offline" else ""})"
+        fun connection(state: NodeState, lockedOut: Boolean, listedOffline: Boolean): String =
+            "${state.summary(lockedOut)} (${state.logDescription}${if (listedOffline) ", computer listed offline" else ""})"
 
         /** Where opening the app got, then what a page that failed to load came to (see [AppLoadGate.loadFailure]). */
         fun opening(gate: AppLoadGate, failure: String?): String = gate.logDescription + (failure?.let { ", $it" } ?: "")
@@ -169,6 +169,10 @@ object Acknowledgements {
 
     /** A paragraph's lines, each with the spaces that indent it, so a line too long for the screen wraps under its own text. */
     fun lines(paragraph: String): List<Pair<Int, String>> = paragraph.lines().map { line -> line.takeWhile { it == ' ' }.length.let { it to line.drop(it) } }
+
+    /** What TalkBack reads at a time: a list (a line, then only indented ones under it) line by line, any other paragraph whole. */
+    fun stops(paragraph: String): List<List<Pair<Int, String>>> =
+        lines(paragraph).let { lines -> if (lines.size > 1 && lines[0].first == 0 && lines.drop(1).all { it.first > 0 }) lines.map(::listOf) else listOf(lines) }
 
     /**
      * A line with no spaces, such as a library's "group:artifact:version" or a URL, kept whole

@@ -2443,6 +2443,16 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), "Sam waited less than a minute to join.")
     }
 
+    /// A wait counts from 0 up to the connector's longest, 8 days, as the connector counts one,
+    /// so no computer can send one the line can't say.
+    func testAWaitPastTheLongestCountedReadsAsTheLongest() throws {
+        for (seconds, line) in [("9223372036854775807", "Sam waited 8 days to join."), ("-9223372036854775808", "Sam waited less than a minute to join.")] {
+            let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(
+                #"{"active":false,"apps":[{"slug":"recipes","waits":[{"name":"Sam","seconds":\#(seconds),"at":"2026-10-23T18:30:00Z"}]}]}"#.utf8))
+            XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), line, seconds)
+        }
+    }
+
     /// Notifications the relay didn't deliver past its line of phones are counted, so the line
     /// never says nothing was missed. Pilot Light doesn't fix them, so they offer it nothing.
     func testAHeldBackNotificationIsCountedNotMissed() throws {

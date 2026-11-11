@@ -57,6 +57,20 @@ class AcknowledgementsTests {
         )
     }
 
+    /** Android only: TalkBack reads a list of libraries line by line, and any other paragraph whole. */
+    @Test
+    fun testAListIsReadLineByLine() {
+        assertEquals(
+            listOf(listOf(0 to "Apache License 2.0:"), listOf(2 to "androidx.core:core:1.19.1"), listOf(2 to "androidx.activity:activity:1.13.0")),
+            Acknowledgements.stops("Apache License 2.0:\n  androidx.core:core:1.19.1\n  androidx.activity:activity:1.13.0"),
+        )
+        val prose = "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS\n\"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES"
+        assertEquals(listOf(Acknowledgements.lines(prose)), Acknowledgements.stops(prose))
+        assertEquals(listOf(listOf(0 to "One line.")), Acknowledgements.stops("One line."))
+        val section = "   1. Definitions.\n      \"License\" shall mean the terms"
+        assertEquals("an indented section is prose", listOf(Acknowledgements.lines(section)), Acknowledgements.stops(section))
+    }
+
     /** A library's coordinates break only where they don't fit, and then only between their parts. */
     @Test
     fun testCoordinatesStayWhole() {

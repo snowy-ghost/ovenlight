@@ -114,7 +114,8 @@ dropped (spelled with any punctuation for a hyphen too), and the connector sets
 `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto`, except on Keep Warm's
 requests for a copy, which carry no `X-Forwarded-For` ([Keep Warm
 copies](#keep-warm-copies)). The request carries the app's tailnet name as `Host`
-(`<slug>.<tailnet>.ts.net`), however the caller spelled it.
+(`<slug>.<tailnet>.ts.net`), however the caller spelled it. Its target always reaches the
+app as a path starting with exactly one `/`.
 
 ### HTTPS, streaming and WebSockets
 
@@ -149,7 +150,8 @@ app's home page (`/`) and its web manifest:
   `<link rel="apple-touch-icon">`.
 - **Theme color**: the manifest's `theme_color` when it's a hex color (`#rgb` or
   `#rrggbb` in upper or lower case, with or without the `#`), else the page's first
-  `<meta name="theme-color">`, else the manifest's value in any other form.
+  `<meta name="theme-color">`, else the manifest's value in any other form. The phones
+  use only a hex color, and their own color otherwise.
 - **Share target**: the manifest's `share_target`, when a phone can use it, so people can
   share links and text into the app ([building-apps.md](building-apps.md#receive-a-share)).
 

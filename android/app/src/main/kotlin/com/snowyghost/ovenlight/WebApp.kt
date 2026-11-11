@@ -76,6 +76,17 @@ data class WebApp(
     /** True unless the user renamed the app. */
     val hasDefaultName: Boolean get() = name.isEmpty() || name == host || name == manifestName
 
+    companion object {
+        /** The longest theme color [themeColor] reads. A longer string can't be a color, and isn't kept in the file every launch reads. */
+        const val MAX_THEME_COLOR = 16
+
+        /** A theme color from a computer or that file, to keep: none past [MAX_THEME_COLOR]. */
+        fun keptThemeColor(text: String?): String? = text?.takeIf { it.length <= MAX_THEME_COLOR }
+
+        /** A slug from a computer, an invite or that file, to keep: only one the connector would name ([AdminApp.slugPattern]). */
+        fun keptSlug(text: String?): String? = text?.takeIf(AdminApp.slugPattern::matches)
+    }
+
     /**
      * Only what opens the app and finds its data is required; the rest falls back, so a file
      * another version wrote still loads.
@@ -100,11 +111,11 @@ data class WebApp(
                 dataStoreID = fields.uuid("dataStoreID"),
                 membershipID = fields.string("membershipID"),
                 name = fields.string("name") ?: "",
-                themeColorHex = fields.string("themeColorHex"),
+                themeColorHex = keptThemeColor(fields.string("themeColorHex")),
                 iconFile = fields.string("iconFile"),
                 discovered = fields.boolean("discovered") ?: false,
                 manifestName = fields.string("manifestName"),
-                slug = fields.string("slug"),
+                slug = keptSlug(fields.string("slug")),
                 sharedBy = fields.string("sharedBy"),
                 isNew = fields.boolean("isNew") ?: false,
                 shareTarget = fields["shareTarget"]?.let { runCatching { ovenlightJSON.decodeFromJsonElement(ShareTarget.serializer(), it) }.getOrNull() },
@@ -234,7 +245,7 @@ object ManifestParser {
             null
         } ?: return Metadata()
         val name = json.string("name") ?: json.string("short_name")
-        val theme = json.string("theme_color")
+        val theme = WebApp.keptThemeColor(json.string("theme_color"))
         var best: Pair<Int, URI>? = null
         // As iOS reads it, a list with anything but objects in it is no list of icons.
         val icons = (json["icons"] as? JsonArray)?.takeIf { list -> list.all { it is JsonObject } }?.map { it as JsonObject } ?: emptyList()
@@ -603,5 +614,9 @@ object AppAddress {
 
     // Guests can open Add App too, so none of this names the network underneath.
     const val signInFirst = "Add app opens apps on your own computers. Connect to them first, then add an app by its address."
+    const val stillConnecting = "Add app opens apps on your own computers. Ovenlight is still connecting to them, and you can add an app here once it’s connected."
+
+    /** What Add app says before the owner’s tailnet is seen: to wait while their computers connect, else to connect. */
+    fun beforeConnected(ownerEnabled: Boolean, state: NodeState): String = if (ownerEnabled && state.isBusy) stillConnecting else signInFirst
     const val notYourComputer = "Ovenlight opens apps on your own computers. Publish this app with the Ovenlight connector, or ask its owner for an invite."
 }

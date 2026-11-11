@@ -47,6 +47,30 @@ class AppRegistryTests {
     val temp = TemporaryFolder()
     private val dir: File get() = temp.root
 
+    /** An app's slug is kept only as the connector names one, from ovenlight.json, an invite or the saved list, so no computer can grow the file every launch reads. */
+    @Test
+    fun testASlugTheConnectorWouldntNameIsNotSaved() {
+        val longest = "a".repeat(63)
+        val kept = listOf("echo-board", "a", longest)
+        val dropped = listOf("Coach", "a b", "echo\n", "-a", "a_b", longest + "a")
+        fun manifest(slug: String) = OvenlightManifest.parse(
+            JsonObject(mapOf("name" to JsonPrimitive("A"), "version" to JsonPrimitive(1), "slug" to JsonPrimitive(slug))).toString().toByteArray(),
+        )?.slug
+        fun saved(slug: String) = ovenlightJSON.decodeFromJsonElement(
+            WebApp.serializer(),
+            JsonObject(
+                mapOf(
+                    "id" to JsonPrimitive(UUID.randomUUID().toString()), "startURL" to JsonPrimitive("https://a.tailabc123.ts.net/"),
+                    "dataStoreID" to JsonPrimitive(UUID.randomUUID().toString()), "slug" to JsonPrimitive(slug),
+                ),
+            ),
+        ).slug
+        val registry = offlineRegistry(dir)
+        fun shared(slug: String) = registry.addShared("A", "${UUID.randomUUID()}.taildef456.ts.net", slug, "m1", "Riley")?.slug
+        for (slug in kept) assertEquals(listOf(slug, slug, slug), listOf(manifest(slug), saved(slug), shared(slug)))
+        for (slug in dropped) assertEquals(slug, listOf(null, null, null), listOf(manifest(slug), saved(slug), shared(slug)))
+    }
+
     /** Add app with a host already listed returns that app, which Add app then opens, rather than a second tile. */
     @Test
     fun testAddingAnAppAlreadyListedOpensIt() {

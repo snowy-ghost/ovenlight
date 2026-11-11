@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,9 +42,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -527,7 +531,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                             phase is JoinPhase.Failed -> {
                                 title(phase.error.title(invite.owner, invite.name))
                                 detail(
-                                    if (phase.error.isRetryable && starter != null) {
+                                    // The copy's line waits for the computer, where a locked-out phone waits to be signed.
+                                    if (phase.error == JoinError.Network && starter != null) {
                                         ConnectionCopy.starterReady(invite.owner, invite.name)
                                     } else {
                                         phase.error.message(invite.owner, invite.name)
@@ -612,6 +617,12 @@ private fun InviteScannerView(found: (String) -> Unit, cancel: () -> Unit) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             if (permitted && !unavailable) {
                 CameraScanner(found, unavailable = { unavailable = true })
+                // A shade under the status bar, so its light icons read over a bright scene.
+                val shade = Color.Black.copy(alpha = 0.6f)
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(shade))
+                    Box(Modifier.fillMaxWidth().height(16.dp).background(Brush.verticalGradient(listOf(shade, Color.Transparent))))
+                }
             } else {
                 Column(
                     Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -724,28 +735,33 @@ object LauncherWelcome {
 @Composable
 fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    // The words on the lamp's light, as the iPhone's overLight: onSurface in dark, for 4.5:1 on the light.
+    val overLight = if (isSystemInDarkTheme()) colors.onSurface else colors.onSurfaceVariant
     CenteredScroll(modifier) {
         // The join screen's column: at most 640 dp, less 28 dp a side.
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
-            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center)
             Spacer(Modifier.height(24.dp))
             // The column's width, as the join screen's primary button.
             Button(onClick = join, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.height(14.dp))
-            TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
+            val link = LocalOvenColors.current.overLightLink
+            TextButton(onClick = useOwnComputers, colors = ButtonDefaults.textButtonColors(contentColor = link)) {
+                Text(stringResource(R.string.use_my_own_computers))
+            }
             Spacer(Modifier.height(24.dp))
             val context = LocalContext.current
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium, color = overLight, textAlign = TextAlign.Center,
                 )
                 IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
-                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = colors.primary)
+                    Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = link)
                 }
             }
         }
@@ -760,15 +776,18 @@ fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<String, JoinPhas
     Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (invite in invites.distinctBy { it.invite }) {
             key(invite.invite) {
-                val stopped = phases[invite.invite]?.stopReason(invite.owner, invite.name)
+                val phase = phases[invite.invite]
+                val stopped = phase?.stopReason(invite.owner, invite.name)
                 val app = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
                 Surface(onClick = { open(invite) }, shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIconView(app, image = null, size = 36.dp)
                         Column(Modifier.weight(1f)) {
                             Text(invite.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                            // TalkBack says why it stopped as that shows. A name taken is said by its alert.
                             Text(
                                 stopped ?: ConnectionCopy.joining(invite.owner, invite.name),
+                                Modifier.semantics { if (phase is JoinPhase.Failed) liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                             )
                         }

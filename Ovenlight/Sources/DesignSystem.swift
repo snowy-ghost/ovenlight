@@ -264,10 +264,11 @@ extension View {
 
     /// Says a status to VoiceOver as it appears or changes, since VoiceOver otherwise reads
     /// only what has focus. With `initially`, also one already there as the view appears, which
-    /// VoiceOver's reading of the new screen mustn't cut off. Nil says nothing.
-    func announcing(_ status: String?, initially: Bool = false) -> some View {
+    /// VoiceOver's reading of the new screen mustn't cut off. Nil says nothing, and so does a
+    /// change while not `shown`: the lock covers the view, or a screen over it says its own.
+    func announcing(_ status: String?, initially: Bool = false, shown: Bool = true) -> some View {
         onChange(of: status, initial: initially) { old, status in
-            guard let status else { return }
+            guard let status, shown else { return }
             var words = AttributedString(status)
             if initially, old == status { words.accessibilitySpeechAnnouncementPriority = .high }
             Announcer.post(words)
@@ -322,7 +323,9 @@ struct SettingsSymbol: View {
 
 extension View {
     /// Liquid Glass on iOS 26, a material with a hairline and soft shadow before it.
-    /// `interactive` is for controls: the glass reacts to touch.
+    /// `interactive` is for controls: the glass reacts to touch. Its text is `.primary`, never a
+    /// fixed secondary color: the glass lightens or darkens with what's under it, and over the
+    /// lamp's light no secondary value stays 4.5:1 on both.
     @ViewBuilder
     func ovenlightGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         if #available(iOS 26.0, *) {

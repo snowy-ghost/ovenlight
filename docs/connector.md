@@ -479,6 +479,24 @@ every shared app stops opening for them with nothing to say why. Invites sent be
 rename name the old addresses too, so send each guest a new one. Your own phone adds each
 app at its new address, and its tiles for the old ones stop opening, so remove those.
 
+### If your tailnet uses Tailnet Lock
+
+With Tailnet Lock on, Tailscale lets a new device reach nothing until one of your signing
+devices signs it. Ovenlight adds a few: each app's node when you first publish it (and
+its new node when you make it shareable), your phone when you sign in, and each guest's
+phone when it joins. Until it's signed, the [Machines
+page](https://console.tailscale.com/admin/machines) of the admin console shows it as
+Locked out. Select it there and sign it from one of your signing devices, or run its
+`tailscale lock sign` command on a signing computer. Sign only devices you expect, such
+as the phone of someone you just invited, since a device's name doesn't show whose it is.
+
+`ovenlight publish`, `status` and `doctor` say when an app's node waits to be signed,
+with the command that signs it. `status` and `doctor` also name the unsigned devices the
+node can see, up to 10. Each device needs signing only once, not again when its key
+renews. Ovenlight never signs a device for you and never uses pre-signed keys, which
+Tailscale advises against because each one carries a signing key. Device approval doesn't
+apply, since Tailscale doesn't allow both on one tailnet.
+
 ## Notifications
 
 With Pilot Light, a subscription you buy in Ovenlight on your phone (Settings, Pilot

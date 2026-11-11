@@ -86,12 +86,14 @@ data class CopyManifest(
          * Decodes and checks a manifest: a known version, and a copy no larger than a copy may
          * be. An entry this build can't use (a path off the app's own origin, a status a copy
          * doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
-         * out, and costs only itself.
+         * out, and costs only itself. A manifest holding a number no double holds is none, as on
+         * the iPhone, which writes its whoami again ([numbersFitDoubles]).
          */
         fun decode(data: ByteArray): CopyManifest? = runCatching { parseJSON(data).jsonObject }.getOrNull()?.let { decode(it) }
 
         /** [decode] of a manifest already parsed, as `copy.json` holds it. */
         fun decode(json: JsonObject): CopyManifest? {
+            if (!json.numbersFitDoubles()) return null
             val manifest = runCatching {
                 CopyManifest(
                     Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,

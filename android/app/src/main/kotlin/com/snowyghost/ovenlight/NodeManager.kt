@@ -82,15 +82,18 @@ sealed class NodeState {
         else -> isOff
     }
 
-    val summary: String
-        get() = when (this) {
-            Idle -> "Off"
-            Starting, Connecting, is Retrying -> "Connecting"
-            is NeedsLogin -> "Not signed in"
-            AwaitingApproval -> "Waiting for approval"
-            Ready -> "Connected"
-            is Failed -> message
-        }
+    /**
+     * What Settings and a problem report call the state. A node Tailnet Lock keeps out runs and
+     * reaches nothing, so it isn't called connected ([TailnetStatus.isLockedOut]).
+     */
+    fun summary(lockedOut: Boolean): String = when (this) {
+        Idle -> "Off"
+        Starting, Connecting, is Retrying -> "Connecting"
+        is NeedsLogin -> "Not signed in"
+        AwaitingApproval -> "Waiting for approval"
+        Ready -> if (lockedOut) ConnectionCopy.lockedOut else "Connected"
+        is Failed -> message
+    }
 
     /**
      * For the log, which is public: the sign-in link is left out, since whoever opens it first
@@ -176,6 +179,8 @@ data class TailnetStatus(
     @SerialName("Peer") private val peersByKey: Map<String, Peer> = emptyMap(),
     @SerialName("User") val users: Map<String, User> = emptyMap(),
     @SerialName("CurrentTailnet") val tailnet: Tailnet? = null,
+    /** The node's health warnings, as Tailscale words them, sorted by [decode]: it lists them in no fixed order, and a poll that changes nothing must be equal. */
+    @SerialName("Health") val health: List<String> = emptyList(),
 ) {
     @Serializable
     data class Peer(
@@ -200,11 +205,18 @@ data class TailnetStatus(
     /** The signed-in account, for Settings. */
     val account: User? get() = selfNode?.let { users[it.userID.toString()] }
 
+    /**
+     * Tailnet Lock keeps this node out until the network's owner signs it: it runs, and nothing
+     * answers it. Tailscale's warning ends with its own link, which stays as the words before it
+     * change.
+     */
+    val isLockedOut: Boolean get() = health.any { it.endsWith("https://tailscale.com/s/locked-out") }
+
     val event: NodeEvent get() = NodeEvent.Backend(backendState, if (authURL.isEmpty()) null else uri(authURL))
 
     companion object {
         fun decode(json: String): TailnetStatus? = try {
-            ovenlightJSON.decodeFromString(serializer(), json)
+            ovenlightJSON.decodeFromString(serializer(), json).let { it.copy(health = it.health.sorted()) }
         } catch (_: Exception) {
             null
         }
@@ -296,6 +308,9 @@ class MembershipNode(
     val state: StateFlow<NodeState> = mutableState
     private val mutableStatus = MutableStateFlow<TailnetStatus?>(null)
     val status: StateFlow<TailnetStatus?> = mutableStatus
+
+    /** See [TailnetStatus.isLockedOut], as the last poll read it. A stop clears it with the status. */
+    val isLockedOut: Boolean get() = status.value?.isLockedOut == true
 
     /** Apps found on the tailnet in the last reachability check (owner only). */
     private val mutableDiscovered = MutableStateFlow<List<DiscoveredApp>>(emptyList())
