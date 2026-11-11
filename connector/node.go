@@ -875,6 +875,7 @@ type NodeStatus struct {
 	Lock      bool       `json:"tailnetLock,omitempty"`      // the tailnet has Tailnet Lock on
 	LockedOut []string   `json:"lockedOutDevices,omitempty"` // the devices the lock keeps from the app until signed
 	LockMore  int        `json:"lockedOutMore,omitempty"`    // and how many more, past the first maxLockedOut
+	serves    bool       // the node serves, whatever State shows ahead of it (see servesLoggedIn); unexported, so no reply or JSON carries it
 }
 
 func (n *appNode) status() NodeStatus {
@@ -886,7 +887,7 @@ func (n *appNode) status() NodeStatus {
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
 		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr, LockSign: n.lockSign,
-		Lock: n.lockOn, LockedOut: slices.Clone(n.lockedOut), LockMore: n.lockMore}
+		Lock: n.lockOn, LockedOut: slices.Clone(n.lockedOut), LockMore: n.lockMore, serves: n.serving}
 	switch {
 	case n.lockSign != "": // running, and serving if it can, but no device can reach it
 		s.State = "locked-out"

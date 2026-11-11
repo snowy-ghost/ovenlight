@@ -487,6 +487,27 @@ func TestTrialPasses(t *testing.T) {
 	}
 }
 
+// A node Tailnet Lock keeps locked out serves with its node logged in, as the connector
+// that recorded it at the swap judged it, so the trial passes.
+func TestTrialPassesWithALockedOutNode(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	tr, dir, installed := startTrialing(t, "coach")
+	d, _ := testDaemon(t)
+	d.upd = &updater{d: d, now: tr.clock.now}
+	tr.attach(d)
+	n := d.nodes["coach"]
+	n.serving, n.lockSign, n.lockOn = true, "tailscale lock sign nodekey:x tlpub:y", true
+	if s := n.status(); s.State != "locked-out" || s.Backend != "Running" {
+		t.Fatalf("state %q, backend %q", s.State, s.Backend)
+	}
+	tr.pass(11 * time.Minute)
+	if len(tr.exits) != 0 || tr.running() || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
+		t.Errorf("didn't pass (exits %q)", tr.exits)
+	}
+}
+
 // At the deadline, an app recorded that hasn't served again, logged in, a daemon that
 // never came up, or an updater that never started, rolls back and exits.
 func TestTrialDeadline(t *testing.T) {

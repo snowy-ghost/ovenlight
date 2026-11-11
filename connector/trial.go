@@ -472,8 +472,11 @@ func (d *daemon) sleepWatchArmed(now time.Time) bool {
 	return on && p.armedLocked(now)
 }
 
-// servesLoggedIn reports whether an app's node serves with its node logged in.
-func servesLoggedIn(s NodeStatus) bool { return s.State == "serving" && s.Backend == "Running" }
+// servesLoggedIn reports whether an app's node serves with its node logged in. The swap
+// records apps by it and the trial judges them by it. A node Tailnet Lock keeps locked
+// out counts: it serves as before, and the connector that recorded it may never show
+// one locked out.
+func servesLoggedIn(s NodeStatus) bool { return s.serves && s.Backend == "Running" }
 
 // rollback records why the release failed in update.json, puts .prev back in place of
 // the binary on trial, and ends the trial (see restore for loop). The connector should
