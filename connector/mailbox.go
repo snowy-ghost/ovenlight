@@ -221,8 +221,8 @@ func (b *mailboxState) setBack(now time.Time, boot time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	back := b.seen.Sub(now)
-	if boot > 0 && b.seenBoot > 0 && boot >= b.seenBoot {
-		back = b.seen.Add(boot - b.seenBoot).Sub(now) // as relayNowLocked does
+	if d, ok := bootSince(boot, b.seenBoot); ok {
+		back = b.seen.Add(d).Sub(now)
 	}
 	if back > 0 {
 		b.hold = b.hold.Add(-back)
@@ -515,11 +515,7 @@ func (r *boxRound) leaves(unnamed bool) bool {
 func (d *daemon) mailboxRound() bool {
 	p, box := d.pilot, d.pilot.box
 	now := p.now().Round(0)
-	var boot time.Duration
-	if p.wake.boot != nil {
-		boot = p.wake.boot()
-	}
-	box.setBack(now, boot)
+	box.setBack(now, p.wake.bootNow())
 	r := d.mailboxPlan(now)
 	if r == nil {
 		return false

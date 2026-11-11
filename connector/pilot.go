@@ -1489,11 +1489,7 @@ type relayClock struct {
 // dated notes the relay's time an answer carried, and that the relay answered: one with
 // no Date leaves the computer's clock standing in.
 func (p *pilot) dated(date time.Time) {
-	now := p.now().Round(0)
-	var boot time.Duration
-	if p.wake.boot != nil {
-		boot = p.wake.boot()
-	}
+	now, boot := p.now().Round(0), p.wake.bootNow()
 	if !date.IsZero() {
 		p.mu.Lock()
 		p.clock = relayClock{date: date, wall: now, boot: boot}
@@ -1513,12 +1509,24 @@ func (p *pilot) relayNowLocked(now time.Time) (time.Time, bool) {
 		return now, false
 	}
 	since := now.Sub(c.wall)
-	if p.wake.boot != nil {
-		if boot := p.wake.boot(); boot > 0 && c.boot > 0 && boot >= c.boot {
-			since = boot - c.boot // the wall clock may have been set since
-		}
+	if d, ok := bootSince(p.wake.bootNow(), c.boot); ok {
+		since = d // the wall clock may have been set since
 	}
 	return c.date.Add(max(since, 0)), true
+}
+
+// bootNow is the time since boot, 0 where there's none.
+func (w *wakeWatch) bootNow() time.Duration {
+	if w.boot == nil {
+		return 0
+	}
+	return w.boot()
+}
+
+// bootSince is the time from base to boot, two readings of the time since boot, and
+// whether both were read and boot isn't below base, so it can stand for the time between.
+func bootSince(boot, base time.Duration) (time.Duration, bool) {
+	return boot - base, boot > 0 && base > 0 && boot >= base
 }
 
 // relayTime is the relay's time at now (see relayNowLocked).
