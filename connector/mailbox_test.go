@@ -9089,6 +9089,109 @@ func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 	}
 }
 
+// A copy the budget held whose build at its release sends nothing counts against the pace
+// as any build that ended does, and the early copy before the hold keeps its mark: the
+// next write's copy waits a pace from that build, so no third copy goes within the pace of
+// the first. The wall clock runs a pace ahead as the copy is held, so it's held within the
+// early copy's pace, and the relay's clock stays put.
+func TestMailboxReleasedHoldThatSendsNothingCountsAgainstThePace(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 300)
+	var back atomic.Int64 // the relay's clock stays put
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+	s.relay.mu.Unlock()
+	s.clock.add(paceOf(s.clock.now()).Add(2*mailboxPace + time.Minute).Sub(s.clock.now()))
+	key := "coach " + ownerID.DeviceID
+	s.write("coach")
+	s.round(mailboxAfterWrite) // a copy two minutes into the relay's pace
+	first := s.clock.now()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // an early one
+	if p := s.d.pilot.box.paced[key]; !p.copied.Equal(s.clock.now()) || !p.early || !s.current(owner) {
+		t.Fatalf("setup: the second copy didn't go early: %+v", p)
+	}
+	back.Store(int64(-mailboxPace))
+	s.clock.step(mailboxPace)
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	until := s.d.pilot.box.paced[key].until
+	if s.current(owner) || until.IsZero() || !until.Before(first.Add(mailboxPace)) {
+		t.Fatalf("setup: the third copy went %v, or was held until %v, not within the first's pace", s.current(owner), until)
+	}
+	back.Store(0)
+	s.clock.step(-mailboxPace)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Alex" // so the release's build finds no copy, and sends none
+	a.mu.Unlock()
+	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
+	for relay().Before(until) {
+		s.tick(min(10*time.Second, until.Sub(relay())))
+	}
+	released := s.clock.now()
+	if got := s.manifest(owner); got.Kind != mailbox.KindOff {
+		t.Fatalf("setup: the release's build found a copy: %+v", got)
+	}
+	a.mu.Lock()
+	a.private = ""
+	a.mu.Unlock()
+	s.send("coach", ownerID, http.MethodGet, "/", "")
+	s.write("coach")
+	for s.clock.now().Before(released.Add(mailboxPace - 10*time.Second)) {
+		s.tick(10 * time.Second)
+		if got := s.manifest(owner); got.Kind == mailbox.KindCopy {
+			t.Fatalf("a third copy %v after the first, %v after the release's build that sent none", s.clock.now().Sub(first), s.clock.now().Sub(released))
+		}
+	}
+	s.live(2 * time.Minute)
+	if got := s.manifest(owner); got.Kind != mailbox.KindCopy || !s.current(owner) {
+		t.Errorf("no copy a pace after the release's build that sent none: %+v", got)
+	}
+}
+
+// A copy the budget held after a copy that wasn't early, whose build at its release sends
+// nothing, holds the next write's copy for no more than the quiet minute any such build
+// does: the hold gave the last copy no early mark.
+func TestMailboxReleasedHoldThatSendsNothingAfterACopyNotEarly(t *testing.T) {
+	s, owner, _, _ := shortDay(t, 150)
+	s.clock.add(paceOf(s.clock.now()).Add(2*mailboxPace + time.Minute).Sub(s.clock.now()))
+	key := "coach " + ownerID.DeviceID
+	s.write("coach")
+	s.round(mailboxAfterWrite) // a copy two minutes into the relay's pace, not early
+	if p := s.d.pilot.box.paced[key]; !p.copied.Equal(s.clock.now()) || p.early || !s.current(owner) {
+		t.Fatalf("setup: the first copy didn't go, or went early: %+v", p)
+	}
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	until := s.d.pilot.box.paced[key].until
+	if s.current(owner) || until.IsZero() {
+		t.Fatalf("setup: the second copy went %v, or wasn't held", s.current(owner))
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Alex" // so the release's build finds no copy, and sends none
+	a.mu.Unlock()
+	for s.clock.now().Before(until) {
+		s.tick(min(10*time.Second, until.Sub(s.clock.now())))
+	}
+	if got := s.manifest(owner); got.Kind != mailbox.KindOff {
+		t.Fatalf("setup: the release's build found a copy: %+v", got)
+	}
+	a.mu.Lock()
+	a.private = ""
+	a.mu.Unlock()
+	s.send("coach", ownerID, http.MethodGet, "/", "")
+	s.write("coach")
+	wrote := s.clock.now()
+	went := func() bool { return s.manifest(owner).Kind == mailbox.KindCopy && s.current(owner) }
+	for !went() && s.clock.now().Before(wrote.Add(mailboxAfterWrite+time.Minute)) {
+		s.tick(10 * time.Second)
+	}
+	if after := s.clock.now().Sub(wrote); !went() || after < mailboxAfterWrite {
+		t.Errorf("the write's copy after the release's build that sent none went %v, %v after the write", went(), after)
+	}
+}
+
 // Once the relay says none of its day's writes are left, copies wait for its next day:
 // no round builds them or indexes for them every pace until then. A copy changed meanwhile
 // goes on the next day with no write then, though its last went within mailboxRefresh.

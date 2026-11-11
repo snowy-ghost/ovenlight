@@ -157,7 +157,8 @@ type wait struct {
 // before. A build that sent nothing moves only the stamp, so it never makes the next copy
 // early. One the budget held (see hold), or a spent day's build (see finish), waits until
 // the relay's time reaches until instead, whatever the computer's clock does meanwhile, and
-// one a round's unanswered probe held waits for the next round alone.
+// one a round's unanswered probe held waits for the next round alone. Either keeps the
+// last copy's mark, and the build that goes once it ends counts like any other.
 type pace struct {
 	stamp
 	copied time.Time
@@ -1021,18 +1022,20 @@ func (r *boxRound) finish() {
 					box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
 				}
 				// One that sent nothing leaves a copy this round sent (stamped as it landed, so
-				// not before the round), and an early copy within its pace, as they are.
+				// not before the round), and an early copy within its pace, as they are, but
+				// for a hold the build went past, which counts it like any build.
 				paced := j.paced(key)
 				last := box.paced[paced]
-				kept := !last.copied.Before(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
+				early := last.early && r.now.Sub(last.copied) < mailboxPace
+				kept := !last.copied.Before(r.now) || early && !last.next && last.until.IsZero()
 				if (ended && o <= jobLasting || j.spent && !ended) && !kept {
-					next := pace{stamp: r.stamp(), copied: last.copied}
+					next := pace{stamp: r.stamp(), copied: last.copied, early: early}
 					if j.spent && !ended {
-						// A spent day's build counts as early, so a write doesn't bring the next within
-						// the pace (see mayCopy), and its pace ends by the relay's day's end, so the
-						// next day's first copy doesn't wait for it.
+						// A spent day's build waits out a pace by the relay's clock (see mayCopy), so
+						// a write doesn't bring the next within it, and its pace ends by the relay's
+						// day's end, so the next day's first copy doesn't wait for it.
 						relayNow := r.d.pilot.relayTime(r.now)
-						next.early, next.until = true, relayNow.Add(mailboxPace)
+						next.until = relayNow.Add(mailboxPace)
 						if end := dayEnd(relayNow); end.Before(next.until) {
 							next.until = end
 						}
@@ -1931,11 +1934,11 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 // move (see relayNowLocked), or, with until zero, to the next round, which reads no clock:
 // a round plans each job once, before it sends (see mailboxRound). It's not built for,
 // so it keeps its reason and its job builds ahead of its app's others then (see buildAll),
-// and takes no copy on a write before then (see mayCopy).
+// and takes no copy on a write before then (see mayCopy). The last copy keeps its mark.
 func (r *boxRound) hold(t *boxTarget, until time.Time) {
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
 	last := box.paced[paced]
-	box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied, early: true, until: until, next: until.IsZero()}
+	box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied, early: last.early, until: until, next: until.IsZero()}
 	t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 }
 
