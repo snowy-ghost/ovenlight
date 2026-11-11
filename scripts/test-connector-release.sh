@@ -1202,17 +1202,22 @@ scenario_gates() {
   echo "$(printf 'f%.0s' {1..64})  x\",\"secure\":\"1.0.0\",\"z" >> "$dry/build/SHA256SUMS"
   refused "holds a line that isn't an archive's SHA-256 and name" sign air1 1.1.0
   cp "$dry/SHA256SUMS" "$dry/build/"
-  # An archive with another version's folder in it.
+  # An archive with another version's folder in it, which the Air won't sign, since it isn't
+  # the Air's build.
   a=ovenlight-connector-linux-amd64.tar.gz
-  old="$(awk -v a="$a" '$2 == a { print $1 }' "$dry/build/SHA256SUMS")"
   mkdir -p "$dry/other/ovenlight-connector-1.0.9"
   echo stand-in > "$dry/other/ovenlight-connector-1.0.9/ovenlight"
   tar czf "$dry/build/$a" -C "$dry/other" ovenlight-connector-1.0.9
-  (cd "$dry/build" && shasum -a 256 ovenlight-connector-* > SHA256SUMS)
-  new="$(awk -v a="$a" '$2 == a { print $1 }' "$dry/build/SHA256SUMS")"
-  sed -i '' "s/$old/$new/" "$dry/build/index.json"
+  resum "$a"
+  refused "$a from the mini isn't the build of" sign air1 1.1.0
+  # Publish refuses it on its own, before it asks for a tag that can't move, once its
+  # SHA256SUMS is signed, here straight with ssh-keygen as forge does.
+  build 1.1.0 1.0.6 1.1.0
   run sign air1 1.1.0
-  # Publish refuses a build it would never publish before it asks for a tag that can't move.
+  tar czf "$dry/build/$a" -C "$dry/other" ovenlight-connector-1.0.9
+  resum "$a"
+  cp "$dry/build/SHA256SUMS" "$dry/sync/releases/1.1.0/"
+  ssh-keygen -Y sign -q -f "$dry/private/air1" -n file < "$dry/build/SHA256SUMS" > "$dry/sync/releases/1.1.0/SHA256SUMS.sig"
   refused "holds more than an ovenlight-connector-1.1.0/ folder" publish 1.1.0
   # A build over the updater's cap, which publish reads from connector/keys.go.
   sed -i '' 's|^const maxArchiveBytes = .*|const maxArchiveBytes = 1 << 10 // 1 KiB|' "$repo/connector/keys.go"
@@ -1228,6 +1233,136 @@ scenario_gates() {
   tags="$(tr , '\n' < "$repo/connector/build-tags" | grep -vx ts_omit_webclient | paste -sd , -)"
   (cd "$dry" && env -u GOFLAGS GOWORK=off go build -tags "$tags" -o untagged main.go)
   refused "untagged was built without ts_omit_webclient" stamp "$dry/untagged"
+}
+
+scenario_bytes() {
+  fresh bytes "the Air signs only its own build of the commit named, with signatures added and nothing else"
+  keyfolder air1 paper1
+  keys air1 paper1
+  # A build from a tree that differs from the commit it names.
+  named="$(git -C "$repo" rev-parse HEAD)"
+  echo "# changed" >> "$repo/connector/install.sh"
+  commit "connector/install.sh changes"
+  build 1.1.0 1.0.6 1.1.0
+  sed -i '' "s/^[0-9a-f]*/$named/" "$dry/build/commit"
+  refused "isn't the build of $named" sign air1 1.1.0
+  # One platform's binary swapped, packed as the release packs, with SHA256SUMS and
+  # index.json made to match, as code running on the mini would.
+  build 1.1.0 1.0.6 1.1.0
+  a=ovenlight-connector-linux-arm64.tar.gz
+  mkdir "$dry/swap"
+  tar -xpzf "$dry/build/$a" -C "$dry/swap"
+  echo "echo another" >> "$dry/swap/ovenlight-connector-1.1.0/ovenlight"
+  packed "$dry/swap/ovenlight-connector-1.1.0" "$dry/swapped.tar.gz"
+  mv "$dry/swapped.tar.gz" "$dry/build/$a"
+  resum "$a"
+  refused "$a from the mini isn't the build of" sign air1 1.1.0
+  # Another ovenlight ahead of the build's: the updater takes the first, tar -x leaves the last.
+  build 1.1.0 1.0.6 1.1.0
+  a=ovenlight-connector-linux-amd64.tar.gz
+  mkdir -p "$dry/first/ovenlight-connector-1.1.0" "$dry/built" "$dry/last"
+  echo "echo another" > "$dry/first/ovenlight-connector-1.1.0/ovenlight"
+  tar -xzf "$dry/build/$a" -C "$dry/built"
+  tar --uid 0 --gid 0 --uname root --gname root -czf "$dry/twice.tar.gz" \
+    -C "$dry/first" ovenlight-connector-1.1.0/ovenlight "@$dry/build/$a"
+  mv "$dry/twice.tar.gz" "$dry/build/$a"
+  tar -xzf "$dry/build/$a" -C "$dry/last"
+  cmp -s "$dry/last/ovenlight-connector-1.1.0/ovenlight" "$dry/built/ovenlight-connector-1.1.0/ovenlight" ||
+    fail "tar -x didn't leave the build's ovenlight"
+  resum "$a"
+  refused "$a from the mini isn't the build of" sign air1 1.1.0
+  build 1.1.0 1.0.6 1.1.0
+  signfolder 1.1.0 air1
+  grep -qF "to check the mini's build against" "$dry/signed" || fail "the Air signed 1.1.0 without building it"
+  pass "the Air built 1.1.0 itself, and signed the mini's archives as that build"
+
+  # The signed layers, with ad hoc and fake signatures in place of the real ones.
+  d="$dry/layers"
+  mkdir "$d"
+  printf '#include <stdio.h>\nint main(void) { puts("hello, world"); return 0; }\n' > "$d/hello.c"
+  for a in arm64 x86_64; do /usr/bin/cc -arch "$a" -o "$d/hello-$a" "$d/hello.c"; done
+  /usr/bin/lipo -create -output "$d/ours" "$d/hello-arm64" "$d/hello-x86_64"
+  adhoc "$d/ours" "$d/signed"
+  ours mac "our build signed" "$d/signed" "$d/ours"
+  perl -0777 -pe 's/hello, world/hellO, world/' "$d/ours" > "$d/changed"
+  adhoc "$d/changed" "$d/changed.signed"
+  notours mac "a byte changed and signed again" "$d/changed.signed" "$d/ours"
+  adhoc "$d/ours" "$d/other" com.example.other
+  notours mac "our build signed as another identifier" "$d/other" "$d/ours"
+
+  printf 'package main\n\nfunc main() {}\n' > "$d/main.go"
+  (cd "$d" && env -u GOFLAGS GOWORK=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o ours.exe main.go)
+  fakesign "$d/ours.exe" "$d/signed.exe"
+  ours pe "our build signed" "$d/signed.exe" "$d/ours.exe"
+  perl -0777 -pe 'my $i = int(length($_) / 2); substr($_, $i, 1) = chr(ord(substr($_, $i, 1)) ^ 1)' "$d/ours.exe" > "$d/changed.exe"
+  fakesign "$d/changed.exe" "$d/changed.signed.exe"
+  notours pe "a code byte changed and signed again" "$d/changed.signed.exe" "$d/ours.exe"
+  fakesign "$d/ours.exe" "$d/inside.exe" $(($(wc -c < "$d/ours.exe") - 512))
+  notours pe "a signature whose directory points inside a section" "$d/inside.exe" "$d/ours.exe"
+
+  printf 'Write-Output "hi"\n' > "$d/ours.ps1"
+  { cat "$d/ours.ps1"; sigblock; } > "$d/signed.ps1"
+  ours ps1 "our script signed" "$d/signed.ps1" "$d/ours.ps1"
+  { cat "$d/ours.ps1"; sigblock 'Remove-Item -Recurse ~\r\n'; } > "$d/inside.ps1"
+  notours ps1 "a line of code inside the signature block" "$d/inside.ps1" "$d/ours.ps1"
+  { cat "$d/ours.ps1"; sigblock; printf 'Remove-Item -Recurse ~\r\n'; } > "$d/after.ps1"
+  notours ps1 "a line of code after the signature block" "$d/after.ps1" "$d/ours.ps1"
+}
+
+# resum <archive>: SHA256SUMS and index.json made to match a changed archive in the build.
+resum() {
+  local old new
+  old="$(awk -v a="$1" '$2 == a { print $1 }' "$dry/build/SHA256SUMS")"
+  (cd "$dry/build" && shasum -a 256 ovenlight-connector-* > SHA256SUMS)
+  new="$(awk -v a="$1" '$2 == a { print $1 }' "$dry/build/SHA256SUMS")"
+  sed -i '' "s/\"$1\": \"$old\"/\"$1\": \"$new\"/" "$dry/build/index.json"
+}
+# packed <folder> <archive>: the folder archived with the release scripts' own pack.
+packed() {
+  # shellcheck disable=SC2016 # bash -c expands them
+  root="$repo" bash -c 'set -euo pipefail; . "$root/scripts/connector-release-lib.sh"; pack "$1" "$2"' packed "$@"
+}
+# adhoc <binary> <copy> [<identifier>]: a copy signed ad hoc as the release signs, with the
+# hardened runtime, under the connector's identifier or the one given.
+adhoc() {
+  cp "$1" "$2"
+  /usr/bin/codesign -f -s - --options runtime --identifier "${3:-com.snowyghost.ovenlight.connector}" "$2" 2> /dev/null
+}
+# fakesign <exe> <copy> [<offset>]: a copy with a blob appended as a signature is, the
+# security directory pointing at it (or from the offset given to the end) and the CheckSum set.
+fakesign() {
+  perl -e 'open(my $f, "<:raw", $ARGV[0]) or die; local $/; my $b = <$f>; my $n = length $b;
+    my $e = unpack("V", substr($b, 60, 4));
+    my $o = $ARGV[2] eq "" ? $n : $ARGV[2];
+    $b .= "a fake signature";
+    substr($b, $e + 88, 4) = pack("V", 0x5eed);
+    substr($b, $e + 168, 8) = pack("VV", $o, length($b) - $o);
+    open(my $g, ">:raw", $ARGV[1]) or die; print $g $b;' "$1" "$2" "${3:-}"
+}
+# sigblock [<line>]: an Authenticode signature block for a PowerShell script, with the line
+# given among its base64.
+sigblock() {
+  printf '\r\n# SIG # Begin signature block\r\n# MIIabc+/=\r\n'
+  printf '%b' "${1:-}"
+  printf '# ZGVm\r\n# SIG # End signature block\r\n'
+}
+# layer <kind> <signed> <ours>: sign-connector.sh's same<kind>, whether the signed file is our
+# build of it with a signature of that kind added and nothing else changed. It exits 1 when not.
+layer() {
+  # shellcheck disable=SC2016 # bash -c expands them
+  root="$repo" bash -c 'set -euo pipefail
+    . "$root/scripts/connector-release-lib.sh"
+    eval "$(sed -n "$4" "$root/scripts/sign-connector.sh")"
+    declare -F "same$1" > /dev/null || { echo "sign-connector.sh has no same$1" >&2; exit 2; }
+    "same$1" "$2" "$3"' layer "$@" "/^only() {\$/,/^}\$/p; /^same$1() {\$/,/^}\$/p"
+}
+# ours <kind> <what> <signed> <ours>: same<kind> takes it. notours: same<kind> refuses it.
+ours() { layer "$1" "$3" "$4" || fail "same$1 refused $2"; pass "same$1 takes $2"; }
+notours() {
+  local s=0
+  layer "$1" "$3" "$4" || s=$?
+  [ "$s" = 1 ] || fail "same$1 didn't refuse $2 (exit $s)"
+  pass "same$1 refuses $2"
 }
 
 # stamp <binary>: release-connector.sh's checkstamp, which only a signed release reaches, on
