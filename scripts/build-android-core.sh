@@ -76,6 +76,14 @@ if [ -z "$force" ] && [ -f "$out" ] && [ -f "$notices" ] && [ -f "$stamp" ]; the
   fi
 fi
 
+# No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
+# the stamp above wouldn't show, as for iOS (scripts/build-tailscalekit.sh). Only the
+# caches stay where that file puts them.
+GOCACHE="$(go env GOCACHE)"
+GOMODCACHE="$(go env GOMODCACHE)"
+export GOCACHE GOMODCACHE GOENV=off GOWORK=off
+unset GOFLAGS
+
 export GOTOOLCHAIN="$GO_TOOLCHAIN" ANDROID_NDK_HOME="$ndk"
 mkdir -p "$work/bin" "$libs"
 # gomobile and gobind at the versions core/go.mod's tool lines pin. gomobile finds gobind
