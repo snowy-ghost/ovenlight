@@ -2061,8 +2061,8 @@ func (m *sim) watch() {
 	// A copy held for the budget waits for the relay's next pace (ruling 5). One held with
 	// no word of the day's writes waits only for the next round, and one held soon after
 	// the relay's clock drifted may be off by the drift, until an answer's date says. A
-	// spent day's build is early too, but holds no copy for the budget: the day's copies
-	// wait for its end (see boxRound.finish).
+	// spent day's build waits too, but holds no copy for the budget: the day's copies wait
+	// for its end (see boxRound.finish).
 	spent := m.d.pilot.box.copies(m.d.pilot.relayTime(m.clock.now()), m.proof) == copiesWaiting
 	for key, p := range m.d.pilot.box.paced {
 		if now.Sub(m.drifted) < 2*mailboxPace {
