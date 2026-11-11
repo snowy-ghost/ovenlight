@@ -9077,10 +9077,10 @@ func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 	held := 0
 	for _, g := range guests {
 		key := "coach " + map[string]string{"Sam": "nG0", "Kim": "nG1"}[g.name]
-		if p := s.d.pilot.box.paced[key]; p.early {
+		if p := s.d.pilot.box.paced[key]; !p.until.IsZero() {
 			held++
-			if release := p.at.Add(mailboxPace); release.Before(end) {
-				t.Errorf("%s's copy held until %v, before the pace ends at %v", g.name, release, end)
+			if p.until.Before(end) {
+				t.Errorf("%s's copy held until %v, before the pace ends at %v", g.name, p.until, end)
 			}
 		}
 	}
