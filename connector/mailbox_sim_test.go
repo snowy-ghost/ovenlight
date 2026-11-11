@@ -167,8 +167,7 @@ type sim struct {
 	paces        map[string]pace      // the mailbox's paces as the last watch left them
 	landings     map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
 	ahead        bool                 // whether the relay holds an index seq more than a day ahead
-	high         int64                // the highest seq the relay was sent since the start (see bounded)
-	base         int64                // the round under way's base
+	base         int64                // the round under way's first seq (see bounded)
 	fresh        bool                 // whether the round under way has sent no seq yet
 	slow         time.Duration        // how long each body takes to upload
 	drifted      time.Time            // when the relay's clock last drifted
@@ -1197,7 +1196,7 @@ func (m *sim) restart(lost, crash bool) {
 	m.d.pilot = p
 	m.relay.mu.Lock()
 	m.started, m.relay.last = m.relay.delivered, time.Time{} // the new start has no Date yet
-	m.high, m.base, m.fresh = 0, 0, true                     // its seqs start from its ledger's (see bounded)
+	m.fresh = true                                           // its seqs start from its ledger's (see bounded)
 	m.relay.mu.Unlock()
 	for name := range m.failing {
 		m.unsave(filepath.Join(m.d.stateDir, name))
@@ -1311,7 +1310,7 @@ func (m *sim) live(d time.Duration) {
 			}
 		}
 		m.relay.mu.Lock()
-		m.base, m.fresh = max(m.high, was.Add(time.Minute).UnixMilli()), true
+		m.fresh = true
 		m.relay.mu.Unlock()
 		m.tick(time.Minute)
 		ran := m.indexes() > indexes
@@ -1665,7 +1664,8 @@ func (m *sim) scan() {
 // whose person the app keeps no copy holds off. A removal or off the relay answered busy or
 // stale within mailboxRetry is exempt: it goes again once that wait is over, a stale one a
 // day further (the redesign doc's step 4), so one whose seq was lost a day or more ahead
-// waits a round for each day (the stale-seq bound). So is a revocation a clearing index
+// waits a round for each day, since its seqs grow by one jump a round (see bounded). So is
+// a revocation a clearing index
 // dropped (the rebuild residual), which the record invariant bounds (see watch).
 func (m *sim) answered() {
 	for _, p := range m.phones {
@@ -2568,13 +2568,10 @@ func (m *sim) paced() {
 // bounded checks the stale-seq bound as each request comes, under the relay's lock with
 // the request last in its log: the connector's seqs grow at most a day a round, by the one
 // jump a round takes when the relay answers stale (boxRound.jump), so none goes more than a
-// day past its round's base. That is the highest of the seqs sent since the start, the
-// round's clock and the round's first seq, which goes before any stale answer: the seqs at
-// the round's start, as near as the relay sees them, since a start lowers them to its
-// ledger's. A minute's slack takes in the seqs, a millisecond apart, the relay never saw:
-// written ahead in the ledger, or sent while it was down. It is the accepted bound on a
-// revocation sent under seqs lost ahead, which lands a round later for each day they ran
-// ahead (the redesign doc's step 4, and item 20 of ovenlight-private's
+// day past its round's first seq, which goes before any stale answer. A minute's slack
+// takes in the round's own seqs after its first, a millisecond apart. It is the accepted
+// bound on a revocation sent under seqs lost ahead, which lands a round later for each day
+// they ran ahead (the redesign doc's step 4, and item 20 of ovenlight-private's
 // docs/plans/2026-11-04-after-1.1.0.md).
 func (m *sim) bounded() {
 	c := m.relay.requests[len(m.relay.requests)-1]
@@ -2583,12 +2580,11 @@ func (m *sim) bounded() {
 		return
 	}
 	if m.fresh {
-		m.base, m.fresh = max(m.base, seq), false
+		m.base, m.fresh = seq, false
 	}
-	if m.base != 0 && seq > m.base+(24*time.Hour+time.Minute).Milliseconds() {
-		m.fail("%s went under a seq %v past its round's base (stale-seq bound)", c.Path, time.Duration(seq-m.base)*time.Millisecond)
+	if seq > m.base+(24*time.Hour+time.Minute).Milliseconds() {
+		m.fail("%s went under a seq %v past its round's first (stale-seq bound)", c.Path, time.Duration(seq-m.base)*time.Millisecond)
 	}
-	m.high = max(m.high, seq)
 }
 
 // gate is the relay's refuseFor in mode: a cut breaks every request, and an index the relay
@@ -3220,6 +3216,35 @@ func TestMailboxSimulatorNewKeyChecks(t *testing.T) {
 				m.settle()
 			})
 		}
+	}
+}
+
+// A guest's phone registers again with a new key, at the same name or at a renamed one,
+// and its person is removed before any copy lands at the new key. The new key's slot held
+// nothing, so its phone owes no removed record there, and it wiped what the old key's slot
+// held: answered weighs the phone by its new slot, as the connector does.
+func TestMailboxSimulatorNewKeyThenRemovedBeforeACopy(t *testing.T) {
+	for _, renamed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("renamed %v", renamed), func(t *testing.T) {
+			m := newSim(t, 1)
+			m.skew = 0
+			m.relay.mu.Lock()
+			m.relay.writes = 100_000
+			m.relay.mu.Unlock()
+			a, _ := m.guest(), m.guest()
+			m.write("coach")
+			m.live(20 * time.Minute)
+			if !a.had {
+				t.Fatalf("setup: the guest's old key took no copy: %v", m.did)
+			}
+			if renamed {
+				m.rename()
+			}
+			m.newKey(a)
+			m.drop(m.phones[len(m.phones)-1])
+			m.live(mailboxPace)
+			m.settle()
+		})
 	}
 }
 
