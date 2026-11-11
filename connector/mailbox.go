@@ -154,11 +154,12 @@ type wait struct {
 
 // pace is a device's last build that ended, which the pace counts from (see mayCopy),
 // and its last copy: when it went, and whether it went early, within the pace of the copy
-// before. A build that sent nothing moves only the stamp, so it never makes the next copy
-// early. One the budget held (see hold), or a spent day's build (see finish), waits until
-// the relay's time reaches until instead, whatever the computer's clock does meanwhile, and
-// one a round's unanswered probe held waits for the next round alone. Either keeps the
-// last copy's mark, and the build that goes once it ends counts like any other.
+// before, or was refused (see pace). A build that sent nothing moves only the stamp, so it
+// never makes the next copy early. One the budget held (see hold), or a spent day's build
+// (see finish), waits until the relay's time reaches until instead, whatever the
+// computer's clock does meanwhile, and one a round's unanswered probe held waits for the
+// next round alone. Each keeps the last copy's mark, and the build that goes once it ends
+// counts like any other.
 type pace struct {
 	stamp
 	copied time.Time
@@ -1023,7 +1024,7 @@ func (r *boxRound) finish() {
 				paced := j.paced(key)
 				last := box.paced[paced]
 				early := last.early && r.now.Sub(last.copied) < mailboxPace
-				kept := !last.copied.Before(r.now) || early && !last.next && last.until.IsZero()
+				kept := !last.next && last.until.IsZero() && (!last.copied.Before(r.now) || early)
 				if (ended && o <= jobLasting || j.spent && !ended) && !kept {
 					next := pace{stamp: r.stamp(), copied: last.copied, early: early}
 					if j.spent && !ended {
@@ -1889,7 +1890,7 @@ func (r *boxRound) charge(t *boxTarget) {
 		r.pace(t, false)
 		return
 	}
-	last.copied = now
+	last.copied, last.early = now, false
 	box.paced[paced] = last
 }
 
