@@ -9,8 +9,9 @@
 # updates from, latest.json, and checks its signature against the release keys below when
 # this computer's ssh-keygen can. It downloads this computer's archive of the release the
 # index names, checks it against the index, unpacks it into ~/ovenlight-connector and runs
-# its install.sh. Then, if ~/.local/bin isn't on your PATH, it adds the line for it to your
-# shell's profile.
+# its install.sh. Where ssh-keygen can't check the index, it goes ahead only on a Mac, and
+# only once the release's binary has passed codesign's check of its Developer ID. Then, if
+# ~/.local/bin isn't on your PATH, it adds the line for it to your shell's profile.
 #
 # Everything happens in main, called on the last line, so a download cut short runs nothing.
 set -eu
@@ -24,6 +25,9 @@ path_line='export PATH="$HOME/.local/bin:$PATH"'
 # The keys that sign releases, as docs/allowed_signers lists them (a test checks).
 signers='team@snowyghost.com namespaces="file,ovenlight-latest" sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBNGElEfuj/FR/VGf3W0dW/8AZBqOHB+dY1qIa91ydBA/yMgdbWvBZ6GE1FTXrbGRzyp9AQygHn2lkSDzQbfAleEAAAAEc3NoOg==
 team@snowyghost.com namespaces="file,ovenlight-latest" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEDOy2WEnSb8Zrd39QCghqqIg37IYk9ayCjxB15ukqD4'
+# A Developer ID Application certificate of Snowy Ghost LLC's team, which signs the Mac
+# release's binary (scripts/release-connector.sh's IDENTITY).
+team='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = A84T8TANK8'
 
 fail() {
   echo "install.sh: $*" >&2
@@ -68,14 +72,22 @@ main() {
   cut -d ' ' -f 3- "$tmp/allowed_signers" >"$tmp/keys.pub"
   # An ssh-keygen without security keys, from before OpenSSH 8.2 (RHEL 8's) or Apple's on
   # macOS 13, can't read the key that signs with Touch ID, and leaves it out here.
+  checked=
   if ! command -v ssh-keygen >/dev/null; then
-    echo "This computer has no ssh-keygen to check the release index's signature with (installing OpenSSH's client adds one). The download is checked against the index alone."
+    echo "This computer has no ssh-keygen to check the release index's signature with (installing OpenSSH's client adds one)."
   elif [ "$(ssh-keygen -l -f "$tmp/keys.pub" 2>/dev/null | wc -l)" -eq "$(wc -l <"$tmp/keys.pub")" ]; then
     ssh-keygen -Y verify -f "$tmp/allowed_signers" -I team@snowyghost.com -n ovenlight-latest \
       -s "$tmp/latest.json.sig" <"$tmp/latest.json" ||
       fail "the release index's signature doesn't check out, so nothing was installed. For five minutes after a release that can happen: try again, and if it keeps failing, write to team@snowyghost.com"
+    checked=1
   else
-    echo "This computer can't check the release index's signature: its ssh-keygen can't read the release key (that takes macOS 14 or later on a Mac, and OpenSSH 8.2 or later on Linux). The download is checked against the index alone."
+    echo "This computer can't check the release index's signature: its ssh-keygen can't read the release key (that takes macOS 14 or later on a Mac, and OpenSSH 8.2 or later on Linux)."
+  fi
+  if [ -z "$checked" ]; then
+    # A Linux release carries no other signature to check.
+    [ "$system" = macos ] ||
+      fail "on Linux nothing else can check the download, so nothing was installed: install by hand, https://ovenlight.app/docs/connector#install-by-hand"
+    echo "The download is checked against the index, and its binary's Developer ID signature, instead."
   fi
 
   version="$(sed -n 's/^{"latest": "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$tmp/latest.json")"
@@ -87,6 +99,12 @@ main() {
   grep -qF "\"$archive\": \"$sum\"" "$tmp/latest.json" ||
     fail "$archive doesn't match the release index, so nothing was installed"
   echo "checked $archive against the release index"
+  if [ -z "$checked" ]; then
+    mkdir "$tmp/release"
+    tar xzf "$tmp/$archive" -C "$tmp/release" --strip-components 1
+    codesign --verify --strict -R="$team" "$tmp/release/ovenlight" 2>/dev/null ||
+      fail "the binary in $archive isn't signed by Snowy Ghost LLC, so nothing was installed"
+  fi
 
   mkdir -p "$dir"
   tar xzf "$tmp/$archive" -C "$dir" --strip-components 1

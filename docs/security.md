@@ -918,8 +918,11 @@ in `allowed_signers` written into them (a test keeps them the same). They compar
 serial, so on a computer the connector already runs on, they also take an older index and
 its release. The verified steps, with the serial `status` shows, rule that out. Where
 `ssh-keygen` can't read the release keys, they say so and check the download against an
-index whose signature went unchecked. There `install.sh` trusts the HTTPS download, as the
-steps by hand do without the check. `install.ps1` trusts our build computer's code
+index whose signature went unchecked. There `install.sh` installs nothing on Linux. On a
+Mac it trusts the HTTPS download, as the steps by hand do without the check, once the
+release's binary has passed `codesign`'s check for Snowy Ghost LLC's Developer ID. The
+release's install script carries no signature, so that check covers the binary alone.
+`install.ps1` trusts our build computer's code
 signature in place of the release keys, so it takes any release from 1.1.0 on that Snowy
 Ghost LLC signed, even a build never released. Releases signed within the same few days
 share a certificate, so it may also take one's binary with another's scripts. It checks
