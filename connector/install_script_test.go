@@ -331,72 +331,75 @@ func TestInstallRefusesHomeTheServiceCantName(t *testing.T) {
 	}
 }
 
-// Where ssh-keygen can't check the release index's signature, the site's install.sh goes
-// ahead on a Mac only when the release's binary carries Snowy Ghost LLC's Developer ID
-// signature, and on Linux not at all. Refused, it runs nothing from the download and
-// unpacks nothing into ~/ovenlight-connector. curl serves a folder, and ssh-keygen and
-// codesign are stubs: codesign passes a binary marked as ours when asked for our team.
+// Where ssh-keygen can't check the release index's signature, or there is none, the site's
+// install.sh installs nothing, on a Mac as on Linux: it downloads nothing past the index,
+// unpacks nothing and runs nothing, and says where installing by hand is. curl serves a
+// folder holding a whole release, and PATH holds only the stubs and the tools the script
+// needs, so the computer's own ssh-keygen stays out of reach.
 func TestSiteInstallerWithoutSignatureCheck(t *testing.T) {
 	if _, err := exec.LookPath("tar"); err != nil || runtime.GOOS == "windows" {
 		t.Skip("needs tar, and a Mac or Linux")
 	}
-	for _, c := range []struct {
-		system, binary string
-		installs       bool
-	}{
-		{"Darwin", "ours", true},
-		{"Darwin", "unsigned", false},
-		{"Darwin", "another team's", false},
-		{"Linux", "ours", false},
-	} {
-		dir := t.TempDir()
-		home, stubs, serve, calls := filepath.Join(dir, "home"), filepath.Join(dir, "stubs"), filepath.Join(dir, "serve"), filepath.Join(dir, "calls")
-		archive := map[string]string{"Darwin": "ovenlight-connector-macos.tar.gz", "Linux": "ovenlight-connector-linux-amd64.tar.gz"}[c.system]
-		release := filepath.Join(dir, "release", "ovenlight-connector-1.2.3")
-		log := `echo "$(basename "$0") $*" >> ` + sq(calls) + "\n"
-		mark := map[string]string{"ours": "# signed by A84T8TANK8\n", "another team's": "# signed by ZZZZZZZZZZ\n"}[c.binary]
-		writeExec(t, filepath.Join(release, "ovenlight"), "#!/bin/sh\n"+mark+log)
-		writeExec(t, filepath.Join(release, "install.sh"), "#!/bin/sh\n"+log)
-		if err := os.MkdirAll(filepath.Join(serve, "1.2.3"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if out, err := exec.Command("tar", "czf", filepath.Join(serve, "1.2.3", archive), "-C", filepath.Dir(release), filepath.Base(release)).CombinedOutput(); err != nil {
-			t.Fatalf("tar: %v\n%s", err, out)
-		}
-		body, err := os.ReadFile(filepath.Join(serve, "1.2.3", archive))
-		if err != nil {
-			t.Fatal(err)
-		}
-		index := fmt.Sprintf(`{"latest": "1.2.3", "archives": {%q: "%x"}}`+"\n", archive, sha256.Sum256(body))
-		writeExec(t, filepath.Join(serve, "latest.json"), index)
-		writeExec(t, filepath.Join(serve, "latest.json.sig"), "a signature\n")
+	for _, system := range []string{"Darwin", "Linux"} {
+		for _, keygen := range []string{"can't read the key", "none"} {
+			dir := t.TempDir()
+			home, stubs, tools, serve := filepath.Join(dir, "home"), filepath.Join(dir, "stubs"), filepath.Join(dir, "tools"), filepath.Join(dir, "serve")
+			calls, fetched := filepath.Join(dir, "calls"), filepath.Join(dir, "fetched")
+			archive := map[string]string{"Darwin": "ovenlight-connector-macos.tar.gz", "Linux": "ovenlight-connector-linux-amd64.tar.gz"}[system]
+			release := filepath.Join(dir, "release", "ovenlight-connector-1.2.3")
+			log := `echo "$(basename "$0") $*" >> ` + sq(calls) + "\n"
+			writeExec(t, filepath.Join(release, "ovenlight"), "#!/bin/sh\n"+log)
+			writeExec(t, filepath.Join(release, "install.sh"), "#!/bin/sh\n"+log)
+			if err := os.MkdirAll(filepath.Join(serve, "1.2.3"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("tar", "czf", filepath.Join(serve, "1.2.3", archive), "-C", filepath.Dir(release), filepath.Base(release)).CombinedOutput(); err != nil {
+				t.Fatalf("tar: %v\n%s", err, out)
+			}
+			body, err := os.ReadFile(filepath.Join(serve, "1.2.3", archive))
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := fmt.Sprintf(`{"latest": "1.2.3", "archives": {%q: "%x"}}`+"\n", archive, sha256.Sum256(body))
+			writeExec(t, filepath.Join(serve, "latest.json"), index)
+			writeExec(t, filepath.Join(serve, "latest.json.sig"), "a signature\n")
 
-		writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo x86_64 && exit 0\necho "+c.system+"\n")
-		stubID(t, stubs, "1000")
-		// The URL is curl's last argument, and the folder stands in for the downloads site.
-		writeExec(t, filepath.Join(stubs, "curl"), "#!/bin/sh\nfor url; do :; done\nexec cat "+sq(serve)+"/\"${url#https://downloads.ovenlight.app/connector/}\"\n")
-		// One that can read no key, as macOS 13's and OpenSSH's before 8.2 can't read the
-		// one that signs with Touch ID.
-		writeExec(t, filepath.Join(stubs, "ssh-keygen"), "#!/bin/sh\nexit 255\n")
-		writeExec(t, filepath.Join(stubs, "codesign"), "#!/bin/sh\nfor f; do :; done\n"+
-			`case "$*" in *"--verify --strict -R="*"certificate leaf[subject.OU] = A84T8TANK8"*) grep -q "signed by A84T8TANK8" "$f" ;; *) exit 1 ;; esac`+"\n")
+			if err := os.MkdirAll(tools, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, tool := range []string{"mktemp", "cut", "wc", "sed", "grep", "tar", "rm", "mkdir", "cat", "basename", "shasum", "sha256sum"} {
+				if path, err := exec.LookPath(tool); err == nil {
+					if err := os.Symlink(path, filepath.Join(tools, tool)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			writeExec(t, filepath.Join(stubs, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo x86_64 && exit 0\necho "+system+"\n")
+			stubID(t, stubs, "1000")
+			// The URL is curl's last argument, and the folder stands in for the downloads site.
+			writeExec(t, filepath.Join(stubs, "curl"), "#!/bin/sh\nfor url; do :; done\necho \"${url##*/}\" >> "+sq(fetched)+
+				"\nexec cat "+sq(serve)+"/\"${url#https://downloads.ovenlight.app/connector/}\"\n")
+			if keygen != "none" {
+				// One that can read no key, as macOS 13's and OpenSSH's before 8.2 can't read
+				// the one that signs with Touch ID.
+				writeExec(t, filepath.Join(stubs, "ssh-keygen"), "#!/bin/sh\nexit 255\n")
+			}
 
-		cmd := exec.Command("sh", "../site/install.sh")
-		cmd.Env = []string{"HOME=" + home, "PATH=" + stubs + ":" + filepath.Join(home, ".local/bin") + ":/usr/bin:/bin", "LANG=C"}
-		out, err := cmd.CombinedOutput()
-		ran, _ := os.ReadFile(calls)
-		name := c.system + " with " + c.binary + " binary"
-		if c.installs {
-			if err != nil || string(ran) != "install.sh \n" {
+			cmd := exec.Command("sh", "../site/install.sh")
+			cmd.Env = []string{"HOME=" + home, "PATH=" + stubs + ":" + tools, "LANG=C"}
+			out, err := cmd.CombinedOutput()
+			ran, _ := os.ReadFile(calls)
+			got, _ := os.ReadFile(fetched)
+			name := system + " with ssh-keygen " + keygen
+			if err == nil || len(ran) > 0 || !strings.Contains(string(out), "https://ovenlight.app/docs/connector#install-by-hand") {
 				t.Errorf("%s: %v, ran %q\n%s", name, err, ran, out)
 			}
-			continue
-		}
-		if err == nil || len(ran) > 0 {
-			t.Errorf("%s installed: %v, ran %q\n%s", name, err, ran, out)
-		}
-		if _, err := os.Stat(filepath.Join(home, "ovenlight-connector")); err == nil {
-			t.Errorf("%s unpacked into ~/ovenlight-connector\n%s", name, out)
+			if string(got) != "latest.json\nlatest.json.sig\n" {
+				t.Errorf("%s downloaded %q", name, got)
+			}
+			if _, err := os.Stat(filepath.Join(home, "ovenlight-connector")); err == nil {
+				t.Errorf("%s unpacked into ~/ovenlight-connector", name)
+			}
 		}
 	}
 }

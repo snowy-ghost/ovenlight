@@ -917,15 +917,12 @@ The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 in `allowed_signers` written into them (a test keeps them the same). They compare no
 serial, so on a computer the connector already runs on, they also take an older index and
 its release. The verified steps, with the serial `status` shows, rule that out. Where
-`ssh-keygen` can't read the release keys, they say so and check the download against an
-index whose signature went unchecked. There `install.sh` installs nothing on Linux. On a
-Mac it trusts the HTTPS download, as the steps by hand do without the check, once the
-release's binary has passed `codesign`'s check for Snowy Ghost LLC's Developer ID. The
-release's install script carries no signature, so that check covers the binary alone.
-`install.ps1` trusts our build computer's code
-signature in place of the release keys, so it takes any release from 1.1.0 on that Snowy
-Ghost LLC signed, even a build never released. Releases signed within the same few days
-share a certificate, so it may also take one's binary with another's scripts. It checks
+`ssh-keygen` can't read the release keys, they say so, and `install.sh` installs nothing.
+`install.ps1` then checks the download against an index whose signature went unchecked,
+and trusts our build computer's code signature in place of the release keys, so it takes
+any release from 1.1.0 on that Snowy Ghost LLC signed, even a build never released.
+Releases signed within the same few days share a certificate, so it may also take one's
+binary with another's scripts. It checks
 that the release's `ovenlight.exe`, `install.ps1` and `uninstall.ps1` carry valid code
 signatures under one certificate (one signing run leaves them that way) and that the
 certificate carries the EKU naming our Microsoft Artifact Signing profile. It also checks
