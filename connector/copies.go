@@ -99,10 +99,10 @@ func removedGuestCopyLine(name, app string) string {
 
 // recordForCopy is the proxy's ModifyResponse: it notes that the caller opened the app
 // when one of its pages sent the request, whatever the answer, then a GET the caller's
-// copy should keep. The start page, asked for by one of the app's pages, is recorded
-// whatever the app answered, as one the caller opened: no phone shows a copy without it,
-// so its refusal or a no-store answer ends their copy (see copies.Store.Build) rather than
-// leave the one their phone holds. A share isn't (see isGETShare and shareHeader).
+// copy should keep. A start page marked no-store is recorded too, as one the caller
+// opened: no phone shows a copy without it, so the build ends their copy (see
+// copies.Store.Build) rather than ask the app for every other path. A share isn't (see
+// isGETShare and shareHeader).
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
@@ -120,12 +120,9 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	if fromAppPage(req) && n.copies.Opened(req.Context(), c.userID()) && n.host != nil {
 		n.host.pilot.pokeMailboxSoon(n.App().Slug)
 	}
-	path, status, header := req.URL.RequestURI(), resp.StatusCode, resp.Header
-	if path == "/" && fromAppPage(req) {
-		status, header = http.StatusOK, nil // an opening, judged by the request alone
-	}
-	if copies.Keepable(req.Method, req.URL, req.Header, status, header) && (path == "/" || !copies.NoStore(header)) &&
-		!c.share && !n.isGETShare(req.URL) {
+	path := req.URL.RequestURI()
+	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&
+		(path == "/" || !copies.NoStore(resp.Header)) && !c.share && !n.isGETShare(req.URL) {
 		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil

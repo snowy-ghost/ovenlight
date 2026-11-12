@@ -12004,8 +12004,8 @@ func refusedStartPageEnds(t *testing.T, how refusedStartPage, want ...string) {
 }
 
 // A move that rekeys Sam keeps whether Sam opened the start page and since when the app
-// refuses it (copies.Store.Forget), and Sam's refused open counts as opening it, so the
-// refusal begun before the move still ends Sam's copy. The move itself sends the off.
+// refuses it (copies.Store.Forget), so the refusal begun before the move still ends Sam's
+// copy once Sam opens the app again. The move itself sends the off.
 func TestMailboxARefusedStartPageThenAMoveEndsTheCopy(t *testing.T) {
 	refusedStartPageEnds(t, refusedStartPage{move: true, open: "/"}, "copy", "off", "off", "off", "off", "off", "off")
 }
@@ -12041,13 +12041,63 @@ func TestMailboxAMoveThenARefusalWithNoOpenStaysOff(t *testing.T) {
 	refusedStartPageEnds(t, refusedStartPage{moveFirst: true}, "off", "off", "off", "off", "off", "off", "off")
 }
 
-// Keep Warm turned off and on again forgets Sam's copy, refusal and all. Sam's refused
-// open of / counts, so the slot stays off. A deep link first is the residual the phones'
-// own rule is to close: / goes like any path for a member who hasn't opened it since, so a
-// copy without it replaces the off, and a phone that missed the off keeps the copy it
-// holds from before the refusal, up to its 30 days.
-func TestMailboxKeepWarmBackOnWithADeepLinkFirstLeavesACopyWithoutTheStartPage(t *testing.T) {
-	refusedStartPageEnds(t, refusedStartPage{keepWarm: true, open: "/"}, "copy", "off", "off", "off", "off", "off", "off")
-	refusedStartPageEnds(t, refusedStartPage{keepWarm: true, open: "/app.js"},
-		"copy", "off", "copy without /", "copy without /", "copy without /", "copy without /", "copy without /")
+// Keep Warm turned off and on again forgets Sam's copy, refusal and all. A refused open of
+// / records only that Sam opened the app, so / goes like any path, and whether Sam then
+// taps / or a deep link, a copy without it replaces the off. That copy is an off to Sam's
+// phone: a phone deletes the copy it holds when a newer one without its start page comes
+// (rule B, pinned on both phones by testANewerCopyWithoutTheStartPageDeletesTheCopyHere).
+func TestMailboxKeepWarmBackOnLeavesACopyWithoutTheStartPage(t *testing.T) {
+	for _, open := range []string{"/", "/app.js"} {
+		refusedStartPageEnds(t, refusedStartPage{keepWarm: true, open: open},
+			"copy", "off", "copy without /", "copy without /", "copy without /", "copy without /", "copy without /")
+	}
+}
+
+// homePhone registers a phone of Sam's that starts at /home, as an app whose start page is
+// someone else's sends its guests, and opens /home from it.
+func homePhone(s *scene, token string) *phone {
+	s.t.Helper()
+	dv := newDevice(s.t, token)
+	if rec := s.send("coach", samDev, http.MethodPost, pushPath, dv.body(false)); rec.Code != 200 {
+		s.t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
+	s.send("coach", samDev, http.MethodGet, "/home", "")
+	p := &phone{device: dv, app: "coach", name: "Sam", want: mailbox.KindCopy}
+	s.phones = append(s.phones, p)
+	return p
+}
+
+// holdsPath is whether the copy holds path.
+func holdsPath(man mailbox.Manifest, path string) bool {
+	return slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == path })
+}
+
+// A guest whose phone starts at /home taps the app's / once and is refused. That records
+// only that they opened the app, not a start page, so their copy goes on: the slot keeps a
+// copy with /home, and a direct fetch answers one.
+func TestMailboxARefusedTapOfTheRootKeepsACopyThatStartsElsewhere(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	s.guest("coach", "Sam", samDev)
+	p := homePhone(s, "a1")
+	s.round(time.Minute)
+	if rec := s.send("coach", samDev, http.MethodGet, "/", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("setup: Sam's / answered %d", rec.Code)
+	}
+	n := s.d.nodes["coach"]
+	for i := range 6 {
+		if i%2 == 0 {
+			s.write("coach")
+		}
+		s.round(5 * time.Minute)
+		if man := s.manifest(p); man.Kind != mailbox.KindCopy || !holdsPath(man, "/home") {
+			t.Fatalf("round %d: Sam's slot holds %s with %d entries", i, man.Kind, len(man.Entries))
+		}
+		if man := manifestOf(t, getAs(n, samDev, copyPath)); entryAt(man, "/home") == nil {
+			t.Fatalf("round %d: the direct copy has no /home: %+v", i, man.Entries)
+		}
+	}
 }
