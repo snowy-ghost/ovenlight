@@ -31,8 +31,9 @@ func StandIn(now time.Time) RelayTime { return RelayTime{now} }
 func Wire(t RelayTime) time.Time { return t.t }
 
 // WireOnComputer is t as it went out (see Wire) on the computer's clock at now, relayNow
-// being the relay's time then, as a span is as long on either clock: for the sleep alert's
-// own waits on a deadline the relay keeps, quiet hours' end (see pilot.alarmLocked).
+// being the relay's time then, as a span is as long on either clock: for a wait on a
+// deadline the relay keeps (quiet hours' end, see pilot.alarmLocked) or to show one (the
+// status line's day end).
 func WireOnComputer(now time.Time, relayNow RelayTime, t time.Time) time.Time {
 	return now.Add(t.Sub(relayNow.t))
 }

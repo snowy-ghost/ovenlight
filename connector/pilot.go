@@ -406,8 +406,9 @@ func wakeQuietFor() time.Duration {
 }
 
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
-// show it. The times the relay keeps, Expires and MailboxHeldUntil, are on its clock, as the phones read them, and the times this computer heard an answer,
-// CheckedIn and LastRefusalAt, on this computer's.
+// show it. The times the relay keeps, Expires and MailboxHeldUntil, are on its clock, as
+// the phones read them, and the times this computer heard an answer, CheckedIn and
+// LastRefusalAt, on this computer's.
 type pilotView struct {
 	// Active is whether this computer has Pilot Light (see pilot.standing): a purchase is
 	// stored and the relay didn't turn it down. Past Expires it stays on while the relay
