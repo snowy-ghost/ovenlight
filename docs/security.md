@@ -29,8 +29,8 @@ Ovenlight is built so that:
 - **Only a signed release updates the connector.** It installs only a release that an
   index signed with one of its built-in release keys names and checksums, so the download
   server can hold updates back but can't choose what runs. Whoever can sign a release,
-  or get code onto master and through the Mac that builds it, can still run code on your
-  computer ([The release keys](#the-release-keys)). `ovenlight update off` opts out
+  get code onto master, or take over a Mac that builds or signs it, can still run code on
+  your computer ([The release keys](#the-release-keys)). `ovenlight update off` opts out
   ([Update](connector.md#update) has what that means).
 
 Out of scope: anything running as you on the computer, a coding agent with a shell
@@ -1015,12 +1015,14 @@ script prints the commit, the index and the checksums first. It signs only a com
 `connector/release_keys` lists exactly the keys that Mac keeps plus the key signing it, so
 the keys a release trusts never come from the commit alone. It keeps its own record of
 what it signed and which index went live, and checks the live index against it before
-every signature, so the files it shares with the Mac that builds can't change what it
-signs. Even so, a signature vouches for what is on master and for the Mac that built it,
-and no more. Whoever can sign a release, or get code onto master and through that Mac, can
-run code on your computer within a day (an index that raises `secure` skips the two-day
-wait), as you, beside your Tailscale API credential, and on Windows with administrator
-rights. `ovenlight update off` opts out.
+every signature. It also builds the commit itself, which must be the last release's or one
+after it, and signs only when the building Mac's archives are that build plus signatures,
+so the files that Mac hands over can't change the code a release runs. Even so, a
+signature vouches for what is on master, for the toolchain both Macs build with and for
+both Macs, and no more. Whoever can sign a release, get code onto master, or take over
+either Mac can run code on your computer within a day (an index that raises `secure` skips
+the two-day wait), as you, beside your Tailscale API credential, and on Windows with
+administrator rights. `ovenlight update off` opts out.
 
 When one key is lost, the next release, signed with the other, replaces it. The signing
 script then waits six weeks, and two weeks after the last change to the index, before
