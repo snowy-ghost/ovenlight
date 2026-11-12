@@ -253,13 +253,41 @@ func starterFolderPrivate(dir string) error {
 	return nil
 }
 
+// starterParentPrivate refuses, on Windows, a parent folder for the starter that another
+// account owns or can write into, now or in what it will hold. A folder made in it takes
+// its access list, and another account that can delete from it could swap the folder for a
+// junction of its own once made. A parent not made yet is the nearest folder above it that
+// exists, since what new makes beneath that takes its access list.
+func starterParentPrivate(parent string) error {
+	for {
+		_, err := os.Stat(parent)
+		if err == nil {
+			break
+		}
+		up := filepath.Dir(parent)
+		if !errors.Is(err, fs.ErrNotExist) || up == parent {
+			return err
+		}
+		parent = up
+	}
+	if err := jsonfile.CheckFolderOf(parent, os.Geteuid()); err != nil {
+		return fmt.Errorf("%w, so they could change the app's code: choose another folder with --dir", err)
+	}
+	return nil
+}
+
 // writeStarter writes the starter app into dir, which must be missing, or empty and the
 // owner's alone: another account that can write into it could change the app's code, which
 // the connector runs as the owner. When it fails, it removes what it wrote, so the same
 // command can run again. It makes dir before it looks at what's there, so what it removes
 // is only ever what it made: a name something else holds, or takes meanwhile, is that
-// thing's.
+// thing's. On Windows it checks the parent before it makes anything.
 func writeStarter(dir string, app starterApp) (err error) {
+	if runtime.GOOS == "windows" {
+		if err := starterParentPrivate(filepath.Dir(dir)); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
@@ -298,9 +326,9 @@ func writeStarter(dir string, app starterApp) (err error) {
 			os.RemoveAll(filepath.Join(dir, e.Name()))
 		}
 	}()
-	// A folder made here inherits its parent's access, which on Windows can let others
-	// write into it, as under a drive root.
-	if made {
+	// On macOS and Linux a folder made here is checked as an existing one is. On Windows
+	// the parent's check covers it.
+	if made && runtime.GOOS != "windows" {
 		if err = starterFolderPrivate(dir); err != nil {
 			return err
 		}
