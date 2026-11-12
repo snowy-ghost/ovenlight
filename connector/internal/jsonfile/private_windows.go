@@ -110,6 +110,41 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
 }
 
+// DropPrivilegesForTests disables every privilege this process holds but
+// SeChangeNotifyPrivilege, as a terminal not run as administrator has them, which every
+// context the connector runs in holds at least. An elevated SSH session or CI runner holds
+// SeRestorePrivilege, SeSecurityPrivilege and others enabled, which pass access checks and
+// set labels the installed connector, a scheduled task with them disabled, can't. Children
+// the tests start inherit the state.
+func DropPrivilegesForTests() error {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	var size uint32
+	windows.GetTokenInformation(token, windows.TokenPrivileges, nil, 0, &size)
+	if size == 0 {
+		return errors.New("no size for the token's privileges")
+	}
+	buf := make([]byte, size)
+	if err := windows.GetTokenInformation(token, windows.TokenPrivileges, &buf[0], size, &size); err != nil {
+		return err
+	}
+	var changeNotify windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeChangeNotifyPrivilege"), &changeNotify); err != nil {
+		return err
+	}
+	privileges := (*windows.Tokenprivileges)(unsafe.Pointer(&buf[0]))
+	for i, p := range privileges.AllPrivileges() {
+		privileges.AllPrivileges()[i].Attributes = 0
+		if p.Luid == changeNotify {
+			privileges.AllPrivileges()[i].Attributes = windows.SE_PRIVILEGE_ENABLED
+		}
+	}
+	return windows.AdjustTokenPrivileges(token, false, privileges, 0, nil, nil)
+}
+
 // writeRights are the access bits that let someone add, replace, delete or rename what a
 // folder holds, or the folder itself, or give themselves that.
 const writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | fileDeleteChild | windows.DELETE | windows.GENERIC_WRITE | windows.GENERIC_ALL | windows.WRITE_DAC | windows.WRITE_OWNER

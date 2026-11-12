@@ -171,8 +171,8 @@ func TestSandboxCantStandInForTheConnector(t *testing.T) {
 // Another account on the computer can't connect to the control socket: Windows refuses
 // it at connect, before the connector reads a byte. It needs a second, non-administrator
 // account, named with its password in OVENLIGHT_TEST_OTHER_USER and
-// OVENLIGHT_TEST_OTHER_PASSWORD, and SeImpersonatePrivilege, which an elevated test has, to
-// act as that account.
+// OVENLIGHT_TEST_OTHER_PASSWORD, and SeImpersonatePrivilege, which an elevated test holds
+// and enables here, to act as that account.
 func TestControlRefusesAnotherAccount(t *testing.T) {
 	user, password := os.Getenv("OVENLIGHT_TEST_OTHER_USER"), os.Getenv("OVENLIGHT_TEST_OTHER_PASSWORD")
 	if user == "" || password == "" {
@@ -181,6 +181,7 @@ func TestControlRefusesAnotherAccount(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("acting as another account takes an elevated test")
 	}
+	enablePrivilege(t, "SeImpersonatePrivilege")
 	state := installedStateFolder(t)
 	ln, err := listenControl(socketPath(state))
 	if err != nil {
@@ -457,6 +458,33 @@ func privilegeEnabled(token windows.Token, name string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// enablePrivilege enables a privilege this process holds, which TestMain disabled, until
+// the test ends.
+func enablePrivilege(t *testing.T, name string) {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatal(err)
+	}
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
+		token.Close()
+		t.Fatal(err)
+	}
+	set := func(attributes uint32) {
+		p := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: attributes}}}
+		windows.AdjustTokenPrivileges(token, false, &p, 0, nil, nil)
+	}
+	t.Cleanup(func() {
+		set(0)
+		token.Close()
+	})
+	set(windows.SE_PRIVILEGE_ENABLED)
+	if on, err := privilegeEnabled(token, name); err != nil || !on {
+		t.Fatalf("enabling %s: %v", name, err)
+	}
 }
 
 // filtered is a copy of this process's token with no privilege but
