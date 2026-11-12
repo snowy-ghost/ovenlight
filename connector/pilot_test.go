@@ -1182,7 +1182,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 		}
 		return v
 	}
-	day := func(n int) time.Time { return wireT0.AddDate(5, 0, n).UTC() } // years ahead, so "on until" holds
+	day := func(n int) time.Time { return wireT0.AddDate(0, 0, n).UTC() }
 	setUntil := func(proof string, at time.Time) { relay.mu.Lock(); relay.until[proof] = at; relay.mu.Unlock() }
 
 	// A Play proof is used as given, and shown with the until the relay's answer gives.
