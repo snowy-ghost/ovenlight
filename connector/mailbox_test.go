@@ -3110,7 +3110,8 @@ func TestMailboxScenarios(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rs, opened := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 0 || !opened.IsZero() {
+			// All but that Eugene opened the start page (copies.Store.Forget).
+			if rs, opened := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 1 || rs[0].Path != "/" || !rs[0].Opened || !opened.IsZero() {
 				t.Errorf("Eugene's recorded requests are still there: %v %v", rs, opened)
 			}
 			s.round(time.Minute)
@@ -3219,7 +3220,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if _, err := s.d.moveDevice("nSam", guestRef{Person: kim}); err != nil {
 				t.Fatal(err)
 			}
-			if rs, _ := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 0 {
+			if rs, _ := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 1 || rs[0].Path != "/" {
 				t.Errorf("Eugene's copy stayed: %v", rs)
 			}
 			s.round(0)
@@ -11914,4 +11915,139 @@ func TestMailboxOffGoesAgainNamingTheMovedPhonesPerson(t *testing.T) {
 	if man := s.manifest(old.p); man.Kind != mailbox.KindOff || man.Seq <= first.Seq || whoamiAs(man) != "guest:"+annie {
 		t.Errorf("a round after the move, Sam's phone's slot holds %s at seq %d naming %q, want the off again after %d, naming Annie where the first named %q", man.Kind, man.Seq, whoamiAs(man), first.Seq, whoamiAs(first))
 	}
+}
+
+// refusedStartPage is how refusedStartPageScene plays: the move of the device that left
+// Sam's person, before the app refuses Sam's start page or after it, or Keep Warm off and
+// on again in its place, and what Sam's own phone opens after it, if anything.
+type refusedStartPage struct {
+	move, moveFirst, keepWarm bool
+	open                      string
+}
+
+// refusedStartPageScene is seed 1004002's scene: Kim's device joins Sam, Sam's phone holds
+// a copy, the app refuses Sam's start page, and the device moves out to someone new, which
+// rekeys Sam (see moveDevice). Then the app is written to, and the mailbox goes six rounds
+// five minutes apart. It returns what Sam's slot holds at the round just after the refusal
+// and at each of those: off, copy or a copy without its start page, which no phone shows.
+func refusedStartPageScene(t *testing.T, how refusedStartPage) (kinds []string) {
+	s := newScene(t, keepWarmEveryone)
+	sam := s.guest("coach", "Sam", samDev)
+	p := s.phone("coach", samDev, "Sam", "a1", false)
+	s.guest("coach", "Kim", kimDev)
+	s.round(time.Minute)
+	if _, err := s.d.moveDevice("nKim", guestRef{Person: sam}); err != nil {
+		t.Fatal(err)
+	}
+	s.send("coach", kimDev, http.MethodGet, "/", "")
+	s.round(time.Minute)
+	if before := s.manifest(p); before.Kind != mailbox.KindCopy || !holdsStart(before) {
+		t.Fatalf("setup: Sam's slot holds %s with %d entries", before.Kind, len(before.Entries))
+	}
+	kind := func() string {
+		man := s.manifest(p)
+		if man.Kind == mailbox.KindCopy && !holdsStart(man) {
+			return "copy without /"
+		}
+		return man.Kind
+	}
+	refuse := func() {
+		a := s.apps["coach"]
+		a.mu.Lock()
+		a.refuses = "Sam"
+		a.mu.Unlock()
+		s.round(time.Minute)
+		kinds = append(kinds, kind())
+	}
+	if !how.moveFirst {
+		refuse()
+	}
+	switch {
+	case how.keepWarm:
+		s.keepWarm("coach", keepWarmOwner)
+		s.keepWarm("coach", keepWarmEveryone)
+	case how.move, how.moveFirst:
+		if _, err := s.d.moveDevice("nKim", guestRef{To: "Max"}); err != nil {
+			t.Fatal(err)
+		}
+		s.send("coach", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim", DeviceName: "kim-iphone"}, http.MethodGet, "/", "")
+	}
+	if how.moveFirst {
+		refuse()
+	}
+	if how.open != "" {
+		if rec := s.send("coach", samDev, http.MethodGet, how.open, ""); how.open == "/" && rec.Code != http.StatusForbidden {
+			t.Fatalf("setup: Sam's / answered %d", rec.Code)
+		}
+	}
+	for i := range 6 {
+		if i%2 == 0 {
+			s.write("coach")
+		}
+		s.round(5 * time.Minute)
+		kinds = append(kinds, kind())
+	}
+	return kinds
+}
+
+// holdsStart is whether the copy holds its start page, without which no phone shows it.
+func holdsStart(man mailbox.Manifest) bool {
+	return slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == "/" })
+}
+
+// refusedStartPageEnds runs refusedStartPageScene and checks Sam's slot through it.
+func refusedStartPageEnds(t *testing.T, how refusedStartPage, want ...string) {
+	t.Helper()
+	if kinds := refusedStartPageScene(t, how); !slices.Equal(kinds, want) {
+		t.Errorf("Sam's slot through the rounds: %q, want %q", kinds, want)
+	}
+}
+
+// A move that rekeys Sam keeps whether Sam opened the start page and since when the app
+// refuses it (copies.Store.Forget), and Sam's refused open counts as opening it, so the
+// refusal begun before the move still ends Sam's copy. The move itself sends the off.
+func TestMailboxARefusedStartPageThenAMoveEndsTheCopy(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{move: true, open: "/"}, "copy", "off", "off", "off", "off", "off", "off")
+}
+
+// A refusal that begins after the move counts too, since the move kept that Sam opened
+// the start page: no copy without it replaces the off.
+func TestMailboxAMoveThenARefusedStartPageEndsTheCopy(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{moveFirst: true, open: "/"}, "off", "off", "off", "off", "off", "off", "off")
+}
+
+// A deep link as Sam's first request after the move opens no start page, but the one Sam
+// opened before still counts: no copy without it replaces the off, whichever came first.
+func TestMailboxADeepLinkAfterAMoveStillCountsTheRefusal(t *testing.T) {
+	for _, how := range []refusedStartPage{{move: true, open: "/app.js"}, {moveFirst: true, open: "/app.js"}} {
+		want := []string{"copy", "off", "off", "off", "off", "off", "off"}
+		if how.moveFirst {
+			want[0] = "off"
+		}
+		refusedStartPageEnds(t, how, want...)
+	}
+}
+
+// With no move, the copy Sam's slot holds stays through the refusal's first 10 minutes,
+// which may be a moment's, and then goes for good.
+func TestMailboxARefusedStartPageEndsTheCopyAfterTheGrace(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{open: "/"}, "copy", "copy", "copy", "copy", "off", "off", "off")
+}
+
+// The release lead's case: a move, then the refusal, and Sam never opens the app. Sam has
+// no copy until opening it again, so the slot goes off at the first round after the move
+// and stays off.
+func TestMailboxAMoveThenARefusalWithNoOpenStaysOff(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{moveFirst: true}, "off", "off", "off", "off", "off", "off", "off")
+}
+
+// Keep Warm turned off and on again forgets Sam's copy, refusal and all. Sam's refused
+// open of / counts, so the slot stays off. A deep link first is the residual the phones'
+// own rule is to close: / goes like any path for a member who hasn't opened it since, so a
+// copy without it replaces the off, and a phone that missed the off keeps the copy it
+// holds from before the refusal, up to its 30 days.
+func TestMailboxKeepWarmBackOnWithADeepLinkFirstLeavesACopyWithoutTheStartPage(t *testing.T) {
+	refusedStartPageEnds(t, refusedStartPage{keepWarm: true, open: "/"}, "copy", "off", "off", "off", "off", "off", "off")
+	refusedStartPageEnds(t, refusedStartPage{keepWarm: true, open: "/app.js"},
+		"copy", "off", "copy without /", "copy without /", "copy without /", "copy without /", "copy without /")
 }

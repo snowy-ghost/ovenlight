@@ -520,6 +520,188 @@ func TestAStartPageElsewhere(t *testing.T) {
 	}
 }
 
+// A start page elsewhere that the app refuses at one build drops out of the member's paths
+// then, since the member may no longer be allowed it: the builds after it make copies
+// without it, which their phone never shows, asking the app nothing for it, until the
+// member opens it again.
+func TestAStartPageElsewhereRefusedOnceComesBackOnlyAtItsNextOpen(t *testing.T) {
+	s, c := storeIn(t)
+	var refused atomic.Bool
+	var askedUI atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ui" {
+			askedUI.Add(1)
+			if refused.Load() {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	opens(t, s, "sam", "/ui", "text/html")
+	if man, err := build(); err != nil || entry(man, "/ui") == nil {
+		t.Fatalf("first: man = %+v, err = %v", man, err)
+	}
+	refused.Store(true)
+	c.add(Fresh)
+	if man, err := build(); err != nil || entry(man, "/ui") != nil || entry(man, "/") == nil {
+		t.Errorf("refused: man = %+v, err = %v", man, err)
+	}
+	refused.Store(false)
+	asked := askedUI.Load()
+	c.add(Fresh)
+	if man, err := build(); err != nil || entry(man, "/ui") != nil || askedUI.Load() != asked {
+		t.Errorf("answering again: man = %+v, err = %v, /ui asked %d times more", man, err, askedUI.Load()-asked)
+	}
+	opens(t, s, "sam", "/ui", "text/html")
+	c.add(Fresh)
+	if man, err := build(); err != nil || entry(man, "/ui") == nil {
+		t.Errorf("opened again: man = %+v, err = %v", man, err)
+	}
+}
+
+// A build that can't keep the start page the member opened, not even its last answer,
+// makes no new copy, since no phone shows one without it, and one the app refuses still
+// ends their copy after refusalGrace.
+func TestAnOpenedStartPageWithoutAnAnswerIsNoNewCopy(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError} {
+		s, c := storeIn(t)
+		a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				http.Error(w, "no", status)
+				return
+			}
+			w.Write([]byte("page " + r.URL.Path))
+		})
+		build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+		opens(t, s, "sam", "/", "text/html")
+		opens(t, s, "sam", "/ui", "text/html")
+		if man, err := build(); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNoAnswer) {
+			t.Errorf("%d: man = %+v, err = %v", status, man, err)
+		}
+		c.add(refusalGrace)
+		if man, err := build(); status == http.StatusForbidden && !errors.Is(err, ErrNoCopy) ||
+			status != http.StatusForbidden && (!errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNoCopy)) {
+			t.Errorf("%d after the grace: man = %+v, err = %v", status, man, err)
+		}
+	}
+}
+
+// Forget leaves a member only whether they opened the start page and since when the app
+// refuses it: no copy until they open the app again, and a refusal that began before
+// ends the copy on time, whatever they open first. Kept by Keep until it ages out.
+func TestForgetKeepsOnlyTheStartPagesRecord(t *testing.T) {
+	s, c := storeIn(t)
+	var refused atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && refused.Load() {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	opens(t, s, "sam", "/", "text/html")
+	opens(t, s, "sam", "/p", "")
+	opens(t, s, "kim", "/k", "")
+	first, err := build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused.Store(true)
+	c.add(Fresh)
+	build()
+	s.Forget("sam")
+	s.Forget("kim") // never opened /: nothing stays
+	s.Keep(func(string) bool { return true })
+	if rs, _ := s.Requests("sam"); len(rs) != 1 || rs[0].Path != "/" || !rs[0].Opened {
+		t.Errorf("paths kept: %+v", rs)
+	}
+	if _, ok := s.members["kim"]; ok {
+		t.Error("kim's record stays")
+	}
+	for _, e := range first.Entries {
+		if _, ok := s.Body("sam", e.Body); ok || s.Keeps("sam", host) {
+			t.Error("the copy stays")
+		}
+		removedSoon(t, filepath.Join(s.dir, "bodies", e.Body))
+	}
+	if _, err := build(); !errors.Is(err, ErrNoCopy) {
+		t.Errorf("before an open: err = %v", err)
+	}
+	r := newStore(s.dir)
+	r.Now = c.Now
+	if rs, opened := r.Requests("sam"); len(rs) != 1 || rs[0].Path != "/" || !rs[0].Opened || !opened.IsZero() {
+		t.Errorf("read back: %+v, opened %v", rs, opened)
+	}
+	s.Opened(t.Context(), "sam")
+	s.Record(t.Context(), "sam", "/p", "")
+	if _, err := build(); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("within the grace: err = %v", err)
+	}
+	c.add(refusalGrace)
+	if _, err := build(); !errors.Is(err, ErrNoCopy) {
+		t.Errorf("refused since before Forget: err = %v", err)
+	}
+	// Unopened, the record ages out as the start page's does.
+	s.Forget("sam")
+	c.add(requestTTL + time.Second)
+	s.Keep(func(string) bool { return true })
+	if _, ok := s.members["sam"]; ok {
+		t.Error("the record outlives a month")
+	}
+}
+
+// Forget replaces the member's file in one write: when that write fails, as when the
+// connector stops before it, the file read back is the old one whole, its copy's bodies
+// still there, never no record at all. The next save writes the new one.
+func TestForgetReplacesTheMembersFileInOneWrite(t *testing.T) {
+	s, c := storeIn(t)
+	var refused atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && refused.Load() {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	opens(t, s, "sam", "/", "text/html")
+	opens(t, s, "sam", "/p", "")
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused.Store(true)
+	c.add(Fresh)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	s.Flush()
+	refusedSince := c.Now()
+	readBack := func() *member {
+		r := newStore(s.dir)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.loadLocked()
+		return r.members["sam"]
+	}
+	writeMember = func(string, []byte) error { return errors.New("disk full") }
+	t.Cleanup(func() { writeMember = jsonfile.WriteFile })
+	s.Forget("sam")
+	if m := readBack(); m == nil || !m.RefusedSince.Equal(refusedSince) || m.Manifest == nil || len(m.Requests) != 2 {
+		t.Fatalf("read back after a failed write: %+v", m)
+	}
+	for _, e := range first.Entries {
+		if _, err := os.Stat(filepath.Join(s.dir, "bodies", e.Body)); err != nil {
+			t.Errorf("the saved copy's %s: %v", e.Path, err)
+		}
+	}
+	writeMember = jsonfile.WriteFile
+	s.Flush()
+	if m := readBack(); m == nil || !m.RefusedSince.Equal(refusedSince) || m.Manifest != nil || len(m.Requests) != 1 || m.Requests[0].Path != "/" || !m.Requests[0].Opened {
+		t.Errorf("read back once saved: %+v", m)
+	}
+}
+
 // What the app refuses along with the start page keeps its last answer while the
 // refusal may be a moment's, and is asked for again.
 func TestPathsRefusedWithTheStartPage(t *testing.T) {

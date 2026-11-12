@@ -627,8 +627,10 @@ type result struct {
 // when it's gone and was already refusedSince refusalGrace ago, and otherwise keeps its
 // last answer as if it had failed, which it reports as refused, as do the paths gone with
 // it, since the refusal may be a moment's. A build with nothing new and something
-// failed is ErrUnavailable, or ErrNoAnswer when no request got a response, so the
-// member's last copy stays. It also returns the paths the app answered, and the ones no
+// failed, or without the start page the member opened, not even its last answer, is
+// ErrUnavailable, or ErrNoAnswer when no request got a response, so the member's last
+// copy stays: no phone shows a copy without its start page, so one would leave the
+// phone the copy it holds. It also returns the paths the app answered, and the ones no
 // longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
 	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
@@ -742,7 +744,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			}
 		}
 	}
-	if len(answered) == 0 && missed {
+	if len(answered) == 0 && missed || start >= 0 && requests[start].Opened && results[start].entry == nil {
 		if !heard.Load() {
 			return nil, nil, nil, refused, ErrNoAnswer
 		}
@@ -967,7 +969,7 @@ func (s *Store) Keep(keep func(userID string) bool) {
 				s.changedLocked(m)
 			}
 		}
-		if keep(id) && (m.building != nil || m.openedLately(now)) {
+		if keep(id) && (m.building != nil || m.openedLately(now) || m.forgotten()) {
 			continue
 		}
 		gone = append(gone, id)
@@ -988,6 +990,45 @@ func (s *Store) Keep(keep func(userID string) bool) {
 		s.Flush() // first, as a build does, so no saved copy names a body that's gone
 		s.collect()
 	}
+}
+
+// Forget deletes the member's copy and paths, as Keep does, but keeps whether they opened
+// the start page and since when the app refuses it, which decide whether the copy their
+// phones hold goes (see replay) and tell nothing of what any one device opened. They have
+// no copy until they open the app again. The member's file is replaced in one write, so a
+// crash leaves the old one or the new one, and a build under way keeps nothing.
+func (s *Store) Forget(userID string) {
+	s.mu.Lock()
+	s.loadLocked()
+	m := s.members[userID]
+	i := -1
+	if m != nil {
+		i = slices.IndexFunc(m.Requests, func(r Request) bool { return r.Path == "/" && r.Opened })
+	}
+	if i < 0 {
+		s.mu.Unlock()
+		s.Keep(func(id string) bool { return id != userID })
+		return
+	}
+	r := m.Requests[i]
+	if m.stop != nil {
+		m.stop()
+	}
+	// The old member's saved copy stays named until the new file replaces it (see collect).
+	f := &member{UserID: userID, Requests: []Request{{Path: "/", Accept: r.Accept, Seen: r.Seen, Opened: true}},
+		RefusedSince: m.RefusedSince, saved: m.saved}
+	s.members[userID] = f
+	s.changedLocked(f)
+	s.mu.Unlock()
+	s.Flush()
+	s.collect()
+}
+
+// forgotten is a member Forget left only their start page's record, who hasn't opened the
+// app since: Keep keeps them, as it doesn't a member who hasn't opened the app lately,
+// until the record ages out (see trim).
+func (m *member) forgotten() bool {
+	return m.LastOpened.IsZero() && len(m.Requests) == 1 && m.Requests[0].Path == "/" && m.Requests[0].Opened
 }
 
 // Delete removes every copy of the app, for good: the app was unpublished.
