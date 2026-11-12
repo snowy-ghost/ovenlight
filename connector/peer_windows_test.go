@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"golang.org/x/sys/windows"
 )
 
@@ -181,7 +182,6 @@ func TestControlRefusesAnotherAccount(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("acting as another account takes an elevated test")
 	}
-	enablePrivilege(t, "SeImpersonatePrivilege")
 	state := installedStateFolder(t)
 	ln, err := listenControl(socketPath(state))
 	if err != nil {
@@ -204,22 +204,19 @@ func TestControlRefusesAnotherAccount(t *testing.T) {
 		t.Fatalf("signing in as %s: %v", user, err)
 	}
 	defer other.Close()
-	runtime.LockOSThread()
-	if r, _, err := procImpersonateLoggedOnUser.Call(uintptr(other)); r == 0 {
-		runtime.UnlockOSThread()
-		t.Fatalf("acting as %s: %v", user, err)
-	}
-	conn, dialErr := net.DialTimeout("unix", socketPath(state), time.Second)
-	// The connect ran as the other account, with its privileges, not merely identified as
-	// it, which Windows would refuse with another error.
+	var conn net.Conn
+	var dialErr error
 	var acting windows.Token
-	tokenErr := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &acting)
-	if err := windows.RevertToSelf(); err != nil {
-		t.Fatal(err) // the thread stays locked, so Go ends it
-	}
-	runtime.UnlockOSThread()
-	if tokenErr != nil {
-		t.Fatal(tokenErr)
+	if err := jsonfile.WithPrivilegeForTests("SeImpersonatePrivilege", func() error {
+		if r, _, err := procImpersonateLoggedOnUser.Call(uintptr(other)); r == 0 {
+			return fmt.Errorf("acting as %s: %v", user, err)
+		}
+		conn, dialErr = net.DialTimeout("unix", socketPath(state), time.Second)
+		// The connect ran as the other account, with its privileges, not merely identified
+		// as it, which Windows would refuse with another error.
+		return windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &acting)
+	}); err != nil {
+		t.Fatal(err)
 	}
 	defer acting.Close()
 	who, err := acting.GetTokenUser()
@@ -233,7 +230,7 @@ func TestControlRefusesAnotherAccount(t *testing.T) {
 	if who.User.Sid.Equals(me.User.Sid) {
 		t.Fatal("the connect ran as this test's own account")
 	}
-	if restore, err := privilegeEnabled(acting, "SeRestorePrivilege"); err != nil || restore {
+	if restore, err := jsonfile.PrivilegeEnabled(acting, "SeRestorePrivilege"); err != nil || restore {
 		t.Fatalf("the other account holds SeRestorePrivilege enabled (%v), which would let it past any access list", err)
 	}
 	if dialErr == nil {
@@ -428,63 +425,13 @@ func enabledPrivileges() string {
 	var names []string
 	token := windows.GetCurrentProcessToken()
 	for _, name := range []string{"SeChangeNotifyPrivilege", "SeRestorePrivilege", "SeBackupPrivilege", "SeTakeOwnershipPrivilege", "SeSecurityPrivilege", "SeImpersonatePrivilege", "SeDebugPrivilege"} {
-		if on, err := privilegeEnabled(token, name); err != nil {
+		if on, err := jsonfile.PrivilegeEnabled(token, name); err != nil {
 			names = append(names, fmt.Sprintf("%s (%v)", name, err))
 		} else if on {
 			names = append(names, name)
 		}
 	}
 	return "enabled: " + strings.Join(names, ", ")
-}
-
-// privilegeEnabled says whether the token holds the privilege enabled.
-func privilegeEnabled(token windows.Token, name string) (bool, error) {
-	var luid windows.LUID
-	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
-		return false, err
-	}
-	var size uint32
-	windows.GetTokenInformation(token, windows.TokenPrivileges, nil, 0, &size)
-	if size == 0 {
-		return false, errors.New("no size for the token's privileges")
-	}
-	buf := make([]byte, size)
-	if err := windows.GetTokenInformation(token, windows.TokenPrivileges, &buf[0], size, &size); err != nil {
-		return false, err
-	}
-	for _, p := range (*windows.Tokenprivileges)(unsafe.Pointer(&buf[0])).AllPrivileges() {
-		if p.Luid == luid {
-			return p.Attributes&windows.SE_PRIVILEGE_ENABLED != 0, nil
-		}
-	}
-	return false, nil
-}
-
-// enablePrivilege enables a privilege this process holds, which TestMain disabled, until
-// the test ends.
-func enablePrivilege(t *testing.T, name string) {
-	t.Helper()
-	var token windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
-		t.Fatal(err)
-	}
-	var luid windows.LUID
-	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
-		token.Close()
-		t.Fatal(err)
-	}
-	set := func(attributes uint32) {
-		p := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: attributes}}}
-		windows.AdjustTokenPrivileges(token, false, &p, 0, nil, nil)
-	}
-	t.Cleanup(func() {
-		set(0)
-		token.Close()
-	})
-	set(windows.SE_PRIVILEGE_ENABLED)
-	if on, err := privilegeEnabled(token, name); err != nil || !on {
-		t.Fatalf("enabling %s: %v", name, err)
-	}
 }
 
 // filtered is a copy of this process's token with no privilege but
@@ -589,7 +536,8 @@ func logonSID(t *testing.T) *windows.SID {
 // connector labeled, as PowerShell and the plugin's mcp.cmd look for it on PATH first, and
 // running it says why it can't be used. The rest of the state folder stays unreadable to it.
 // The labels are set with the privileges the installed connector holds enabled, which
-// TestMain left, and the child runs on a token with none.
+// TestMain left, and the child runs on a token with no privilege but
+// SeChangeNotifyPrivilege.
 func TestInstalledBinaryFoundFromLow(t *testing.T) {
 	switch os.Getenv("OVENLIGHT_TEST_LOW_RUN") {
 	case "find":
@@ -611,7 +559,7 @@ func TestInstalledBinaryFoundFromLow(t *testing.T) {
 		fmt.Println(refuseSandboxed())
 		return
 	}
-	if on, err := privilegeEnabled(windows.GetCurrentProcessToken(), "SeSecurityPrivilege"); err != nil || on {
+	if on, err := jsonfile.PrivilegeEnabled(windows.GetCurrentProcessToken(), "SeSecurityPrivilege"); err != nil || on {
 		t.Fatalf("SeSecurityPrivilege enabled: %v, %v, which the installed connector doesn't have", on, err)
 	}
 	state := t.TempDir()
@@ -634,7 +582,7 @@ func TestInstalledBinaryFoundFromLow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(state, "config.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Twice, as at each start: the second finds both labels set and leaves them.
+	// Twice, as at each start.
 	for range 2 {
 		if err := labelStateDir(state); err != nil {
 			t.Fatal(err)

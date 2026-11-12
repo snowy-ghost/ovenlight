@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	runAsRelease()
+	withoutTerminal()
 	jsonfile.SkipSyncForTests() // as on Unix (see supervise_test.go's TestMain)
 	os.Exit(m.Run())
 }

@@ -648,7 +648,6 @@ func TestKeepWarmShareLine(t *testing.T) {
 
 // Republishing keeps the setting, and turning on guests' copies takes a terminal.
 func TestPublishKeepWarm(t *testing.T) {
-	withoutTerminal(t)
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
 	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
