@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
 // starterFiles is the app `ovenlight new` writes, with placeholders such as {{name}} that
@@ -242,10 +244,12 @@ func portFree(port int) bool {
 	return false
 }
 
-// writeStarter writes the starter app into dir, which must be missing or empty. When it
-// fails, it removes what it wrote, so the same command can run again. It makes dir before
-// it looks at what's there, so what it removes is only ever what it made: a name something
-// else holds, or takes meanwhile, is that thing's.
+// writeStarter writes the starter app into dir, which must be missing, or empty and the
+// owner's alone: another account that can write into it could change the app's code, which
+// the connector runs as the owner. When it fails, it removes what it wrote, so the same
+// command can run again. It makes dir before it looks at what's there, so what it removes
+// is only ever what it made: a name something else holds, or takes meanwhile, is that
+// thing's.
 func writeStarter(dir string, app starterApp) (err error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
@@ -253,6 +257,9 @@ func writeStarter(dir string, app starterApp) (err error) {
 	made := true
 	if err := os.Mkdir(dir, 0o755); errors.Is(err, fs.ErrExist) {
 		made = false
+		if err := jsonfile.CheckFolderOf(dir, os.Geteuid()); err != nil {
+			return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir", err)
+		}
 		entries, err := os.ReadDir(dir)
 		switch {
 		case err != nil:

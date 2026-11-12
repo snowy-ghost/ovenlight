@@ -235,3 +235,41 @@ func TestCreateTempIsPrivateFromTheStart(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A folder is the owner's when they own it and no one else, apart from SYSTEM and the
+// Administrators group, can write into it or what it will hold.
+func TestCheckFolderOf(t *testing.T) {
+	dir := t.TempDir()
+	if err := CheckFolderOf(dir, -1); err != nil {
+		t.Errorf("own folder: %v", err)
+	}
+	me, err := currentUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sddl, who := range map[string]string{
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICI;0x1301bf;;;BU)": `BUILTIN\Users`, // Modify, as under a drive's root
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICIIO;FA;;;WD)":     "Everyone",      // what the folder will hold
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICI;0x1200a9;;;WD)": "",              // read and run only
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICIIO;FA;;;CO)":     "",              // its files' creator, the owner
+	} {
+		sd, err := windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+			t.Fatal(err)
+		}
+		err = CheckFolderOf(dir, -1)
+		if who == "" && err != nil {
+			t.Errorf("%s: %v", sddl, err)
+		}
+		if want := dir + " is a folder " + who + " can write into"; who != "" && (err == nil || err.Error() != want) {
+			t.Errorf("%s: %v, want %s", sddl, err, want)
+		}
+	}
+}

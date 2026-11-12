@@ -110,8 +110,38 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
 }
 
-// CheckFolderOf goes ahead: Windows has no euid 0, so rootWithAnotherHome never calls it.
-func CheckFolderOf(string, int) error { return nil }
+// writeRights are the access bits that let someone add, replace, delete or rename what a
+// folder holds, or the folder itself, or give themselves that.
+const writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | fileDeleteChild | windows.DELETE | windows.GENERIC_WRITE | windows.GENERIC_ALL | windows.WRITE_DAC | windows.WRITE_OWNER
+
+// fileDeleteChild is FILE_DELETE_CHILD. x/sys doesn't name it.
+const fileDeleteChild = 0x40
+
+// CheckFolderOf refuses a folder the current user doesn't own, or that anyone but them,
+// SYSTEM and the Administrators group can write into, now or in what it will hold. Windows
+// has no uid, so it takes none.
+func CheckFolderOf(dir string, _ int) error {
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	me, err := currentUser()
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	if !trusted(owner, me) {
+		return fmt.Errorf("%s is another user's folder", dir)
+	}
+	who, err := grantee(dir, sd, me, writeRights, "write into")
+	if err != nil || who == "" {
+		return err
+	}
+	return fmt.Errorf("%s is a folder %s can write into", dir, who)
+}
 
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
 // Administrators group can read, the Windows counterparts of the owner and root.
@@ -120,27 +150,44 @@ func CheckPrivate(path string) error {
 	if err != nil {
 		return err
 	}
-	dacl, _, err := sd.DACL()
-	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || (err == nil && dacl == nil) {
-		return fmt.Errorf("%s has no access list, so anyone can read it", path)
-	}
-	if err != nil {
-		return err
-	}
 	me, err := currentUser()
 	if err != nil {
 		return err
 	}
+	who, err := grantee(path, sd, me, readRights, "read")
+	if err != nil || who == "" {
+		return err
+	}
+	return fmt.Errorf("%s is readable by %s", path, who)
+}
+
+// trusted is the current user, SYSTEM or the Administrators group, or the creator of what a
+// folder will hold, which is the owner when they write it.
+func trusted(sid, me *windows.SID) bool {
+	return sid.Equals(me) || sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) || sid.IsWellKnown(windows.WinCreatorOwnerSid)
+}
+
+// grantee names the first account that sd's access list grants any of rights, to verb
+// path, and that isn't trusted, or returns "". Writing counts entries that only pass on to
+// what a folder will hold.
+func grantee(path string, sd *windows.SECURITY_DESCRIPTOR, me *windows.SID, rights windows.ACCESS_MASK, verb string) (string, error) {
+	dacl, _, err := sd.DACL()
+	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || (err == nil && dacl == nil) {
+		return "", fmt.Errorf("%s has no access list, so anyone can %s it", path, verb)
+	}
+	if err != nil {
+		return "", err
+	}
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
-			return err
+			return "", err
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Mask&readRights == 0 {
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || (rights != writeRights && ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0) || ace.Mask&rights == 0 {
 			continue
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if sid.Equals(me) || sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		if trusted(sid, me) {
 			continue
 		}
 		who := sid.String()
@@ -150,9 +197,9 @@ func CheckPrivate(path string) error {
 				who = domain + `\` + account
 			}
 		}
-		return fmt.Errorf("%s is readable by %s", path, who)
+		return who, nil
 	}
-	return nil
+	return "", nil
 }
 
 // createTemp makes a new file in dir, named by pattern as os.CreateTemp does, with a

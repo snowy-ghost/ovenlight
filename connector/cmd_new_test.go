@@ -106,6 +106,30 @@ func TestWriteStarterRefusesANonEmptyFolder(t *testing.T) {
 	}
 }
 
+// An existing folder another account can write into, as one made in /tmp may be, isn't
+// the owner's to fill: that account could change the app's code, which the connector runs
+// as the owner. It is refused and left as it was. Windows' side is jsonfile's test.
+func TestWriteStarterRefusesAFolderOthersCanWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores modes")
+	}
+	dir := filepath.Join(t.TempDir(), "list")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
+	want := dir + " is a folder other users can write into (mode -rwxrwxrwx), so they could change the app's code: choose another name, or another folder with --dir"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("wrote into it: %d entries", len(entries))
+	}
+}
+
 // A name that something already holds, which reading it as a folder can take for a
 // missing one, as a link to nothing, is refused and left as it is.
 func TestNewLeavesALinkToNothing(t *testing.T) {
