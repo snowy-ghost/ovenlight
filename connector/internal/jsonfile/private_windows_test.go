@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,57 @@ func TestCheckFolderOf(t *testing.T) {
 		if want := dir + " is a folder " + who + " can write into"; who != "" && (err == nil || err.Error() != want) {
 			t.Errorf("%s: %v, want %s", sddl, err, want)
 		}
+	}
+	// Its owner can give themselves write at any time, so a folder another account owns is
+	// refused whatever its access list says.
+	t.Run("another account's", func(t *testing.T) {
+		if !windows.GetCurrentProcessToken().IsElevated() {
+			t.Skip("giving a folder another owner takes SeRestorePrivilege, which an elevated test holds")
+		}
+		dir := t.TempDir()
+		users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withRestore(t, func() error {
+			return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil)
+		})
+		if err := CheckFolderOf(dir, -1); err == nil || err.Error() != dir+" is another user's folder" {
+			t.Errorf("%v, want %s is another user's folder", err, dir)
+		}
+	})
+}
+
+// withRestore runs set on this thread acting as the test's own account with
+// SeRestorePrivilege enabled, which lets set name any account as an owner. The privilege
+// is enabled on the thread's copy of the token alone, so nothing after set holds it.
+func withRestore(t *testing.T, set func() error) {
+	t.Helper()
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeRestorePrivilege"), &luid); err != nil {
+		t.Fatal(err)
+	}
+	runtime.LockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		runtime.UnlockOSThread()
+		t.Fatal(err)
+	}
+	var token windows.Token
+	err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, true, &token)
+	if err == nil {
+		privileges := windows.Tokenprivileges{PrivilegeCount: 1}
+		privileges.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+		err = windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil)
+		token.Close()
+	}
+	if err == nil {
+		err = set()
+	}
+	if err := windows.RevertToSelf(); err != nil {
+		t.Fatal(err) // the thread stays locked, so Go ends it
+	}
+	runtime.UnlockOSThread()
+	if err != nil {
+		t.Fatalf("with SeRestorePrivilege: %v", err)
 	}
 }
