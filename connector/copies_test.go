@@ -37,9 +37,8 @@ type copyApp struct {
 	// With now, the copies store's clock, noCopy is by Ovenlight-User-Id whether the user's
 	// copies end, as the store rules: / refused them refusalGrace apart, or led them to a
 	// no-store page. refusedAt is when / first refused them of late. unopened are the users
-	// whose copies went and who haven't opened / since, as the store records it answered, so
-	// their copy's / goes like any path, and a refusal neither ends it nor counts toward the
-	// grace.
+	// whose copies went and who haven't opened / since, whatever it answered them, so their
+	// copy's / goes like any path, and a refusal neither ends it nor counts toward the grace.
 	now       func() time.Time
 	noCopy    map[string]bool
 	refusedAt map[string]time.Time
@@ -69,7 +68,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		now, at := a.now(), a.refusedAt[id]
 		switch {
 		case r.Header.Get(copyHeader) == "":
-			if a.unopened[id] && user != refuses && user != private {
+			if a.unopened[id] {
 				delete(a.unopened, id)
 				a.noCopy[id] = false
 			}

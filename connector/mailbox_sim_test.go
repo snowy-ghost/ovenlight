@@ -1780,7 +1780,9 @@ func (m *sim) woken(token, record string) {
 // removed wipes the copy (an off naming no one is refused, and one naming the person the
 // phone holds the copy as is refused if made before it), and a copy 30 days old or of
 // another person than the app last answered as is refused, the latter taking the copy held
-// with it. Only a fetch takes a copy, never a wake.
+// with it. A copy without the start page, which every phone here opens the app at, is never
+// shown and leaves the copy held as it is, as both phones do. Only a fetch takes a copy,
+// never a wake.
 func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 	h, now := m.heldOf(p), m.clock.now().Add(m.back)
 	if h.person != "" && now.Sub(h.fetched) >= copyMaxAge {
@@ -1816,7 +1818,10 @@ func (m *sim) take(p *simPhone, sealed []byte, fetch bool) {
 	case mailbox.KindCopy:
 		person := m.userID(man)
 		switch {
-		case !fetch || now.Sub(man.Made) >= copyMaxAge:
+		case !fetch:
+		case !slices.ContainsFunc(man.Entries, func(e mailbox.Entry) bool { return e.Path == "/" }):
+			h.seq = man.Seq
+		case now.Sub(man.Made) >= copyMaxAge:
 		case h.whoami != "" && person != h.whoami:
 			h.person = ""
 		case h.person == person && !h.made.Before(man.Made):
