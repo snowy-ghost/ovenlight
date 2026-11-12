@@ -626,8 +626,6 @@ final class PushRegistration: NSObject, ObservableObject {
                 if !FileManager.default.fileExists(atPath: bindingMark.path) {
                     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                     FileManager.default.createFile(atPath: bindingMark.path, contents: Data())
-                    var mark = bindingMark
-                    mark.excludeFromBackup()
                 }
             }
             guard PushKeys.setBinding(data) else { return }

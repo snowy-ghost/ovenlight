@@ -1,6 +1,7 @@
 import Combine
 import UIKit
 import SwiftUI
+import WebKit
 import XCTest
 @testable import Ovenlight
 
@@ -384,8 +385,6 @@ final class MembershipTests: XCTestCase {
 
         let reopened = MembershipStore(directory: dir)
         XCTAssertEqual(reopened.memberships.count, 1)
-        let file = dir.appendingPathComponent("memberships.json")
-        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         XCTAssertNotNil(reopened[membership.id]?.hostName)
         XCTAssertNotEqual(Membership(invite: invite()).hostName, membership.hostName, "each membership its own name")
         XCTAssertEqual(reopened[membership.id]?.joined, true)
@@ -2011,12 +2010,47 @@ final class GuestSilenceTests: XCTestCase {
     }
 }
 
+/// Nothing Ovenlight stores goes into an iPhone backup, so a restored iPhone starts clean as an
+/// Android phone does.
+@MainActor
+final class BackupTests: XCTestCase {
+    /// After launch each folder Ovenlight and WebKit keep its data in reports itself excluded, and
+    /// an app's own web data lands in one of them.
+    func testNothingOvenlightStoresGoesIntoABackup() async throws {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let id = UUID()
+        addTeardownBlock { try? await WKWebsiteDataStore.remove(forIdentifier: id) }
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "recipes.tailabc123.ts.net", .path: "/", .name: "a", .value: "b",
+                                                           .expires: Date.now.addingTimeInterval(3600)]))
+        await WKWebsiteDataStore(forIdentifier: id).httpCookieStore.setCookie(cookie)
+        // WebsiteDataStore/<id> in Library/WebKit, a folder named for the app between them on the simulator.
+        let webKit = library.appendingPathComponent("WebKit", isDirectory: true)
+        func made() -> Bool {
+            (FileManager.default.subpaths(atPath: webKit.path) ?? []).contains { $0.lowercased().hasSuffix("websitedatastore/" + id.uuidString.lowercased()) }
+        }
+        for _ in 0..<50 where !made() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(made(), "an app's web data store isn't in Library/WebKit")
+        for folder in ["Application Support", "WebKit", "Cookies", "HTTPStorages"] {
+            let values = try? library.appendingPathComponent(folder, isDirectory: true).resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(values?.isExcludedFromBackup, true, folder)
+        }
+    }
+}
+
 @MainActor
 final class StaleNodeTests: XCTestCase {
     private let host = "recipes.tailabc123.ts.net"
     private let start = ContinuousClock.now
 
     private func at(_ seconds: Int) -> ContinuousClock.Instant { start + .seconds(seconds) }
+
+    /// A poll at `seconds`, out of its map poll unless `out` is false, then the look the node
+    /// runs when `needsLook` asks for one, which hears no computer.
+    private func poll(_ stale: inout StaleNode, out: Bool = true, canHear: Bool = true, at seconds: Int) -> Bool {
+        let restarts = stale.polled(outOfMapPoll: out, canHear: canHear, now: at(seconds))
+        if stale.needsLook { stale.looked(answered: false) }
+        return restarts
+    }
 
     /// Six polls in a row out of its map poll, a minute, restart the node; one back in it
     /// starts the count over.
@@ -2025,7 +2059,7 @@ final class StaleNodeTests: XCTestCase {
         var n = 0
         func poll(out: Bool = true) -> Bool {
             n += 1
-            return stale.polled(outOfMapPoll: out, canHear: true, now: at(n * 10))
+            return self.poll(&stale, out: out, at: n * 10)
         }
         for _ in 1...5 { XCTAssertFalse(poll()) }
         XCTAssertFalse(poll(out: false), "back in its poll")
@@ -2040,7 +2074,7 @@ final class StaleNodeTests: XCTestCase {
         var n = 0
         func poll(canHear: Bool = true) -> Bool {
             n += 1
-            return stale.polled(outOfMapPoll: true, canHear: canHear, now: at(n * 10))
+            return self.poll(&stale, canHear: canHear, at: n * 10)
         }
         for _ in 0..<60 { XCTAssertFalse(poll(canHear: false), "away or offline") }
         for _ in 1...5 { XCTAssertFalse(poll()) }
@@ -2053,10 +2087,10 @@ final class StaleNodeTests: XCTestCase {
         // A node's polls away from the front, then in front with no network.
         let node = readyNode("stale-node-test")
         node.isInFront = { false }
-        for _ in 1...12 { node.pretend(polled: status(inMapPoll: false)) }
+        for _ in 1...12 { await node.pretend(polled: status(inMapPoll: false)) }
         node.isInFront = { true }
         NetworkPath.shared.pretend(satisfied: false)
-        for _ in 1...12 { node.pretend(polled: status(inMapPoll: false)) }
+        for _ in 1...12 { await node.pretend(polled: status(inMapPoll: false)) }
         for _ in 0..<5 { await Task.yield() }
         try? await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(node.state, .ready, "restarted away from the front or offline")
@@ -2065,24 +2099,24 @@ final class StaleNodeTests: XCTestCase {
     /// One stale restart per node every ten minutes, counted from the one that ran.
     func testStaleRestartsAreTenMinutesApart() {
         var stale = StaleNode()
-        for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second))) }
-        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(60)))
+        for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(poll(&stale, at: second)) }
+        XCTAssertTrue(poll(&stale, at: 60))
         stale.restarted(now: at(60))
         stale.reset()
         for second in stride(from: 70, through: 650, by: 10) {
-            XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second)), "out of its poll again at \(second) s")
+            XCTAssertFalse(poll(&stale, at: second), "out of its poll again at \(second) s")
         }
-        XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(659)))
-        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(660)))
+        XCTAssertFalse(poll(&stale, at: 659))
+        XCTAssertTrue(poll(&stale, at: 660))
     }
 
     /// A restart refused, as during a Sign Out, takes no turn: the next poll out of the map poll
     /// restarts the node.
     func testARefusedStaleRestartKeepsItsSlot() async {
         var stale = StaleNode()
-        for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second))) }
-        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(60)))
-        XCTAssertTrue(stale.polled(outOfMapPoll: true, canHear: true, now: at(70)), "a refused restart took a turn")
+        for second in stride(from: 10, through: 50, by: 10) { XCTAssertFalse(poll(&stale, at: second)) }
+        XCTAssertTrue(poll(&stale, at: 60))
+        XCTAssertTrue(poll(&stale, at: 70), "a refused restart took a turn")
 
         let key = NodeManager.signOutPendingKey
         let pending = UserDefaults.standard.object(forKey: key)
@@ -2090,14 +2124,53 @@ final class StaleNodeTests: XCTestCase {
         let node = readyNode(Membership.ownerID)
         let outOfPoll = status(inMapPoll: false)
         UserDefaults.standard.set(true, forKey: key)
-        for _ in 1...7 { node.pretend(polled: outOfPoll) }
+        for _ in 1...7 { await node.pretend(polled: outOfPoll) }
         for _ in 0..<5 { await Task.yield() }
         try? await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(node.state, .ready, "restarted during a Sign Out")
         UserDefaults.standard.set(false, forKey: key)
-        node.pretend(polled: outOfPoll)
+        await node.pretend(polled: outOfPoll)
         for _ in 0..<30 where node.state == .ready { try? await Task.sleep(for: .milliseconds(100)) }
         XCTAssertNotEqual(node.state, .ready, "the refused restart kept its turn")
+    }
+
+    /// A node out of its map poll whose computers still answer, as in an outage of Tailscale's
+    /// coordination servers, keeps working on the map it holds: no restart, the owner's or a
+    /// guest's.
+    func testAStaleNodeWhoseComputersAnswerIsLeftAlone() async {
+        WhoamiProtocol.answers[host] = (200, Data(#"{"name":"Recipe Box","version":1}"#.utf8))
+        addTeardownBlock { WhoamiProtocol.answers = [:] }
+        let answering = URLSessionConfiguration.ephemeral
+        answering.protocolClasses = [WhoamiProtocol.self]
+        for id in [Membership.ownerID, "stale-node-test"] {
+            let node = readyNode(id)
+            node.pretend(readyWith: URLSession(configuration: answering))
+            var t = start
+            node.now = { t }
+            for _ in 1...120 {
+                await node.pretend(polled: status(inMapPoll: false))
+                t += .seconds(10)
+            }
+            for _ in 0..<5 { await Task.yield() }
+            try? await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(node.state, .ready, "\(id): restarted while its computers answer")
+        }
+    }
+
+    /// A node out of its map poll whose computers stopped answering, the stuck node a restart
+    /// cures, restarts at its sixth poll out of it, a minute, though no look had heard them since
+    /// it left: the owner's and a guest's.
+    func testAStaleNodeWhoseComputersDontAnswerRestartsAfterAMinute() async {
+        for id in [Membership.ownerID, "stale-node-test"] {
+            let node = readyNode(id)
+            for _ in 1...5 { await node.pretend(polled: status(inMapPoll: false)) }
+            for _ in 0..<5 { await Task.yield() }
+            try? await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(node.state, .ready, "\(id): restarted before a minute")
+            await node.pretend(polled: status(inMapPoll: false))
+            for _ in 0..<30 where node.state == .ready { try? await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertNotEqual(node.state, .ready, "\(id): not restarted at its sixth poll")
+        }
     }
 
     /// A stale restart's log reads a handshake's age as Go writes its time, and none for Go's
@@ -2110,9 +2183,9 @@ final class StaleNodeTests: XCTestCase {
         XCTAssertNil(StaleSigns.age(of: nil, now: now))
     }
 
-    /// The node's status, `host` listed online, the node in its map poll or out of it.
+    /// The node's status, `host` the owner's computer listed online, the node in its map poll or out of it.
     private func status(inMapPoll: Bool) -> TailnetStatus {
-        TailnetStatus.decode(Data(#"{"BackendState":"Running","Self":{"DNSName":"phone.tailabc123.ts.net.","Online":\#(inMapPoll),"UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","Online":true,"UserID":1}}}"#.utf8))!
+        TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"example.com","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","Online":\#(inMapPoll),"UserID":1},"Peer":{"p0":{"DNSName":"\#(host).","Online":true,"UserID":1}}}"#.utf8))!
     }
 
     /// A ready node that reaches nothing, in front with a network, in its map poll.
@@ -2129,6 +2202,7 @@ final class StaleNodeTests: XCTestCase {
         // A guest's network that has listed a peer online is believed when it lists one offline.
         UserDefaults.standard.set(true, forKey: "onlineReported.\(id)")
         addTeardownBlock { UserDefaults.standard.removeObject(forKey: "onlineReported.\(id)") }
+        if id != Membership.ownerID { node.guestHosts = { [self.host] } }
         return node
     }
 
@@ -2144,7 +2218,7 @@ final class StaleNodeTests: XCTestCase {
             for _ in 0...60 {
                 let reach = await node.canReach(app)
                 XCTAssertEqual(reach, .unreachable)
-                node.pretend(polled: status(inMapPoll: true))
+                await node.pretend(polled: status(inMapPoll: true))
                 t += .seconds(10)
             }
             for _ in 0..<5 { await Task.yield() }

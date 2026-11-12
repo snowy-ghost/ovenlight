@@ -247,6 +247,10 @@ class SavedList<Element>(private val file: File, private val serializer: KSerial
 
     private var unread: List<JsonElement> = emptyList()
 
+    init {
+        file.parentFile?.let { CopyStore.sweepTemporaries(it, "${file.name}.") }
+    }
+
     /** Every entry was read, so cleaning up after the list deletes only what it means to. */
     val readInFull: Boolean get() = !loadFailed && unread.isEmpty()
 

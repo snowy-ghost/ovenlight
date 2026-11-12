@@ -431,8 +431,6 @@ struct Mailbox: Sendable {
             // First, since it marks the staging complete.
             try? FileManager.default.removeItem(at: folder.appendingPathComponent("manifest"))
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var root = staging
-            root.excludeFromBackup()
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !wanted.contains(name) {
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
             }

@@ -164,9 +164,6 @@ final class MembershipStore: ObservableObject {
         } catch {
             return SavedJSON.log.error("memberships: couldn't save: \(String(describing: error), privacy: .public)")
         }
-        // An atomic write replaces the file, and with it the flag.
-        var url = fileURL
-        url.excludeFromBackup()
     }
 }
 
@@ -179,6 +176,20 @@ enum SavedJSON {
         .appendingPathComponent("Ovenlight", isDirectory: true)
 
     static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "storage")
+
+    /// Keeps everything Ovenlight stores out of backups, so a restored iPhone starts clean as an
+    /// Android phone does: node keys, memberships, apps, copies and the mailbox in Application
+    /// Support, each app's web data store in Library/WebKit, and what URLSession and WebKit keep in
+    /// Library/Cookies and Library/HTTPStorages. Each folder is made first and excluded whole, which
+    /// covers whatever is written in it later. At launch, before anything writes there.
+    static func keepOutOfBackups() {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        for name in ["Application Support", "WebKit", "Cookies", "HTTPStorages"] {
+            var folder = library.appendingPathComponent(name, isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            folder.excludeFromBackup()
+        }
+    }
 
     #if DEBUG
     /// Simulator testing: adds `text` to the end of Documents/`file`, for an e2e script to read.

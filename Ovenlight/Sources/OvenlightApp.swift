@@ -11,6 +11,7 @@ struct OvenlightApp: App {
     @StateObject private var node = NodeManager.shared
 
     init() {
+        SavedJSON.keepOutOfBackups()
         let registry = AppRegistry()
         _registry = StateObject(wrappedValue: registry)
         let lock = LockManager { Self.hasSavedData() }
