@@ -360,8 +360,7 @@ class GuestManagerTests {
     @Test
     fun testTheOwnerStoppingSharingTakesTheAppAway() = runTest {
         val s = setup()
-        // Its node still carries its tag, as before the connector's retag lands, which keeps no app from the connector's word.
-        s.clients.anyStatus = status("Running", peers = echoPeer.replace("\"UserID\":1", "\"UserID\":1,\"Tags\":[\"tag:ovenlight-app-echo-board\"]"), suffix = "taildef456.ts.net")
+        s.clients.anyStatus = guestRunning
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
         s.guests.accept(echoInvite)
         val app = s.registry.apps.single()
@@ -1183,8 +1182,9 @@ class GuestManagerTests {
 
     /**
      * The owner renamed Echo Board's computer in Tailscale: its node keeps its tag under the new
-     * name, so the app stays with its data while House Guide's computer is among the peers. Once
-     * the guest is removed from it, the retag takes the node out of the peers, and the app goes.
+     * name, so the app stays with its data while House Guide's computer is among the peers, through
+     * a poll whose list misses the node too. Once the guest is removed from it, the retag takes the
+     * node out of the peers, and the app goes after the poll count.
      */
     @Test
     fun testPeersGoneKeepsAnAppAPeerCarriesTheTagOf() = runTest {
@@ -1215,7 +1215,15 @@ class GuestManagerTests {
         assertNull(s.guests.notice.value)
 
         s.clients.anyStatus = status("Running", peers = guidePeer, suffix = "taildef456.ts.net")
-        advanceTimeBy((PeerAbsence.pollsToEnd + 3) * 10_000L)
+        advanceTimeBy(10_000)
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$renamedPeer", suffix = "taildef456.ts.net")
+        advanceTimeBy(10_000)
+        assertTrue("a poll that misses its node takes nothing", s.registry.apps.any { it.id == echo.id })
+
+        s.clients.anyStatus = status("Running", peers = guidePeer, suffix = "taildef456.ts.net")
+        advanceTimeBy((PeerAbsence.pollsToEnd - 3) * 10_000L)
+        assertTrue("its tag missing for less than the poll count", s.registry.apps.any { it.id == echo.id })
+        advanceTimeBy(6 * 10_000L)
         assertEquals("the retag took it out of the peers", listOf(guideInvite.host), s.registry.apps.map { it.host })
         assertEquals(listOf(echoInvite.host), forgotten)
     }

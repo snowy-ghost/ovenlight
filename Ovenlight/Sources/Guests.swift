@@ -351,6 +351,11 @@ final class GuestManager: ObservableObject {
             let apps = (registry?.apps ?? []).filter { $0.membershipID == id }.map(\.host)
             return apps + (store[id]?.pendingClaims.map(\.invite.host) ?? [])
         }
+        // A node renamed in Tailscale leaves under its old name and stays under its app's tag.
+        node.guestSlugs = { [weak self] in
+            let apps = (self?.registry?.apps ?? []).filter { $0.membershipID == id }
+            return Dictionary(apps.compactMap { app in app.slug.map { (Discovery.normalizedHost(app.host), $0) } }) { first, _ in first }
+        }
         node.onNotInvited = { [weak self] hosts in
             guard let self, let membership = store[id], let apps = registry?.apps else { return }
             for app in GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: hosts) {
@@ -377,10 +382,9 @@ final class GuestManager: ObservableObject {
         }
         // The connector can't say "not invited" through a path that's gone: the owner
         // stopped sharing an app with a guest who keeps another (see `GuestProbe.absentHosts`).
-        // A node renamed in Tailscale leaves under its old name and stays under its tag.
-        node.onPeersGone = { [weak self] hosts, status in
+        node.onPeersGone = { [weak self] hosts in
             guard let self, let membership = store[id], let apps = registry?.apps else { return }
-            let gone = GuestCleanup.untagged(GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: hosts), in: status)
+            let gone = GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: hosts)
             guard !gone.isEmpty else { return }
             log.notice("\(id, privacy: .private(mask: .hash)): \(hosts.sorted().joined(separator: ", "), privacy: .private(mask: .hash)) left the peers")
             accessEnded(for: gone)

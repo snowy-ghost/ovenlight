@@ -289,13 +289,4 @@ enum GuestCleanup {
                 && !claiming.contains(Discovery.normalizedHost($0.host))
         }
     }
-
-    /// The apps among `apps`, whose hosts left a guest node's peers, that no peer carries the
-    /// tag of. Renaming an app's node in Tailscale keeps its tag, which the guest's access grant
-    /// points at, while removing the guest from the app retags their device, which takes every
-    /// node with that tag out of its peers. An app with no slug goes by its host.
-    static func untagged(_ apps: [WebApp], in status: TailnetStatus) -> [WebApp] {
-        let tags = Set(status.peers.flatMap(\.tags))
-        return apps.filter { app in app.slug.map { !tags.contains(OvenlightTag.app($0)) } ?? true }
-    }
 }

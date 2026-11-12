@@ -309,18 +309,21 @@ class GuestCleanupTests {
     /** Echo Board's computer under the name Tailscale gives it after the owner renamed it. */
     private val renamed = "echo-board-1.taildef456.ts.net"
 
-    /**
-     * The peers-gone path as a guest's node runs it, for a membership holding [apps]: the hosts
-     * missing for the poll count, then the apps among them no peer carries the tag of.
-     */
-    private fun peersGone(apps: List<WebApp>, membership: Membership, status: TailnetStatus): List<String> {
+    /** One poll of a guest node holding [apps], as its peers-gone path runs it: the hosts of the apps it takes away. */
+    private fun poll(absence: PeerAbsence, apps: List<WebApp>, membership: Membership, status: TailnetStatus): List<String> {
         val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
         val absent = GuestProbe.absentHosts(hosts, status) ?: return emptyList()
+        val slugs = apps.mapNotNull { app -> app.slug?.let { Discovery.normalizedHost(app.host) to it } }.toMap()
+        val gone = absence.record(absent, slugs, status)
+        return GuestCleanup.revokedApps(membership, apps, gone).map { it.host }
+    }
+
+    /** The apps the poll count of polls with this status takes away. */
+    private fun peersGone(apps: List<WebApp>, membership: Membership, status: TailnetStatus): List<String> {
         val absence = PeerAbsence()
-        var gone = emptySet<String>()
-        repeat(PeerAbsence.pollsToEnd) { gone = absence.record(absent) }
-        val revoked = GuestCleanup.revokedApps(membership, apps, gone)
-        return GuestCleanup.untagged(revoked, status).map { it.host }
+        var gone = emptyList<String>()
+        repeat(PeerAbsence.pollsToEnd) { gone = poll(absence, apps, membership, status) }
+        return gone
     }
 
     /**
@@ -362,27 +365,23 @@ class GuestCleanupTests {
     }
 
     /**
-     * The connector's "not invited" ends access whatever the peers say: a removal whose retag
-     * hasn't landed yet leaves the app's node among the peers, tag and all, and the apps to take
-     * away are read from the connector's answers alone. The whole path, through a node whose
-     * peer carries the tag: testTheOwnerStoppingSharingTakesTheAppAway.
+     * A kept app waits out the poll count like any other: one list that misses its renamed node,
+     * as a reshare's new login or a moment's partial list, takes nothing. Its tag gone for good,
+     * as after the guest's removal, it goes after the poll count.
      */
     @Test
-    fun testNotInvitedEndsAccessWhileAPeerCarriesTheTag() {
+    fun testAKeptAppSurvivesAPollThatMissesItsNode() {
         val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
-        assertEquals(listOf(echo), GuestCleanup.revokedApps(membership("a"), apps, notInvited = setOf(echo)).map { it.host })
-    }
-
-    /**
-     * A guest whose renamed app is the only one of the owner's it holds, or a list missing every
-     * app: the list can't say, so nothing goes, as before.
-     */
-    @Test
-    fun testAPartialPeerListKeepsEveryApp() {
-        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
-        val onlyRenamed = status(peers = mapOf(renamed to true), tags = mapOf(renamed to "tag:ovenlight-app-echo-board"))
-        assertEquals(emptyList<String>(), peersGone(apps, membership("a"), onlyRenamed))
-        assertEquals(emptyList<String>(), peersGone(apps, membership("a"), status(peers = emptyMap())))
+        val kept = status(
+            peers = mapOf(renamed to true, notes to true),
+            tags = mapOf(renamed to "tag:ovenlight-app-echo-board", notes to "tag:ovenlight-app-notes"),
+        )
+        val missed = status(peers = mapOf(notes to true), tags = mapOf(notes to "tag:ovenlight-app-notes"))
+        val absence = PeerAbsence()
+        repeat(PeerAbsence.pollsToEnd + 1) { assertEquals(emptyList<String>(), poll(absence, apps, membership("a"), kept)) }
+        assertEquals("one poll without its node", emptyList<String>(), poll(absence, apps, membership("a"), missed))
+        repeat(PeerAbsence.pollsToEnd - 2) { assertEquals(emptyList<String>(), poll(absence, apps, membership("a"), missed)) }
+        assertEquals("missing for the poll count", listOf(echo), poll(absence, apps, membership("a"), missed))
     }
 
     /** An app saved with no slug has no tag to look for: its host decides, as before. */

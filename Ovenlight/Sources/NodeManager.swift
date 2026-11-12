@@ -272,6 +272,8 @@ final class MembershipNode: ObservableObject {
 
     /// For a guest: the app hosts to probe, its apps and the invites being claimed.
     var guestHosts: () -> [String] = { [] }
+    /// For a guest: the slug of each of its apps that has one, by normalized host (see `PeerAbsence`).
+    var guestSlugs: () -> [String: String] = { [:] }
     /// For a guest: hosts whose connector said "not invited" in a probe.
     var onNotInvited: (Set<String>) -> Void = { _ in }
     /// For a guest: the names the app hosts that answered give their apps now.
@@ -284,9 +286,8 @@ final class MembershipNode: ObservableObject {
     var onPersonID: (_ host: String, _ id: String, _ name: String?) -> Void = { _, _, _ in }
     /// For a guest: the backend has needed a login for a few polls in a row.
     var onLoginLost: () -> Void = {}
-    /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`),
-    /// with the status that found them gone.
-    var onPeersGone: (Set<String>, TailnetStatus) -> Void = { _, _ in }
+    /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
+    var onPeersGone: (Set<String>) -> Void = { _ in }
     /// For the owner: the launcher's apps, whose discovered tiles count as found (see
     /// `Discovery.watchedHosts`).
     var launcherApps: () -> [WebApp] = { [] }
@@ -768,8 +769,8 @@ final class MembershipNode: ObservableObject {
             absence = PeerAbsence()
             return
         }
-        let gone = absence.record(absent)
-        if !gone.isEmpty { onPeersGone(gone, status) }
+        let gone = absence.record(absent, slugs: guestSlugs(), in: status)
+        if !gone.isEmpty { onPeersGone(gone) }
     }
 
     private var probeHosts: [String] {
@@ -1212,6 +1213,16 @@ struct PeerAbsence {
     mutating func record(_ absent: Set<String>) -> Set<String> {
         polls = Dictionary(uniqueKeysWithValues: absent.map { ($0, (polls[$0] ?? 0) + 1) })
         return Set(polls.filter { $0.value >= Self.pollsToEnd }.keys)
+    }
+
+    /// Records one poll as `record(_:)` does, taking as present each host whose app's tag
+    /// (`slugs` gives each host's app) a peer in `status` carries. Renaming an app's node in
+    /// Tailscale keeps its tag, which the guest's access grant points at, while removing the
+    /// guest from the app retags their device, which takes every node with that tag out of its
+    /// peers. A host with no slug goes by its name.
+    mutating func record(_ absent: Set<String>, slugs: [String: String], in status: TailnetStatus) -> Set<String> {
+        let tags = Set(status.peers.flatMap(\.tags))
+        return record(absent.filter { host in slugs[host].map { !tags.contains(OvenlightTag.app($0)) } ?? true })
     }
 }
 
