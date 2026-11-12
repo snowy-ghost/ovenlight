@@ -6585,30 +6585,42 @@ func TestMailboxRefusedFirstCopyWaitsBehindOlderOnes(t *testing.T) {
 
 // A slot the relay holds no copy of is ordered by the copy last tried for its phone, found
 // by the phone and not by the slot: a guest whose phone took a new key, so its slot is new
-// to the relay, sorts behind one that waited longer.
+// to the relay, sorts behind one that waited longer. The computer's clock set back before
+// the next pace doesn't swap them: the try is ranked by the clock it went at, as the other's
+// last copy is.
 func TestMailboxNewKeyGuestIsOrderedByItsPhonesLastCopy(t *testing.T) {
-	s, _, guests, _ := shortDay(t, 60, "Al", "Bo")
-	now := s.clock.now()
-	pace := paceOf(now).Add(mailboxPace)
-	s.clock.add(pace.Add(time.Minute).Sub(now))
-	s.write("coach")
-	s.live(2 * time.Minute)
-	var landed, waiting *phone
-	var gone int
-	switch a, b := s.current(guests[0]), s.current(guests[1]); {
-	case a && !b:
-		landed, waiting, gone = guests[0], guests[1], 0
-	case b && !a:
-		landed, waiting, gone = guests[1], guests[0], 1
-	default:
-		t.Fatalf("setup: the pace's guest floor, Al's copy went %v, Bo's %v, want one", a, b)
-	}
-	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", gone), DeviceName: fmt.Sprintf("guest-%d-iphone", gone)}
-	renewed := s.phone("coach", dev, landed.name, "c0ff", true)
-	s.write("coach")
-	s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(s.clock.now()))
-	if !s.current(waiting) {
-		t.Errorf("the next pace, %s, who waited longer, went none; %s's new slot, which the relay holds no copy of, went %v", waiting.name, landed.name, s.current(renewed))
+	for _, back := range []time.Duration{0, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour} {
+		t.Run("the clock set back "+back.String(), func(t *testing.T) {
+			s, _, guests, _ := shortDay(t, 60, "Al", "Bo")
+			booted := s.clock.now().Add(-s.clock.sinceBoot())
+			relay := func() time.Time { return booted.Add(s.clock.sinceBoot()) }
+			s.relay.mu.Lock()
+			s.relay.date = relay // which the set back doesn't move
+			s.relay.mu.Unlock()
+			now := relay()
+			pace := paceOf(now).Add(mailboxPace)
+			s.clock.add(pace.Add(time.Minute).Sub(now))
+			s.write("coach")
+			s.live(2 * time.Minute)
+			var landed, waiting *phone
+			var gone int
+			switch a, b := s.current(guests[0]), s.current(guests[1]); {
+			case a && !b:
+				landed, waiting, gone = guests[0], guests[1], 0
+			case b && !a:
+				landed, waiting, gone = guests[1], guests[0], 1
+			default:
+				t.Fatalf("setup: the pace's guest floor, Al's copy went %v, Bo's %v, want one", a, b)
+			}
+			dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprintf("nG%d", gone), DeviceName: fmt.Sprintf("guest-%d-iphone", gone)}
+			renewed := s.phone("coach", dev, landed.name, "c0ff", true)
+			s.write("coach")
+			s.clock.step(-back)
+			s.live(pace.Add(mailboxPace + 2*time.Minute).Sub(relay()))
+			if !s.current(waiting) {
+				t.Errorf("the next pace, %s, who waited longer, went none; %s's new slot, which the relay holds no copy of, went %v", waiting.name, landed.name, s.current(renewed))
+			}
+		})
 	}
 }
 
@@ -7065,9 +7077,9 @@ func TestMailboxStaleJumpsOnceARound(t *testing.T) {
 	}
 }
 
-// Nor does it hold back a copy or a wake: a copy the ledger says went after now paces
-// nothing, so an edit goes a minute on, and the wakes asked before the jump count for an
-// hour from it at most.
+// Nor does it hold back a copy or a wake: the pace and the wakes asked are on the boot
+// clock, which the set back doesn't move, so an edit goes a minute on, and the wakes asked
+// before the jump count for an hour from them.
 func TestMailboxClockSetBackEdit(t *testing.T) {
 	s := newScene(t, "")
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -7806,8 +7818,9 @@ func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltOneLeavesTheOwner(t
 }
 
 // Once an invite's starter landed, its name stays held, with an empty starter, until 30
-// days past the invite's end, whatever closes it: a phone whose claim waits still looks
-// there. The content leaves at once. A move's new person gets their starter after it.
+// days past the invite's end in the relay's time, whatever closes it: a phone whose claim
+// waits still looks there. The content leaves at once. A move's new person gets their
+// starter after it.
 func TestStarterNameHeldAfterItCloses(t *testing.T) {
 	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"}
 	for _, c := range []struct {
@@ -7828,6 +7841,9 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")
+			s.relay.mu.Lock()
+			s.relay.date = func() time.Time { return s.clock.now().Add(-time.Hour) } // which the hold ends by
+			s.relay.mu.Unlock()
 			getAs(s.d.nodes["coach"], ownerID, "/")
 			eugene := s.guest("coach", "Eugene", dev)
 			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
@@ -7862,6 +7878,12 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 				return
 			}
 			s.clock.add(want.Sub(s.clock.now()))
+			s.d.pilot.pokeMailbox()
+			s.tick(0)
+			if _, ok := s.d.pilot.box.ledger.Read().Slots[st.object]; !ok {
+				t.Error("the ledger dropped the slot at its hold by the computer's clock, the relay's an hour behind")
+			}
+			s.clock.add(time.Hour)
 			s.d.pilot.pokeMailbox()
 			s.tick(0)
 			if s.relay.object(st.object) != nil {
@@ -11500,7 +11522,7 @@ func TestMailboxIndexSeqOutlastsAClockAhead(t *testing.T) {
 		return nil
 	})
 	indexes := len(s.relay.calls("/v1/box/index"))
-	s.round(mailboxBackstop) // the backstop's index goes, and the refresh doesn't land
+	s.round(mailboxBackstop) // an index goes, and the refresh doesn't land
 	if len(s.relay.calls("/v1/box/index")) == indexes {
 		t.Fatal("no index went while the clock ran ahead")
 	}

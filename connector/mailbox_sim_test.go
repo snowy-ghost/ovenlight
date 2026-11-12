@@ -182,7 +182,7 @@ type sim struct {
 	landed       bool                 // whether a copy or starter landed in it
 	first        *simSlot             // a slot stale and free to take a copy as the pace began
 	lasts        map[string]simLast   // by slot, its last landing of any kind since the ledger started over
-	tried        map[string]time.Time // by device, its last copy tried since the connector started, on the computer's clock as send ranks it (see put and stepBack)
+	tried        map[string]time.Time // by device, its last copy tried since the connector started, on the computer's clock as its pace stamps it (see put)
 	prevGuest    *simLast             // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time            // its since then
 }
@@ -303,16 +303,12 @@ type simAgain struct {
 }
 
 // stepBack sets the computer's clock back. The connector's waits and paces are on the
-// boot clock, which that doesn't move, and send ranks a try by how long ago the boot
-// clock says it went, on the computer's clock as it reads then (see ordered): each try's
-// stamp goes back with it.
+// boot clock, which that doesn't move, and send ranks a try by the computer's clock it
+// went at (see ordered).
 func (m *sim) stepBack(back time.Duration) {
 	m.mu.Lock()
 	m.back += back
 	m.mu.Unlock()
-	for dev, at := range m.tried {
-		m.tried[dev] = at.Add(-back)
-	}
 	m.clock.step(-back)
 }
 
@@ -1493,8 +1489,8 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
-	// A copy's manifest is a try its phone's pace stamps on the boot clock (its copied) as
-	// it lands, goes unanswered, or is answered busy or over quota, though not refused for
+	// A copy's manifest is a try its phone's pace stamps on the computer's clock (its tried)
+	// as it lands, goes unanswered, or is answered busy or over quota, though not refused for
 	// the day's cap or stale (boxRound's pace and charge): send orders by it a slot the relay
 	// holds nothing at (see ordered).
 	if strings.HasPrefix(name, push.BoxManifest+"/") && w.kind == mailbox.KindCopy {
@@ -2433,8 +2429,8 @@ func (m *sim) converge(ran time.Duration) {
 // order and never by a clock, and weighs only an earlier landing the connector learned
 // since the ledger started over, with no clock set back between the two. One the relay
 // held nothing at goes by its phone's last copy tried since the connector started, as its
-// pace stamped it, as send ranks it (see put and stepBack), none the longest wait (the
-// redesign doc's rule 6). It weighs only guests' phones the simulator follows.
+// pace stamped it (see put), none the longest wait (the redesign doc's rule 6). It weighs
+// only guests' phones the simulator follows.
 func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
 	m.lasts[w.slot] = simLast{round: w.round, back: w.back}

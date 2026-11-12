@@ -167,6 +167,7 @@ type pace struct {
 	at     time.Duration // on the boot clock
 	gen    uint64        // as a stamp's
 	copied time.Duration // on the boot clock, 0 for none
+	tried  time.Time     // copied on the computer's clock as it read then, which the send order ranks against Sent
 	early  bool
 	until  time.Time // in the relay's time, or zero
 	next   bool      // held for the round that held it only, so no clock reads it
@@ -248,10 +249,9 @@ func (b *mailboxState) tooLargeApps() map[string]bool {
 	return maps.Clone(b.tooLarge)
 }
 
-// mailboxLoop looks for what the mailbox should do every 10 seconds on the wall clock
-// while a purchase is stored, and at once when poked, as storing one does, so a write's
-// copy goes within seconds of when it may, and a computer that slept catches up within
-// seconds of waking.
+// mailboxLoop looks for what the mailbox should do every 10 seconds while a purchase is
+// stored, and at once when poked, as storing one does, so a write's copy goes within
+// seconds of when it may, and a computer that slept catches up within seconds of waking.
 func (d *daemon) mailboxLoop() {
 	// The first round waits for the first guest sync, which forgets an owner's phone that
 	// left the tailnet, unless it fails: push.json may have kept it, saved before and never
@@ -847,11 +847,11 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 // holdName has a starter slot no starter should go to keep its name until its Hold, as
 // an empty starter for its invite in place of whatever it held, so no one else can write
 // a starter there while a link may still lead a phone to it. A slot whose invite isn't
-// recorded yet, as while it's made (see reserveStarter), stays as it is. One past its Hold
-// is dropped.
+// recorded yet, as while it's made (see reserveStarter), stays as it is. One past its Hold,
+// in the relay's time (see starterHold), is dropped.
 func (r *boxRound) holdName(key string, slot mailbox.Slot, invites []Invite) {
 	box := r.d.pilot.box
-	if !r.now.Before(slot.Hold) {
+	if !r.d.pilot.relayTime(r.now).Before(slot.Hold) {
 		r.want[key] = wantGone
 		return
 	}
@@ -985,14 +985,12 @@ func (r *boxRound) finish() {
 					box.built[key] = stamp{r.boot + time.Duration(i), r.gen}
 				}
 				// One that sent nothing leaves a copy this round sent (stamped as it landed, so
-				// not before the round), and an early copy within its pace, as they are. A hold
-				// the build went past marks no copy early (see hold), so its build counts like
-				// any.
+				// not before the round) as it is. A hold the build went past marks no copy early
+				// (see hold), so its build counts like any.
 				paced := j.paced(key)
 				last := box.paced[paced]
-				kept := last.copied >= r.boot || last.early && last.within(r.boot)
-				if (ended && o <= jobLasting || j.spent && !ended) && !kept {
-					next := pace{at: r.boot, gen: r.gen, copied: last.copied}
+				if (ended && o <= jobLasting || j.spent && !ended) && last.copied < r.boot {
+					next := pace{at: r.boot, gen: r.gen, copied: last.copied, tried: last.tried}
 					if j.spent && !ended {
 						// A spent day's build waits out a pace by the relay's clock (see mayCopy), so
 						// a write doesn't bring the next within it, and its pace ends by the relay's
@@ -1561,11 +1559,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	// The owner's go first, so a short budget reaches them, then guests'. Each by its last
 	// copy, the longest waiting first, so a short budget goes round them: a slot's last
 	// confirmed one, or for a slot the relay holds no copy of as far as the round knows, the
-	// copy last tried for its phone (see pace and charge), as long ago as the boot clock
-	// says, none since the start the longest wait. Its Sent may be only a write-ahead's
-	// stamp then. Of two with the same last copy, one the relay holds no copy of goes
-	// first. Then what uploads the fewest bytes: with the box full, a smaller body may still
-	// fit where a larger one didn't, and what uploads none surely does.
+	// copy last tried for its phone (see pace and charge), none since the start the longest
+	// wait: both on the computer's clock as it read then, as the ledger saves Sent. Its Sent
+	// may be only a write-ahead's stamp then. Of two with the same last copy, one the relay
+	// holds no copy of goes first. Then what uploads the fewest bytes: with the box full, a
+	// smaller body may still fit where a larger one didn't, and what uploads none surely
+	// does.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
@@ -1588,10 +1587,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 	}
 	last := func(t *boxTarget) time.Time {
 		if fresh(t) == 1 {
-			if c := p.box.paced[t.job.paced(t.key)].copied; c > 0 {
-				return r.now.Add(c - r.boot)
-			}
-			return time.Time{}
+			return p.box.paced[t.job.paced(t.key)].tried
 		}
 		return r.rec.Slots[t.key].Sent
 	}
@@ -1725,7 +1721,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 			if e := (*push.Error)(nil); t.job == nil && errors.As(err, &e) && e.Status == http.StatusTooManyRequests {
 				// A revocation or empty starter waits out its own 429, its kind alone (see waiting).
-				p.box.waits[t.key] = wait{stamp: r.stamp(), wait: max(e.RetryAfter, time.Minute), kind: t.man.Kind}
+				p.box.waits[t.key] = wait{stamp: stamp{p.wake.bootNow(), r.gen}, wait: max(e.RetryAfter, time.Minute), kind: t.man.Kind}
 			}
 			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
 				// The purchase's room for revocations is spent until its Retry-After: no round
@@ -1742,7 +1738,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			return
 		case t.job == nil && (code == push.CodeOverQuota || objectRefused(err)):
 			log.Printf("[%s] Pilot Light: the mailbox refused the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
-			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: time.Hour, kind: t.man.Kind}
+			p.box.waits[t.key] = wait{stamp: stamp{p.wake.bootNow(), r.gen}, wait: time.Hour, kind: t.man.Kind}
 		case t.job == nil:
 			// Busy, stale or no answer: it goes again after mailboxRetry, or the relay's Retry-After if
 			// that's longer. Its slot still owes it all the while (see mailboxPlan).
@@ -1752,7 +1748,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			if e := (*push.Error)(nil); errors.As(err, &e) {
 				retry = max(retry, e.RetryAfter)
 			}
-			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: retry, kind: t.man.Kind}
+			p.box.waits[t.key] = wait{stamp: stamp{p.wake.bootNow(), r.gen}, wait: retry, kind: t.man.Kind}
 		case !taken && objectRefused(err):
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			r.fare(t.job, jobLasting)
@@ -1844,7 +1840,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 func (r *boxRound) pace(t *boxTarget, refused bool) {
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
 	now, last := r.d.pilot.wake.bootNow(), box.paced[paced]
-	box.paced[paced] = pace{at: now, gen: r.gen, copied: now, early: refused || last.within(now)}
+	box.paced[paced] = pace{at: now, gen: r.gen, copied: now, tried: r.d.pilot.now().Round(0), early: refused || last.within(now)}
 }
 
 // charge counts a copy the relay answered busy or over quota, which landed nothing but
@@ -1858,7 +1854,7 @@ func (r *boxRound) charge(t *boxTarget) {
 		r.pace(t, false)
 		return
 	}
-	last.copied, last.early = now, false
+	last.copied, last.tried, last.early = now, r.d.pilot.now().Round(0), false
 	box.paced[paced] = last
 }
 
@@ -1896,7 +1892,7 @@ func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox
 func (r *boxRound) hold(t *boxTarget, until time.Time) {
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
 	last := box.paced[paced]
-	box.paced[paced] = pace{at: r.boot, gen: r.gen, copied: last.copied, until: until, next: until.IsZero()}
+	box.paced[paced] = pace{at: r.boot, gen: r.gen, copied: last.copied, tried: last.tried, until: until, next: until.IsZero()}
 	t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 }
 
