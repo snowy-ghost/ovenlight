@@ -3656,7 +3656,20 @@ func TestInviteRefusesAKeyWithNoExpiry(t *testing.T) {
 	if err1 == nil || err2 == nil || len(list) != 0 || len(f.Keys) != 2 || !f.Keys[0].Deleted || !f.Keys[1].Deleted {
 		t.Errorf("%v, %v: invites %+v, keys %+v", err1, err2, list, f.Keys)
 	}
+	f.Mu.Unlock()
+	// One whose deletion fails says so, and which key the owner has to delete.
+	useAPI(t, d, func(api controlAPI) controlAPI { return keyDeletesFail{api} })
+	_, err := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
+	f.Mu.Lock()
+	if len(f.Keys) != 3 || f.Keys[2].Deleted || err == nil || !strings.Contains(err.Error(), "deleting the key failed") || !strings.Contains(err.Error(), "Delete key "+f.Keys[2].ID) {
+		t.Errorf("a failed deletion: %v, keys %+v", err, f.Keys)
+	}
 }
+
+// keyDeletesFail is the fake's API with every key deletion failing.
+type keyDeletesFail struct{ controlAPI }
+
+func (keyDeletesFail) DeleteKey(context.Context, string) error { return errors.New("deleting failed") }
 
 // Only Ovenlight sends feedback. A page on the app's own origin passes the cross-site
 // check, and its post would be filed in its viewer's name, the owner's included, for the

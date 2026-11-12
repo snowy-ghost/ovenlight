@@ -8,8 +8,8 @@ import "time"
 // It's saved as a time.Time is.
 type RelayTime struct{ t time.Time }
 
-// RelayDate is the relay's time as an answer's Date header put it: where the relay's
-// clock enters.
+// RelayDate is a time an answer of the relay's states, its Date header or a purchase's
+// until: where the relay's clock enters.
 func RelayDate(date time.Time) RelayTime { return RelayTime{date} }
 
 // TailscaleTime is a time Tailscale's servers stated, an invite key's expiry, taken as the
@@ -32,6 +32,12 @@ func Wire(t RelayTime) time.Time { return t.t }
 // reads, a status line's time of day.
 func OnComputer(now time.Time, relayNow, t RelayTime) time.Time {
 	return now.Add(t.Sub(relayNow))
+}
+
+// WireOnComputer is OnComputer for t as it went out (see Wire), worked out from the relay's
+// time of day by the calendar, as quiet hours' end is: it's still on the relay's clock.
+func WireOnComputer(now time.Time, relayNow RelayTime, t time.Time) time.Time {
+	return OnComputer(now, relayNow, RelayTime{t})
 }
 
 func (t RelayTime) Before(u RelayTime) bool            { return t.t.Before(u.t) }

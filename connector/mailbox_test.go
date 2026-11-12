@@ -8540,6 +8540,26 @@ func shortDay(t *testing.T, left int, guests ...string) (s *scene, owner *phone,
 	return s, owner, phones, people
 }
 
+// Status's 00:00 UTC is the relay's, on this computer's clock: with the computer's clock
+// three hours behind, across the relay's midnight, it's when the relay's day ends, not
+// the computer's.
+func TestMailboxLineShowsTheRelaysDayEnd(t *testing.T) {
+	s, _, _, _ := shortDay(t, 50, "Sam", "Kim")
+	s.write("coach")
+	s.live(time.Minute)
+	behind := 3 * time.Hour
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return s.clock.now().Add(behind) }
+	s.relay.mu.Unlock()
+	s.clock.step(-behind)
+	now := s.clock.now()
+	end := now.Add(behind).UTC().Truncate(24 * time.Hour).Add(24*time.Hour - behind)
+	v := s.d.pilotView()
+	if line, _ := mailboxLine(&v, now); v.Copies != copiesThinned || now.UTC().Day() == now.Add(behind).UTC().Day() || !strings.Contains(line, "("+clockAt(end, now)+")") {
+		t.Errorf("%q, want the relay's 00:00 UTC, %s here", line, clockAt(end, now))
+	}
+}
+
 // A copy that needs more writes than its pace's share goes, and the paces after it take
 // up what it overdrew.
 func TestMailboxBudgetLetsACopyOverdrawItsPace(t *testing.T) {
