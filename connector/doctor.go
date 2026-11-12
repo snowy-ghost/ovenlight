@@ -629,7 +629,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if err != nil {
 		fix := startFix(p)
 		if !down {
-			fix = restartFix(p)
+			fix = daemonFix(p, err)
 		}
 		checks = append(checks, Check{ID: "daemon", Status: statusFail, Message: err.Error(), Fix: fix, Actor: actorPerson})
 	} else {

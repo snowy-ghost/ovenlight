@@ -126,6 +126,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := labelStateDir(stateDir); err != nil {
 		log.Printf("labeling %s so sandboxed programs can't read it: %v", stateDir, err)
 	}
+	ownStateFolder(stateDir)
 	if err := stateFolderPrivate(stateDir); err != nil {
 		return err
 	}
@@ -864,12 +865,37 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
 
+// ownStateFolder takes group and others' write off the owner's state folder, which a
+// folder made under umask 002 has, and leaves the rest of its mode as it is. Only the
+// connector does: a command changes nothing. Another user's folder refuses the change,
+// and stateFolderPrivate refuses the folder. Root, who could change it, and Windows, whose
+// modes mean nothing, leave it alone.
+func ownStateFolder(stateDir string) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	info, err := os.Stat(stateDir)
+	if err != nil || info.Mode().Perm()&0o022 == 0 {
+		return
+	}
+	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky) &^ 0o022
+	if os.Chmod(stateDir, mode) == nil {
+		log.Printf("took group and others' write off %s (mode was %v)", stateDir, info.Mode().Perm())
+	}
+}
+
+// stateFolderError is stateFolderPrivate's refusal, which says what to do, so status and
+// doctor add no restart to it.
+type stateFolderError struct{ error }
+
+func (e stateFolderError) Unwrap() error { return e.error }
+
 // stateFolderPrivate refuses a state folder that anyone but the owner (and on Windows,
 // SYSTEM and the Administrators) can write into, where they could put a socket of their
 // own in the connector's place and answer the CLI and the agent as it.
 func stateFolderPrivate(stateDir string) error {
 	if err := jsonfile.CheckFolderOf(stateDir, os.Geteuid()); err != nil {
-		return fmt.Errorf("%w, so another program could stand in for the connector: make the folder yours alone, or choose another with --state", err)
+		return stateFolderError{fmt.Errorf("%w, so another program could stand in for the connector: make the folder yours alone, or choose another with --state", err)}
 	}
 	return nil
 }

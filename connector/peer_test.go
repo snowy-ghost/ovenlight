@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -37,8 +38,10 @@ func TestSandboxKind(t *testing.T) {
 	}
 }
 
-// A state folder others can write into is refused at both ends: there another account or
-// a sandboxed program could put a socket of its own in the connector's place.
+// A command refuses a state folder others can write into, and leaves it as it is: there
+// another account or a sandboxed program could put a socket of its own in the connector's
+// place. On Windows the connector refuses it too. On macOS and Linux it makes the folder
+// its own instead (TestDaemonMakesItsFolderPrivate).
 func TestStateFolderOthersCanWrite(t *testing.T) {
 	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
 	if err != nil {
@@ -48,6 +51,15 @@ func TestStateFolderOthersCanWrite(t *testing.T) {
 	want := openToOthers(t, state) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
 	if _, err := callDaemon(state, "status", time.Second); err == nil || err.Error() != want {
 		t.Errorf("the CLI's call: %v, want %s", err, want)
+	}
+	if err := stateFolderPrivate(state); err == nil || err.Error() != want {
+		t.Errorf("after the call: %v, want the folder as it was", err)
+	}
+	if _, err := callDaemon(filepath.Join(state, "not-made"), "status", time.Second); !errors.Is(err, errDaemonDown) {
+		t.Errorf("a folder not made yet: %v, want %v", err, errDaemonDown)
+	}
+	if runtime.GOOS != "windows" {
+		return
 	}
 	stopped := make(chan error, 1)
 	go func() { stopped <- runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false) }()
