@@ -878,15 +878,6 @@ class MailboxTests {
         assertEquals("made before the copy here", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
-    /** A newer copy with the start page replaces the copy here. */
-    @Test
-    fun testANewerCopyWithTheStartPageStillReplaces() = runTest {
-        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
-        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"")
-        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
-        assertEquals(AdminAPI.parseDate("2026-10-23T19:00:00Z"), store.copy(storeID, now)?.manifest?.made)
-    }
-
     /**
      * A copy without the start page for the person this phone was before a move, made before the
      * new person's copy came direct at the look, deletes nothing, as such an `off` doesn't.
@@ -903,7 +894,8 @@ class MailboxTests {
     /**
      * A phone whose start page isn't `/`, as for an app added by an address with a path: a newer
      * copy with that page replaces the copy here, and one without it deletes it, though it holds
-     * `/`, which the computer counts as the start page.
+     * `/`, which the computer counts as the start page. That is the cost when the page fails for
+     * a moment, as during a deploy: the next copy that has it is taken and shown.
      */
     @Test
     fun testAStartPageElsewhereMissingFromANewerCopyDeletesTheCopyHere() = runTest {
@@ -915,26 +907,12 @@ class MailboxTests {
         assertEquals(AdminAPI.parseDate("2026-10-23T19:00:00Z"), store.copy(storeID, now)?.manifest?.made)
         serveCopy(made = "2026-10-23T19:30:00Z", seq = 1761244200002, etag = "\"3\"")
         assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
-        assertNull(store.copy(storeID, now))
-    }
-
-    /**
-     * The cost of the rule above: a phone whose start page isn't `/` loses its copy when that page
-     * fails for a moment, as during a deploy, and takes the next copy that has it.
-     */
-    @Test
-    fun testAStartPageElsewhereComesBackWithTheNextCopyThatHasIt() = runTest {
-        target = Mailbox.Target(host, storeID, "/recipes", key, target.slot)
-        serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200000, etag = "\"1\"", path = "/recipes")
-        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
-        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"")
-        mailbox.refresh(target, unlocked = true, now)
         assertNull("the copy outlived its start page", store.copy(storeID, now))
-        serveCopy(made = "2026-10-23T19:30:00Z", seq = 1761244200002, etag = "\"3\"", path = "/recipes")
+        serveCopy(made = "2026-10-23T20:00:00Z", seq = 1761244200003, etag = "\"4\"", path = "/recipes")
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
         val copy = store.copy(storeID, now)!!
         assertNotNull(copy.manifest.entry("/recipes"))
-        assertEquals(AdminAPI.parseDate("2026-10-23T19:30:00Z"), copy.manifest.made)
+        assertEquals(AdminAPI.parseDate("2026-10-23T20:00:00Z"), copy.manifest.made)
     }
 
     /** An `off` made before the copy here, as a move's before the new person's copy came direct at the look, is refused by fetch and by wake. */

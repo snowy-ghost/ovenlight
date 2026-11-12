@@ -799,16 +799,6 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"), "made before the copy here")
     }
 
-    /// A newer copy with the start page replaces the copy here.
-    func testANewerCopyWithTheStartPageStillReplaces() async throws {
-        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(fetched, .updated)
-        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"")
-        let newer = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(newer, .updated)
-        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T19:00:00Z"))
-    }
-
     /// A copy without the start page for the person this iPhone was before a move, made before
     /// the new person's copy came direct at the look, deletes nothing, as such an `off` doesn't.
     func testACopyWithoutTheStartPageForAnotherPersonDeletesNothing() async throws {
@@ -822,7 +812,8 @@ final class MailboxFetchTests: XCTestCase {
 
     /// An iPhone whose start page isn't `/`, as for an app added by an address with a path: a
     /// newer copy with that page replaces the copy here, and one without it deletes it, though
-    /// it holds `/`, which the computer counts as the start page.
+    /// it holds `/`, which the computer counts as the start page. That is the cost when the page
+    /// fails for a moment, as during a deploy: the next copy that has it is taken and shown.
     func testAStartPageElsewhereMissingFromANewerCopyDeletesTheCopyHere() async throws {
         target.start = "/recipes"
         try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", path: "/recipes")
@@ -835,25 +826,13 @@ final class MailboxFetchTests: XCTestCase {
         try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761244200002, etag: "\"3\"")
         let startless = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(startless, .off)
-        XCTAssertNil(store.copy(for: storeID, now: now))
-    }
-
-    /// The cost of the rule above: an iPhone whose start page isn't `/` loses its copy when that
-    /// page fails for a moment, as during a deploy, and takes the next copy that has it.
-    func testAStartPageElsewhereComesBackWithTheNextCopyThatHasIt() async throws {
-        target.start = "/recipes"
-        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", path: "/recipes")
-        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(fetched, .updated)
-        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"")
-        _ = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertNil(store.copy(for: storeID, now: now), "the copy outlived its start page")
-        try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761244200002, etag: "\"3\"", path: "/recipes")
+        try serveCopy(made: "2026-10-23T20:00:00Z", seq: 1761244200003, etag: "\"4\"", path: "/recipes")
         let back = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(back, .updated)
         let copy = try XCTUnwrap(store.copy(for: storeID, now: now))
         XCTAssertNotNil(copy.manifest.entry(for: "/recipes"))
-        XCTAssertEqual(copy.manifest.made, AdminAPI.parseDate("2026-10-23T19:30:00Z"))
+        XCTAssertEqual(copy.manifest.made, AdminAPI.parseDate("2026-10-23T20:00:00Z"))
     }
 
     /// A copy made while its computer's clock ran ahead counts as made when it came: a mailbox
