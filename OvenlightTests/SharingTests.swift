@@ -1,6 +1,7 @@
 import Combine
 import UIKit
 import SwiftUI
+import WebKit
 import XCTest
 @testable import Ovenlight
 
@@ -384,8 +385,6 @@ final class MembershipTests: XCTestCase {
 
         let reopened = MembershipStore(directory: dir)
         XCTAssertEqual(reopened.memberships.count, 1)
-        let file = dir.appendingPathComponent("memberships.json")
-        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         XCTAssertNotNil(reopened[membership.id]?.hostName)
         XCTAssertNotEqual(Membership(invite: invite()).hostName, membership.hostName, "each membership its own name")
         XCTAssertEqual(reopened[membership.id]?.joined, true)
@@ -2008,6 +2007,33 @@ final class GuestSilenceTests: XCTestCase {
         for _ in 1..<GuestSilence.firstRestart { XCTAssertFalse(silence.record(probed: hosts, reachable: false)) }
         for _ in 0..<10 { XCTAssertFalse(silence.record(probed: [], reachable: false), "asleep computers aren't silence") }
         XCTAssertTrue(silence.record(probed: hosts, reachable: false))
+    }
+}
+
+/// Nothing Ovenlight stores goes into an iPhone backup, so a restored iPhone starts clean as an
+/// Android phone does.
+@MainActor
+final class BackupTests: XCTestCase {
+    /// After launch each folder Ovenlight and WebKit keep its data in reports itself excluded, and
+    /// an app's own web data lands in one of them.
+    func testNothingOvenlightStoresGoesIntoABackup() async throws {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let id = UUID()
+        addTeardownBlock { try? await WKWebsiteDataStore.remove(forIdentifier: id) }
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "recipes.tailabc123.ts.net", .path: "/", .name: "a", .value: "b",
+                                                           .expires: Date.now.addingTimeInterval(3600)]))
+        await WKWebsiteDataStore(forIdentifier: id).httpCookieStore.setCookie(cookie)
+        // WebsiteDataStore/<id> in Library/WebKit, a folder named for the app between them on the simulator.
+        let webKit = library.appendingPathComponent("WebKit", isDirectory: true)
+        func made() -> Bool {
+            (FileManager.default.subpaths(atPath: webKit.path) ?? []).contains { $0.lowercased().hasSuffix("websitedatastore/" + id.uuidString.lowercased()) }
+        }
+        for _ in 0..<50 where !made() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(made(), "an app's web data store isn't in Library/WebKit")
+        for folder in ["Application Support", "WebKit", "Cookies", "HTTPStorages"] {
+            let values = try? library.appendingPathComponent(folder, isDirectory: true).resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(values?.isExcludedFromBackup, true, folder)
+        }
     }
 }
 

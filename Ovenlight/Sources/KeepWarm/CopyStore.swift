@@ -392,10 +392,8 @@ struct CopyStore: Sendable {
     func see(_ person: String, for storeID: UUID, options: Data.WritingOptions = .atomic) -> Bool {
         let before = self.person(of: storeID)
         guard before != person else { return false }
-        var folder = people
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        folder.excludeFromBackup()
-        try? Data(person.utf8).write(to: folder.appendingPathComponent(storeID.uuidString),
+        try? FileManager.default.createDirectory(at: people, withIntermediateDirectories: true)
+        try? Data(person.utf8).write(to: people.appendingPathComponent(storeID.uuidString),
                                      options: options.union(.completeFileProtectionUntilFirstUserAuthentication))
         return before != nil
     }
@@ -429,15 +427,12 @@ struct CopyStore: Sendable {
         }
     }
 
-    /// Creates the store's folder, keeping every copy out of backups: they belong to this
-    /// iPhone, and a fresh one comes from the computer.
+    /// Creates the store's folder.
     private func prepare(_ storeID: UUID) throws {
         // Noted before the folder is made, so a sweep never finds it unnoted.
         if !FileManager.default.fileExists(atPath: directory(for: storeID).path) {
             madeSinceLaunch.withLock { _ = $0.insert(storeID) }
         }
         try FileManager.default.createDirectory(at: directory(for: storeID), withIntermediateDirectories: true)
-        var root = root
-        root.excludeFromBackup()
     }
 }

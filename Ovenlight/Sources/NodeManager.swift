@@ -1729,8 +1729,9 @@ final class NodeManager: ObservableObject {
         return Set(state.keys).isSubset(of: ["_machinekey"])
     }
 
-    /// Creates the node's state directory and keeps all of `tailscale/` out of backups:
-    /// node keys belong to this iPhone and must not come back on another. tsnet keeps its
+    /// Creates the node's state directory, out of backups with the rest of Application Support
+    /// (`SavedJSON.keepOutOfBackups`): node keys belong to this iPhone and must not come back on
+    /// another. tsnet keeps its
     /// backend log files empty, but builds before 1.0.2 left lines in them, sign-in links
     /// included, so they go before the node starts.
     static func makeStateDirectory(for membershipID: String) throws -> URL {
@@ -1739,8 +1740,6 @@ final class NodeManager: ObservableObject {
         for name in ["tailscaled.log1.txt", "tailscaled.log2.txt"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
-        var parent = directory.deletingLastPathComponent()
-        parent.excludeFromBackup()
         return directory
     }
 
