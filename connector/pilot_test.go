@@ -1197,8 +1197,8 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 	if v := d.pilotView(); !v.Active || v.Expires == nil || !v.Expires.Equal(day(30)) {
 		t.Fatalf("a Play purchase: %+v", v)
 	}
-	if v := d.pilotView(); !strings.Contains(pilotLine(&v), "on until "+day(30).Local().Format("2 Jan 2006")) {
-		t.Errorf("pilot-light says %q", pilotLine(&v))
+	if v := d.pilotView(); !strings.Contains(pilotLine(&v, d.pilot.now()), "on until "+day(30).Local().Format("2 Jan 2006")) {
+		t.Errorf("pilot-light says %q", pilotLine(&v, d.pilot.now()))
 	}
 	again, _ := openPilot(d.stateDir)
 	if again.st.Until == nil || !again.st.Until.Equal(day(30)) {
@@ -1611,7 +1611,7 @@ func TestSleepAlertWatchedElsewhere(t *testing.T) {
 	if beats() != 1 || !v.SleepWatchedElsewhere || d.pilot.st.Watched != "" {
 		t.Fatalf("%d check-ins, view %+v", beats(), v)
 	}
-	if line := pilotLine(&v); !strings.Contains(line, "another Pilot Light purchase is watching this computer") {
+	if line := pilotLine(&v, d.pilot.now()); !strings.Contains(line, "another Pilot Light purchase is watching this computer") {
 		t.Errorf("pilot-light says %q", line)
 	}
 	for range 59 {
@@ -3121,6 +3121,7 @@ func TestResolvePeople(t *testing.T) {
 }
 
 func TestPilotLine(t *testing.T) {
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
 	exp := time.Date(2026, 11, 12, 10, 0, 0, 0, time.Local)
 	past := time.Date(2020, 1, 1, 10, 0, 0, 0, time.Local)
 	for v, want := range map[*pilotView]string{
@@ -3141,7 +3142,7 @@ func TestPilotLine(t *testing.T) {
 		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the sleep alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered.",
 		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the sleep alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered.",
 	} {
-		if got := pilotLine(v); !strings.Contains(got, want) {
+		if got := pilotLine(v, now); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
 		}
 	}
@@ -3987,8 +3988,8 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	}
 	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, coach as alex@example.com), "+
 		"so the admin API turns both away, and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again." ||
-		strings.Contains(pilotLine(reply.PilotLight), "two Tailscale accounts") {
-		t.Errorf("pilot-light says %q, then %q", line, pilotLine(reply.PilotLight))
+		strings.Contains(pilotLine(reply.PilotLight, d.pilot.now()), "two Tailscale accounts") {
+		t.Errorf("pilot-light says %q, then %q", line, pilotLine(reply.PilotLight, d.pilot.now()))
 	}
 	// Its fix gives the command that publishes the app again as it is, since unpublishing forgets it.
 	cfg := d.config()
