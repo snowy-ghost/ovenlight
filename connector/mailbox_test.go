@@ -7817,6 +7817,25 @@ func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltOneLeavesTheOwner(t
 	}
 }
 
+// An invite's starter name is held starterHeld past its key's end, or to the relay's
+// longest expiry when that comes first.
+func TestStarterHold(t *testing.T) {
+	relayNow := mailbox.RelayDate(wireT0)
+	for _, c := range []struct {
+		name string
+		ttl  time.Duration
+		want time.Time
+	}{
+		{"a week's invite", inviteTTL, wireT0.Add(inviteTTL + starterHeld)},
+		{"a review invite past the cap", 90 * 24 * time.Hour, wireT0.Add(starterDays - time.Hour)},
+	} {
+		got := starterHold(Invite{Expires: wireT0.Add(c.ttl)}, relayNow)
+		if !got.Equal(mailbox.RelayDate(c.want)) {
+			t.Errorf("%s: held until %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A review invite's starter is held to the relay's longest expiry, by the relay's clock,
 // an hour behind this computer's, both once an answer dated it and when the invite comes
 // before any answer since the start: the relay would purge a hold set by the computer's
