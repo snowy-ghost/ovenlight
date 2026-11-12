@@ -321,18 +321,24 @@ samemac() {
 
 # samepe <signed> <ours>: whether the mini's Windows binary is ours plus an Authenticode
 # signature: ours to its end, but for the CheckSum and the security directory, which must
-# point at exactly what follows, in no section, so the loader never maps it.
+# point at exactly what follows, in no section, so the loader never maps it. What follows must
+# be a WIN_CERTIFICATE (revision 2.0, PKCS#7 signed data) filling it but for padding to 8
+# bytes. Whether that signature is valid, a Mac can't tell: the Windows canary shows it.
 samepe() {
-  local n e off len
+  local n e off len w
   [ -f "$1" ] && n=$(($(/usr/bin/wc -c < "$2"))) && e=$(($(/usr/bin/od -An -t u4 -j 60 -N 4 "$2"))) || return 1
   [ $(($(/usr/bin/od -An -t u2 -j $((e + 24)) -N 2 "$2"))) -eq $((0x20b)) ] || return 1 # PE32+
   read -r off len < <(/usr/bin/od -An -t u4 -j $((e + 168)) -N 8 "$1") || return 1
   [ "$off" = "$n" ] && [ "$len" = $(($(/usr/bin/wc -c < "$1") - n)) ] || return 1
+  w=$(($(/usr/bin/od -An -t u4 -j "$n" -N 4 "$1"))) && [ "$w" -le "$len" ] && [ $((w + 8)) -gt "$len" ] &&
+    [ "$(/usr/bin/od -An -t x1 -j $((n + 4)) -N 5 "$1" | /usr/bin/tr -d ' \n')" = 0002020030 ] || return 1
   /usr/bin/head -c "$n" "$1" > "$tmp/pe" && only "$tmp/pe" "$2" $((e + 88)) 4 $((e + 168)) 8
 }
 
 # sameps1 <signed> <ours>: whether the mini's PowerShell script is ours plus a signature
-# block: ours, then the block, holding lines of base64 comments alone, to the end.
+# block: ours, then the block, holding lines of base64 comments alone, to the end, the first
+# of them starting as PKCS#7 signed data does (MI). Whether that signature is valid, a Mac
+# can't tell: the Windows canary shows it.
 sameps1() {
   local n
   [ -f "$1" ] && n=$(($(/usr/bin/wc -c < "$2"))) && /usr/bin/head -c "$n" "$1" > "$tmp/ps1" && /usr/bin/cmp -s "$tmp/ps1" "$2" &&
@@ -340,6 +346,7 @@ sameps1() {
   LC_ALL=C /usr/bin/awk -v size=$(($(/usr/bin/wc -c < "$tmp/block"))) '{ bytes += length($0) + 1 }
     NR == 1 { ok = $0 == "\r"; next }
     NR == 2 { ok = ok && $0 == "# SIG # Begin signature block\r"; next }
+    NR == 3 && !/^# MI/ { ok = 0 }
     end || !/^# ([A-Za-z0-9+\/=]+|SIG # End signature block)\r$/ { ok = 0 }
     /^# SIG # End signature block\r$/ { end = 1 }
     END { exit !(ok && end && bytes == size) }' "$tmp/block"
@@ -355,18 +362,22 @@ sameps1() {
 checkbuild() {
   local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o x
   echo "building $commit to check the mini's build against (a few minutes)"
-  (umask 022 && git clone -q --no-checkout "$root" "$s" && git -C "$s" fetch -q origin "$master" &&
-    git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
+  (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
+    /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
   "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
     refuse "$(/bin/cat "$tmp/build.log")
 couldn't build $commit to check the mini's build against"
   while read -r _ a; do names+=("$a") got+=("$minirelease/$a"); done < "$b/SHA256SUMS"
+  # The archives are those this Air built, no more and no fewer.
+  printf '%s\n' "${names[@]}" > "$tmp/named"
+  /usr/bin/awk '{ print $2 }' "$own/SHA256SUMS" > "$tmp/built"
+  /usr/bin/cmp -s "$tmp/built" "$tmp/named" || refuse "the mini's SHA256SUMS doesn't name the archives this Air built of $commit:
+$(/usr/bin/diff "$tmp/built" "$tmp/named" | /usr/bin/sed -n 's/^</  missing/p; s/^>/  extra/p')"
   /usr/bin/scp -q "${got[@]}" "$b/"
   (cd "$b" && /usr/bin/shasum -a 256 "${names[@]}") > "$tmp/SHA256SUMS"
   /usr/bin/cmp -s "$tmp/SHA256SUMS" "$b/SHA256SUMS" || refuse "the archives copied from the mini don't match its SHA256SUMS"
   /bin/mkdir "$c"
   for a in "${names[@]}"; do
-    [ -f "$own/$a" ] || refuse "$a from the mini isn't the build of $commit: this Air's build has no $a"
     /bin/mkdir "$c/$a"
     case "$a" in
     *.zip) /usr/bin/unzip -q "$own/$a" -d "$c/$a"; list="ovenlight.exe:pe install.ps1:ps1 uninstall.ps1:ps1" ;;
@@ -378,7 +389,8 @@ couldn't build $commit to check the mini's build against"
       o="$c/$a/$name/$f"
       if [[ "$a" == *.zip ]]; then /usr/bin/unzip -p "$b/$a" "$name/$f" > "$m"; else /usr/bin/tar -xOzf "$b/$a" "$name/$f" > "$m"; fi ||
         refuse "$a from the mini isn't the build of $commit: it has no $name/$f"
-      if ! /usr/bin/cmp -s "$m" "$o" && ! "same$k" "$m" "$o"; then
+      # A release always carries its signatures, so only a dry run's stand-ins pass unsigned.
+      if ! { [ -n "$dry" ] && /usr/bin/cmp -s "$m" "$o"; } && ! "same$k" "$m" "$o"; then
         if [ "$k" = mac ]; then
           for x in "this Air's:$o" "the mini's:$m"; do
             echo "the SDK and linker of ${x%%:*} build:"
@@ -393,6 +405,10 @@ couldn't build $commit to check the mini's build against"
     if [[ "$a" == *.zip ]]; then
       /usr/bin/cmp -s "$c/re-$a" "$b/$a"
     else
+      # gzip's own header, since Apple's gzip also reads bzip2, which the updater can't. After
+      # one gzip member, it reads only gzip members.
+      [ "$(/usr/bin/od -An -t x1 -N 3 "$b/$a" | /usr/bin/tr -d ' \n')" = 1f8b08 ] ||
+        refuse "$a from the mini isn't the build of $commit: it isn't gzip"
       /usr/bin/gzip -dc "$b/$a" > "$c/mini.tar" && /usr/bin/gzip -dc "$c/re-$a" > "$c/air.tar" && /usr/bin/cmp -s "$c/mini.tar" "$c/air.tar"
     fi || refuse "$a from the mini isn't the build of $commit: it holds more or other than this Air's build, with the signatures checked"
   done

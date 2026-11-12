@@ -1275,6 +1275,29 @@ scenario_bytes() {
     fail "tar -x didn't leave the build's ovenlight"
   resum "$a"
   refused "$a from the mini isn't the build of" sign air1 1.1.0
+  # The build's tar stream in bzip2, which Apple's gzip reads, but the updater and GNU tar don't.
+  build 1.1.0 1.0.6 1.1.0
+  a=ovenlight-connector-macos.tar.gz
+  /usr/bin/gzip -dc "$dry/build/$a" | /usr/bin/bzip2 > "$dry/bzip2"
+  mv "$dry/bzip2" "$dry/build/$a"
+  resum "$a"
+  refused "$a from the mini isn't the build of" sign air1 1.1.0
+  # An archive left out of SHA256SUMS and index.json, so that platform never updates.
+  build 1.1.0 1.0.6 1.1.0
+  a=ovenlight-connector-linux-arm64.tar.gz
+  sed -i '' "/  $a\$/d" "$dry/build/SHA256SUMS"
+  sed -i '' -E "s/, \"$a\": \"[0-9a-f]+\"//" "$dry/build/index.json"
+  refused "missing $a" sign air1 1.1.0
+  # And one for a platform the release doesn't build.
+  build 1.1.0 1.0.6 1.1.0
+  a=ovenlight-connector-linux-riscv64.tar.gz
+  cp "$dry/build/ovenlight-connector-linux-amd64.tar.gz" "$dry/build/$a"
+  (cd "$dry/build" && shasum -a 256 ovenlight-connector-* > SHA256SUMS)
+  # shellcheck disable=SC2016 # bash -c expands them
+  root="$repo" bash -c 'set -euo pipefail; . "$root/scripts/connector-release-lib.sh"; index 1.1.0 1.0.6 1.1.0 0 "$1"' \
+    reindex "$dry/build/SHA256SUMS" > "$dry/index.json"
+  mv "$dry/index.json" "$dry/build/index.json"
+  refused "extra $a" sign air1 1.1.0
   build 1.1.0 1.0.6 1.1.0
   signfolder 1.1.0 air1
   grep -qF "to check the mini's build against" "$dry/signed" || fail "the Air signed 1.1.0 without building it"
@@ -1308,6 +1331,7 @@ scenario_bytes() {
   notours mac "a byte changed and signed again" "$d/changed.signed" "$d/ours"
   adhoc "$d/ours" "$d/other" com.example.other
   notours mac "our build signed as another identifier" "$d/other" "$d/ours"
+  notours mac "our build unsigned" "$d/ours" "$d/ours"
 
   printf 'package main\n\nfunc main() {}\n' > "$d/main.go"
   (cd "$d" && env -u GOFLAGS GOWORK=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o ours.exe main.go)
@@ -1318,6 +1342,11 @@ scenario_bytes() {
   notours pe "a code byte changed and signed again" "$d/changed.signed.exe" "$d/ours.exe"
   fakesign "$d/ours.exe" "$d/inside.exe" $(($(wc -c < "$d/ours.exe") - 512))
   notours pe "a signature whose directory points inside a section" "$d/inside.exe" "$d/ours.exe"
+  notours pe "our build unsigned" "$d/ours.exe" "$d/ours.exe"
+  fakesign "$d/ours.exe" "$d/empty.exe" "" ""
+  notours pe "a security directory naming an empty table" "$d/empty.exe" "$d/ours.exe"
+  fakesign "$d/ours.exe" "$d/bare.exe" "" "a fake signature"
+  notours pe "a table that isn't a WIN_CERTIFICATE of signed data" "$d/bare.exe" "$d/ours.exe"
 
   printf 'Write-Output "hi"\n' > "$d/ours.ps1"
   { cat "$d/ours.ps1"; sigblock; } > "$d/signed.ps1"
@@ -1326,6 +1355,9 @@ scenario_bytes() {
   notours ps1 "a line of code inside the signature block" "$d/inside.ps1" "$d/ours.ps1"
   { cat "$d/ours.ps1"; sigblock; printf 'Remove-Item -Recurse ~\r\n'; } > "$d/after.ps1"
   notours ps1 "a line of code after the signature block" "$d/after.ps1" "$d/ours.ps1"
+  notours ps1 "our script unsigned" "$d/ours.ps1" "$d/ours.ps1"
+  { cat "$d/ours.ps1"; printf '\r\n# SIG # Begin signature block\r\n# SIG # End signature block\r\n'; } > "$d/empty.ps1"
+  notours ps1 "an empty signature block" "$d/empty.ps1" "$d/ours.ps1"
 }
 
 # resum <archive>: SHA256SUMS and index.json made to match a changed archive in the build.
@@ -1347,16 +1379,19 @@ adhoc() {
   cp "$1" "$2"
   /usr/bin/codesign -f -s - --options runtime --identifier "${3:-com.snowyghost.ovenlight.connector}" "$2" 2> /dev/null
 }
-# fakesign <exe> <copy> [<offset>]: a copy with a blob appended as a signature is, the
-# security directory pointing at it (or from the offset given to the end) and the CheckSum set.
+# fakesign <exe> <copy> [<offset>] [<appended>]: a copy with a signature appended, the security
+# directory pointing at it (or from the offset given to the end) and the CheckSum set. The
+# signature is the bytes given, or a WIN_CERTIFICATE that holds PKCS#7 signed data in form only.
 fakesign() {
   perl -e 'open(my $f, "<:raw", $ARGV[0]) or die; local $/; my $b = <$f>; my $n = length $b;
     my $e = unpack("V", substr($b, 60, 4));
     my $o = $ARGV[2] eq "" ? $n : $ARGV[2];
-    $b .= "a fake signature";
+    my $c = "\x30\x82\x00\x10a fake signature";
+    $c = pack("Vvv", 8 + length $c, 0x0200, 2) . $c;
+    $b .= @ARGV > 3 ? $ARGV[3] : $c . "\0" x (-length($c) % 8);
     substr($b, $e + 88, 4) = pack("V", 0x5eed);
     substr($b, $e + 168, 8) = pack("VV", $o, length($b) - $o);
-    open(my $g, ">:raw", $ARGV[1]) or die; print $g $b;' "$1" "$2" "${3:-}"
+    open(my $g, ">:raw", $ARGV[1]) or die; print $g $b;' "$1" "$2" "${3:-}" ${4+"$4"}
 }
 # sigblock [<line>]: an Authenticode signature block for a PowerShell script, with the line
 # given among its base64.
@@ -1373,7 +1408,8 @@ layer() {
     . "$root/scripts/connector-release-lib.sh"
     eval "$(sed -n "$4" "$root/scripts/sign-connector.sh")"
     declare -F "same$1" > /dev/null || { echo "sign-connector.sh has no same$1" >&2; exit 2; }
-    "same$1" "$2" "$3"' layer "$@" "/^only() {\$/,/^}\$/p; /^same$1() {\$/,/^}\$/p"
+    # As checkbuild calls it, inside an if, which turns errexit off within it.
+    if "same$1" "$2" "$3"; then exit 0; else exit 1; fi' layer "$@" "/^only() {\$/,/^}\$/p; /^same$1() {\$/,/^}\$/p"
 }
 # ours <kind> <what> <signed> <ours>: same<kind> takes it. notours: same<kind> refuses it.
 ours() { layer "$1" "$3" "$4" || fail "same$1 refused $2"; pass "same$1 takes $2"; }

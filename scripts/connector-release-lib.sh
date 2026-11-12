@@ -69,10 +69,11 @@ trap 'rm -r "$tmp"' EXIT
 # on any Mac: the entries in byte order, each at one fixed time and owned by root, with no
 # AppleDouble (._) files, extended attributes, file flags or gzip time. The signatures are
 # inside the files, and GNU tar warns about extended attributes. The modes are the files',
-# which release-connector.sh makes with umask 022, and the tools macOS's, as on both Macs.
+# which release-connector.sh makes with umask 022, and the tools macOS's alone, as on both
+# Macs, whatever the caller's PATH.
 pack() {
   (
-    export TZ=UTC0
+    export TZ=UTC0 PATH=/usr/bin:/bin
     cd "$(dirname "$1")" &&
       find "${1##*/}" | LC_ALL=C sort > "$tmp/pack" &&
       xargs touch -h -t 198001010000 < "$tmp/pack" &&
