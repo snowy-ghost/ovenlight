@@ -58,6 +58,15 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	}
 	d := &daemon{configPath: configPath, stateDir: state, sh: sh, nodes: map[string]*appNode{}, exits: make(chan string, 1),
 		cfg: Config{Owner: "alex@example.com", OwnerLabel: "Alex"}, loaded: true}
+	// Last before the folder goes, every node's copies store is deleted, so none saves
+	// into the folder after it's removed (copies' saveDelay) or arms a save again.
+	t.Cleanup(func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for _, n := range d.nodes {
+			n.copies.Delete()
+		}
+	})
 	// Cleanups run last first, so a claim's key deletion ends before the folder goes.
 	t.Cleanup(d.background.Wait)
 	addApp(d, App{Name: "Interview Coach", Slug: "coach", Port: 4317, Shareable: true})
