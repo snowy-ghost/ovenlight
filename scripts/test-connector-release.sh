@@ -163,14 +163,10 @@ land() {
 # steps a second on.
 tick() { ahead=$((ahead + 1)); }
 
-# build <version> <secure> [<reinstallBelow>]: built from a commit of its own, as a release
-# builds on the last one; signfolder <version> <key>: the folder signed, then tagged on the
-# build's commit as development.md says, never moved, as a pushed tag can't be, then
-# published.
-build() {
-  commit "build $1"
-  run release "$@"
-}
+# build <version> <secure> [<reinstallBelow>]: built; signfolder <version> <key>: the folder
+# signed, then tagged on the build's commit as development.md says, never moved, as a
+# pushed tag can't be, then published.
+build() { run release "$@"; }
 signfolder() {
   local c
   run sign "$2" "$1"
@@ -696,8 +692,8 @@ scenario_droplost() {
   cp "$fixtures/air2.pub" "$dry/keys/touchid.pub"
   cat "$fixtures/air1.pub" "$fixtures/paper1.pub" > "$dry/import"
   run nokey --import "$dry/import"
-  grep -q "^  1.1.1/promote-.*, naming 1.1.1, superseded$" "$dry/log" || { cat "$dry/log" >&2; fail "the import didn't show the promote superseded"; }
-  grep -q "^  1.1.0/resign-.*, naming 1.1.0, not published yet$" "$dry/log" || { cat "$dry/log" >&2; fail "the import didn't show the resign unpublished"; }
+  grep -q "^  1.1.1/promote-.*, naming 1.1.1, built from [0-9a-f]*, superseded$" "$dry/log" || { cat "$dry/log" >&2; fail "the import didn't show the promote superseded"; }
+  grep -q "^  1.1.0/resign-.*, naming 1.1.0, built from [0-9a-f]*, not published yet$" "$dry/log" || { cat "$dry/log" >&2; fail "the import didn't show the resign unpublished"; }
   grep -qx "  promoted: 1.1.0" "$dry/log" || { cat "$dry/log" >&2; fail "the import counts the promote"; }
   pass "the import shows the chain to 1.1.0, the promote superseded and the resign not published yet"
   run publish --resign
@@ -772,6 +768,13 @@ scenario_lost() {
   git -C "$repo" rev-parse HEAD > "$d/1.1.0/commit"
   refused "1.1.0's commit, lists one of this Air's new keys" nokey --import "$dry/import"
   cp "$dry/commit" "$d/1.1.0/commit"
+  # The tag this clone holds for 1.1.0 gone, then on another commit than 1.1.0's commit file.
+  t="$(git -C "$repo" rev-parse refs/tags/connector-v1.1.0)"
+  git -C "$repo" update-ref -d refs/tags/connector-v1.1.0
+  refused "connector-v1.1.0 isn't in this clone: fetch tags" nokey --import "$dry/import"
+  git -C "$repo" update-ref refs/tags/connector-v1.1.0 HEAD
+  refused "but connector-v1.1.0 in this clone names" nokey --import "$dry/import"
+  git -C "$repo" update-ref refs/tags/connector-v1.1.0 "$t"
   q=("$d"/1.1.1/pull-*.base)
   cp "${q[0]}" "$dry/base"
   echo "1.1.1/${forged##*/}" > "${q[0]}"
@@ -780,8 +783,10 @@ scenario_lost() {
   run nokey --import "$dry/import"
   grep -q "^skipped 1.1.1/promote-" "$dry/log" || { cat "$dry/log" >&2; fail "the import took the made-up promote"; }
   grep -qx "  pulled: 1.1.1" "$dry/log" || { cat "$dry/log" >&2; fail "the import lost the pull"; }
+  grep -q "^  1.1.1/pull-.*, naming 1.1.0, built from $(cat "$d/1.1.0/commit"), published\$" "$dry/log" ||
+    { cat "$dry/log" >&2; fail "the import didn't show the commit the pull's release was built from"; }
   grep -q "^latest.json is 1.1.1/pull-" "$dry/log" || { cat "$dry/log" >&2; fail "the import didn't find latest.json"; }
-  pass "the import skips the made-up promote, keeps the pull, and finds latest.json in what it imported"
+  pass "the import skips the made-up promote, keeps the pull, shows what it was built from, and finds latest.json in what it imported"
   rm "$forged".*
   refused "exists" nokey --import "$dry/import"
   # Key setup makes the two new keys, and the release lists them and the paper key.
@@ -1302,21 +1307,34 @@ scenario_bytes() {
   signfolder 1.1.0 air1
   grep -qF "to check the mini's build against" "$dry/signed" || fail "the Air signed 1.1.0 without building it"
   pass "the Air built 1.1.0 itself, and signed the mini's archives as that build"
-  # A release built from an older commit than the last one's, or from the same one, which would
-  # take back what came after it under a newer version.
+  # A release built from an older commit than the last one's, which would take back what came
+  # after it under a newer version.
   read -r c110 _ < "$dry/build/commit"
   promote 1.1.0 air1
   git -C "$repo" checkout -q "$named"
   run release 1.1.1 1.0.6 1.1.0
   git -C "$repo" checkout -q master
   refused "$named isn't a commit after $c110, which 1.1.0 was built from" sign air1 1.1.1
-  run release 1.1.1 1.0.6 1.1.0
-  refused "$c110 isn't a commit after $c110" sign air1 1.1.1
+  # The history's record of that commit gone, emptied, garbled or naming one this clone lacks.
+  a="$dry/keys/history/1.1.0/commit"
   build 1.1.1 1.0.6 1.1.0
+  mv "$a" "$dry/anchor"
+  refused "$a doesn't name a commit in this clone" sign air1 1.1.1
+  for c in "" "not a commit" "$(printf %040d 0)"; do
+    echo "$c" > "$a"
+    refused "$a doesn't name a commit in this clone" sign air1 1.1.1
+  done
+  mv "$dry/anchor" "$a"
   signfolder 1.1.1 air1
-  grep -qxF "1.1.0 was built from $c110, 1 commit before $(git -C "$repo" rev-parse HEAD)" "$dry/signed" ||
-    { cat "$dry/signed" >&2; fail "the summary doesn't name 1.1.0's commit and how far 1.1.1's is from it"; }
-  pass "the Air signs 1.1.1, built from a commit after 1.1.0's, and says how many commits lie between"
+  grep -qxF "built from the same commit as 1.1.0" "$dry/signed" ||
+    { cat "$dry/signed" >&2; fail "the summary doesn't say 1.1.1 is built from 1.1.0's commit"; }
+  promote 1.1.1 air1
+  commit "a change after 1.1.1"
+  build 1.1.2 1.0.6 1.1.0
+  signfolder 1.1.2 air1
+  grep -qxF "1.1.1 was built from $c110, 1 commit before $(git -C "$repo" rev-parse HEAD)" "$dry/signed" ||
+    { cat "$dry/signed" >&2; fail "the summary doesn't name 1.1.1's commit and how far 1.1.2's is from it"; }
+  pass "the Air signs a release built from the last one's commit or one after it, and says which"
 
   # The signed layers, with ad hoc and fake signatures in place of the real ones.
   d="$dry/layers"

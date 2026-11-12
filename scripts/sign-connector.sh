@@ -146,10 +146,10 @@ observe() {
 }
 
 # import: rebuilds the history from the mini's records: each release whose SHA256SUMS and
-# canary index the keys signed, with connector/release_keys at its commit on master, and each
-# index they signed that fits its name and was built on one signed before it. Those the
-# newest was built on, back through their bases, count as seen. Then latest.json must be in
-# it.
+# canary index the keys signed, with connector/release_keys at its commit on master and its
+# tag in this clone on that commit, and each index they signed that fits its name and was
+# built on one signed before it. Those the newest was built on, back through their bases,
+# count as seen. Then latest.json must be in it.
 import() {
   local h="$tmp/history" d v c id f s t b
   [ ! -e "$records" ] || refuse "$records exists: --import rebuilds it once it's deleted, on an Air whose --check doesn't find latest.json in it"
@@ -174,6 +174,10 @@ import() {
     while read -r _ f _; do
       if haskey "$f" "$h/$v/release_keys"; then refuse "connector/release_keys at $c, $v's commit, lists one of this Air's new keys"; fi
     done < "$tmp/new"
+    # The tag this Air's clone already holds, which a fetch never moves, names the commit too.
+    t="$(git -C "$root" rev-parse -q --verify "refs/tags/connector-v$v^{commit}")" ||
+      refuse "connector-v$v isn't in this clone: fetch tags (git fetch --tags origin) and run --import again"
+    [ "$t" = "$c" ] || refuse "$v's commit file names $c, but connector-v$v in this clone names $t"
     echo "$c" > "$h/$v/commit"
     cp "$d"/{SHA256SUMS,SHA256SUMS.sig,canary.json,canary.json.sig} "$h/$v/"
     for f in "$d"/promote-*.json "$d"/pull-*.json "$d"/resign-*.json; do
@@ -206,8 +210,9 @@ import() {
   observe
   echo "the history, from $sync:"
   for id in $signed; do
+    v="$(field latest "$h/$id.json")"
     if grep -qxF "$id" <<< "$published"; then s=published; elif [ "$id" = "$top" ]; then s="not published yet"; else s=superseded; fi
-    echo "  $id, signed $(date -r "$(serialof "$id")" '+%Y-%m-%d %H:%M'), naming $(field latest "$h/$id.json"), $s"
+    echo "  $id, signed $(date -r "$(serialof "$id")" '+%Y-%m-%d %H:%M'), naming $v, built from $(cat "$h/$v/commit"), $s"
   done
   echo "  promoted: ${promoted//$'\n'/ }"
   echo "  pulled: ${pulled//$'\n'/ }"
@@ -323,7 +328,11 @@ samemac() {
 # signature: ours to its end, but for the CheckSum and the security directory, which must
 # point at exactly what follows, in no section, so the loader never maps it. What follows must
 # be a WIN_CERTIFICATE (revision 2.0, PKCS#7 signed data) filling it but for padding to 8
-# bytes. Whether that signature is valid, a Mac can't tell: the Windows canary shows it.
+# bytes. Whether that signature is valid, a Mac can't tell. The code is this Air's build
+# whatever the signature holds, so a bad one costs availability, never integrity: where
+# Smart App Control or an App Control policy enforces signatures, Windows won't run it and the
+# update's trial fails and rolls back. The Smart App Control trial, on the mini's signed files
+# before this Air signs, is where it shows first.
 samepe() {
   local n e off len w
   [ -f "$1" ] && n=$(($(/usr/bin/wc -c < "$2"))) && e=$(($(/usr/bin/od -An -t u4 -j 60 -N 4 "$2"))) || return 1
@@ -337,8 +346,7 @@ samepe() {
 
 # sameps1 <signed> <ours>: whether the mini's PowerShell script is ours plus a signature
 # block: ours, then the block, holding lines of base64 comments alone, to the end, the first
-# of them starting as PKCS#7 signed data does (MI). Whether that signature is valid, a Mac
-# can't tell: the Windows canary shows it.
+# of them starting as PKCS#7 signed data does (MI). Its validity is as samepe says.
 sameps1() {
   local n
   [ -f "$1" ] && n=$(($(/usr/bin/wc -c < "$2"))) && /usr/bin/head -c "$n" "$1" > "$tmp/ps1" && /usr/bin/cmp -s "$tmp/ps1" "$2" &&
@@ -469,10 +477,12 @@ release)
   # commit's build never goes out as a newer version and takes back what came after it.
   prev="$(echo "$promoted" | tail -1)"
   if [ -n "$prev" ]; then
-    prevc="$(/bin/cat "$records/$prev/commit")"
-    if [ "$commit" = "$prevc" ] || ! /usr/bin/git -C "$root" merge-base --is-ancestor "$prevc" "$commit"; then
-      refuse "$commit isn't a commit after $prevc, which $prev was built from: a release builds on the last one"
+    prevc="$(/bin/cat "$records/$prev/commit" 2> /dev/null)" || prevc=
+    if ! { [[ "$prevc" =~ ^[0-9a-f]{40}$ ]] && /usr/bin/git -C "$root" cat-file -e "$prevc^{commit}" 2> /dev/null; }; then
+      refuse "$records/$prev/commit doesn't name a commit in this clone: fetch origin, and if it still doesn't, delete $records and run --import"
     fi
+    /usr/bin/git -C "$root" merge-base --is-ancestor "$prevc" "$commit" ||
+      refuse "$commit isn't a commit after $prevc, which $prev was built from: a release builds on the last one"
   fi
   checkbuild
 
@@ -480,15 +490,17 @@ release)
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
   ssh-keygen -lf "$b/release_keys" | sed 's/^/  /'
-  if [ -n "$prev" ]; then
+  if [ -z "$prev" ]; then
+    echo "no release promoted before $version"
+  elif [ "$commit" = "$prevc" ]; then
+    echo "built from the same commit as $prev"
+  else
     n="$(/usr/bin/git -C "$root" rev-list --count "$prevc..$commit")"
     echo "$prev was built from $prevc, $n commit$([ "$n" = 1 ] || echo s) before $commit"
     # This Air's build of the commit is the release, so these are what it builds from.
     echo "changes to what the release is built from since $prev, with the files each changed:"
     git -C "$root" log --oneline --name-only "$prevc..$commit" -- connector LICENSE NOTICE \
       scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh | sed 's/^/  /'
-  else
-    echo "no release promoted before $version"
   fi
   echo "SHA256SUMS:"
   sed 's/^/  /' "$b/SHA256SUMS"
