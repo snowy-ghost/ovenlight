@@ -201,8 +201,9 @@ func cmdPilotLight(args []string) error {
 		defer f.noticeTo(os.Stderr)
 		fmt.Println(twoOwnersLine(v.TwoOwners.fenced(f)))
 	}
-	fmt.Println(pilotLine(reply.PilotLight))
-	for _, line := range pilotRelayLines(reply.PilotLight, time.Now()) {
+	now := time.Now()
+	fmt.Println(pilotLine(reply.PilotLight, now))
+	for _, line := range pilotRelayLines(reply.PilotLight, now) {
 		fmt.Println(line)
 	}
 	return nil
@@ -373,8 +374,8 @@ func twoOwnersLine(two *twoOwners) string {
 		"and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again."
 }
 
-// pilotLine is Pilot Light in a line, for status and pilot-light.
-func pilotLine(v *pilotView) string {
+// pilotLine is Pilot Light in a line at now, for status and pilot-light.
+func pilotLine(v *pilotView, now time.Time) string {
 	if v == nil {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
@@ -406,7 +407,7 @@ func pilotLine(v *pilotView) string {
 	switch {
 	case v.Active && v.Expires == nil:
 		return fmt.Sprintf("Pilot Light: on, %s, %s.", alert, devices)
-	case v.Active && v.Expires.After(time.Now()):
+	case v.Active && v.Expires.After(now):
 		return fmt.Sprintf("Pilot Light: on until %s, %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
 	case v.Active:
 		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the store that sold it. %s, %s.",
