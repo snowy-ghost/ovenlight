@@ -40,6 +40,17 @@ class StaleNodeTests {
         assertTrue(stale.poll(at = 660))
     }
 
+    /** A look that answered holds off the restart until a later look hears no computer, as a failed app open brings: the next poll then restarts the node. */
+    @Test
+    fun testAMissedLookAfterOneThatAnsweredRestartsTheNode() {
+        val stale = StaleNode()
+        for (second in 10L..50L step 10) assertFalse(stale.polled(outOfMapPoll = true, canHear = true, now = second * 1_000))
+        stale.looked(answered = true)
+        for (second in 60L..120L step 10) assertFalse("restarted after a look that answered at $second s", stale.poll(at = second))
+        stale.looked(answered = false)
+        assertTrue("no restart after a missed look", stale.poll(at = 130))
+    }
+
     /** A stale restart's log reads a handshake's age as Go writes its time, and none for Go's zero time. */
     @Test
     fun testAStaleRestartReadsTheHandshakesAge() {
