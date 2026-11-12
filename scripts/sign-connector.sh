@@ -146,10 +146,10 @@ observe() {
 }
 
 # import: rebuilds the history from the mini's records: each release whose SHA256SUMS and
-# canary index the keys signed, with connector/release_keys at its commit on master, and each
-# index they signed that fits its name and was built on one signed before it. Those the
-# newest was built on, back through their bases, count as seen. Then latest.json must be in
-# it.
+# canary index the keys signed, with connector/release_keys at its commit on master and its
+# tag in this clone on that commit, and each index they signed that fits its name and was
+# built on one signed before it. Those the newest was built on, back through their bases,
+# count as seen. Then latest.json must be in it.
 import() {
   local h="$tmp/history" d v c id f s t b
   [ ! -e "$records" ] || refuse "$records exists: --import rebuilds it once it's deleted, on an Air whose --check doesn't find latest.json in it"
@@ -174,6 +174,10 @@ import() {
     while read -r _ f _; do
       if haskey "$f" "$h/$v/release_keys"; then refuse "connector/release_keys at $c, $v's commit, lists one of this Air's new keys"; fi
     done < "$tmp/new"
+    # The tag this Air's clone already holds, which a fetch never moves, names the commit too.
+    t="$(git -C "$root" rev-parse -q --verify "refs/tags/connector-v$v^{commit}")" ||
+      refuse "connector-v$v isn't in this clone: fetch tags (git fetch --tags origin) and run --import again"
+    [ "$t" = "$c" ] || refuse "$v's commit file names $c, but connector-v$v in this clone names $t"
     echo "$c" > "$h/$v/commit"
     cp "$d"/{SHA256SUMS,SHA256SUMS.sig,canary.json,canary.json.sig} "$h/$v/"
     for f in "$d"/promote-*.json "$d"/pull-*.json "$d"/resign-*.json; do
@@ -206,8 +210,9 @@ import() {
   observe
   echo "the history, from $sync:"
   for id in $signed; do
+    v="$(field latest "$h/$id.json")"
     if grep -qxF "$id" <<< "$published"; then s=published; elif [ "$id" = "$top" ]; then s="not published yet"; else s=superseded; fi
-    echo "  $id, signed $(date -r "$(serialof "$id")" '+%Y-%m-%d %H:%M'), naming $(field latest "$h/$id.json"), $s"
+    echo "  $id, signed $(date -r "$(serialof "$id")" '+%Y-%m-%d %H:%M'), naming $v, built from $(cat "$h/$v/commit"), $s"
   done
   echo "  promoted: ${promoted//$'\n'/ }"
   echo "  pulled: ${pulled//$'\n'/ }"
@@ -288,6 +293,137 @@ keep() {
   send "${new[@]}" ${files[@]+"${files[@]}"} || refuse "couldn't send what it signed to the mini: run this again"
 }
 
+# only <a> <b> [<offset> <length>]...: whether the two files, of one size, differ only in
+# those byte ranges.
+only() {
+  [ -f "$1" ] && [ -f "$2" ] && [ $(($(/usr/bin/wc -c < "$1"))) -eq $(($(/usr/bin/wc -c < "$2"))) ] || return 1
+  { /usr/bin/cmp -l "$1" "$2" || true; } > "$tmp/diff"
+  /usr/bin/awk -v r="${*:3}" 'BEGIN { n = split(r, x, " ") }
+    { ok = 0; for (i = 1; i < n; i += 2) if ($1 > x[i] && $1 <= x[i] + x[i + 1]) ok = 1; if (!ok) bad = 1 }
+    END { exit bad }' "$tmp/diff"
+}
+
+# samemac <signed> <ours>: whether the mini's macOS binary is ours plus a Developer ID
+# signature: the same slices, a valid signature with the hardened runtime and no
+# entitlements, the only code-relevant data it carries, and each slice with its signature
+# removed the same as ours (which ld signs ad hoc), but for __LINKEDIT's size, which removing
+# a signature leaves as it was. A dry run's tests sign ad hoc, so it pins the identifier alone.
+samemac() {
+  local req='identifier "com.snowyghost.ovenlight.connector" and anchor apple generic and certificate leaf[subject.OU] = "A84T8TANK8"'
+  local flags='0x10000(runtime)' archs a s o l
+  if [ -n "$dry" ]; then req='identifier "com.snowyghost.ovenlight.connector"' flags='0x10002(adhoc,runtime)'; fi
+  archs="$(/usr/bin/lipo -archs "$2")" && [ -n "$archs" ] && [ "$(/usr/bin/lipo -archs "$1")" = "$archs" ] || return 1
+  /usr/bin/codesign --verify --strict -R="$req" "$1" 2> /dev/null || return 1
+  for a in $archs; do
+    s="$tmp/mac-$a" o="$tmp/ours-$a"
+    /usr/bin/lipo -thin "$a" -output "$s" "$1" && /usr/bin/lipo -thin "$a" -output "$o" "$2" || return 1
+    /usr/bin/codesign -d -v "$s" > "$tmp/codesign" 2>&1 && /usr/bin/grep -qF "flags=$flags " "$tmp/codesign" || return 1
+    /usr/bin/codesign -d --entitlements - --xml "$s" > "$tmp/entitlements" 2> /dev/null && [ ! -s "$tmp/entitlements" ] || return 1
+    /usr/bin/codesign --remove-signature "$s" "$o" && l="$(LC_ALL=C /usr/bin/grep -m1 -obUa __LINKEDIT "$o")" || return 1
+    only "$s" "$o" $((${l%%:*} + 24)) 8 || return 1
+  done
+}
+
+# samepe <signed> <ours>: whether the mini's Windows binary is ours plus an Authenticode
+# signature: ours to its end, but for the CheckSum and the security directory, which must
+# point at exactly what follows, in no section, so the loader never maps it. What follows must
+# be a WIN_CERTIFICATE (revision 2.0, PKCS#7 signed data) filling it but for padding to 8
+# bytes. Whether that signature is valid, a Mac can't tell. The code is this Air's build
+# whatever the signature holds, so a bad one costs availability, never integrity: where
+# Smart App Control or an App Control policy enforces signatures, Windows won't run it and the
+# update's trial fails and rolls back. The Smart App Control trial, on the mini's signed files
+# before this Air signs, is where it shows first.
+samepe() {
+  local n e off len w
+  [ -f "$1" ] && n=$(($(/usr/bin/wc -c < "$2"))) && e=$(($(/usr/bin/od -An -t u4 -j 60 -N 4 "$2"))) || return 1
+  [ $(($(/usr/bin/od -An -t u2 -j $((e + 24)) -N 2 "$2"))) -eq $((0x20b)) ] || return 1 # PE32+
+  read -r off len < <(/usr/bin/od -An -t u4 -j $((e + 168)) -N 8 "$1") || return 1
+  [ "$off" = "$n" ] && [ "$len" = $(($(/usr/bin/wc -c < "$1") - n)) ] || return 1
+  w=$(($(/usr/bin/od -An -t u4 -j "$n" -N 4 "$1"))) && [ "$w" -le "$len" ] && [ $((w + 8)) -gt "$len" ] &&
+    [ "$(/usr/bin/od -An -t x1 -j $((n + 4)) -N 5 "$1" | /usr/bin/tr -d ' \n')" = 0002020030 ] || return 1
+  /usr/bin/head -c "$n" "$1" > "$tmp/pe" && only "$tmp/pe" "$2" $((e + 88)) 4 $((e + 168)) 8
+}
+
+# sameps1 <signed> <ours>: whether the mini's PowerShell script is ours plus a signature
+# block: ours, then the block, holding lines of base64 comments alone, to the end, the first
+# of them starting as PKCS#7 signed data does (MI). Its validity is as samepe says.
+sameps1() {
+  local n
+  [ -f "$1" ] && n=$(($(/usr/bin/wc -c < "$2"))) && /usr/bin/head -c "$n" "$1" > "$tmp/ps1" && /usr/bin/cmp -s "$tmp/ps1" "$2" &&
+    /usr/bin/tail -c +$((n + 1)) "$1" > "$tmp/block" || return 1
+  LC_ALL=C /usr/bin/awk -v size=$(($(/usr/bin/wc -c < "$tmp/block"))) '{ bytes += length($0) + 1 }
+    NR == 1 { ok = $0 == "\r"; next }
+    NR == 2 { ok = ok && $0 == "# SIG # Begin signature block\r"; next }
+    NR == 3 && !/^# MI/ { ok = 0 }
+    end || !/^# ([A-Za-z0-9+\/=]+|SIG # End signature block)\r$/ { ok = 0 }
+    /^# SIG # End signature block\r$/ { end = 1 }
+    END { exit !(ok && end && bytes == size) }' "$tmp/block"
+}
+
+# checkbuild: refuses the mini's archives unless each is this Air's own build of the commit,
+# with only signatures added. It builds the commit in a clone (go stamps no commit in a
+# worktree) with that commit's release-connector.sh, checks that each file a release signs
+# is its own build's plus a signature (samemac, samepe, sameps1), and repacks its own archive
+# with those files in, which must give the mini's entry for entry, so a duplicate, an extra
+# entry or a changed mode, owner or file shows. Only then does SHA256SUMS hold the sums it
+# took of the archives it checked.
+checkbuild() {
+  local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o x
+  echo "building $commit to check the mini's build against (a few minutes)"
+  (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
+    /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
+  "$s/scripts/release-connector.sh" --unsigned --out "$own" "$version" "$secure" "$reinstall" > "$tmp/build.log" 2>&1 ||
+    refuse "$(/bin/cat "$tmp/build.log")
+couldn't build $commit to check the mini's build against"
+  while read -r _ a; do names+=("$a") got+=("$minirelease/$a"); done < "$b/SHA256SUMS"
+  # The archives are those this Air built, no more and no fewer.
+  printf '%s\n' "${names[@]}" > "$tmp/named"
+  /usr/bin/awk '{ print $2 }' "$own/SHA256SUMS" > "$tmp/built"
+  /usr/bin/cmp -s "$tmp/built" "$tmp/named" || refuse "the mini's SHA256SUMS doesn't name the archives this Air built of $commit:
+$(/usr/bin/diff "$tmp/built" "$tmp/named" | /usr/bin/sed -n 's/^</  missing/p; s/^>/  extra/p')"
+  /usr/bin/scp -q "${got[@]}" "$b/"
+  (cd "$b" && /usr/bin/shasum -a 256 "${names[@]}") > "$tmp/SHA256SUMS"
+  /usr/bin/cmp -s "$tmp/SHA256SUMS" "$b/SHA256SUMS" || refuse "the archives copied from the mini don't match its SHA256SUMS"
+  /bin/mkdir "$c"
+  for a in "${names[@]}"; do
+    /bin/mkdir "$c/$a"
+    case "$a" in
+    *.zip) /usr/bin/unzip -q "$own/$a" -d "$c/$a"; list="ovenlight.exe:pe install.ps1:ps1 uninstall.ps1:ps1" ;;
+    *-macos.tar.gz) /usr/bin/tar -xpzf "$own/$a" -C "$c/$a"; list=ovenlight:mac ;;
+    *) /usr/bin/tar -xpzf "$own/$a" -C "$c/$a"; list= ;;
+    esac
+    for k in $list; do
+      f="${k%:*}" k="${k#*:}" m="$c/signed"
+      o="$c/$a/$name/$f"
+      if [[ "$a" == *.zip ]]; then /usr/bin/unzip -p "$b/$a" "$name/$f" > "$m"; else /usr/bin/tar -xOzf "$b/$a" "$name/$f" > "$m"; fi ||
+        refuse "$a from the mini isn't the build of $commit: it has no $name/$f"
+      # A release always carries its signatures, so only a dry run's stand-ins pass unsigned.
+      if ! { [ -n "$dry" ] && /usr/bin/cmp -s "$m" "$o"; } && ! "same$k" "$m" "$o"; then
+        if [ "$k" = mac ]; then
+          for x in "this Air's:$o" "the mini's:$m"; do
+            echo "the SDK and linker of ${x%%:*} build:"
+            { /usr/bin/vtool -show-build "${x#*:}" 2>&1 || true; } | /usr/bin/awk '$1 == "sdk" || $1 == "version"'
+          done >&2
+        fi
+        refuse "$a from the mini isn't the build of $commit: its $f isn't this Air's build of it plus a signature"
+      fi
+      /bin/cp "$m" "$o"
+    done
+    pack "$c/$a/$name" "$c/re-$a"
+    if [[ "$a" == *.zip ]]; then
+      /usr/bin/cmp -s "$c/re-$a" "$b/$a"
+    else
+      # gzip's own header, since Apple's gzip also reads bzip2, which the updater can't. After
+      # one gzip member, it reads only gzip members.
+      [ "$(/usr/bin/od -An -t x1 -N 3 "$b/$a" | /usr/bin/tr -d ' \n')" = 1f8b08 ] ||
+        refuse "$a from the mini isn't the build of $commit: it isn't gzip"
+      /usr/bin/gzip -dc "$b/$a" > "$c/mini.tar" && /usr/bin/gzip -dc "$c/re-$a" > "$c/air.tar" && /usr/bin/cmp -s "$c/mini.tar" "$c/air.tar"
+    fi || refuse "$a from the mini isn't the build of $commit: it holds more or other than this Air's build, with the signatures checked"
+  done
+  # What's signed is the sums this Air took of the archives it checked.
+  /bin/mv "$tmp/SHA256SUMS" "$b/SHA256SUMS"
+}
+
 # await <id>: waits for latest.json to be the index, and marks it seen. A dry run leaves that
 # to --check, as Ctrl-C does.
 await() {
@@ -336,18 +472,35 @@ release)
     refuse "$keydir still holds this key: the paper key signs only the release that brings in its successor"
   fi
   rulehas "$version" "$b/release_keys"
+  # abovereleased put every promoted release below this one. The commit the newest was built
+  # from is in this Air's history, which it wrote when it signed that release, so an older
+  # commit's build never goes out as a newer version and takes back what came after it.
+  prev="$(echo "$promoted" | tail -1)"
+  if [ -n "$prev" ]; then
+    prevc="$(/bin/cat "$records/$prev/commit" 2> /dev/null)" || prevc=
+    if ! { [[ "$prevc" =~ ^[0-9a-f]{40}$ ]] && /usr/bin/git -C "$root" cat-file -e "$prevc^{commit}" 2> /dev/null; }; then
+      refuse "$records/$prev/commit doesn't name a commit in this clone: fetch origin, and if it still doesn't, delete $records and run --import"
+    fi
+    /usr/bin/git -C "$root" merge-base --is-ancestor "$prevc" "$commit" ||
+      refuse "$commit isn't a commit after $prevc, which $prev was built from: a release builds on the last one"
+  fi
+  checkbuild
 
   echo "connector $version, built from $commit"
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
   ssh-keygen -lf "$b/release_keys" | sed 's/^/  /'
-  # abovereleased put every promoted release below this one.
-  prev="$(echo "$promoted" | tail -1)"
-  if [ -n "$prev" ]; then
-    echo "connector changes since $prev:"
-    git -C "$root" log --oneline "$(cat "$records/$prev/commit")..$commit" -- connector | sed 's/^/  /'
-  else
+  if [ -z "$prev" ]; then
     echo "no release promoted before $version"
+  elif [ "$commit" = "$prevc" ]; then
+    echo "built from the same commit as $prev"
+  else
+    n="$(/usr/bin/git -C "$root" rev-list --count "$prevc..$commit")"
+    echo "$prev was built from $prevc, $n commit$([ "$n" = 1 ] || echo s) before $commit"
+    # This Air's build of the commit is the release, so these are what it builds from.
+    echo "changes to what the release is built from since $prev, with the files each changed:"
+    git -C "$root" log --oneline --name-only "$prevc..$commit" -- connector LICENSE NOTICE \
+      scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh | sed 's/^/  /'
   fi
   echo "SHA256SUMS:"
   sed 's/^/  /' "$b/SHA256SUMS"

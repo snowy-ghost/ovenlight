@@ -64,6 +64,28 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -r "$tmp"' EXIT
 
+# pack <folder> <archive>: archives the folder under its own name, as a .tar.gz or a .zip at
+# a new absolute path, the same way every time, so a build of one commit is the same bytes
+# on any Mac: the entries in byte order, each at one fixed time and owned by root, with no
+# AppleDouble (._) files, extended attributes, file flags or gzip time. The signatures are
+# inside the files, and GNU tar warns about extended attributes. The modes are the files',
+# which release-connector.sh makes with umask 022, and the tools macOS's alone, as on both
+# Macs, whatever the caller's PATH.
+pack() {
+  (
+    export TZ=UTC0 PATH=/usr/bin:/bin
+    cd "$(dirname "$1")" &&
+      find "${1##*/}" | LC_ALL=C sort > "$tmp/pack" &&
+      xargs touch -h -t 198001010000 < "$tmp/pack" &&
+      if [[ "$2" == *.zip ]]; then
+        /usr/bin/zip -qX "$2" -@ < "$tmp/pack"
+      else
+        COPYFILE_DISABLE=1 /usr/bin/tar --no-mac-metadata --no-xattrs --no-fflags --uid 0 --gid 0 --uname root \
+          --gname root --options 'gzip:!timestamp' -n -T "$tmp/pack" -czf "$2"
+      fi
+  )
+}
+
 # atleast <a> <b>: whether version b is a or later. below <a> <b>: whether a is older than b.
 atleast() { [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]; }
 below() { [ "$1" != "$2" ] && atleast "$1" "$2"; }
