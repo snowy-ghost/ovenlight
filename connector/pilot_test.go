@@ -2269,6 +2269,28 @@ func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
 	}
 }
 
+// Uninstalling with a state folder the commands refuse, one others can write into, stops
+// the relay's watch too, as for a connector that isn't running.
+func TestUninstallingWithARefusedFolderStopsTheWatch(t *testing.T) {
+	relay := newFakeRelay(t)
+	t.Setenv("OVENLIGHT_DEV", "1")
+	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
+	state := t.TempDir()
+	if err := os.WriteFile(filepath.Join(state, "pilot-light.json"), []byte(`{"watched": "proof1", "connector": "c1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := openToOthers(t, state)
+	if _, err := callDaemon(state, "status", time.Second); err == nil || !strings.HasPrefix(err.Error(), refused) {
+		t.Fatalf("status: %v, want the folder refused", err)
+	}
+	if err := cmdPilotLight([]string{"uninstalling", "--state", state}); err != nil {
+		t.Fatal(err)
+	}
+	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
+		t.Fatalf("stops = %+v", stops)
+	}
+}
+
 // Uninstalling cuts short a check-in under way and ends with the stop, so the loop still
 // sends the stop itself, and an uninstall brings no sleep alert, nor does the shutdown
 // after it. That holds for a check-in that would arm the watch too: it may have reached

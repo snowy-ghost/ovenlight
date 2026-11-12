@@ -391,6 +391,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(1)
 	}
+	withoutTerminal()
 	jsonfile.SkipSyncForTests() // F_FULLFSYNC on each of the package's saves would take minutes on macOS
 	os.Exit(m.Run())
 }
@@ -1942,6 +1943,7 @@ func TestDoctorChecksTheComputerWithoutApps(t *testing.T) {
 }
 
 // A connector that runs and doesn't answer is restarted: starting it leaves it as it is.
+// A refused state folder gets no restart.
 func TestDaemonFixes(t *testing.T) {
 	state, err := os.MkdirTemp("", "ol") // short, for the control socket's path
 	if err != nil {
@@ -1958,6 +1960,25 @@ func TestDaemonFixes(t *testing.T) {
 	}
 	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
 		t.Errorf("check, no answer: %+v", c)
+	}
+
+	// A state folder others can write into is refused with what to do, which a restart
+	// wouldn't fix.
+	open, err := os.MkdirTemp("", "ol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(open) })
+	p = &paths{config: filepath.Join(open, "config.json"), state: open}
+	refused := openToOthers(t, open) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	if _, err := collectStatus(p, nil); err == nil || err.Error() != refused {
+		t.Errorf("status, folder refused: %v", err)
+	}
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "daemon"); c.Status != statusFail || c.Message != refused || c.Fix != "" {
+		t.Errorf("doctor, folder refused: %+v", c)
+	}
+	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || !strings.HasPrefix(c.Message, refused+", so this checked") || c.Fix != "" {
+		t.Errorf("check, folder refused: %+v", c)
 	}
 }
 

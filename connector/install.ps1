@@ -104,9 +104,8 @@ try {
   # while it runs does nothing (IgnoreNew).
   $retry = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
   # With the account's administrator rights: an S4U task gets them whatever its run level
-  # says, and the signed-in task asks for them, since without them the connector can't
-  # check an elevated client in another session, such as SSH (see checkPeer). The
-  # connector starts the apps with standard rights.
+  # says, and the signed-in task asks for them, so both run alike. The connector starts
+  # the apps with standard rights.
   if ($local) {
     $action = New-ScheduledTaskAction -Execute $bin -Argument $run
     $triggers = @((New-ScheduledTaskTrigger -AtStartup), $retry)

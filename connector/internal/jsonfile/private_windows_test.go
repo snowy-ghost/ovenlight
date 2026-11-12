@@ -14,6 +14,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// TestMain runs the tests with the privileges the installed connector holds enabled.
+func TestMain(m *testing.M) {
+	if err := DropPrivilegesForTests(); err != nil {
+		fmt.Fprintln(os.Stderr, "disabling privileges:", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
 // A program running as the owner at low integrity reads no file in a private directory:
 // one MkdirPrivate made, or one that held the file before LabelPrivate labeled it.
 func TestPrivateDirKeepsOutLowIntegrity(t *testing.T) {
@@ -234,4 +243,63 @@ func TestCreateTempIsPrivateFromTheStart(t *testing.T) {
 	if err := CheckPrivate(f.Name()); err != nil {
 		t.Error(err)
 	}
+}
+
+// A folder is the owner's when they own it and no one else, apart from SYSTEM and the
+// Administrators group, can write into it or what it will hold.
+func TestCheckFolderOf(t *testing.T) {
+	dir := t.TempDir()
+	if err := CheckFolderOf(dir, -1); err != nil {
+		t.Errorf("own folder: %v", err)
+	}
+	me, err := currentUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sddl, who := range map[string]string{
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICI;0x1301bf;;;BU)": `BUILTIN\Users`, // Modify, as under a drive's root
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICIIO;FA;;;WD)":     "Everyone",      // what the folder will hold
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICI;0x1200a9;;;WD)": "",              // read and run only
+		"D:P(A;OICI;FA;;;" + me.String() + ")(A;OICIIO;FA;;;CO)":     "",              // its files' creator, the owner
+	} {
+		sd, err := windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+			t.Fatal(err)
+		}
+		err = CheckFolderOf(dir, -1)
+		if who == "" && err != nil {
+			t.Errorf("%s: %v", sddl, err)
+		}
+		if want := dir + " is a folder " + who + " can write into"; who != "" && (err == nil || err.Error() != want) {
+			t.Errorf("%s: %v, want %s", sddl, err, want)
+		}
+	}
+	// Its owner can give themselves write at any time, so a folder another account owns is
+	// refused whatever its access list says.
+	t.Run("another account's", func(t *testing.T) {
+		if !windows.GetCurrentProcessToken().IsElevated() {
+			t.Skip("giving a folder another owner takes SeRestorePrivilege, which an elevated test holds")
+		}
+		dir := t.TempDir()
+		users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// SeRestorePrivilege lets the set name any account as the owner.
+		if err := WithPrivilegeForTests("SeRestorePrivilege", func() error {
+			return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil)
+		}); err != nil {
+			t.Fatalf("with SeRestorePrivilege: %v", err)
+		}
+		if err := CheckFolderOf(dir, -1); err == nil || err.Error() != dir+" is another user's folder" {
+			t.Errorf("%v, want %s is another user's folder", err, dir)
+		}
+	})
 }

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"testing"
 	"time"
 	"unsafe"
 
@@ -85,10 +87,12 @@ func LabelPrivate(dir string) error {
 }
 
 // LabelReadable gives dir, inside a private one, back Windows' default: written but not
-// read only from medium integrity up. The label is protected, so the private parent's,
-// set again, doesn't pass over it, and what dir holds takes it.
+// read only from medium integrity up. Windows keeps a label set on dir itself in place of
+// the one it inherits, and what dir holds takes it. Like LabelPrivate it takes write-owner
+// access and no privilege: protecting the label from inheritance instead would take
+// SeSecurityPrivilege enabled, which the installed connector doesn't have.
 func LabelReadable(dir string) error {
-	return label(dir, "S:P(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION|windows.PROTECTED_SACL_SECURITY_INFORMATION)
+	return label(dir, "S:(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION)
 }
 
 // label gives dir the label sddl, unless dir has it already: Windows passes a label set on
@@ -99,8 +103,7 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	if err != nil {
 		return err
 	}
-	// Windows reads back a label it set with the auto-inherited flag (AI), which it adds.
-	if had, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION); err == nil && strings.Replace(had.String(), "AI(", "(", 1) == sd.String() {
+	if hasLabel(dir, sd) {
 		return nil
 	}
 	sacl, _, err := sd.SACL()
@@ -110,8 +113,156 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
 }
 
-// CheckFolderOf goes ahead: Windows has no euid 0, so rootWithAnotherHome never calls it.
-func CheckFolderOf(string, int) error { return nil }
+// hasLabel says whether dir has the label in sd set on it. Windows reads back a label it
+// set with the auto-inherited flag (AI), which it adds.
+func hasLabel(dir string, sd *windows.SECURITY_DESCRIPTOR) bool {
+	had, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+	return err == nil && strings.Replace(had.String(), "AI(", "(", 1) == sd.String()
+}
+
+// LabeledPrivate says whether dir has the label LabelPrivate gives it.
+func LabeledPrivate(dir string) bool {
+	sd, err := windows.SecurityDescriptorFromString(noReadUp)
+	return err == nil && hasLabel(dir, sd)
+}
+
+// DropPrivilegesForTests disables every privilege this process holds but
+// SeChangeNotifyPrivilege, as a terminal not run as administrator has them, which every
+// context the connector runs in holds at least. An elevated SSH session holds
+// SeRestorePrivilege, SeSecurityPrivilege and others enabled, as a CI runner may, which
+// pass access checks and set labels the installed connector, a scheduled task with them
+// disabled, can't. Children the tests start inherit the state. It panics outside a test
+// binary.
+func DropPrivilegesForTests() error {
+	if !testing.Testing() {
+		panic("jsonfile.DropPrivilegesForTests called outside a test binary")
+	}
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	privileges, err := tokenPrivileges(token)
+	if err != nil {
+		return err
+	}
+	var changeNotify windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeChangeNotifyPrivilege"), &changeNotify); err != nil {
+		return err
+	}
+	for i, p := range privileges.AllPrivileges() {
+		privileges.AllPrivileges()[i].Attributes = 0
+		if p.Luid == changeNotify {
+			privileges.AllPrivileges()[i].Attributes = windows.SE_PRIVILEGE_ENABLED
+		}
+	}
+	return windows.AdjustTokenPrivileges(token, false, privileges, 0, nil, nil)
+}
+
+// tokenPrivileges is the privileges token holds, with their attributes.
+func tokenPrivileges(token windows.Token) (*windows.Tokenprivileges, error) {
+	var size uint32
+	windows.GetTokenInformation(token, windows.TokenPrivileges, nil, 0, &size)
+	if size == 0 {
+		return nil, errors.New("no size for the token's privileges")
+	}
+	buf := make([]byte, size)
+	if err := windows.GetTokenInformation(token, windows.TokenPrivileges, &buf[0], size, &size); err != nil {
+		return nil, err
+	}
+	return (*windows.Tokenprivileges)(unsafe.Pointer(&buf[0])), nil
+}
+
+// PrivilegeEnabled says whether token holds the privilege name enabled.
+func PrivilegeEnabled(token windows.Token, name string) (bool, error) {
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
+		return false, err
+	}
+	privileges, err := tokenPrivileges(token)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range privileges.AllPrivileges() {
+		if p.Luid == luid {
+			return p.Attributes&windows.SE_PRIVILEGE_ENABLED != 0, nil
+		}
+	}
+	return false, nil
+}
+
+// WithPrivilegeForTests runs f on a locked thread acting as this process's account with
+// the privilege name enabled on the thread's copy of the token alone, so nothing after f
+// holds it, whatever f made the thread act as. It panics outside a test binary.
+func WithPrivilegeForTests(name string, f func() error) error {
+	if !testing.Testing() {
+		panic("jsonfile.WithPrivilegeForTests called outside a test binary")
+	}
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
+		return err
+	}
+	runtime.LockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		runtime.UnlockOSThread()
+		return err
+	}
+	var token windows.Token
+	err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, true, &token)
+	if err == nil {
+		privileges := windows.Tokenprivileges{PrivilegeCount: 1}
+		privileges.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+		err = windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil)
+		if err == nil { // which it is also for a privilege the token doesn't hold
+			var on bool
+			if on, err = PrivilegeEnabled(token, name); err == nil && !on {
+				err = fmt.Errorf("this account doesn't hold %s", name)
+			}
+		}
+		token.Close()
+	}
+	if err == nil {
+		err = f()
+	}
+	if revertErr := windows.RevertToSelf(); revertErr != nil {
+		return revertErr // the thread stays locked, so Go ends it with its goroutine
+	}
+	runtime.UnlockOSThread()
+	return err
+}
+
+// writeRights are the access bits that let someone add, replace, delete or rename what a
+// folder holds, or the folder itself, or give themselves that.
+const writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | fileDeleteChild | windows.DELETE | windows.GENERIC_WRITE | windows.GENERIC_ALL | windows.WRITE_DAC | windows.WRITE_OWNER
+
+// fileDeleteChild is FILE_DELETE_CHILD. x/sys doesn't name it.
+const fileDeleteChild = 0x40
+
+// CheckFolderOf refuses a folder the current user doesn't own, or that anyone but them,
+// SYSTEM and the Administrators group can write into, now or in what it will hold. Windows
+// has no uid, so it takes none.
+func CheckFolderOf(dir string, _ int) error {
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	me, err := currentUser()
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	if !trusted(owner, me) {
+		return fmt.Errorf("%s is another user's folder", dir)
+	}
+	who, err := grantee(dir, sd, me, writeRights, "write into")
+	if err != nil || who == "" {
+		return err
+	}
+	return fmt.Errorf("%s is a folder %s can write into", dir, who)
+}
 
 // CheckPrivate refuses a file anyone but the current user, SYSTEM and the
 // Administrators group can read, the Windows counterparts of the owner and root.
@@ -120,27 +271,44 @@ func CheckPrivate(path string) error {
 	if err != nil {
 		return err
 	}
-	dacl, _, err := sd.DACL()
-	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || (err == nil && dacl == nil) {
-		return fmt.Errorf("%s has no access list, so anyone can read it", path)
-	}
-	if err != nil {
-		return err
-	}
 	me, err := currentUser()
 	if err != nil {
 		return err
 	}
+	who, err := grantee(path, sd, me, readRights, "read")
+	if err != nil || who == "" {
+		return err
+	}
+	return fmt.Errorf("%s is readable by %s", path, who)
+}
+
+// trusted is the current user, SYSTEM or the Administrators group, or the creator of what a
+// folder will hold, which is the owner when they write it.
+func trusted(sid, me *windows.SID) bool {
+	return sid.Equals(me) || sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) || sid.IsWellKnown(windows.WinCreatorOwnerSid)
+}
+
+// grantee names the first account that sd's access list grants any of rights, to verb
+// path, and that isn't trusted, or returns "". Writing counts entries that only pass on to
+// what a folder will hold.
+func grantee(path string, sd *windows.SECURITY_DESCRIPTOR, me *windows.SID, rights windows.ACCESS_MASK, verb string) (string, error) {
+	dacl, _, err := sd.DACL()
+	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || (err == nil && dacl == nil) {
+		return "", fmt.Errorf("%s has no access list, so anyone can %s it", path, verb)
+	}
+	if err != nil {
+		return "", err
+	}
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
-			return err
+			return "", err
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Mask&readRights == 0 {
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || (rights != writeRights && ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0) || ace.Mask&rights == 0 {
 			continue
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if sid.Equals(me) || sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		if trusted(sid, me) {
 			continue
 		}
 		who := sid.String()
@@ -150,9 +318,9 @@ func CheckPrivate(path string) error {
 				who = domain + `\` + account
 			}
 		}
-		return fmt.Errorf("%s is readable by %s", path, who)
+		return who, nil
 	}
-	return nil
+	return "", nil
 }
 
 // createTemp makes a new file in dir, named by pattern as os.CreateTemp does, with a

@@ -629,6 +629,15 @@ func restartFix(p *paths) string {
 	return serviceFix("Restart the connector", serviceCommands[runtime.GOOS].restart)
 }
 
+// daemonFix is restartFix for a connector that doesn't answer, and none for a state folder
+// a command refuses, whose message says what to do.
+func daemonFix(p *paths, err error) string {
+	if errors.As(err, new(stateFolderError)) {
+		return ""
+	}
+	return restartFix(p)
+}
+
 // restartLoginFix restarts the connector so a node that lost its login asks for a new
 // login link, which tsnet does only as it starts.
 func restartLoginFix(p *paths) string {
@@ -1014,7 +1023,10 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 	}
 	reply, daemonErr := callDaemon(p.state, "status", 10*time.Second)
 	if daemonErr != nil && !errors.Is(daemonErr, errDaemonDown) {
-		return nil, withHeld(p.state, fmt.Errorf("%w. %s", daemonErr, restartFix(p)))
+		if fix := daemonFix(p, daemonErr); fix != "" {
+			daemonErr = fmt.Errorf("%w. %s", daemonErr, fix)
+		}
+		return nil, withHeld(p.state, daemonErr)
 	}
 	out := &statusOut{Version: version(), Daemon: reply != nil, Apps: []appStatus{}}
 	out.Update, _ = daemonUpdate(p.state, reply, time.Now())

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
@@ -629,7 +630,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if err != nil {
 		fix := startFix(p)
 		if !down {
-			fix = restartFix(p)
+			fix = daemonFix(p, err)
 		}
 		checks = append(checks, Check{ID: "daemon", Status: statusFail, Message: err.Error(), Fix: fix, Actor: actorPerson})
 	} else {
@@ -664,6 +665,11 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
 		} else {
 			checks = append(checks, windowsSleepCheck(string(out)))
+		}
+		if _, err := os.Stat(stateDir); err == nil && !jsonfile.LabeledPrivate(stateDir) {
+			checks = append(checks, Check{ID: "label", Status: statusWarn, Actor: actorPerson,
+				Message: stateDir + " lacks the label that keeps programs below medium integrity from reading it, so a sandboxed program running as you could read the connector's credential and node keys",
+				Fix:     restartFix(p) + ". The connector labels the folder as it starts, and when it can't, its log says why on a line that starts with \"labeling\""})
 		}
 	}
 	if len(cfg.Apps) == 0 {

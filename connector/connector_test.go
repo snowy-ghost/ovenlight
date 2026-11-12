@@ -1490,6 +1490,18 @@ func TestKeyExpiryOffForBrowserLogins(t *testing.T) {
 	}
 }
 
+// withoutTerminal gives the tests no terminal on standard input, as an agent's shell runs
+// commands, also when the test binary runs from a console, which go test doesn't give it.
+// Each TestMain calls it, and a test that wants input sets os.Stdin itself.
+func withoutTerminal() {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "opening the null device:", err)
+		os.Exit(1)
+	}
+	os.Stdin = null
+}
+
 // auth set refuses an OAuth client's secret, saying to use an API access token.
 func TestAuthSetRefusesAnOAuthClient(t *testing.T) {
 	dir := t.TempDir()

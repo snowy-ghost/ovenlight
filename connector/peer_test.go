@@ -2,42 +2,81 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"testing"
+	"time"
 )
 
-// The connector takes commands only from a client running as its own user, at medium
-// integrity or above, outside any AppContainer, with no restricting SIDs.
-func TestPeerRefusal(t *testing.T) {
+// A process is sandboxed in an AppContainer, with restricting SIDs, or below medium
+// integrity.
+func TestSandboxKind(t *testing.T) {
 	for _, c := range []struct {
 		name         string
-		sameUser     bool
 		appContainer bool
 		restricted   bool
 		integrity    uint32
-		refusal      string // a part of the refusal, or "" when the client is admitted
+		want         string
 	}{
-		{"same user at medium", true, false, false, 0x2000, ""},
-		{"same user at high", true, false, false, 0x3000, ""},
-		{"restricted token at medium", true, false, true, 0x2000, "a restricted token"},
-		{"restricted token at high", true, false, true, 0x3000, "a restricted token"},
-		{"same user at low", true, false, false, 0x1000, "below medium integrity"},
-		{"same user at untrusted", true, false, false, 0, "below medium integrity"},
-		{"AppContainer at low", true, true, false, 0x1000, "an AppContainer"},
-		{"AppContainer at medium", true, true, false, 0x2000, "an AppContainer"},
-		{"same user just above medium", true, false, false, 0x2100, ""},
-		{"same user just below medium", true, false, false, 0x1fff, "below medium integrity"},
-		{"another user", false, false, false, 0x2000, "the client runs as another user"},
+		{"medium", false, false, 0x2000, ""},
+		{"high", false, false, 0x3000, ""},
+		{"restricted token at medium", false, true, 0x2000, "a restricted token"},
+		{"restricted token at high", false, true, 0x3000, "a restricted token"},
+		{"low", false, false, 0x1000, "below medium integrity"},
+		{"untrusted", false, false, 0, "below medium integrity"},
+		{"AppContainer at low", true, false, 0x1000, "an AppContainer"},
+		{"AppContainer at medium", true, false, 0x2000, "an AppContainer"},
+		{"just above medium", false, false, 0x2100, ""},
+		{"just below medium", false, false, 0x1fff, "below medium integrity"},
 	} {
-		err := peerRefusal(c.sameUser, c.appContainer, c.restricted, c.integrity)
-		switch {
-		case c.refusal == "" && err != nil:
-			t.Errorf("%s: refused: %v", c.name, err)
-		case c.refusal != "" && (err == nil || !strings.Contains(err.Error(), c.refusal)):
-			t.Errorf("%s: got %v, want a refusal naming %q", c.name, err, c.refusal)
+		if got := sandboxKind(c.appContainer, c.restricted, c.integrity); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// A command refuses a state folder others can write into, and leaves it as it is: there
+// another account or a sandboxed program could put a socket of its own in the connector's
+// place. On Windows the connector refuses it too, and doesn't label it. On macOS and Linux
+// it makes the folder its own instead (TestDaemonMakesItsFolderPrivate).
+func TestStateFolderOthersCanWrite(t *testing.T) {
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	want := openToOthers(t, state) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	if _, err := callDaemon(state, "status", time.Second); err == nil || err.Error() != want {
+		t.Errorf("the CLI's call: %v, want %s", err, want)
+	}
+	if err := stateFolderPrivate(state); err == nil || err.Error() != want {
+		t.Errorf("after the call: %v, want the folder as it was", err)
+	}
+	if _, err := callDaemon(filepath.Join(state, "not-made"), "status", time.Second); !errors.Is(err, errDaemonDown) {
+		t.Errorf("a folder not made yet: %v, want %v", err, errDaemonDown)
+	}
+	if runtime.GOOS != "windows" {
+		return
+	}
+	label := labelOf(t, state)
+	stopped := make(chan error, 1)
+	go func() { stopped <- runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false) }()
+	select {
+	case err := <-stopped:
+		if err == nil || err.Error() != want {
+			t.Errorf("the connector: %v, want %s", err, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the connector started in the folder")
+	}
+	if _, err := os.Stat(socketPath(state)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the connector made its socket: %v", err)
+	}
+	if now := labelOf(t, state); now != label {
+		t.Errorf("the connector labeled the folder it refused: %q, was %q", now, label)
 	}
 }
 

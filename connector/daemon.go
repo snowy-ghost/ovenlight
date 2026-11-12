@@ -123,6 +123,12 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
+	ownStateFolder(stateDir)
+	// The check reads the owner and the access list, which the label leaves alone, so it
+	// comes first and a refused folder is never labeled.
+	if err := stateFolderPrivate(stateDir); err != nil {
+		return err
+	}
 	if err := labelStateDir(stateDir); err != nil {
 		log.Printf("labeling %s so sandboxed programs can't read it: %v", stateDir, err)
 	}
@@ -712,7 +718,13 @@ func labelStateDir(stateDir string) error {
 }
 
 // listenControl clears a stale socket and listens. The caller holds lockStateDir, so no
-// other daemon is using it.
+// other daemon is using it. The socket's access list and its folder's are the only check
+// on who connects, on Windows too: there, measured on build 26300, connecting checks the
+// socket file's access list, against a restricted token's restricting SIDs as well, and
+// its mandatory label, and binding checks the folder's access list. So another account, an
+// AppContainer, a program below medium integrity and a restricted token whose restricting
+// SIDs the folder doesn't grant, as Codex's sandbox's, never reach the daemon, and
+// stateFolderPrivate keeps them from putting a socket of their own in its place.
 func listenControl(path string) (net.Listener, error) {
 	os.Remove(path)
 	ln, err := net.Listen("unix", path)
@@ -731,11 +743,6 @@ func (d *daemon) serveControl(ln net.Listener) {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
-		}
-		if err := checkPeer(conn); err != nil {
-			log.Printf("control: refused a connection: %v", err)
-			conn.Close()
-			continue
 		}
 		go d.handleControl(conn)
 	}
@@ -833,6 +840,11 @@ func callDaemon(stateDir, cmd string, timeout time.Duration) (*controlReply, err
 }
 
 func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) (*controlReply, error) {
+	if err := stateFolderPrivate(stateDir); errors.Is(err, os.ErrNotExist) {
+		return nil, errDaemonDown
+	} else if err != nil {
+		return nil, err
+	}
 	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)
 	if err != nil {
 		return nil, errDaemonDown
@@ -854,3 +866,39 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 }
 
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
+
+// ownStateFolder makes the owner's state folder theirs alone, as install.sh and
+// MkdirPrivate make it, and leaves its setuid, setgid and sticky bits as they are. The
+// folder holds the credentials, and no one else can then reach the control socket in the
+// moment between its bind and its chmod. Only the connector does: a command changes
+// nothing. Another user's folder refuses the change, and stateFolderPrivate refuses the
+// folder. Root, who could change it, and Windows, whose modes mean nothing, leave it alone.
+func ownStateFolder(stateDir string) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	info, err := os.Stat(stateDir)
+	if err != nil || info.Mode().Perm()&0o077 == 0 {
+		return
+	}
+	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky) &^ 0o077
+	if os.Chmod(stateDir, mode) == nil {
+		log.Printf("made %s yours alone (mode was %v)", stateDir, info.Mode().Perm())
+	}
+}
+
+// stateFolderError is stateFolderPrivate's refusal, which says what to do, so status and
+// doctor add no restart to it.
+type stateFolderError struct{ error }
+
+func (e stateFolderError) Unwrap() error { return e.error }
+
+// stateFolderPrivate refuses a state folder that anyone but the owner (and on Windows,
+// SYSTEM and the Administrators) can write into, where they could put a socket of their
+// own in the connector's place and answer the CLI and the agent as it.
+func stateFolderPrivate(stateDir string) error {
+	if err := jsonfile.CheckFolderOf(stateDir, os.Geteuid()); err != nil {
+		return stateFolderError{fmt.Errorf("%w, so another program could stand in for the connector: make the folder yours alone, or choose another with --state", err)}
+	}
+	return nil
+}
