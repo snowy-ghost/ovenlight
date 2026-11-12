@@ -801,7 +801,9 @@ For apps on your own server, [Your own server](always-on.md#troubleshooting) has
 `ovenlight share -h`. For `auth` and `update`, add it after both words:
 `ovenlight auth set -h`. Every command except `version` and `help` also takes
 `--config <file>` and `--state <dir>`, to use an app list and state directory other than
-the installed connector's ([What it installs](#what-it-installs)).
+the installed connector's ([What it installs](#what-it-installs)). The connector, and
+every command that needs it, refuse a state directory another account owns or can write
+into ([On the computer](security.md#on-the-computer)).
 
 ### Apps
 
