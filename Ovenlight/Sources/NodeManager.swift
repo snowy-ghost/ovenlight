@@ -938,6 +938,12 @@ final class MembershipNode: ObservableObject {
         checkStale(status)
     }
 
+    /// For tests: a poll that read `status`, as far as `PeerAbsence` goes.
+    func pretend(peersPolled status: TailnetStatus) {
+        self.status = status
+        watchPeers(status)
+    }
+
     /// For tests: sessions made from now on go to `protocols`, and with nil, there are none.
     func pretend(sessionsThrough protocols: [AnyClass]?) {
         pretended = protocols

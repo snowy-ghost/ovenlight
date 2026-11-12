@@ -1889,10 +1889,15 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(node.guestSlugs(), [echo: "echo-board", coach: "coach"], "its apps', not the invite waiting")
 
         let now = try status(peers: [notes: true, renamed: true], tags: [notes: "tag:ovenlight-app-notes", renamed: "tag:ovenlight-app-echo-board"])
-        var absence = PeerAbsence()
-        var gone: Set<String> = []
-        for _ in 0..<PeerAbsence.pollsToEnd { gone = absence.record([echo, coach], slugs: node.guestSlugs(), in: now) }
-        XCTAssertEqual(gone, [coach])
+        var gone: [Set<String>] = []
+        node.onPeersGone = { gone.append($0) }
+        let nowhere = URLSessionConfiguration.ephemeral
+        nowhere.proxyConfigurations = [MembershipNode.closedProxy]
+        node.pretend(readyWith: URLSession(configuration: nowhere))
+        for _ in 0..<PeerAbsence.pollsToEnd - 1 { node.pretend(peersPolled: now) }
+        XCTAssertEqual(gone, [], "less than the poll count")
+        node.pretend(peersPolled: now)
+        XCTAssertEqual(gone, [[coach]], "only the app whose tag no peer carries")
         await registry.remove(kept.id)
         await registry.remove(dropped.id)
         await guests.cancel(invite.invite)
