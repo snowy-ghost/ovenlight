@@ -123,12 +123,14 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
-	if err := labelStateDir(stateDir); err != nil {
-		log.Printf("labeling %s so sandboxed programs can't read it: %v", stateDir, err)
-	}
 	ownStateFolder(stateDir)
+	// The check reads the owner and the access list, which the label leaves alone, so it
+	// comes first and a refused folder is never labeled.
 	if err := stateFolderPrivate(stateDir); err != nil {
 		return err
+	}
+	if err := labelStateDir(stateDir); err != nil {
+		log.Printf("labeling %s so sandboxed programs can't read it: %v", stateDir, err)
 	}
 	lock, err := lockStateDir(stateDir)
 	if err != nil {

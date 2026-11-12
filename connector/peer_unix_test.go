@@ -82,3 +82,7 @@ func TestDaemonLeavesAnotherUsersFolder(t *testing.T) {
 		t.Errorf("mode %v, was %v", after.Mode(), before.Mode())
 	}
 }
+
+// labelOf is for Windows' half of TestStateFolderOthersCanWrite: macOS and Linux have no
+// mandatory labels.
+func labelOf(*testing.T, string) string { return "" }

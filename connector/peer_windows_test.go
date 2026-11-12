@@ -647,3 +647,13 @@ func openToOthers(t *testing.T, dir string) string {
 	}
 	return dir + " is a folder Everyone can write into"
 }
+
+// labelOf is dir's mandatory label, as SDDL.
+func labelOf(t *testing.T, dir string) string {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sd.String()
+}
