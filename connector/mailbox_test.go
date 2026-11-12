@@ -7930,8 +7930,10 @@ func TestStarterNameHeldAfterItCloses(t *testing.T) {
 			if most := relay().Add(92*24*time.Hour - time.Hour); most.Before(want) {
 				want = most
 			}
-			if puts := s.relay.calls("/v1/box/" + st.object); puts[len(puts)-1].Expires != fmt.Sprint(want.UnixMilli()) {
-				t.Errorf("its PUT's Ovenlight-Expires is %s, not %v", puts[len(puts)-1].Expires, want)
+			puts := s.relay.calls("/v1/box/" + st.object)
+			var ms int64
+			if fmt.Sscan(puts[len(puts)-1].Expires, &ms); time.UnixMilli(ms).Sub(want).Abs() > time.Second { // a Date is in whole seconds
+				t.Errorf("its PUT's Ovenlight-Expires is %v, not %v", time.UnixMilli(ms).UTC(), want.UTC())
 			}
 			s.write("coach")
 			s.round(mailboxPace)
