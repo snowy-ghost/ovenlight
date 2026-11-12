@@ -126,6 +126,9 @@ class WebViewPool(
     /** Ends every page's microphone and camera streams, on screen or not, so none runs under the lock. */
     fun stopCapture(): Unit = pages.values.forEach { it.capture.stop(byOvenlight = true) }
 
+    /** Ovenlight left, maybe to end there: every page's cookies go to disk now (see [AppPage.flushCookies]). */
+    fun flushCookies(): Unit = pages.values.forEach { it.flushCookies() }
+
     /**
      * Pages' timers pause while Ovenlight is away (AppLifecycle's leaving rules), never during an
      * excursion or for the lock. WebView's timers are process-wide, so one view does it for all.

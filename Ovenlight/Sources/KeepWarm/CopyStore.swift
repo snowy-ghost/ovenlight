@@ -318,14 +318,15 @@ struct CopyStore: Sendable {
     /// it must be built for the person this iPhone is at its computer (`person(of:)`), once one
     /// is known: the first copy names them. One from the computer (`direct`) is its current
     /// build, and replaces the one here; one from the mailbox mustn't be older than it
-    /// (`holdsNewer`). With none yet, it names them unless `names` is false, as for a starter:
+    /// (`holdsNewer` at `now`, as a mailbox copy's `fetched` is its `made`, which may be days
+    /// before). With none yet, it names them unless `names` is false, as for a starter:
     /// its claim may settle to the person this iPhone already is, which the first whoami says.
     /// Bodies it doesn't name then go (`collect`). Each caller commits from its own `fetching`.
-    func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true, names: Bool = true) throws {
+    func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true, names: Bool = true, now: Date = .now) throws {
         let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
-              person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID)
+              person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID, now: now)
         else { throw CocoaError(.fileWriteUnknown) }
         try prepare(storeID)
         try Self.wrap(raw, fetched: fetched).write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
@@ -364,8 +365,8 @@ struct CopyStore: Sendable {
     /// after it, or after it came if that's sooner, as `made(of:)` keeps it, from the computer or
     /// the mailbox. From its stamp, read from disk when not known yet (`readStamp`), so a copy
     /// `warm` hasn't read still holds back an older one. Off the main thread.
-    func holdsNewer(than copy: CopyManifest, in storeID: UUID) -> Bool {
-        guard let here = readStamp(for: storeID), here.person == copy.person else { return false }
+    func holdsNewer(than copy: CopyManifest, in storeID: UUID, now: Date) -> Bool {
+        guard let here = readStamp(for: storeID, now: now), here.person == copy.person else { return false }
         return min(here.made, here.fetched) > copy.made
     }
 
@@ -392,10 +393,8 @@ struct CopyStore: Sendable {
     func see(_ person: String, for storeID: UUID, options: Data.WritingOptions = .atomic) -> Bool {
         let before = self.person(of: storeID)
         guard before != person else { return false }
-        var folder = people
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        folder.excludeFromBackup()
-        try? Data(person.utf8).write(to: folder.appendingPathComponent(storeID.uuidString),
+        try? FileManager.default.createDirectory(at: people, withIntermediateDirectories: true)
+        try? Data(person.utf8).write(to: people.appendingPathComponent(storeID.uuidString),
                                      options: options.union(.completeFileProtectionUntilFirstUserAuthentication))
         return before != nil
     }
@@ -429,15 +428,12 @@ struct CopyStore: Sendable {
         }
     }
 
-    /// Creates the store's folder, keeping every copy out of backups: they belong to this
-    /// iPhone, and a fresh one comes from the computer.
+    /// Creates the store's folder.
     private func prepare(_ storeID: UUID) throws {
         // Noted before the folder is made, so a sweep never finds it unnoted.
         if !FileManager.default.fileExists(atPath: directory(for: storeID).path) {
             madeSinceLaunch.withLock { _ = $0.insert(storeID) }
         }
         try FileManager.default.createDirectory(at: directory(for: storeID), withIntermediateDirectories: true)
-        var root = root
-        root.excludeFromBackup()
     }
 }

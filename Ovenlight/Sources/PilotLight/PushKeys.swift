@@ -153,9 +153,14 @@ enum PushKeys {
     static func delete(account: String) { SecItemDelete(query(account) as CFDictionary) }
 
     /// The item that holds this iPhone's binding at the relay (`PushRegistration.Binding`): in
-    /// the keys' group, readable after the first unlock, as a background push needs it, and
-    /// on this device only, so no backup brings its secret to another iPhone.
+    /// the app's own group, since only the app uses it (the extension holds only the keys'),
+    /// readable after the first unlock, as a background push needs it, and on this device
+    /// only, so no backup brings its secret to another iPhone.
     private static let bindingService = service + ".binding"
+    static var bindingItem: [String: Any] {
+        let appGroup = (Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String).map { $0 + "com.snowyghost.ovenlight" }
+        return query("binding", service: bindingService, group: appGroup)
+    }
 
     /// What the Keychain holds of the binding: the item, none, or nothing it could read now.
     enum Stored: Equatable {
@@ -168,7 +173,7 @@ enum PushKeys {
         #if DEBUG
         if bindingUnreadable { return .unreadable }
         #endif
-        var lookup = query("binding", service: bindingService)
+        var lookup = bindingItem
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         lookup[kSecReturnData as String] = true
         var item: CFTypeRef?
@@ -187,7 +192,7 @@ enum PushKeys {
     /// Nil deletes it. Whether the Keychain took it.
     @discardableResult
     static func setBinding(_ data: Data?) -> Bool {
-        let item = query("binding", service: bindingService)
+        let item = bindingItem
         guard let data else {
             let deleted = SecItemDelete(item as CFDictionary)
             return deleted == errSecSuccess || deleted == errSecItemNotFound
@@ -214,10 +219,10 @@ enum PushKeys {
                                                        kSecAttrComment as String: muted ? mutedComment : ""] as CFDictionary)
     }
 
-    private static func query(_ account: String, service: String = service) -> [String: Any] {
+    private static func query(_ account: String, service: String = service, group: String? = accessGroup) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
-        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        if let group { query[kSecAttrAccessGroup as String] = group }
         return query
     }
 }

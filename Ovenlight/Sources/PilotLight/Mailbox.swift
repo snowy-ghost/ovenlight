@@ -388,14 +388,14 @@ struct Mailbox: Sendable {
                 return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
             }
             // The later of this copy and the same person's here, direct or not, stays.
-            if store.holdsNewer(than: copy, in: target.storeID) {
+            if store.holdsNewer(than: copy, in: target.storeID, now: now) {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }
             // Aged from when the computer made it, not from when it came: a relay serving a
             // copy at 29 days, while it withholds a revocation, gives one more day, not 30.
             guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
-                  (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID, direct: false)) != nil else { return .failed }
+                  (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID, direct: false, now: now)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
             removeStaged(target.storeID)
             return .updated
@@ -431,8 +431,6 @@ struct Mailbox: Sendable {
             // First, since it marks the staging complete.
             try? FileManager.default.removeItem(at: folder.appendingPathComponent("manifest"))
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var root = staging
-            root.excludeFromBackup()
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !wanted.contains(name) {
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
             }

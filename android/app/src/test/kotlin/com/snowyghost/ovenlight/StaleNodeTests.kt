@@ -8,8 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StaleNodeTests {
-    /** A poll at [at] seconds. */
-    private fun StaleNode.poll(out: Boolean = true, canHear: Boolean = true, at: Long): Boolean = polled(outOfMapPoll = out, canHear = canHear, now = at * 1_000)
+    /** A poll at [at] seconds, then the look the node runs when [StaleNode.needsLook] asks for one, which hears no computer. */
+    private fun StaleNode.poll(out: Boolean = true, canHear: Boolean = true, at: Long): Boolean =
+        polled(outOfMapPoll = out, canHear = canHear, now = at * 1_000).also { if (needsLook) looked(answered = false) }
 
     /** Six polls in a row out of its map poll, a minute, restart the node; one back in it starts the count over. */
     @Test
@@ -37,6 +38,17 @@ class StaleNodeTests {
         for (second in 70L..650L step 10) assertFalse("out of its poll again at $second s", stale.poll(at = second))
         assertFalse(stale.poll(at = 659))
         assertTrue(stale.poll(at = 660))
+    }
+
+    /** A look that answered holds off the restart until a later look hears no computer, as a failed app open brings: the next poll then restarts the node. */
+    @Test
+    fun testAMissedLookAfterOneThatAnsweredRestartsTheNode() {
+        val stale = StaleNode()
+        for (second in 10L..50L step 10) assertFalse(stale.polled(outOfMapPoll = true, canHear = true, now = second * 1_000))
+        stale.looked(answered = true)
+        for (second in 60L..120L step 10) assertFalse("restarted after a look that answered at $second s", stale.poll(at = second))
+        stale.looked(answered = false)
+        assertTrue("no restart after a missed look", stale.poll(at = 130))
     }
 
     /** A stale restart's log reads a handshake's age as Go writes its time, and none for Go's zero time. */

@@ -13,8 +13,12 @@
 # so the latest release has stable URLs. It signs nothing: scripts/sign-connector.sh signs
 # SHA256SUMS and the index on the Air, and scripts/publish-connector.sh publishes them.
 #
-#   scripts/release-connector.sh [--unsigned] <version> <secure> [<reinstallBelow>]
+#   scripts/release-connector.sh [--unsigned] [--out <folder>] <version> <secure> [<reinstallBelow>]
 #                                                                       e.g. 1.1.0 1.0.6
+#
+# --out puts the build in that folder, a new one, instead of build/release, as
+# scripts/sign-connector.sh does on the Air to build the commit itself and check the mini's
+# archives against it: every byte but the signatures, so the Air signs only that build.
 #
 # <secure> is the oldest version without a known security problem: doctor fails on any
 # older one, and computers below it update without waiting. <reinstallBelow> is the oldest
@@ -42,6 +46,8 @@
 # install jsign) and the Azure CLI, signed in (az login) as someone with the Artifact
 # Signing Certificate Profile Signer role on the profile below.
 set -euo pipefail
+# The modes of what it builds and copies, which the archives keep.
+umask 022
 
 IDENTITY="Developer ID Application: Snowy Ghost LLC (A84T8TANK8)"
 LABEL=com.snowyghost.ovenlight.connector
@@ -55,14 +61,16 @@ WIN_PROFILE=snowyghost/ovenlight
 MACOS_MIN=13.0
 
 unsigned=false
+outdir=
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
   --unsigned) unsigned=true ;;
+  --out) outdir="${2:?--out takes a folder}"; shift ;;
   *) echo "unknown option $1" >&2; exit 1 ;;
   esac
   shift
 done
-usage="usage: release-connector.sh [--unsigned] <version> <secure> [<reinstallBelow>], e.g. 1.1.0 1.0.6"
+usage="usage: release-connector.sh [--unsigned] [--out <folder>] <version> <secure> [<reinstallBelow>], e.g. 1.1.0 1.0.6"
 version="${1:?$usage}"
 secure="${2:?$usage}"
 reinstall="${3:-}"
@@ -71,6 +79,10 @@ reinstall="${3:-}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
+if [ -n "$outdir" ]; then
+  [ ! -e "$outdir" ] || refuse "$outdir exists: --out takes a new folder"
+  release="$outdir"
+fi
 conn="$root/connector"
 # The connector's build tags, which install.sh and install.ps1 build from source with too.
 # ts_omit_webclient leaves out Tailscale's web client, which the connector doesn't use,
@@ -159,6 +171,9 @@ for v in $({ GOARCH=amd64 go env -json; GOARCH=arm64 go env -json; } |
   esac
 done
 $unsigned || env "${unset_go[@]}" GOBIN="$tmp/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+# go build trusts the module sources it extracted, so a change to them since go.sum checked
+# them would build in unseen. A dry run's stand-ins build from none.
+[ -n "$dry" ] || (cd "$conn" && env "${unset_go[@]}" go mod verify)
 
 # Check the tree and the credentials before minutes of building. A dry run's tree is clean
 # too, since sign-connector.sh checks the keys at its commit.
@@ -201,17 +216,10 @@ fi
 out="$tmp/out"
 mkdir -p "$out"
 
-# pack <parent> <archive>: adds the licenses to <parent>/$name, then archives that folder.
-pack() {
+# archive <parent> <archive>: adds the licenses to <parent>/$name, then packs that folder.
+archive() {
   cp "$root/LICENSE" "$root/NOTICE" "$1/$name/"
-  if [[ "$2" == *.zip ]]; then
-    (cd "$1" && zip -qrX "$out/$2" "$name")
-  else
-    # No AppleDouble (._) files or extended attributes: the signature is inside the
-    # binary, and GNU tar warns about them. root owns every file, not whoever built it.
-    COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname root --gname root \
-      -C "$1" -czf "$out/$2" "$name"
-  fi
+  pack "$1/$name" "$out/$2"
 }
 
 # checkstamp <binary>: refuses a binary that go didn't stamp as built from HEAD unchanged,
@@ -239,13 +247,15 @@ EOF
 }
 
 # build <binary> <env>...: go build in that environment and no other. A dry run writes a
-# stand-in instead, which holds release_keys as the binary embeds it.
+# stand-in instead, which holds release_keys as the binary embeds it, and the connector's
+# tree, so a build of another tree has other bytes.
 build() {
   local out="$1"
   shift
   if [ -n "$dry" ]; then
     { printf '#!/bin/sh\n# A dry run'"'"'s stand-in for ovenlight %s, with its release keys:\n' "$version"
       sed 's/^/# /' "$conn/release_keys"
+      printf '# tree %s\n' "$(git -C "$root" rev-parse HEAD:connector)"
       printf 'echo %s\n' "$version"; } > "$out"
     chmod +x "$out"
     return
@@ -278,9 +288,9 @@ for os in linux windows; do
       mkdir -p "$dir/systemd"
       cp "$conn/install.sh" "$conn/uninstall.sh" "$dir/"
       cp "$conn/systemd/ovenlight.service" "$dir/systemd/"
-      pack "$tmp/$os-$arch" "ovenlight-connector-linux-$arch.tar.gz"
+      archive "$tmp/$os-$arch" "ovenlight-connector-linux-$arch.tar.gz"
     else
-      # The site's install.ps1 lists what a Windows release holds, these and the files pack
+      # The site's install.ps1 lists what a Windows release holds, these and the files archive
       # and notices add: a new file goes there too.
       cp "$conn/install.ps1" "$conn/uninstall.ps1" "$dir/"
       # Smart App Control refuses an unsigned binary, and an App Control policy that
@@ -290,7 +300,7 @@ for os in linux windows; do
         --keystore "$WIN_ENDPOINT" --storepass env:AZURE_SIGNING_TOKEN \
         --alias "$WIN_PROFILE" --tsaurl http://timestamp.acs.microsoft.com --tsmode RFC3161 \
         "$dir/$exe" "$dir/install.ps1" "$dir/uninstall.ps1"
-      pack "$tmp/$os-$arch" "ovenlight-connector-windows-$arch.zip"
+      archive "$tmp/$os-$arch" "ovenlight-connector-windows-$arch.zip"
     fi
   done
 done
@@ -338,7 +348,7 @@ fi
 
 cp "$conn/install.sh" "$conn/uninstall.sh" "$pkg/"
 cp "$conn/launchd/$LABEL.plist" "$pkg/launchd/"
-pack "$tmp/macos" "ovenlight-connector-macos.tar.gz"
+archive "$tmp/macos" "ovenlight-connector-macos.tar.gz"
 
 (cd "$out" && shasum -a 256 ovenlight-connector-* > SHA256SUMS)
 cat "$out/SHA256SUMS"

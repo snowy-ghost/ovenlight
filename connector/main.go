@@ -1136,8 +1136,9 @@ func cmdStatus(args []string) error {
 			fmt.Println(twoOwnersLine(v.TwoOwners.fenced(f)))
 		}
 		if v := out.PilotLight; v != nil && (v.Active || v.Refused) { // only once the owner has had it: status never sells
-			fmt.Println(pilotLine(v))
-			for _, line := range pilotRelayLines(v, time.Now()) {
+			now := time.Now()
+			fmt.Println(pilotLine(v, now))
+			for _, line := range pilotRelayLines(v, now) {
 				fmt.Println("  " + line)
 			}
 		}

@@ -1275,6 +1275,12 @@ class AppPage(
 
     // Leaving
 
+    /**
+     * Writes its profile's cookies to disk, which WebView otherwise does on its own delay, so a
+     * sign-in the page just made outlives the process ending soon after.
+     */
+    fun flushCookies() = WebViewCompat.getProfile(view).cookieManager.flush()
+
     /** The pool dropped this page: its route goes nowhere, its view stops and goes. */
     internal fun destroy() {
         failShare()
@@ -1291,6 +1297,7 @@ class AppPage(
         downloads.cancel()
         bridge.close()
         Core.clearRoute(routeKey)
+        flushCookies()
         view.stopLoading()
         (view.parent as? android.view.ViewGroup)?.removeView(view)
         view.destroy()

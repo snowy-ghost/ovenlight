@@ -145,18 +145,32 @@ the Air, with the release key behind Touch ID:
 scripts/sign-connector.sh 1.2.0
 ```
 
-It copies the build's `SHA256SUMS` and index from `~/src/ovenlight/build/release` on the
-mini and prints what it signs: the index's fields, the commit, the fingerprints of its
-`release_keys`, the connector changes since the last promoted release and `SHA256SUMS`. It
-refuses a commit whose `connector/release_keys` isn't the two keys in
-`~/.ssh/ovenlight-release-keys/` plus the key signing it, when that folder doesn't hold
-it. It signs `SHA256SUMS`, checks that signature with `docs/allowed_signers` at that
-commit, as owners will, and signs a canary index, `canary.json`, which only
-`ovenlight update now --index` takes. It keeps both in its history,
-`~/.ssh/ovenlight-release-keys/history/`, the only record it reads, and sends a copy with
-`rsync` to the release's folder in the mini's `~/Sync/ovenlight/releases/`. Nothing on the
-Air writes to its own `~/Sync`, where a link an agent syncs would write into the Air's
-files. `--key <file>` signs with another key, such as the paper backup.
+It copies the build's `SHA256SUMS`, index and archives from
+`~/src/ovenlight/build/release` on the mini, clones the commit and builds it itself with
+that commit's `scripts/release-connector.sh --unsigned`. It signs only when each archive
+is that build plus signatures: the macOS binary with a valid Developer ID signature from
+team A84T8TANK8, the hardened runtime and no entitlements, and each Windows binary and
+PowerShell script with a well-formed signature and nothing else beyond the build. Both
+Macs need the same Xcode, or the macOS binary won't match. It can't tell whether a
+Windows signature is valid: Smart App Control shows that in the trial before, and a bad
+one stops the file running, never runs other code. It refuses a file left unsigned, a
+`SHA256SUMS` that doesn't name exactly the archives it built, a `.tar.gz` that isn't
+gzip, and a commit that isn't the one the last promoted release was built from or one
+after it, as its own history records. If that record names a commit its clone doesn't
+have, fetch origin, and if that doesn't help, delete the history and `--import`. It
+prints what it signs: the index's fields, the commit, the fingerprints of its
+`release_keys`, the commit the last release was built from and how many commits since,
+what changed since then in what a release is built from (`connector`, `LICENSE`, `NOTICE`
+and the three build scripts), and `SHA256SUMS`. It refuses a commit whose
+`connector/release_keys` isn't the two keys in `~/.ssh/ovenlight-release-keys/` plus the
+key signing it, when that folder doesn't hold it. It signs `SHA256SUMS`, checks that
+signature with `docs/allowed_signers` at that commit, as owners will, and signs a canary
+index, `canary.json`, which only `ovenlight update now --index` takes. It keeps both in
+its history, `~/.ssh/ovenlight-release-keys/history/`, the only record it reads, and
+sends a copy with `rsync` to the release's folder in the mini's
+`~/Sync/ovenlight/releases/`. Nothing on the Air writes to its own `~/Sync`, where a link
+an agent syncs would write into the Air's files. `--key <file>` signs with another key,
+such as the paper backup.
 
 Back on the mini, tag the release on the commit it was built from, which
 `build/release/commit` names. Tag only once it's signed: a pushed `connector-v*` tag can't
@@ -370,10 +384,13 @@ run sends the newest index in it to the mini.
    `~/Sync/ovenlight/releases/` list whose fingerprint is on the current paper key's page,
    printed or written on, except a paper key that was lost.
    `cat ~/Sync/ovenlight/releases/*/release_keys | sort -u` lists those keys, and
-   `ssh-keygen -lf -` on that list prints their fingerprints in the same order. Then
+   `ssh-keygen -lf -` on that list prints their fingerprints in the same order. Fetch
+   tags first (`git fetch --tags origin`). Then
    `scripts/sign-connector.sh --import <file>` copies what those keys signed into the
-   history, with the index each was built on, checks `latest.json` against it and prints
-   it: check the list against the releases you published. If it's wrong, find out who
+   history, with the index each was built on, refuses a release whose
+   `connector-v<version>` tag is missing or names another commit, checks `latest.json`
+   against it and prints it with the commit each release was built from: check the list,
+   commits included, against the releases you published. If it's wrong, find out who
    changed the records before you delete `history` and import again. Then run key setup
    (`scripts/release-key-setup.sh`). It makes a new paper key, files both new public keys
    and a test signature by each in `~/.ssh/ovenlight-release-keys/`. Its page also lists

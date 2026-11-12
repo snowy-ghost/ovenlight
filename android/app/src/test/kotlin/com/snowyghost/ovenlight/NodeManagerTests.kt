@@ -1346,6 +1346,47 @@ class NodeManagerTests {
         }
     }
 
+    /** [nodes] out of their map poll from now on, as [readyNodes] made them. */
+    private fun FakeClients.outOfMapPoll(nodes: List<MembershipNode>) {
+        for (node in nodes) status[node.id] = status.getValue(node.id).replace(""""OS":"android","Online":true""", """"OS":"android","Online":false""")
+    }
+
+    /**
+     * A node out of its map poll whose computers still answer, as in an outage of Tailscale's
+     * coordination servers, keeps working on the map it holds: no restart, the owner's or a guest's.
+     */
+    @Test
+    fun testAStaleNodeWhoseComputersAnswerIsLeftAlone() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        val ready = readyNodes(clients, nodes, preferences)
+        // The guest's look asks its app's computer, as its apps name it.
+        ready[1].guestHosts = { listOf(recipesApp.host) }
+        clients.respond = { FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) }
+        clients.outOfMapPoll(ready)
+        advanceTimeBy(20 * 60_000)
+        for (node in ready) assertEquals("${node.id}: restarted while its computers answer", 1, clients.nodes.count { it.id == node.id })
+    }
+
+    /**
+     * A node out of its map poll whose computers stopped answering, the stuck node a restart
+     * cures, restarts at its sixth poll out of it, a minute, though no look had heard them since
+     * it left: the owner's and a guest's.
+     */
+    @Test
+    fun testAStaleNodeWhoseComputersDontAnswerRestartsAfterAMinute() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        val ready = readyNodes(clients, nodes, preferences)
+        clients.outOfMapPoll(ready)
+        advanceTimeBy(49_000)
+        for (node in ready) assertEquals("${node.id}: restarted before a minute", 1, clients.nodes.count { it.id == node.id })
+        advanceTimeBy(13_000)
+        for (node in ready) assertEquals("${node.id}: not restarted at its sixth poll", 2, clients.nodes.count { it.id == node.id })
+    }
+
     /**
      * A restart refused, as during a Sign Out, takes no turn: the next poll out of the map poll
      * restarts the node.
@@ -1353,9 +1394,10 @@ class NodeManagerTests {
     @Test
     fun testARefusedStaleRestartKeepsItsSlot() = runTest {
         val stale = StaleNode()
-        for (second in 10..50 step 10) assertFalse(stale.polled(outOfMapPoll = true, canHear = true, now = second * 1_000L))
-        assertTrue(stale.polled(outOfMapPoll = true, canHear = true, now = 60_000))
-        assertTrue("a refused restart took a turn", stale.polled(outOfMapPoll = true, canHear = true, now = 70_000))
+        fun poll(at: Long) = stale.polled(outOfMapPoll = true, canHear = true, now = at).also { if (stale.needsLook) stale.looked(answered = false) }
+        for (second in 10..50 step 10) assertFalse(poll(second * 1_000L))
+        assertTrue(poll(60_000))
+        assertTrue("a refused restart took a turn", poll(70_000))
 
         val clients = FakeClients()
         val preferences = MemoryStore()
@@ -1366,6 +1408,7 @@ class NodeManagerTests {
         advanceTimeBy(2_500)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf.replace("\"Online\":true", "\"Online\":false"))
+        clients.respond = { null }
         preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
         advanceTimeBy(70_000)
         assertEquals("restarted during a Sign Out", NodeState.Ready, nodes.owner.state.value)
@@ -1386,7 +1429,7 @@ class NodeManagerTests {
         var n = 0L
         fun poll(canHear: Boolean = true): Boolean {
             n += 1
-            return stale.polled(outOfMapPoll = true, canHear = canHear, now = n * 10_000)
+            return stale.polled(outOfMapPoll = true, canHear = canHear, now = n * 10_000).also { if (stale.needsLook) stale.looked(answered = false) }
         }
         repeat(60) { assertFalse("away or offline", poll(canHear = false)) }
         repeat(5) { assertFalse(poll()) }

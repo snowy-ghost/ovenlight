@@ -29,26 +29,29 @@ Ovenlight is built so that:
 - **Only a signed release updates the connector.** It installs only a release that an
   index signed with one of its built-in release keys names and checksums, so the download
   server can hold updates back but can't choose what runs. Whoever can sign a release,
-  or get code onto master and through the Mac that builds it, can still run code on your
-  computer ([The release keys](#the-release-keys)). `ovenlight update off` opts out
+  get code onto master, or take over a Mac that builds or signs it, can still run code on
+  your computer ([The release keys](#the-release-keys)). `ovenlight update off` opts out
   ([Update](connector.md#update) has what that means).
 
 Out of scope: anything running as you on the computer, a coding agent with a shell
-included, can do what you can. On Windows, that includes administrator rights
-([On the computer](#on-the-computer)). An app a sandboxed agent writes is no exception:
-the connector runs an app's code as you, outside any sandbox. Run the connector as root
-only from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by
-`sudo`, or by `su` without `-`, can keep another account's environment (a Mac's `sudo`
-keeps its HOME), so that account may already control what runs there. A tailnet admin can
-change the policy (the connector warns: [Later changes](#later-changes)), and an app that
+included, can do what you can. On Windows, that includes administrator rights ([On the
+computer](#on-the-computer)). An app a sandboxed agent writes is no exception: the
+connector runs an app's code as you, outside any sandbox. Run the connector as root only
+from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by `sudo`,
+or by `su` without `-`, can keep another account's environment (a Mac's `sudo` keeps its
+HOME), so that account may already control what runs there. A tailnet admin can change
+the policy (the connector warns: [Later changes](#later-changes)), and an app that
 listens on a LAN address can be reached around the connector. The computer's other
-accounts can reach an app on `127.0.0.1` directly too, and one that can change an app's
-folder, or a tool it runs, can change the code the connector runs as you (on Windows, a
-folder made at a drive root, such as `C:\dev`, is one every account can change). So they
-must belong to people you trust. And every device signed in to Tailscale as you, such as a
-server you keep on or a NAS, reaches your apps as you, along with everything on it: its
-other accounts and its containers included. Their other accounts must belong to people you
-trust too, and run only containers you trust on those devices.
+accounts can reach an app on `127.0.0.1` directly too, and while an app is down, one can
+listen on its port and get the requests the connector forwards there, identity headers
+included. One that can change an app's folder, or a tool it runs, can change the code the
+connector runs as you (on Windows, a folder made at a drive root, such as `C:\dev`, is
+one every account can change). So they must belong to people you trust, and any service
+running under an account of its own, such as a database server, must be one you trust.
+And every device signed in to Tailscale as you, such as a server you keep on or a NAS,
+reaches your apps as you, along with everything on it: its other accounts and its
+containers included. Their other accounts must belong to people you trust too, and run
+only containers you trust on those devices.
 
 The connector's nodes send logs to Tailscale and may open a port mapping on your router:
 [What goes to Tailscale](#what-goes-to-tailscale) has the details.
@@ -944,21 +947,20 @@ The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 in `allowed_signers` written into them (a test keeps them the same). They compare no
 serial, so on a computer the connector already runs on, they also take an older index and
 its release. The verified steps, with the serial `status` shows, rule that out. Where
-`ssh-keygen` can't read the release keys, they say so and check the download against an
-index whose signature went unchecked. There `install.sh` trusts the HTTPS download, as the
-steps by hand do without the check. `install.ps1` trusts our build computer's code
-signature in place of the release keys, so it takes any release from 1.1.0 on that Snowy
-Ghost LLC signed, even a build never released. Releases signed within the same few days
-share a certificate, so it may also take one's binary with another's scripts. It checks
-that the release's `ovenlight.exe`, `install.ps1` and `uninstall.ps1` carry valid code
-signatures under one certificate (one signing run leaves them that way) and that the
-certificate carries the EKU naming our Microsoft Artifact Signing profile. It also checks
-that the release holds nothing else but its notices, and that the binary names 1.1.0 or
-later, the first release that updates itself. And a script you pipe into a shell does
-whatever the site serving it says: whoever took over ovenlight.app could change it. To
-check before you run anything, save a copy, read it and run that copy
-([connector.md](connector.md#read-the-script-first) shows how), or use the [verified
-steps](connector.md#check-a-download-first).
+`ssh-keygen` can't read the release keys, both say so. `install.sh` then installs
+nothing, while `install.ps1` checks the download against an index whose signature went
+unchecked and trusts our build computer's code signature in place of the release keys, so
+it takes any release from 1.1.0 on that Snowy Ghost LLC signed, even a build never
+released. Releases signed within the same few days share a certificate, so it may also
+take one's binary with another's scripts. It checks that the release's `ovenlight.exe`,
+`install.ps1` and `uninstall.ps1` carry valid code signatures under one certificate (one
+signing run leaves them that way) and that the certificate carries the EKU naming our
+Microsoft Artifact Signing profile. It also checks that the release holds nothing else
+but its notices, and that the binary names 1.1.0 or later, the first release that updates
+itself. And a script you pipe into a shell does whatever the site serving it says:
+whoever took over ovenlight.app could change it. To check before you run anything, save a
+copy, read it and run that copy ([connector.md](connector.md#read-the-script-first) shows
+how), or use the [verified steps](connector.md#check-a-download-first).
 
 Once a day the connector fetches the signed index,
 `https://downloads.ovenlight.app/connector/latest.json`, and its signature,
@@ -1040,12 +1042,14 @@ script prints the commit, the index and the checksums first. It signs only a com
 `connector/release_keys` lists exactly the keys that Mac keeps plus the key signing it, so
 the keys a release trusts never come from the commit alone. It keeps its own record of
 what it signed and which index went live, and checks the live index against it before
-every signature, so the files it shares with the Mac that builds can't change what it
-signs. Even so, a signature vouches for what is on master and for the Mac that built it,
-and no more. Whoever can sign a release, or get code onto master and through that Mac, can
-run code on your computer within a day (an index that raises `secure` skips the two-day
-wait), as you, beside your Tailscale API credential, and on Windows with administrator
-rights. `ovenlight update off` opts out.
+every signature. It also builds the commit itself, which must be the last release's or one
+after it, and signs only when the building Mac's archives are that build plus signatures,
+so the files that Mac hands over can't change the code a release runs. Even so, a
+signature vouches for what is on master, for the toolchain both Macs build with and for
+both Macs, and no more. Whoever can sign a release, get code onto master, or take over
+either Mac can run code on your computer within a day (an index that raises `secure` skips
+the two-day wait), as you, beside your Tailscale API credential, and on Windows with
+administrator rights. `ovenlight update off` opts out.
 
 When one key is lost, the next release, signed with the other, replaces it. The signing
 script then waits six weeks, and two weeks after the last change to the index, before
@@ -1295,9 +1299,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - Ovenlight builds Tailscale without its peer API server. Through it, a device of the same
   user, which an invite's sender can arrange, could ask the phone to look up names on the
   phone's own networks: its router, Private DNS or a company's DNS.
-- Node state and the membership list are excluded from backups, so node keys never come
-  back on another phone. On Android, nothing of Ovenlight's is backed up or moved to a new
-  phone.
+- On iPhone, everything Ovenlight keeps but its preferences is excluded from backups,
+  iCloud's and a computer's alike: node keys, the app list, each app's web data, copies
+  and the mailbox. So node keys don't come back on another phone, and an iPhone restored
+  from a backup starts with no apps. The preferences that are backed up hold settings,
+  this phone's node name, the owner's tailnet suffix and the host names of the computers
+  it uses Pilot Light with. Apple calls its exclusion guidance to the system, not a
+  guarantee. On Android, nothing of Ovenlight's is backed up or moved to a new phone.
 
 ### On Android
 

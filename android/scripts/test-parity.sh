@@ -42,6 +42,7 @@ testABindingReadWithoutItsDefaultsIsKeptAndPutsNothing # iPhone only: UserDefaul
 testABindingWhoseDefaultsWereLostIsTrustedAgainInFront # iPhone only: the binding's defaults flag beside its Keychain item, and Android's binding is one sealed file with no flag to lose
 testABindingThatWontReadNowIsKeptAndClaimsNothing # iPhone only: the Keychain's status split, which Android's sealed binding file covers in testARecordThatWontOpenSendsNothing's binding phase
 testAKeychainReadThatFailsLeavesTheRemovalOwed # iPhone only: a Keychain key names no host, so a later sweep finds the connector to tell from the hosts remembered beside the keys, and Android's keys file keeps each key's host with it
+testTheBindingIsKeptInTheAppsOwnKeychainGroup # iPhone only: the notification extension shares a Keychain group with the app, and Android has no extension process, its binding a sealed file in the app's own noBackupFilesDir
 testACertificateForTheHostOnly                  # iPhone only: Android's copy needs no certificate, since shouldInterceptRequest serves it
 testTheKeychainServesIt                         # iPhone only, as above
 testEachIdentityWithTheCertificateItServes      # iPhone only, as above
@@ -57,6 +58,7 @@ testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: t
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testTheFrontProxySaysWhetherACallReachedTheComputer  # iPhone only: no front proxy. The one proxy says it: proxy_test.go, TestTheProxySaysWhetherAnAppsCallReachedItsHost
 testACallLeftUnansweredSaysItDidntReachTheComputer   # iPhone only, as above: proxy_test.go, TestAnUnansweredCallOnAnOpenTunnelSaysSo
+testNothingOvenlightStoresGoesIntoABackup       # iPhone only: Android makes no backup at all (allowBackup="false")
 testASocksTargetsNameIsTheNormalizedHost        # iPhone only: the front proxy's SOCKS5 target. Android's one proxy takes CONNECT and reports a call's host as it resolved it (proxy_test.go, TestTheProxyReportsACallsHostAsItResolvedIt)
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
