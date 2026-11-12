@@ -212,6 +212,9 @@ type simPut struct {
 	// ordered).
 	held  bool
 	prior time.Time
+	// reading is the connector's reading of the relay's clock as the write went, zero for a
+	// revocation's and before any answer since a start (see sim.connectorReading).
+	reading time.Time
 }
 
 // simBehind is what a phone is owed for convergence, and for how long of the loop.
@@ -630,6 +633,32 @@ func (m *sim) fail(format string, args ...any) {
 
 // relayNow is the relay's clock.
 func (m *sim) relayNow() time.Time { return m.clock.now().Add(m.back + m.skew) }
+
+// connectorReading is the connector's reading of the relay's clock now: the last Date
+// moved on by the boot clock since (relayNowLocked, as fakeRelay.dated models it), which a
+// relay clock that drifted since leaves off the relay's, and zero before any answer since
+// a start.
+func (m *sim) connectorReading() time.Time {
+	m.relay.mu.Lock()
+	defer m.relay.mu.Unlock()
+	if m.relay.boot == nil || m.relay.last.IsZero() {
+		return time.Time{}
+	}
+	return m.relay.last.Add(m.relay.boot() - m.relay.lastBoot)
+}
+
+// connectorPace is the pace the connector is in when the relay's clock reads at and the
+// connector's reading of it reached reading. It begins a pace by its reading (budget and
+// store) and stays in the pace it reached while the relay's clock is back within one
+// (nowLocked), so that's the reading's pace when it's the one after the relay's, and the
+// relay's otherwise. paced and watch both judge by it.
+func connectorPace(at, reading time.Time) time.Time {
+	pace := at.Truncate(mailboxPace)
+	if ahead := reading.Truncate(mailboxPace); ahead.Equal(pace.Add(mailboxPace)) {
+		return ahead
+	}
+	return pace
+}
 
 // keptSpent is whether the relay day spent its 1,000 writes kept for revocations, so it
 // turns them back until its end too.
@@ -1381,16 +1410,16 @@ func (m *sim) put(name, proof string, object []byte) {
 	// Date came on a whole second, as every one does here, and within the second after, it
 	// may read the day before, as the connector does.
 	rebuilding := m.d.pilot.box.ledger.Read().Rebuilding != nil
-	connNow := at
+	connNow, reading := at, m.connectorReading()
 	m.relay.mu.Lock()
 	fresh := m.relay.delivered == m.started
+	m.relay.mu.Unlock()
 	switch {
 	case fresh:
 		connNow = m.clock.now()
 	case rebuilding:
-		connNow = m.relay.last.Add(m.relay.boot() - m.relay.lastBoot)
+		connNow = reading
 	}
-	m.relay.mu.Unlock()
 	connDay := connNow.UTC().Truncate(24 * time.Hour)
 	// A new proof starts the day's word over: the connector probes under it once more.
 	if proof != m.proof {
@@ -1485,6 +1514,9 @@ func (m *sim) put(name, proof string, object []byte) {
 	// The relay turns a write past the day's cap away on its headers, before the body comes
 	// (relay src/index.ts, its admission ahead of the write), so its 429's Date is the instant
 	// its Retry-After counts from: only a body it takes takes upload time.
+	if !revoking(w.kind) {
+		w.reading = reading
+	}
 	if w.kind == "body" && !w.refused {
 		m.clock.add(m.slow)
 	}
@@ -2094,13 +2126,13 @@ func (m *sim) watch() {
 	m.seen1 = now
 	day := now.UTC().Truncate(24 * time.Hour)
 	// The connector reaches a pace by its reading of the relay's clock where it can begin
-	// one, between watches too (see fakeRelay.dated). So a clock now back within a pace of
-	// one that reading reached is in the pace the connector reached there.
+	// one, between watches too (see fakeRelay.dated), so the clock is now in the pace the
+	// connector reached there.
 	m.relay.mu.Lock()
-	dated := m.relay.dated.Truncate(mailboxPace)
+	dated := m.relay.dated
 	m.relay.mu.Unlock()
-	if now.Before(dated) && !now.Before(dated.Add(-mailboxPace)) && dated.After(m.top) {
-		m.top = dated
+	if c := connectorPace(now, dated); c.After(now.Truncate(mailboxPace)) && c.After(m.top) {
+		m.top = c
 	}
 	if pace := now.Truncate(mailboxPace); !pace.Equal(m.paceAt) {
 		// No hold while there is room (invariant 1).
@@ -2476,8 +2508,9 @@ func (m *sim) currentIn(p *simPhone, man mailbox.Manifest, ok bool) bool {
 // its share and two single copies, the largest in it and the largest guest's, where the connector heard every
 // answer and kept its ledger. A copy in flight across a pace's end is charged, in each
 // pace, the writes of it that land there. A relay clock that steps back across a pace's
-// start stays in the pace it had reached, so a write in the minutes it repeats counts there.
-// A new proof's probe goes alone, as the day's
+// start stays in the pace it had reached, so a write in the minutes it repeats counts there,
+// and so does one the connector's reading of the clock already put in the next pace (see
+// connectorPace). A new proof's probe goes alone, as the day's
 // first copy does, so each probe copy in a pace after its first is charged none, and so is
 // a new proof's on a day the connector had word of: it may follow a copy that went on a
 // reading another computer already spent, the one overdraw the largest copy allows (the
@@ -2521,6 +2554,9 @@ func (m *sim) paced() {
 	for i, w := range m.puts {
 		restarts(i)
 		at := paceAt(w.at)
+		if c := connectorPace(w.at, w.reading); c.After(at) {
+			at = c
+		}
 		reached = at
 		s := stats[at]
 		if s == nil {
@@ -3117,6 +3153,62 @@ func TestMailboxSimulatorRelayStepBackAfterARevocationAnswer(t *testing.T) {
 	if !m.current(g) {
 		t.Errorf("%s's slot doesn't hold the written copy two paces on: %v", g.dev.DeviceID, m.did)
 	}
+}
+
+// While the ledger rebuilds after a start without mailbox.json, no index dates the relay's
+// clock ahead of a round's copies (seed 999360). On a short day the owner's copy and a
+// guest's spend a pace's share and both floors, and the other guest's is held to the next
+// pace. The relay's clock then steps back 3 minutes with no request between, so the round
+// at the next pace's start by the connector's reading (the last Date moved on by the boot
+// clock) sends the held copy in that pace while the relay's clock still reads the one
+// before: its writes count in the pace the connector is in (invariant 4).
+func TestMailboxSimulatorRelayStepBackWhileTheLedgerRebuilds(t *testing.T) {
+	m := newSim(t, 2)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.made++
+	m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	g, h := m.guest(), m.guest()
+	m.write("coach")
+	m.live(5 * time.Minute)
+	m.setRelay("down")
+	m.restart(true, false)
+	now := m.relayNow()
+	pace := now.Truncate(mailboxPace).Add(2 * mailboxPace)
+	m.live(pace.Sub(now))
+	day := m.relayNow().UTC().Truncate(24 * time.Hour)
+	m.relay.mu.Lock()
+	m.relay.writes = m.relay.wrote[day] + 16 // a pace's share of 1 to the day's end
+	m.relay.mu.Unlock()
+	m.setRelay("")
+	m.write("coach")
+	for i := 0; !g.had || h.had; i++ {
+		if i == 30 {
+			t.Fatalf("setup: no round sent one guest's copy and held the other's: %v", m.did)
+		}
+		m.live(time.Minute)
+	}
+	m.note("the relay's clock steps back 3 minutes")
+	m.skew -= 3 * time.Minute
+	m.drifted = m.relayNow()
+	m.mu.Lock()
+	stepped := len(m.puts)
+	m.mu.Unlock()
+	for i := 0; !h.had; i++ {
+		if i == 30 {
+			t.Fatalf("setup: the held guest's copy never went: %v", m.did)
+		}
+		m.live(time.Minute)
+	}
+	m.mu.Lock()
+	round := m.puts[stepped:]
+	m.mu.Unlock()
+	if len(round) == 0 || !connectorPace(round[0].at, round[0].reading).After(round[0].at.Truncate(mailboxPace)) {
+		t.Fatalf("setup: the held copy's round didn't begin in the pace after the relay's clock: %v", m.did)
+	}
+	m.paced()
 }
 
 // A guest's phone takes a new key at the same name just after an early copy, as another
