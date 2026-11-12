@@ -679,3 +679,27 @@ func labelOf(t *testing.T, dir string) string {
 	}
 	return sd.String()
 }
+
+// Doctor warns about a state folder that lacks its label, which the connector's log would
+// otherwise be the only place to show, and says nothing once the connector labeled it.
+func TestDoctorReportsAnUnlabeledStateFolder(t *testing.T) {
+	state, err := os.MkdirTemp("", "ol") // short, for the control socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	doctor := func() []Check {
+		return runDoctor(&Config{}, state, filepath.Join(state, "config.json"), newFence(othersChose))
+	}
+	if c := findCheck(t, doctor(), "label"); c.Status != statusWarn || !strings.Contains(c.Message, state) {
+		t.Errorf("unlabeled: %+v", c)
+	}
+	if err := labelStateDir(state); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range doctor() {
+		if c.ID == "label" {
+			t.Errorf("labeled: %+v", c)
+		}
+	}
+}

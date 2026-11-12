@@ -102,8 +102,7 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 	if err != nil {
 		return err
 	}
-	// Windows reads back a label it set with the auto-inherited flag (AI), which it adds.
-	if had, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION); err == nil && strings.Replace(had.String(), "AI(", "(", 1) == sd.String() {
+	if hasLabel(dir, sd) {
 		return nil
 	}
 	sacl, _, err := sd.SACL()
@@ -111,6 +110,19 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 		return err
 	}
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
+}
+
+// hasLabel says whether dir has the label in sd set on it. Windows reads back a label it
+// set with the auto-inherited flag (AI), which it adds.
+func hasLabel(dir string, sd *windows.SECURITY_DESCRIPTOR) bool {
+	had, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+	return err == nil && strings.Replace(had.String(), "AI(", "(", 1) == sd.String()
+}
+
+// LabeledPrivate says whether dir has the label LabelPrivate gives it.
+func LabeledPrivate(dir string) bool {
+	sd, err := windows.SecurityDescriptorFromString(noReadUp)
+	return err == nil && hasLabel(dir, sd)
 }
 
 // DropPrivilegesForTests disables every privilege this process holds but

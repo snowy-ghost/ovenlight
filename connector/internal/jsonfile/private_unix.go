@@ -20,6 +20,9 @@ func LabelPrivate(string) error { return nil }
 // LabelReadable undoes LabelPrivate for a folder inside a private one, on Windows.
 func LabelReadable(string) error { return nil }
 
+// LabeledPrivate is for Windows, where a folder can lack LabelPrivate's label.
+func LabeledPrivate(string) bool { return true }
+
 // CheckPrivate refuses a file other users can read.
 func CheckPrivate(path string) error {
 	info, err := os.Stat(path)
