@@ -63,25 +63,22 @@ func TestDaemonMakesItsFolderPrivate(t *testing.T) {
 	}
 }
 
-// Another user's folder keeps its mode, and is refused.
+// The connector refuses another user's folder, and leaves its mode as it was. The folder is
+// /, root's, where the test can write nothing: a connector that took it anyway stops at
+// its lock rather than running.
 func TestDaemonLeavesAnotherUsersFolder(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("root owns /tmp")
+		t.Skip("root owns /")
 	}
-	tmp, err := filepath.EvalSymlinks("/tmp") // root's, which every account can write into
+	before, err := os.Stat("/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.Stat(tmp)
-	if err != nil {
-		t.Fatal(err)
+	want := "/ is another user's folder, so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
+	if err := runDaemon("/config.json", "/", devOptions{}, false); err == nil || err.Error() != want {
+		t.Errorf("the connector: %v, want %s", err, want)
 	}
-	ownStateFolder(tmp)
-	if after, err := os.Stat(tmp); err != nil || after.Mode() != before.Mode() {
+	if after, err := os.Stat("/"); err != nil || after.Mode() != before.Mode() {
 		t.Errorf("mode %v, was %v", after.Mode(), before.Mode())
-	}
-	want := tmp + " is another user's folder, so another program could stand in for the connector: make the folder yours alone, or choose another with --state"
-	if err := stateFolderPrivate(tmp); err == nil || err.Error() != want {
-		t.Errorf("%v, want %s", err, want)
 	}
 }
