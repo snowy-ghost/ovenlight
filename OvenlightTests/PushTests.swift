@@ -1857,7 +1857,8 @@ final class PushGrantTests: XCTestCase {
 
     /// A seq the relay answers outside its own rule for one, a whole number from 0 through
     /// 2^53 - 1, is no seq: a 409 with one keeps the seq held, a 200 with one keeps the seq
-    /// that went, and the next PUT goes above it.
+    /// that went, and the next PUT goes above it. The rule's ends are the line: 2^53 and -1
+    /// are none, and 2^53 - 1 is kept.
     func testASeqTheRelayWouldRefuseIsNone() async throws {
         let registration = try registration()
         try await bind(registration)
@@ -1872,6 +1873,22 @@ final class PushGrantTests: XCTestCase {
         registration.forget(Self.guide)
         await settle(registration)
         XCTAssertEqual(puts.dropFirst().map { $0.body["seq"] as? Int }, [2, 2, 3])
+        func answer(_ seq: String) {
+            relay.answer = { request in request.method == "PUT" ? (200, #"{"seq":\#(seq)}"#) : StubRelay.honest(request) }
+        }
+        // Apps new to the phone, since a forgotten one's key waits for its removal to be told.
+        let lamp = WebApp(name: "Lamp", startURL: URL(string: "https://lamp.example.ts.net/")!, discovered: true)
+        let oven = WebApp(name: "Oven", startURL: URL(string: "https://oven.example.ts.net/")!, discovered: true)
+        answer("9007199254740992")
+        try await hearPilotLight(lamp, at: registration)
+        XCTAssertEqual(registration.binding?.seq, 4, "a 200's seq of 2^53 was kept")
+        answer("-1")
+        registration.forget(lamp)
+        await settle(registration)
+        XCTAssertEqual(registration.binding?.seq, 5, "a 200's seq of -1 was kept")
+        answer("9007199254740991")
+        try await hearPilotLight(oven, at: registration)
+        XCTAssertEqual(registration.binding?.seq, 9007199254740991, "a 200's seq of 2^53 - 1 wasn't kept")
     }
 
     /// The grant is HKDF-SHA256 of the app's push key's raw bytes, as the relay and the

@@ -1936,7 +1936,8 @@ class PushTests {
     /**
      * A seq the relay answers outside its own rule for one, a whole number from 0 through
      * 2^53 - 1, is no seq: a 409 with one keeps the seq held, a 200 with one keeps the seq that
-     * went, and the next PUT goes above it.
+     * went, and the next PUT goes above it. The rule's ends are the line: 2^53 and -1 are none,
+     * and 2^53 - 1 is kept.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -1960,6 +1961,23 @@ class PushTests {
         push.forget(guide, apps = listOf(chores))
         runCurrent()
         assertEquals(listOf(2, 2, 3), relay.calls.filter { it.method == "PUT" }.drop(1).map { it.seq })
+        fun answer(seq: String) {
+            relay.answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":$seq}""".toByteArray()) else relay.honest(it) }
+        }
+        answer("9007199254740992")
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals("a 200's seq of 2^53 was kept", 4L, keys.binding().getOrThrow()!!.seq)
+        answer("-1")
+        push.forget(guide, apps = listOf(chores))
+        runCurrent()
+        assertEquals("a 200's seq of -1 was kept", 5L, keys.binding().getOrThrow()!!.seq)
+        answer("9007199254740991")
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals("a 200's seq of 2^53 - 1 wasn't kept", 9007199254740991L, keys.binding().getOrThrow()!!.seq)
     }
 
     /**
