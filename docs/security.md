@@ -46,8 +46,12 @@ accounts can reach an app on `127.0.0.1` directly too, and while an app is down,
 listen on its port and get the requests the connector forwards there, identity headers
 included. One that can change an app's folder, or a tool it runs, can change the code the
 connector runs as you (on Windows, a folder made at a drive root, such as `C:\dev`, is
-one every account can change). So they must belong to people you trust, and any service
-running under an account of its own, such as a database server, must be one you trust.
+one every account can change). An app's folder is only as private as the folders above
+it: `ovenlight new` refuses a link at the folder's name and a folder another account owns
+or can write into, and on Windows such a parent too, but nothing checks a folder you
+publish with `ovenlight publish`, or a folder or parent that changes later. So the
+computer's other accounts must belong to people you trust, and any service running under
+an account of its own, such as a database server, must be one you trust.
 And every device signed in to Tailscale as you, such as a server you keep on or a NAS,
 reaches your apps as you, along with everything on it: its other accounts and its
 containers included. Their other accounts must belong to people you trust too, and run
@@ -776,14 +780,16 @@ policy backups and the control socket. Other accounts on the computer, apart fro
 administrators, can't read them:
 
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the installed
-  service runs the connector with umask 077. The apps it starts inherit it, so the files
-  they create are readable only by your account too, unless an app sets other permissions
-  itself. A connector you start in a terminal, and its apps, keep that terminal's umask.
-  The modes keep out the computer's other accounts, not programs running as you, and the
-  control socket answers any process of yours. So only a coding agent's sandbox can keep
-  its commands from reading the API credential and node keys or using the socket: its
-  policy has to keep them out of the app list's folder and the state directory, where the
-  socket is.
+  service runs the connector with umask 077. Each time the connector starts, it takes any
+  access group or others have off its state directory, and logs
+  `made <dir> yours alone (mode was <mode>)`. The apps the connector starts inherit its
+  umask, so the files they create are readable only by your account too, unless an app
+  sets other permissions itself. A connector you start in a terminal, and its apps, keep
+  that terminal's umask. The modes keep out the computer's other accounts, not programs
+  running as you, and the control socket answers any process of yours. So only a coding
+  agent's sandbox can keep its commands from reading the API credential and node keys or
+  using the socket: its policy has to keep them out of the app list's folder and the
+  state directory, where the socket is.
 - **Windows:** the state folder is in `%LOCALAPPDATA%`, which only you, SYSTEM and the
   Administrators group can open, and what the connector writes there inherits that. A
   state folder the connector makes itself grants only you, and each file it saves
@@ -794,26 +800,35 @@ administrators, can't read them:
   mandatory label that keeps programs below medium integrity from reading what it holds,
   not only from writing to it. Windows' default label stops only the writes, so without
   it a sandboxed program running as you could read the connector's credential and node
-  keys. A sandbox that runs commands as you at medium integrity with a restricted token,
-  as Codex's unelevated one does, can still read the state folder, like your other files.
-  Its `bin` folder keeps the default label, since it holds only the connector's release
-  binaries. A config file you name with `--config` keeps the label of the folder you put
-  it in.
+  keys. `ovenlight doctor` warns when the state folder lacks that label. A sandbox that
+  runs commands as you at medium integrity with a write-restricted token, as Codex's
+  unelevated one does, can still read the state folder, like your other files, and can
+  delete files in it and in `bin`: so it can stop the connector or keep it from starting,
+  but it can't command it or stand in for it. The `bin` folder, which holds only the
+  connector's release binaries, gets Windows' default label, so a program below medium
+  integrity can still find and run `ovenlight.exe`. A config file you name with
+  `--config` keeps the label of the folder you put it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
-  `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system,
-  Windows included, and only you can use it. On macOS and Linux its mode is 600. Windows
-  can't be relied on to check a socket file's access list when a client connects (in
-  testing it didn't), so there the connector asks Windows which process is calling, and
-  refuses any that doesn't run as you, or that runs sandboxed: below medium integrity, in
-  an AppContainer or with a restricted token. Some coding agents' sandboxes on Windows run
-  commands in an AppContainer or with a restricted token, so there the agent runs
-  `ovenlight` commands outside its sandbox, with your approval, as it does for other
-  commands that reach outside your project.
-  Ovenlight's MCP server connects as usual where the agent starts it outside its sandbox,
-  as Claude Code and Codex do. VS Code's agent sandbox, when it's on, starts local MCP
-  servers inside it too, so there Ovenlight's tools are refused. Either turn off
-  `chat.agent.sandbox.mcpServers` (which takes every local MCP server out of the sandbox)
-  or run `ovenlight` in your own terminal.
+  `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system, Windows
+  included, and only you can use it. On macOS and Linux its mode is 600. On Windows,
+  Windows itself checks the socket file's access list and label when a program connects,
+  and the state folder's when one puts a socket there. So another account, a program
+  below medium integrity, one in an AppContainer and one whose restricted token doesn't
+  list your account can neither connect nor put a socket of its own in the connector's
+  place. A restricted token that lists your account gets in, since it can already write
+  to your folder. The connector, and every command that needs it, refuse a state
+  directory another account owns or can write into, where a program could stand in for
+  the connector. On macOS and Linux that check reads the folder's owner and mode bits,
+  not an access control list you add yourself, and a command refuses a widened folder of
+  yours until the connector next starts and narrows it. Some coding agents' sandboxes on
+  Windows run commands in an AppContainer or with a restricted token, so there the agent
+  runs `ovenlight` commands outside its sandbox, with your approval, as it does for other
+  commands that reach outside your project. Ovenlight's MCP server connects as usual
+  where the agent starts it outside its sandbox, as Claude Code and Codex do. VS Code's
+  agent sandbox, when it's on, starts local MCP servers inside it too, so there
+  Ovenlight's tools are refused. Either turn off `chat.agent.sandbox.mcpServers` (which
+  takes every local MCP server out of the sandbox) or run `ovenlight` in your own
+  terminal.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network

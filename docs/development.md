@@ -40,9 +40,9 @@ in `connector/go.mod`.
   Windows), `listen_*.go` (what listens on an app's port, for `doctor`),
   `internal/jsonfile/private_*.go` (files only you can read: mode 0600, or on Windows an
   access list that grants only you; there, saving, reading and removing also wait a moment
-  while another process has the file open), `peer_*.go` (on Windows, refuses control
-  connections from another user) and `supervise_*.go` (the process groups of the apps
-  the connector runs).
+  while another process has the file open), `peer_*.go` (on Windows, names the sandbox a
+  command runs in, so it can say why it won't run there) and `supervise_*.go` (the
+  process groups of the apps the connector runs).
 - **Global flags.** Every command except `version` and `help` takes `--config <file>` and
   `--state <dir>`.
 - **The service.** The launchd agent, systemd unit and scheduled task start
