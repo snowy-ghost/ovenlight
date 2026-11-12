@@ -75,7 +75,7 @@ air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
 # A dry run's Go is in its folder, after the system's, so it stands in for none of their tools.
-if [ -n "$dry" ]; then gobin="$dry/go/bin" PATH="$system:$dry/go/bin"; fi
+if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin"; fi
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
 
 # fetchlive: latest.json, in $tmp/live.json.

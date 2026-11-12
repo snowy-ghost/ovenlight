@@ -1415,19 +1415,19 @@ scenario_tools() {
   rm "$dry/go/bin/go"
   refused "install the official Go package" sign air1 1.1.0
   ln -s "$gotool" "$dry/go/bin/go"
-  # A Developer folder whose xcrun names a clang Apple didn't sign, and passes the rest on.
+  # A Developer folder whose xcrun names as clang Xcode's own app binary, which Apple signed as
+  # an App Store app and not as its own code, and passes the rest on.
   mkdir -p "$dry/xcode/usr/bin"
-  printf '#!/bin/sh\n' > "$dry/xcode/clang"
   printf '#!/bin/sh\nif [ "$*" = "-f clang" ]; then echo %s; else exec /usr/bin/env -u DEVELOPER_DIR /usr/bin/xcrun "$@"; fi\n' \
-    "$dry/xcode/clang" > "$dry/xcode/usr/bin/xcrun"
-  chmod +x "$dry/xcode/clang" "$dry/xcode/usr/bin/xcrun"
+    "$(xcode-select -p)/../MacOS/Xcode" > "$dry/xcode/usr/bin/xcrun"
+  chmod +x "$dry/xcode/usr/bin/xcrun"
   DEVELOPER_DIR="$dry/xcode" refused "aren't both signed by Apple" sign air1 1.1.0
-  grep -qF "(a few minutes)" "$dry/log" && fail "it built with a clang Apple didn't sign"
+  grep -qF "(a few minutes)" "$dry/log" && fail "it built with a clang that isn't Apple's own code"
   [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
   pass "nothing was built or signed"
   # Tools of the same names earlier on PATH, which signing never runs.
   mkdir "$dry/shims"
-  for t in ssh-keygen git go xcrun codesign; do
+  for t in ssh-keygen git go; do
     printf '#!/bin/sh\ntouch "%s/ran-%s"\nexec "%s" "$@"\n' "$dry" "$t" "$(command -v "$t")" > "$dry/shims/$t"
     chmod +x "$dry/shims/$t"
   done
