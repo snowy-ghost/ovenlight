@@ -4904,10 +4904,15 @@ func TestGoneForgetsOnlyTheAddressSentTo(t *testing.T) {
 	}
 }
 
-// A wall clock set back holds the mailbox back no longer: a pause the relay asked for,
-// and the backstop, move back as far.
+// A wall clock set back holds the mailbox back no longer: a pause the relay asked for is
+// in the relay's time, and the backstop on the boot clock, which the set back moves
+// neither of.
 func TestMailboxClockSetBack(t *testing.T) {
 	s := newScene(t, "")
+	booted := s.clock.now().Add(-s.clock.sinceBoot())
+	s.relay.mu.Lock()
+	s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // which the set back doesn't move
+	s.relay.mu.Unlock()
 	s.phone("coach", ownerID, "Alex", "a1", true)
 	s.round(0)
 	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
@@ -4921,7 +4926,7 @@ func TestMailboxClockSetBack(t *testing.T) {
 	s.round(mailboxAfterWrite)
 	s.refuseFor(nil)
 	from := indexes()
-	s.clock.add(-time.Hour)
+	s.clock.step(-time.Hour)
 	s.live(mailboxRetry)
 	// The paused round once its minute is out, not an hour, and the next, which takes the
 	// old body off.
@@ -4929,10 +4934,162 @@ func TestMailboxClockSetBack(t *testing.T) {
 		t.Errorf("rounds in the retry wait after the clock went back an hour, a minute's pause pending: %d", got)
 	}
 	from = indexes()
-	s.clock.add(-24 * time.Hour)
+	s.clock.step(-24 * time.Hour)
 	s.live(mailboxBackstop)
 	if got := indexes() - from; got != 1 {
 		t.Errorf("rounds in the backstop after the clock went back a day: %d", got)
+	}
+}
+
+// Each wait the mailbox measures is on the boot clock, and the relay's pause in the
+// relay's time: a wall clock set back or forward during one moves it neither way. Each
+// case begins its wait and returns what counts its end, and when on the boot clock that is.
+func TestMailboxWaitsAcrossAClockJump(t *testing.T) {
+	copies := func(s *scene, p *phone) func() int { return func() int { return s.putsTo(slotOf(t, p.device)) } }
+	indexes := func(s *scene) func() int { return func() int { return len(s.relay.calls("/v1/box/index")) } }
+	refuseCopy := func(s *scene, owner *phone, e *push.Error) {
+		s.refusePut(func(name string, _ []byte) *push.Error {
+			if name == slotOf(t, owner.device) {
+				return e
+			}
+			return nil
+		})
+	}
+	for _, c := range []struct {
+		name  string
+		begin func(s *scene, owner *phone) (count func() int, until time.Duration)
+	}{
+		{"the quiet minute after a write", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.round(5 * time.Minute) // within the pace of its last copy, which wasn't early
+			s.write("coach")
+			return copies(s, owner), s.clock.sinceBoot() + mailboxAfterWrite
+		}},
+		{"a failed copy's retry", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.refusePut(func(name string, _ []byte) *push.Error { // its body, so its manifest doesn't go
+				if strings.HasPrefix(name, push.BoxBody+"/") {
+					return &push.Error{Status: http.StatusServiceUnavailable}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.refusePut(nil)
+			return copies(s, owner), s.clock.sinceBoot() + mailboxRetry
+		}},
+		{"a refused copy's wait for a change", func(s *scene, owner *phone) (func() int, time.Duration) {
+			refuseCopy(s, owner, &push.Error{Status: http.StatusBadRequest})
+			s.write("coach")
+			s.round(mailboxPace)
+			refuseCopy(s, owner, nil)
+			return copies(s, owner), s.clock.sinceBoot() + mailboxRefresh
+		}},
+		{"the wait after a round left something undone", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/box/index" {
+					return &push.Error{Status: http.StatusServiceUnavailable}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.refuseFor(nil)
+			s.write("coach") // no poke, so it waits
+			return indexes(s), s.clock.sinceBoot() + mailboxRetry
+		}},
+		{"the relay's pause", func(s *scene, owner *phone) (func() int, time.Duration) {
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/box/index" {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 5 * time.Minute}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.refuseFor(nil)
+			return copies(s, owner), s.clock.sinceBoot() + 5*time.Minute
+		}},
+		{"the index's backstop", func(s *scene, owner *phone) (func() int, time.Duration) {
+			return indexes(s), s.clock.sinceBoot() + mailboxBackstop
+		}},
+		{"a phone's third wake in the hour", func(s *scene, owner *phone) (func() int, time.Duration) {
+			first := s.clock.sinceBoot()
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(time.Second)
+			s.write("coach")
+			s.round(mailboxPace) // its second wake this hour
+			from := s.requests()
+			s.remove(sam)
+			s.round(time.Second)
+			if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved || len(s.wakesOf(tablet, from)) != 0 {
+				t.Fatalf("setup: the tablet's slot holds %q, with wakes %q", got, s.wakesOf(tablet, from))
+			}
+			return func() int { return len(s.wakesOf(tablet, from)) }, first + time.Second + time.Hour
+		}},
+	} {
+		for _, jump := range []time.Duration{-2 * time.Hour, 2 * time.Hour} {
+			t.Run(fmt.Sprintf("%s, the clock set %v", c.name, jump), func(t *testing.T) {
+				s := newScene(t, keepWarmEveryone)
+				booted := s.clock.now().Add(-s.clock.sinceBoot())
+				s.relay.mu.Lock()
+				s.relay.date = func() time.Time { return booted.Add(s.clock.sinceBoot()) } // which the jump doesn't move
+				s.relay.mu.Unlock()
+				owner := s.phone("coach", ownerID, "Alex", "a1", true)
+				s.round(0)
+				count, until := c.begin(s, owner)
+				from := count()
+				s.clock.step(jump)
+				step := max(10*time.Second, (until-s.clock.sinceBoot())/60)
+				for s.clock.sinceBoot()+step < until {
+					s.tick(step)
+				}
+				if got := count() - from; got != 0 {
+					t.Fatalf("%d before its end, %v on, the clock set %v", got, step, jump)
+				}
+				for s.clock.sinceBoot() < until+step {
+					s.tick(step)
+				}
+				if count() == from {
+					t.Errorf("none by %v past its end, the clock set %v", step, jump)
+				}
+			})
+		}
+	}
+}
+
+// With an app that hangs, each round builds one job, the one built longest ago, and the
+// build order is on the boot clock: one built after the computer's clock was set back
+// goes after one built before it.
+func TestMailboxBuildOrderAcrossAClockSetBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.quick()
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	a := s.apps["coach"]
+	hang := make(chan struct{})
+	a.mu.Lock()
+	a.hang = hang
+	a.mu.Unlock()
+	s.clock.step(-2 * time.Hour)
+	built := map[string]bool{}
+	for range 2 {
+		s.d.pilot.pokeMailboxSoon("coach") // as a write does, which the hung app can't answer
+		a.mu.Lock()
+		from := len(a.asked)
+		a.mu.Unlock()
+		s.round(mailboxPace)
+		a.mu.Lock()
+		for _, req := range a.asked[from:] {
+			user, _, _ := strings.Cut(req, " ")
+			built[user] = true
+		}
+		a.mu.Unlock()
+	}
+	close(hang)
+	if len(built) != 2 {
+		t.Errorf("two rounds with coach hung, the clock set back 2h, built for %v", slices.Sorted(maps.Keys(built)))
 	}
 }
 
@@ -5080,7 +5237,7 @@ func TestMailboxLostSeqThenClockBack(t *testing.T) {
 			if s.putsTo(slotOf(t, tablet.device)) == puts {
 				t.Fatalf("%s didn't go", lost)
 			}
-			s.clock.add(-10 * time.Minute)
+			s.clock.step(-10 * time.Minute)
 			puts = s.putsTo(slotOf(t, tablet.device))
 			s.remove(gone)
 			s.live(5 * time.Minute)
@@ -5437,12 +5594,12 @@ func TestMailboxRebuildClearingDropGoesTheNextRound(t *testing.T) {
 	s.refuseFor(nil)
 	s.refusePut(nil)
 	indexes, puts := len(s.relay.calls("/v1/box/index")), s.putsTo(slot)
-	var cleared time.Time // as the round whose index ends the rebuild began
+	var cleared time.Duration // as the round whose index ends the rebuild began, on the boot clock
 	for i := 0; len(s.relay.calls("/v1/box/index")) == indexes; i++ {
 		if i == 6 { // the round after a refused index waits mailboxRetry
 			t.Fatal("setup: no index once the relay answered it again")
 		}
-		cleared = s.clock.now()
+		cleared = s.clock.sinceBoot()
 		s.tick(time.Minute)
 	}
 	if s.d.pilot.box.ledger.Read().Rebuilding != nil || s.relay.object(slot) != nil || s.putsTo(slot) != puts {
@@ -5453,7 +5610,7 @@ func TestMailboxRebuildClearingDropGoesTheNextRound(t *testing.T) {
 	box.mu.Lock()
 	built := box.built[slotOf(t, a1.device)]
 	box.mu.Unlock()
-	if built.at.Before(cleared) {
+	if built.at < cleared {
 		t.Errorf("the round whose index ended the rebuild left the first phone's build at %v, before the round began at %v", built.at, cleared)
 	}
 	s.tick(time.Minute)
@@ -6917,7 +7074,7 @@ func TestMailboxClockSetBackEdit(t *testing.T) {
 	s.round(0)
 	s.write("coach")
 	s.round(mailboxPace) // the phone's second wake this hour
-	s.clock.add(-time.Hour)
+	s.clock.step(-time.Hour)
 	s.write("coach")
 	s.live(2 * time.Minute)
 	if !s.current(owner) {
@@ -8712,7 +8869,7 @@ func TestMailboxBusyFirstCopyCountsAgainstItsPace(t *testing.T) {
 	if b != 2 {
 		t.Fatalf("setup: %d copies came back busy, want 2", b)
 	}
-	if at := s.clock.now().Add(mailboxPace - time.Minute); s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", at, s.d.pilot.relayTime(at), s.clock.sinceBoot()+mailboxPace-time.Minute) {
+	if at := s.clock.now().Add(mailboxPace - time.Minute); s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", s.d.pilot.relayTime(at), s.clock.sinceBoot()+mailboxPace-time.Minute) {
 		t.Error("after two busy copies within a pace, the phone's pace lets a third go before it ends")
 	}
 }
@@ -9419,8 +9576,8 @@ func TestMailboxPaceCountsFromTheLanding(t *testing.T) {
 }
 
 // An early copy that lands after the wall clock was set back during its round keeps its
-// pace from the landing: past a pace back, finish would otherwise count it as not sent,
-// and a little back, the next round's setBack would move it back a second time.
+// pace from the landing, on the boot clock, which the set back moves neither past a pace
+// back, where finish would count the copy as not sent, nor a little back.
 func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 	for _, back := range []time.Duration{20 * time.Minute, 2 * time.Minute} {
 		t.Run(back.String(), func(t *testing.T) {
@@ -9609,8 +9766,8 @@ func TestMailboxBudgetHoldAfterAClockSetBack(t *testing.T) {
 }
 
 // A guest's copy held to the relay's next pace for the budget, in a round whose bodies
-// upload as the wall clock is set back, is held from after the jump: the next round's
-// setBack moves it back no further, so it isn't built until that pace.
+// upload as the wall clock is set back, is held in the relay's time, which the set back
+// doesn't move, so it isn't built until that pace.
 func TestMailboxABudgetHoldAcrossAClockSetBackWaitsForTheRelaysPace(t *testing.T) {
 	s, _, guests, _ := shortDay(t, 60, "Sam", "Kim")
 	var back atomic.Int64 // the relay's clock stays put
@@ -11343,7 +11500,7 @@ func TestMailboxIndexSeqOutlastsAClockAhead(t *testing.T) {
 		return nil
 	})
 	indexes := len(s.relay.calls("/v1/box/index"))
-	s.round(10 * time.Second) // the backstop's index goes, and the refresh doesn't land
+	s.round(mailboxBackstop) // the backstop's index goes, and the refresh doesn't land
 	if len(s.relay.calls("/v1/box/index")) == indexes {
 		t.Fatal("no index went while the clock ran ahead")
 	}

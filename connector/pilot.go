@@ -480,7 +480,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code, copyOnly, revocations := p.box.held(p.now(), proof); !until.IsZero() {
+	now := p.now()
+	if until, code, copyOnly, revocations := p.box.held(now, p.relayTime(now), proof); !until.IsZero() {
 		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld = &until, code, copyOnly, revocations
 	}
 	seen := map[string]bool{}

@@ -182,7 +182,7 @@ type sim struct {
 	landed       bool                 // whether a copy or starter landed in it
 	first        *simSlot             // a slot stale and free to take a copy as the pace began
 	lasts        map[string]simLast   // by slot, its last landing of any kind since the ledger started over
-	tried        map[string]time.Time // by device, its last copy tried since the connector started, as its pace stamps it (see put)
+	tried        map[string]time.Time // by device, its last copy tried since the connector started, on the computer's clock as send ranks it (see put and stepBack)
 	prevGuest    *simLast             // the last guest's copy that landed, with its slot's landing before it
 	firstAt      time.Time            // its since then
 }
@@ -192,7 +192,7 @@ type sim struct {
 // went on the room kept for revocations.
 type simPut struct {
 	at                    time.Time
-	clock                 time.Time     // the computer's clock as it went, which the connector's waits run by
+	clock                 time.Time     // the computer's clock as it went
 	back                  time.Duration // how far the clock had been set back in all as it went (see sim.back)
 	slot, who, kind, mode string
 	guest                 bool
@@ -302,6 +302,20 @@ type simAgain struct {
 	step int
 }
 
+// stepBack sets the computer's clock back. The connector's waits and paces are on the
+// boot clock, which that doesn't move, and send ranks a try by how long ago the boot
+// clock says it went, on the computer's clock as it reads then (see ordered): each try's
+// stamp goes back with it.
+func (m *sim) stepBack(back time.Duration) {
+	m.mu.Lock()
+	m.back += back
+	m.mu.Unlock()
+	for dev, at := range m.tried {
+		m.tried[dev] = at.Add(-back)
+	}
+	m.clock.step(-back)
+}
+
 func (m *sim) step() {
 	m.steps++
 	m.startAgain()
@@ -343,16 +357,7 @@ func (m *sim) step() {
 			m.clock.add(time.Duration(1+m.rng.IntN(8)) * time.Hour)
 		} else {
 			m.note("clock set back")
-			back := time.Duration(1+m.rng.IntN(10)) * time.Minute
-			m.mu.Lock()
-			m.back += back
-			m.mu.Unlock()
-			// The connector's waits run by its clock, clamped to now, so a dropped record's
-			// retry is owed mailboxRetry from here.
-			for slot := range m.dropped {
-				m.dropped[slot] = 0
-			}
-			m.clock.step(-back)
+			m.stepBack(time.Duration(1+m.rng.IntN(10)) * time.Minute)
 		}
 		m.live(time.Minute)
 	case k == 17:
@@ -1003,7 +1008,7 @@ func (m *sim) remove() {
 	rec := m.d.pilot.box.ledger.Read()
 	for _, q := range m.phones {
 		// A slot whose removal failed waits out its retry (see revoke).
-		if q.person != p.person || !q.had || m.d.pilot.box.waiting(slotOf(m.t, q.device), mailbox.KindRemoved, "coach", m.clock.now()) {
+		if q.person != p.person || !q.had || m.d.pilot.box.waiting(slotOf(m.t, q.device), mailbox.KindRemoved, "coach", m.clock.sinceBoot()) {
 			continue
 		}
 		if man, ok := m.open(q); !ok || man.Kind != mailbox.KindRemoved {
@@ -1017,10 +1022,10 @@ func (m *sim) remove() {
 // askedBefore is how many wakes the connector asked for the address in the hour before
 // the last round: at two, it holds a third back (see wake).
 func (m *sim) askedBefore(to push.Address) int {
-	box, now := m.d.pilot.box, m.clock.now()
+	box, now := m.d.pilot.box, m.clock.sinceBoot()
 	box.mu.Lock()
 	defer box.mu.Unlock()
-	return len(slices.DeleteFunc(slices.Clone(box.asked[to.ID()]), func(at time.Time) bool { return !at.Before(now) || now.Sub(at) >= time.Hour }))
+	return len(slices.DeleteFunc(slices.Clone(box.asked[to.ID()]), func(at time.Duration) bool { return at >= now || now-at >= time.Hour }))
 }
 
 func (m *sim) move() {
@@ -1332,12 +1337,6 @@ func (m *sim) live(d time.Duration) {
 			n.copies.Flush()
 		}
 		poked, indexes, was := len(m.d.pilot.box.poke) > 0, m.indexes(), m.clock.now()
-		// The round's setBack takes each copy's stamp after its now as now (see ordered).
-		for dev, at := range m.tried {
-			if now := was.Add(time.Minute); at.After(now) {
-				m.tried[dev] = now
-			}
-		}
 		m.relay.mu.Lock()
 		m.fresh = true
 		m.relay.mu.Unlock()
@@ -1494,10 +1493,10 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
-	// A copy's manifest is a try its phone's pace stamps on the computer's clock (its tried)
-	// as it lands, goes unanswered, or is answered busy or over quota, though not refused for
-	// the day's cap or stale (boxRound's pace and charge, the round's answeredAt): send orders
-	// by it a slot the relay holds nothing at (see ordered).
+	// A copy's manifest is a try its phone's pace stamps on the boot clock (its copied) as
+	// it lands, goes unanswered, or is answered busy or over quota, though not refused for
+	// the day's cap or stale (boxRound's pace and charge): send orders by it a slot the relay
+	// holds nothing at (see ordered).
 	if strings.HasPrefix(name, push.BoxManifest+"/") && w.kind == mailbox.KindCopy {
 		m.relay.mu.Lock()
 		_, w.held = m.relay.box[name]
@@ -2241,9 +2240,9 @@ func (m *sim) watch() {
 			m.dawn = day
 		}
 	}
-	box, wall := m.d.pilot.box, m.clock.now()
+	box, boot, relayNow := m.d.pilot.box, m.clock.sinceBoot(), m.d.pilot.relayTime(m.clock.now())
 	box.mu.Lock()
-	clean := m.mode == "" && len(m.failing) == 0 && !jumped && !box.hold.After(wall)
+	clean := m.mode == "" && len(m.failing) == 0 && !jumped && !box.hold.After(relayNow)
 	box.mu.Unlock()
 	clean = clean && !m.indexAhead()
 	regs := m.d.pilot.reg.All()
@@ -2253,7 +2252,7 @@ func (m *sim) watch() {
 		s := m.slots[key]
 		free := clean && p.gone < 0 && m.named(p) && !m.keepsNone(p) && m.refused != p.name && holdsKey(regs, p) && !m.removedBack(p, regs)
 		for _, k := range []string{"coach " + m.personOf(p), key} {
-			free = free && !box.waiting(k, box.waits[k].kind, "coach", wall) // whatever failed there
+			free = free && !box.waiting(k, box.waits[k].kind, "coach", boot) // whatever failed there
 		}
 		if !free || m.current(p) {
 			s.since = time.Time{}
@@ -2434,7 +2433,7 @@ func (m *sim) converge(ran time.Duration) {
 // order and never by a clock, and weighs only an earlier landing the connector learned
 // since the ledger started over, with no clock set back between the two. One the relay
 // held nothing at goes by its phone's last copy tried since the connector started, as its
-// pace stamped it and setBack left it (see put and live), none the longest wait (the
+// pace stamped it, as send ranks it (see put and stepBack), none the longest wait (the
 // redesign doc's rule 6). It weighs only guests' phones the simulator follows.
 func (m *sim) ordered(w simPut, now time.Time) {
 	last, ok := m.lasts[w.slot]
@@ -2806,10 +2805,7 @@ func TestMailboxSimulatorOffAfterClockSetBack(t *testing.T) {
 		t.Fatalf("setup: the guest's phone holds %q's copy, want %q's: %v", h.person, m.personOf(g), m.did)
 	}
 	m.note("clock set back")
-	m.mu.Lock()
-	m.back += 10 * time.Minute
-	m.mu.Unlock()
-	m.clock.step(-10 * time.Minute)
+	m.stepBack(10 * time.Minute)
 	m.setKeepWarm(keepWarmOff)
 	m.live(mailboxRetry)
 	if kind, off := m.holdsOff(g); !off {
@@ -2848,10 +2844,7 @@ func TestMailboxSimulatorMoveAfterClockSetBack(t *testing.T) {
 				t.Fatalf("setup: the guest's phone holds %q's copy, want %q's: %v", was, m.personOf(g), m.did)
 			}
 			m.note("clock set back")
-			m.mu.Lock()
-			m.back += 5 * time.Minute
-			m.mu.Unlock()
-			m.clock.step(-5 * time.Minute)
+			m.stepBack(5 * time.Minute)
 			move := func(ref guestRef) {
 				t.Helper()
 				res, err := m.d.moveDevice(g.dev.DeviceID, ref)
