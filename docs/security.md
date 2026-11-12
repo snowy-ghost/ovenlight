@@ -1270,9 +1270,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - Ovenlight builds Tailscale without its peer API server. Through it, a device of the same
   user, which an invite's sender can arrange, could ask the phone to look up names on the
   phone's own networks: its router, Private DNS or a company's DNS.
-- Node state and the membership list are excluded from backups, so node keys never come
-  back on another phone. On Android, nothing of Ovenlight's is backed up or moved to a new
-  phone.
+- On iPhone, everything Ovenlight keeps but its preferences is excluded from backups,
+  iCloud's and a computer's alike: node keys, the app list, each app's web data, copies
+  and the mailbox. So node keys don't come back on another phone, and an iPhone restored
+  from a backup starts with no apps. The preferences that are backed up hold settings,
+  this phone's node name, the owner's tailnet suffix and the host names of the computers
+  it uses Pilot Light with. Apple calls its exclusion guidance to the system, not a
+  guarantee. On Android, nothing of Ovenlight's is backed up or moved to a new phone.
 
 ### On Android
 
