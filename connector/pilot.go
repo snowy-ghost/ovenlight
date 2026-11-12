@@ -1515,7 +1515,8 @@ func (p *pilot) relayNowLocked(now time.Time) (time.Time, bool) {
 	return c.date.Add(max(since, 0)), true
 }
 
-// bootNow is the time since boot, 0 where there's none.
+// bootNow is the time since boot, 0 where there's none: no release's platform (see
+// sinceBoot), so only a test's.
 func (w *wakeWatch) bootNow() time.Duration {
 	if w.boot == nil {
 		return 0

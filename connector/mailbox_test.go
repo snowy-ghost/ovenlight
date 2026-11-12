@@ -761,8 +761,10 @@ func (s *scene) tick(step time.Duration) bool {
 // nextRound is when the loop finds a round due next, looked for from now to just past the
 // backstop without running one, or zero for none.
 func (d *daemon) nextRound(now time.Time) time.Time {
+	boot := d.pilot.wake.bootNow()
+	plan := func(at time.Time) *boxRound { return d.mailboxPlan(at, boot+at.Sub(now)) }
 	for at := now; at.Before(now.Add(mailboxBackstop + time.Minute)); at = at.Add(10 * time.Second) {
-		if d.mailboxPlan(at) == nil {
+		if plan(at) == nil {
 			continue
 		}
 		// To the nanosecond, as rounds are due on the stamps they wait out.
@@ -772,7 +774,7 @@ func (d *daemon) nextRound(now time.Time) time.Time {
 		}
 		for at.Sub(lo) > 1 {
 			mid := lo.Add(at.Sub(lo) / 2)
-			if d.mailboxPlan(mid) != nil {
+			if plan(mid) != nil {
 				at = mid
 			} else {
 				lo = mid
@@ -2606,7 +2608,7 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			if large {
 				box := s.d.pilot.box
-				box.paced["coach "+ownerID.DeviceID] = pace{stamp: stamp{s.clock.now(), box.gen}} // the owner's copy stays within its pace
+				box.paced["coach "+ownerID.DeviceID] = pace{at: s.clock.sinceBoot(), gen: box.gen} // the owner's copy stays within its pace
 			}
 			s.round(mailboxPace - time.Minute) // Annie's copy, a pace after Eugene's, can't be built or is too large
 			if man := s.manifest(phone); man.Kind != mailbox.KindOff || large != s.d.pilot.box.tooLargeApps()["coach"] {
@@ -7565,7 +7567,7 @@ func TestStarterThatFindsTheOwnerNoCopyBeforeTheOwnersJobBuiltOneLeavesTheOwner(
 	s.live(time.Hour)
 	a, n := s.apps["coach"], s.d.nodes["coach"]
 	s.write("coach")
-	r := s.d.mailboxPlan(s.clock.now())
+	r := s.d.mailboxPlan(s.clock.now(), s.clock.sinceBoot())
 	var o *job
 	if r != nil {
 		o = r.jobs["coach"][slices.IndexFunc(r.jobs["coach"], func(j *job) bool { return j.inv == nil && j.userID == ownerID.Login })]
@@ -7610,7 +7612,7 @@ func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltOneLeavesTheOwner(t
 	s.live(time.Hour)
 	a, n := s.apps["coach"], s.d.nodes["coach"]
 	s.write("coach")
-	r := s.d.mailboxPlan(s.clock.now())
+	r := s.d.mailboxPlan(s.clock.now(), s.clock.sinceBoot())
 	var o *job
 	if r != nil {
 		o = r.jobs["coach"][slices.IndexFunc(r.jobs["coach"], func(j *job) bool { return j.inv == nil && j.userID == ownerID.Login })]
@@ -8710,7 +8712,7 @@ func TestMailboxBusyFirstCopyCountsAgainstItsPace(t *testing.T) {
 	if b != 2 {
 		t.Fatalf("setup: %d copies came back busy, want 2", b)
 	}
-	if at := s.clock.now().Add(mailboxPace - time.Minute); s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", at, s.d.pilot.relayTime(at)) {
+	if at := s.clock.now().Add(mailboxPace - time.Minute); s.d.pilot.box.mayCopy("coach "+ownerID.DeviceID, "coach", at, s.d.pilot.relayTime(at), s.clock.sinceBoot()+mailboxPace-time.Minute) {
 		t.Error("after two busy copies within a pace, the phone's pace lets a third go before it ends")
 	}
 }
@@ -9089,71 +9091,11 @@ func TestMailboxBudgetHoldsACopyUntilTheNextPace(t *testing.T) {
 	}
 }
 
-// A copy the budget held whose build at its release sends nothing counts against the pace
-// as any build that ended does, and the early copy before the hold keeps its mark: the
-// next write's copy waits a pace from that build, so no third copy goes within the pace of
-// the first. The wall clock runs a pace ahead as the copy is held, so it's held within the
-// early copy's pace, and the relay's clock stays put.
-func TestMailboxReleasedHoldThatSendsNothingCountsAgainstThePace(t *testing.T) {
-	s, owner, _, _ := shortDay(t, 300)
-	var back atomic.Int64 // the relay's clock stays put
-	s.relay.mu.Lock()
-	s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
-	s.relay.mu.Unlock()
-	s.clock.add(paceOf(s.clock.now()).Add(2*mailboxPace + time.Minute).Sub(s.clock.now()))
-	key := "coach " + ownerID.DeviceID
-	s.write("coach")
-	s.round(mailboxAfterWrite) // a copy two minutes into the relay's pace
-	first := s.clock.now()
-	s.write("coach")
-	s.round(mailboxAfterWrite) // an early one
-	if p := s.d.pilot.box.paced[key]; !p.copied.Equal(s.clock.now()) || !p.early || !s.current(owner) {
-		t.Fatalf("setup: the second copy didn't go early: %+v", p)
-	}
-	back.Store(int64(-mailboxPace))
-	s.clock.step(mailboxPace)
-	s.write("coach")
-	s.round(mailboxAfterWrite)
-	until := s.d.pilot.box.paced[key].until
-	if s.current(owner) || until.IsZero() || !until.Before(first.Add(mailboxPace)) {
-		t.Fatalf("setup: the third copy went %v, or was held until %v, not within the first's pace", s.current(owner), until)
-	}
-	back.Store(0)
-	s.clock.step(-mailboxPace)
-	a := s.apps["coach"]
-	a.mu.Lock()
-	a.private = "Alex" // so the release's build finds no copy, and sends none
-	a.mu.Unlock()
-	relay := func() time.Time { return s.d.pilot.relayTime(s.clock.now()) }
-	for relay().Before(until) {
-		s.tick(min(10*time.Second, until.Sub(relay())))
-	}
-	released := s.clock.now()
-	if got := s.manifest(owner); got.Kind != mailbox.KindOff {
-		t.Fatalf("setup: the release's build found a copy: %+v", got)
-	}
-	a.mu.Lock()
-	a.private = ""
-	a.mu.Unlock()
-	s.send("coach", ownerID, http.MethodGet, "/", "")
-	s.write("coach")
-	for s.clock.now().Before(released.Add(mailboxPace - 10*time.Second)) {
-		s.tick(10 * time.Second)
-		if got := s.manifest(owner); got.Kind == mailbox.KindCopy {
-			t.Fatalf("a third copy %v after the first, %v after the release's build that sent none", s.clock.now().Sub(first), s.clock.now().Sub(released))
-		}
-	}
-	s.live(2 * time.Minute)
-	if got := s.manifest(owner); got.Kind != mailbox.KindCopy || !s.current(owner) {
-		t.Errorf("no copy a pace after the release's build that sent none: %+v", got)
-	}
-}
-
 // A copy the budget held after a copy that wasn't early, whose build at its release sends
 // nothing, holds the next write's copy for the quiet minute any such build does, no less
 // and no more: the hold gave the last copy no early mark, and the release keeps no hold.
-// So too when the wall clock goes back to that copy before the release's round, which
-// then takes the copy as its own (see setBack), while the relay's clock stays.
+// So too when the wall clock goes back to that copy before the release's round, while the
+// relay's clock stays: the pace, on the boot clock, doesn't move.
 func TestMailboxReleasedHoldThatSendsNothingAfterACopyNotEarly(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		t.Run(fmt.Sprintf("set back %v", back), func(t *testing.T) {
@@ -9166,7 +9108,7 @@ func TestMailboxReleasedHoldThatSendsNothingAfterACopyNotEarly(t *testing.T) {
 			key := "coach " + ownerID.DeviceID
 			s.write("coach")
 			s.round(mailboxAfterWrite) // a copy two minutes into the relay's pace, not early
-			if p := s.d.pilot.box.paced[key]; !p.copied.Equal(s.clock.now()) || p.early || !s.current(owner) {
+			if p := s.d.pilot.box.paced[key]; p.copied != s.clock.sinceBoot() || p.early || !s.current(owner) {
 				t.Fatalf("setup: the first copy didn't go, or went early: %+v", p)
 			}
 			s.write("coach")
@@ -9181,7 +9123,7 @@ func TestMailboxReleasedHoldThatSendsNothingAfterACopyNotEarly(t *testing.T) {
 			a.mu.Unlock()
 			s.clock.add(held.until.Sub(s.d.pilot.relayTime(s.clock.now())) + time.Second) // no round till the release's
 			if back {
-				d := s.clock.now().Sub(held.at) + mailboxAfterWrite
+				d := s.clock.sinceBoot() - held.at + mailboxAfterWrite
 				ahead.Store(int64(d))
 				s.clock.step(-d)
 			}
@@ -9203,6 +9145,64 @@ func TestMailboxReleasedHoldThatSendsNothingAfterACopyNotEarly(t *testing.T) {
 				t.Errorf("the write's copy after the release's build that sent none went %v, %v after the write", went(), after)
 			}
 		})
+	}
+}
+
+// A copy the relay answered busy a pace after an early one counts as one that went, not
+// early (see charge), so a build after it that sends nothing counts against the pace like
+// any build: the next write's copy waits the quiet minute, no less. Kept, the early mark
+// would keep the pace from the build before the busy copy, a pace old, and the write's
+// copy would go at once (check-26's old charge).
+func TestMailboxBuildThatSendsNothingAfterABusyCopyCountsAgainstThePace(t *testing.T) {
+	s := newScene(t, "")
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	key := "coach " + ownerID.DeviceID
+	s.clock.add(mailboxPace)
+	s.write("coach")
+	s.round(mailboxAfterWrite) // a copy, not early
+	s.write("coach")
+	s.round(mailboxAfterWrite) // an early copy, within a pace of the last
+	if p := s.d.pilot.box.paced[key]; !p.early || !s.current(owner) {
+		t.Fatalf("setup: the last copy isn't an early one: %+v", p)
+	}
+	s.clock.add(mailboxPace)
+	busy := true
+	s.relay.mu.Lock()
+	s.relay.refuseAdmitted = func(name string) *push.Error { // under the relay's mu
+		if name != slot || !busy {
+			return nil
+		}
+		busy = false
+		return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // a pace after the early copy, answered busy
+	if p := s.d.pilot.box.paced[key]; p.copied != s.clock.sinceBoot() || s.current(owner) {
+		t.Fatalf("setup: the copy wasn't charged as busy: %+v", p)
+	}
+	a := s.apps["coach"]
+	a.mu.Lock()
+	a.private = "Alex" // so the retry's build finds no copy, and sends none
+	a.mu.Unlock()
+	s.live(mailboxRetry + time.Minute)
+	if got := s.manifest(owner); got.Kind != mailbox.KindOff {
+		t.Fatalf("setup: the retry's build found a copy: %+v", got)
+	}
+	a.mu.Lock()
+	a.private = ""
+	a.mu.Unlock()
+	s.send("coach", ownerID, http.MethodGet, "/", "")
+	s.write("coach")
+	wrote := s.clock.now()
+	went := func() bool { return s.manifest(owner).Kind == mailbox.KindCopy && s.current(owner) }
+	for !went() && s.clock.now().Before(wrote.Add(mailboxAfterWrite+time.Minute)) {
+		s.tick(10 * time.Second)
+	}
+	if after := s.clock.now().Sub(wrote); !went() || after < mailboxAfterWrite {
+		t.Errorf("the write's copy after a busy copy and a build that sent none went %v, %v after the write", went(), after)
 	}
 }
 
@@ -9460,6 +9460,112 @@ func TestMailboxPaceAfterASetBackMidRound(t *testing.T) {
 				t.Error("no copy a pace after the last one's landing")
 			}
 		})
+	}
+}
+
+// An owner's copy that went early, within a pace of the one before, waits a pace of real
+// time for the next, whichever way the wall clock or the relay's is set in its wait: a
+// device's pace is on the boot clock, which neither moves (seed 1002167). Measured on the
+// wall clock, a set back added the jump to the wait and a set forward took it off, a whole
+// pace freeing the device for a copy the budget then held within the early one's pace;
+// in the relay's time, its drift did the same (seed 999573).
+func TestMailboxEarlyCopysPaceAcrossAClockJump(t *testing.T) {
+	for _, relay := range []bool{false, true} {
+		for _, jump := range []time.Duration{0, -4 * time.Minute, 4 * time.Minute, mailboxPace} {
+			set := "the clock"
+			if relay {
+				set = "the relay's clock"
+			}
+			t.Run(fmt.Sprintf("%s %v", set, jump), func(t *testing.T) {
+				s := newScene(t, "")
+				var back atomic.Int64 // the relay's clock: the wall clock's, plus back
+				s.relay.mu.Lock()
+				s.relay.date = func() time.Time { return s.clock.now().Add(time.Duration(back.Load())) }
+				s.relay.mu.Unlock()
+				owner := s.phone("coach", ownerID, "Alex", "a1", true)
+				s.addApp("zeta") // whose copy brings the relay's clock as it's set
+				s.phone("zeta", ownerID, "Alex", "c1", true)
+				s.round(0)
+				slot := slotOf(t, owner.device)
+				s.clock.add(mailboxPace)
+				s.write("coach")
+				s.round(mailboxAfterWrite) // a copy, not early
+				s.write("coach")
+				s.round(mailboxAfterWrite) // an early copy, within a pace of the last
+				early, from := s.clock.sinceBoot(), s.requests()
+				if p := s.d.pilot.box.paced["coach "+ownerID.DeviceID]; !p.early || p.at != p.copied {
+					t.Fatalf("setup: the last copy isn't an early one that landed: %+v", p)
+				}
+				copies := func() int {
+					return len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot }))
+				}
+				s.live(5 * time.Minute)
+				s.write("coach")
+				if relay {
+					back.Add(int64(jump))
+				} else {
+					back.Add(int64(-jump)) // the relay's clock stays as the wall clock jumps
+					s.clock.step(jump)
+				}
+				s.write("zeta")
+				for s.clock.sinceBoot() < early+mailboxPace-time.Minute {
+					s.live(time.Minute)
+				}
+				if got := copies(); got != 0 {
+					t.Fatalf("%d copies within a pace of the early one, %s set %v", got, set, jump)
+				}
+				for s.clock.sinceBoot() < early+mailboxPace+time.Minute {
+					s.live(time.Minute)
+				}
+				if copies() == 0 {
+					t.Errorf("no copy a pace and a minute after the early one, the app written since and %s set %v", set, jump)
+				}
+			})
+		}
+	}
+}
+
+// An early copy whose bodies take longer to upload than a clock set back during them is
+// stamped with its answer, a reading after the jump, so the next round takes nothing more
+// off its pace: the next copy waits a pace from the landing, no less (the double count
+// 83e7d6c8 took out), and goes once it's out.
+func TestMailboxPaceAfterASlowUploadPastASetBack(t *testing.T) {
+	back := 2 * time.Minute
+	s := newScene(t, "")
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	slot := slotOf(t, owner.device)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name, _ string, _ []byte) {
+		s.relay.mu.Lock()
+		body := strings.HasPrefix(name, push.BoxBody+"/")
+		if body {
+			s.relay.putHook = nil
+		}
+		s.relay.mu.Unlock()
+		if body {
+			s.clock.step(-back)
+			s.clock.add(back + time.Minute)
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	s.round(mailboxAfterWrite) // an early copy, the clock set back as its slow bodies upload
+	landed, from := s.clock.sinceBoot(), s.requests()
+	copies := func() int {
+		return len(slices.DeleteFunc(s.manifestPuts(from), func(name string) bool { return name != slot }))
+	}
+	for s.clock.sinceBoot() < landed+mailboxPace-time.Minute {
+		s.write("coach")
+		s.live(time.Minute)
+	}
+	if got := copies(); got != 0 {
+		t.Errorf("%d copies within a pace of the last one's landing, the app written each minute", got)
+	}
+	s.write("coach")
+	s.live(3 * time.Minute)
+	if copies() == 0 {
+		t.Error("no copy a pace after the last one's landing")
 	}
 }
 

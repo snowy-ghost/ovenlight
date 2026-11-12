@@ -245,7 +245,7 @@ type simSlot struct {
 	who             string
 	guest           bool
 	since, landed   time.Time
-	landedC         time.Time // landed on the computer's clock, which the connector paces by (mayCopy)
+	landedC         time.Time // landed on the computer's clock, which the send order goes by (see ordered)
 	sinceN, landedN int       // len(m.puts) as it went stale, and the landing put's index plus one (0 for none)
 	behind          int
 }
@@ -1494,10 +1494,10 @@ func (m *sim) put(name, proof string, object []byte) {
 	}
 	over, roomed := w.counts && w.left == 0, kept && !m.keptSpent(day)
 	w.refused, w.kept = over && !roomed, over && roomed
-	// A copy's manifest is a try its phone's pace stamps on the computer's clock as it lands,
-	// goes unanswered, or is answered busy or over quota, though not refused for the day's cap
-	// or stale (boxRound's pace and charge, the round's answeredAt): send orders by it a slot
-	// the relay holds nothing at (see ordered).
+	// A copy's manifest is a try its phone's pace stamps on the computer's clock (its tried)
+	// as it lands, goes unanswered, or is answered busy or over quota, though not refused for
+	// the day's cap or stale (boxRound's pace and charge, the round's answeredAt): send orders
+	// by it a slot the relay holds nothing at (see ordered).
 	if strings.HasPrefix(name, push.BoxManifest+"/") && w.kind == mailbox.KindCopy {
 		m.relay.mu.Lock()
 		_, w.held = m.relay.box[name]
@@ -2100,7 +2100,7 @@ func (m *sim) watch() {
 		if now.Sub(m.drifted) < 2*mailboxPace {
 			break
 		}
-		if p.at.Equal(p.copied) {
+		if p.at == p.copied {
 			m.landings[key] = p.gen
 		}
 		seen := m.holds[key]
@@ -2203,7 +2203,7 @@ func (m *sim) watch() {
 		probe := m.probeIDs[w.copy]
 		for _, o := range m.slots {
 			p, q := m.d.pilot.box.paced["coach "+o.who], m.paces["coach "+o.who]
-			if probe && p.until.After(m.d.pilot.relayTime(m.clock.now())) && p.until.Equal(q.until) && p.gen == q.gen && p.copied.Equal(q.copied) {
+			if probe && p.until.After(m.d.pilot.relayTime(m.clock.now())) && p.until.Equal(q.until) && p.gen == q.gen && p.copied == q.copied {
 				continue
 			}
 			last := o.landedC
