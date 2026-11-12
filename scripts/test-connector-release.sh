@@ -998,6 +998,39 @@ scenario_moved() {
   promote 1.1.3 paper1
 }
 
+# moveby <days>: a release that lists the new Air's key promoted with the old one, then after
+# those days the new Air imports the history while that promote is still the newest index.
+moveby() {
+  keyfolder air1 paper1
+  keys air1 paper1
+  ship 1.1.0 1.0.6 air1 1.1.0
+  keyfolder air2 paper1
+  keys air2 paper1 air1
+  ship 1.1.1 1.0.6 air1
+  later "$1"
+  [ -z "${2:-}" ] || for f in "$dry"/sync/releases/1.1.1/promote-*.live; do echo $(($(cat "$f") + $2)) > "$f"; done
+  newair
+  keyfolder air2 paper1
+  cat "$fixtures/air1.pub" "$fixtures/air2.pub" "$fixtures/paper1.pub" > "$dry/import"
+  run nokey --import "$dry/import"
+  signers air1 paper1 air2
+}
+
+scenario_importwait() {
+  fresh importwait "a planned move by --import 43 days after the promote, which the new key's wait counts from"
+  moveby 43
+  resign air2 1.1.1
+}
+
+scenario_importearly() {
+  fresh importearly "a planned move by --import whose records say the promote went up before it was signed"
+  moveby 30 $((-43 * 86400))
+  tick
+  refused "42 days after latest.json began naming" sign air2 --resign
+  later 13
+  resign air2 1.1.1
+}
+
 scenario_rule() {
   fresh rule "a release signed while its key was trusted, then promoted after a pull took that trust away"
   keyfolder air1 paper1

@@ -155,7 +155,8 @@ observe() {
 # canary index the keys signed, with connector/release_keys at its commit on master and its
 # tag in this clone on that commit, and each index they signed that fits its name and was
 # built on one signed before it. Those the newest was built on, back through their bases,
-# count as seen. Then latest.json must be in it.
+# count as seen, as does the newest once the mini's records say it went up. Then latest.json
+# must be in it.
 import() {
   local h="$tmp/history" d v c id f s t b
   [ ! -e "$records" ] || refuse "$records exists: --import rebuilds it once it's deleted, on an Air whose --check doesn't find latest.json in it"
@@ -207,10 +208,16 @@ import() {
   done
   records="$h"
   readrecords
-  for id in $published; do
+  # The newest too, which readrecords leaves out while it has no .seen, so an import never
+  # restarts the waits counted from it.
+  for id in $published $top; do
     # When latest.json began naming it, which marked never takes as before it was signed.
     t="$(cat "$sync/$id.live" 2> /dev/null || cat "$sync/$id.seen" 2> /dev/null || true)"
-    [[ "$t" =~ ^[1-9][0-9]{9}$ ]] || t="$(serialof "$id")"
+    if ! [[ "$t" =~ ^[1-9][0-9]{9}$ ]]; then
+      # Nothing says the newest went up: observe marks it now if latest.json is it.
+      [ "$id" != "$top" ] || continue
+      t="$(serialof "$id")"
+    fi
     echo "$t" > "$h/$id.seen"
   done
   observe
