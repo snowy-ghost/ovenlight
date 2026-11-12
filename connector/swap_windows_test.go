@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,9 +12,14 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
-// TestMain lets the swap's tests run the test binary as a release. supervise_test.go has
-// the Unix one.
+// TestMain lets the swap's tests run the test binary as a release, and runs the tests
+// with the privileges the installed connector holds enabled. supervise_test.go has the
+// Unix one.
 func TestMain(m *testing.M) {
+	if err := jsonfile.DropPrivilegesForTests(); err != nil {
+		fmt.Fprintln(os.Stderr, "disabling privileges:", err)
+		os.Exit(1)
+	}
 	runAsRelease()
 	jsonfile.SkipSyncForTests() // as on Unix (see supervise_test.go's TestMain)
 	os.Exit(m.Run())

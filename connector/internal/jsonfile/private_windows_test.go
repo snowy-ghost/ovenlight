@@ -15,6 +15,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// TestMain runs the tests with the privileges the installed connector holds enabled.
+func TestMain(m *testing.M) {
+	if err := DropPrivilegesForTests(); err != nil {
+		fmt.Fprintln(os.Stderr, "disabling privileges:", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
 // A program running as the owner at low integrity reads no file in a private directory:
 // one MkdirPrivate made, or one that held the file before LabelPrivate labeled it.
 func TestPrivateDirKeepsOutLowIntegrity(t *testing.T) {

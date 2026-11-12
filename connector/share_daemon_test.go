@@ -1701,6 +1701,7 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 }
 
 func TestMCPCannotRepointOrUnpublishASharedApp(t *testing.T) {
+	withoutTerminal(t)
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
 	cfg := &Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317, Shareable: true}}, Owner: "alex@example.com"}

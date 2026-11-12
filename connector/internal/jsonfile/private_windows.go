@@ -85,10 +85,13 @@ func LabelPrivate(dir string) error {
 }
 
 // LabelReadable gives dir, inside a private one, back Windows' default: written but not
-// read only from medium integrity up. The label is protected, so the private parent's,
-// set again, doesn't pass over it, and what dir holds takes it.
+// read only from medium integrity up. Windows keeps a label set on dir itself in place of
+// the one it inherits, also when the private parent's is set again, and what dir holds
+// takes it. Like LabelPrivate it takes write-owner access and no privilege: protecting the
+// label from inheritance instead would take SeSecurityPrivilege enabled, which the
+// installed connector doesn't have.
 func LabelReadable(dir string) error {
-	return label(dir, "S:P(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION|windows.PROTECTED_SACL_SECURITY_INFORMATION)
+	return label(dir, "S:(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION)
 }
 
 // label gives dir the label sddl, unless dir has it already: Windows passes a label set on
@@ -108,6 +111,41 @@ func label(dir, sddl string, info windows.SECURITY_INFORMATION) error {
 		return err
 	}
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, info, nil, nil, nil, sacl)
+}
+
+// DropPrivilegesForTests disables every privilege this process holds but
+// SeChangeNotifyPrivilege, as a terminal not run as administrator has them, which every
+// context the connector runs in holds at least. An elevated SSH session or CI runner holds
+// SeRestorePrivilege, SeSecurityPrivilege and others enabled, which pass access checks and
+// set labels the installed connector, a scheduled task with them disabled, can't. Children
+// the tests start inherit the state.
+func DropPrivilegesForTests() error {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	var size uint32
+	windows.GetTokenInformation(token, windows.TokenPrivileges, nil, 0, &size)
+	if size == 0 {
+		return errors.New("no size for the token's privileges")
+	}
+	buf := make([]byte, size)
+	if err := windows.GetTokenInformation(token, windows.TokenPrivileges, &buf[0], size, &size); err != nil {
+		return err
+	}
+	var changeNotify windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeChangeNotifyPrivilege"), &changeNotify); err != nil {
+		return err
+	}
+	privileges := (*windows.Tokenprivileges)(unsafe.Pointer(&buf[0]))
+	for i, p := range privileges.AllPrivileges() {
+		privileges.AllPrivileges()[i].Attributes = 0
+		if p.Luid == changeNotify {
+			privileges.AllPrivileges()[i].Attributes = windows.SE_PRIVILEGE_ENABLED
+		}
+	}
+	return windows.AdjustTokenPrivileges(token, false, privileges, 0, nil, nil)
 }
 
 // writeRights are the access bits that let someone add, replace, delete or rename what a
