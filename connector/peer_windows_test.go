@@ -1,53 +1,68 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
+	winio "github.com/tailscale/go-winio"
 	"golang.org/x/sys/windows"
 )
 
 // A client running as the daemon's own user passes the peer check.
 func TestCheckPeerAcceptsSameUser(t *testing.T) {
-	ln, err := listenControl(filepath.Join(t.TempDir(), "t.sock"))
+	state := t.TempDir()
+	ln, err := listenControl(state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	client, err := net.Dial("unix", ln.Addr().String())
+	checked := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			checked <- err
+			return
+		}
+		defer conn.Close()
+		bufio.NewReader(conn).ReadString('\n')
+		checked <- checkPeer(conn)
+	}()
+	client, err := dialControl(state, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	conn, err := ln.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if err := checkPeer(conn); err != nil {
+	client.Write([]byte("{}\n"))
+	if err := <-checked; err != nil {
 		t.Errorf("same user refused: %v", err)
 	}
 }
 
-// A client running as the daemon's user in a sandbox, at low integrity or with a
-// write-restricted token, is refused at the socket, and the CLI and the MCP server say why.
+// A client running as the daemon's user in a sandbox is refused, and the CLI and the MCP
+// server say why. Windows refuses one below medium integrity, and one whose token's
+// restricting SIDs the pipe's access list doesn't grant, as Codex's, when it opens the
+// pipe. checkPeer refuses a restricted token the access list does let in.
 func TestSandboxedClient(t *testing.T) {
-	if sock := os.Getenv("OVENLIGHT_TEST_SANDBOXED_DIAL"); sock != "" {
-		conn, dialErr := net.Dial("unix", sock)
+	if state := os.Getenv("OVENLIGHT_TEST_SANDBOXED_DIAL"); state != "" {
+		conn, dialErr := dialControl(state, time.Second)
 		if dialErr == nil {
+			conn.Write([]byte(`{"cmd": "status"}` + "\n"))
 			io.Copy(io.Discard, conn) // until the daemon side has checked it and closed
 			conn.Close()
 		}
-		res, _ := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(`{"name": "status"}`)}, &paths{config: filepath.Join(filepath.Dir(sock), "config.json"), state: filepath.Dir(sock)})
+		res, _ := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(`{"name": "status"}`)}, &paths{config: filepath.Join(state, "config.json"), state: state})
 		mcp, _ := json.Marshal(res)
 		fmt.Printf("%v\n%s\ndial: %v\n", refuseSandboxed(), mcp, dialErr)
 		return
@@ -56,32 +71,26 @@ func TestSandboxedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for which, sandbox := range map[string]func(t *testing.T, cmd *exec.Cmd, sock string){
-		"below medium integrity": func(t *testing.T, cmd *exec.Cmd, _ string) { cmd.Path = lowCopy(t) },
-		"a restricted token": func(t *testing.T, cmd *exec.Cmd, sock string) {
+	for _, c := range []struct {
+		name, which string
+		atOpen      bool
+		sandbox     func(t *testing.T, cmd *exec.Cmd)
+	}{
+		{"below medium integrity", "below medium integrity", true, func(t *testing.T, cmd *exec.Cmd) { cmd.Path = lowCopy(t) }},
+		{"write-restricted", "a restricted token", true, func(t *testing.T, cmd *exec.Cmd) {
 			cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(writeRestricted(t))}
-			// Windows lets a write-restricted client connect only through a socket file whose
-			// access list grants one of its restricting SIDs too, as a folder the sandbox may
-			// write to does. checkPeer refuses it whatever the access list.
+		}},
+		{"restricted, own account among its SIDs", "a restricted token", false, func(t *testing.T, cmd *exec.Cmd) {
 			me, err := windows.GetCurrentProcessToken().GetTokenUser()
 			if err != nil {
 				t.Fatal(err)
 			}
-			sd, err := windows.SecurityDescriptorFromString("D:P(A;;GA;;;" + me.User.Sid.String() + ")(A;;GA;;;" + logonSID(t).String() + ")")
-			if err != nil {
-				t.Fatal(err)
-			}
-			dacl, _, err := sd.DACL()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := windows.SetNamedSecurityInfo(sock, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
-				t.Fatal(err)
-			}
-		},
+			cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(writeRestricted(t, me.User.Sid))}
+		}},
 	} {
-		t.Run(which, func(t *testing.T) {
-			ln, err := listenControl(filepath.Join(t.TempDir(), "t.sock"))
+		t.Run(c.name, func(t *testing.T) {
+			state := t.TempDir()
+			ln, err := listenControl(state)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,35 +99,72 @@ func TestSandboxedClient(t *testing.T) {
 			go func() {
 				conn, err := ln.Accept()
 				if err != nil {
-					refused <- err
+					refused <- nil // nothing got through
 					return
 				}
+				bufio.NewReader(conn).ReadString('\n')
 				refused <- checkPeer(conn)
 				conn.Close()
 			}()
 			cmd := exec.Command(exe, "-test.run=^TestSandboxedClient$")
-			sandbox(t, cmd, ln.Addr().String())
-			cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_SANDBOXED_DIAL="+ln.Addr().String())
+			c.sandbox(t, cmd)
+			cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_SANDBOXED_DIAL="+state)
 			out, _ := cmd.CombinedOutput()
-			ln.Close() // a child that never dialed fails here instead of hanging
-			if err := <-refused; err == nil || !strings.Contains(err.Error(), which) {
-				t.Errorf("checkPeer: %v, want a refusal naming %s; the client said:\n%s", err, which, out)
+			ln.Close() // a child that never got through ends the wait here
+			got := <-refused
+			lines := strings.Split(string(out), "\n")
+			switch {
+			case c.atOpen && (got != nil || len(lines) < 3 || !strings.Contains(lines[2], "Access is denied")):
+				t.Errorf("want the open refused; checkPeer: %v; the client said:\n%s", got, out)
+			case !c.atOpen && (got == nil || !strings.Contains(got.Error(), c.which)):
+				t.Errorf("checkPeer: %v, want a refusal naming %s; the client said:\n%s", got, c.which, out)
 			}
-			sandboxed := sandboxedError{which}
+			sandboxed := sandboxedError{c.which}
 			mcp, _ := json.Marshal(map[string]any{"content": []map[string]any{{"type": "text", "text": sandboxed.mcp()}}, "isError": true})
-			if lines := strings.Split(string(out), "\n"); len(lines) < 2 || lines[0] != sandboxed.Error() || lines[1] != string(mcp) {
+			if len(lines) < 2 || lines[0] != sandboxed.Error() || lines[1] != string(mcp) {
 				t.Errorf("the client said:\n%s\nwant:\n%s\n%s", out, sandboxed.Error(), mcp)
 			}
 		})
 	}
 }
 
+// A pipe of the connector's name that another owner made first, while the connector was
+// stopped, is never joined: the connector doesn't start on it, and clients don't talk to
+// it. The test makes one owned by the Administrators group, which an elevated test may.
+func TestControlRefusesAPipeAnotherOwns(t *testing.T) {
+	state := t.TempDir()
+	name, err := controlPipe(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	squat, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: "O:BAD:(A;;GA;;;WD)"})
+	if err != nil {
+		t.Skipf("making a pipe the Administrators group owns takes an elevated test: %v", err)
+	}
+	defer squat.Close()
+	go func() {
+		for conn, err := squat.Accept(); err == nil; conn, err = squat.Accept() {
+			conn.Close()
+		}
+	}()
+	if ln, err := listenControl(state); err == nil {
+		ln.Close()
+		t.Error("the connector listened on a pipe another owner made")
+	}
+	if conn, err := dialControl(state, time.Second); err == nil || !strings.Contains(err.Error(), "not this account") {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Errorf("dial: %v, want the pipe refused for its owner", err)
+	}
+}
+
 // writeRestricted is a copy of this process's token made as Codex's unelevated Windows
 // sandbox makes one (codex-rs/windows-sandbox-rs/src/token.rs): no privileges, the LUA
 // flag, and writes checked against restricting SIDs too, here a made-up capability, the
-// logon session and Everyone. It has medium integrity, as from the owner's own terminal,
+// logon session and Everyone, and any extra SIDs. It has medium integrity, as from the owner's own terminal,
 // and its default access list grants the logon session, so its process can open itself.
-func writeRestricted(t *testing.T) windows.Token {
+func writeRestricted(t *testing.T, extra ...*windows.SID) windows.Token {
 	t.Helper()
 	var own windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ASSIGN_PRIMARY|windows.TOKEN_ADJUST_DEFAULT, &own); err != nil {
@@ -135,6 +181,9 @@ func writeRestricted(t *testing.T) windows.Token {
 	}
 	logon := logonSID(t)
 	sids := []windows.SIDAndAttributes{{Sid: capability}, {Sid: logon}, {Sid: everyone}}
+	for _, sid := range extra {
+		sids = append(sids, windows.SIDAndAttributes{Sid: sid})
+	}
 	const disableMaxPrivilege, luaToken, writeRestricted = 0x1, 0x4, 0x8
 	var token windows.Token
 	if r, _, err := procCreateRestrictedToken.Call(uintptr(own), disableMaxPrivilege|luaToken|writeRestricted, 0, 0, 0, 0, uintptr(len(sids)), uintptr(unsafe.Pointer(&sids[0])), uintptr(unsafe.Pointer(&token))); r == 0 {
@@ -279,3 +328,94 @@ func lowerIntegrity() error {
 	tml := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: sid, Attributes: windows.SE_GROUP_INTEGRITY}}
 	return windows.SetTokenInformation(token, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&tml)), tml.Size())
 }
+
+// Another account on the computer can't open the control endpoint, even in a state folder
+// anyone may enter, as one named with --state can be: Windows refuses it at the open,
+// before the connector reads a byte or asks who is calling. It needs a second,
+// non-administrator account, named with its password in OVENLIGHT_TEST_OTHER_USER and
+// OVENLIGHT_TEST_OTHER_PASSWORD, and an elevated test, which may act as that account.
+func TestControlRefusesAnotherAccount(t *testing.T) {
+	user, password := os.Getenv("OVENLIGHT_TEST_OTHER_USER"), os.Getenv("OVENLIGHT_TEST_OTHER_PASSWORD")
+	if user == "" || password == "" {
+		t.Skip("set OVENLIGHT_TEST_OTHER_USER and OVENLIGHT_TEST_OTHER_PASSWORD to a second local account")
+	}
+	state := t.TempDir()
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;WD)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(state, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, open, nil); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := listenControl(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan struct{}, 1)
+	go func() {
+		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
+			accepted <- struct{}{}
+			conn.Close()
+		}
+	}()
+	var other windows.Token
+	u, _ := windows.UTF16PtrFromString(user)
+	dot, _ := windows.UTF16PtrFromString(".")
+	pw, _ := windows.UTF16PtrFromString(password)
+	const logonInteractive, providerDefault = 2, 0
+	if r, _, err := procLogonUser.Call(uintptr(unsafe.Pointer(u)), uintptr(unsafe.Pointer(dot)), uintptr(unsafe.Pointer(pw)), logonInteractive, providerDefault, uintptr(unsafe.Pointer(&other))); r == 0 {
+		t.Fatalf("signing in as %s: %v", user, err)
+	}
+	defer other.Close()
+	runtime.LockOSThread()
+	if r, _, err := procImpersonateLoggedOnUser.Call(uintptr(other)); r == 0 {
+		runtime.UnlockOSThread()
+		t.Fatalf("acting as %s: %v", user, err)
+	}
+	conn, dialErr := dialControl(state, time.Second)
+	// The open ran as the other account, not merely identified as it, which Windows would
+	// refuse with another error.
+	var acting windows.Token
+	tokenErr := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &acting)
+	if err := windows.RevertToSelf(); err != nil {
+		t.Fatal(err) // the thread stays locked, so Go ends it
+	}
+	runtime.UnlockOSThread()
+	if tokenErr != nil {
+		t.Fatal(tokenErr)
+	}
+	defer acting.Close()
+	who, err := acting.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	me, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if who.User.Sid.Equals(me.User.Sid) {
+		t.Fatal("the open ran as this test's own account")
+	}
+	if dialErr == nil {
+		conn.Close()
+		select {
+		case <-accepted:
+			t.Fatalf("%s opened the control endpoint, and the connector took the connection", user)
+		case <-time.After(time.Second):
+			t.Fatalf("%s opened the control endpoint", user)
+		}
+	}
+	if !errors.Is(dialErr, windows.ERROR_ACCESS_DENIED) {
+		t.Errorf("open as %s: %v, want access denied", user, dialErr)
+	}
+}
+
+var (
+	procLogonUser               = windows.NewLazySystemDLL("advapi32.dll").NewProc("LogonUserW")
+	procImpersonateLoggedOnUser = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateLoggedOnUser")
+)

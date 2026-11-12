@@ -1419,7 +1419,7 @@ func TestVersionAndScreenshotHeaders(t *testing.T) {
 
 	client, server := net.Pipe()
 	defer client.Close()
-	go d.handleControl(server)
+	go d.handleControl(server, func(net.Conn) error { return nil })
 	json.NewEncoder(client).Encode(controlRequest{Cmd: "status"})
 	var reply controlReply
 	if err := json.NewDecoder(client).Decode(&reply); err != nil || reply.Version != version() {
@@ -1602,7 +1602,7 @@ func TestOneDaemonPerStateDir(t *testing.T) {
 	}
 	defer lock.Close()
 	os.WriteFile(socketPath(dir), nil, 0o600) // a stale socket file
-	ln, err := listenControl(socketPath(dir))
+	ln, err := listenControl(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

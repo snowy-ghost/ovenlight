@@ -24,7 +24,8 @@ import (
 )
 
 // daemon runs one node per published app, keeps the sharing records (invites, guests,
-// feedback) and answers the CLI over a unix socket in the state directory.
+// feedback) and answers the CLI over a unix socket in the state directory, or on Windows
+// a named pipe.
 type daemon struct {
 	configPath string
 	stateDir   string
@@ -114,7 +115,7 @@ func maxSocketPath() int {
 }
 
 func runDaemon(configPath, stateDir string, dev devOptions, service bool) error {
-	if n := len(socketPath(stateDir)); n > maxSocketPath() {
+	if n := len(socketPath(stateDir)); runtime.GOOS != "windows" && n > maxSocketPath() {
 		return fmt.Errorf("the state directory's path is too long for its control socket (%d bytes, at most %d); use a shorter --state", n, maxSocketPath())
 	}
 	// Signals are caught from the start, so a SIGHUP while starting doesn't kill it.
@@ -136,7 +137,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := keepOutOfBackups(filepath.Join(stateDir, "copies")); err != nil {
 		log.Printf("keeping the Keep Warm copies out of backups: %v", err)
 	}
-	ln, err := listenControl(socketPath(stateDir))
+	ln, err := listenControl(stateDir)
 	if err != nil {
 		return err
 	}
@@ -711,46 +712,33 @@ func labelStateDir(stateDir string) error {
 	return jsonfile.LabelReadable(bin)
 }
 
-// listenControl clears a stale socket and listens. The caller holds lockStateDir, so no
-// other daemon is using it.
-func listenControl(path string) (net.Listener, error) {
-	os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		return nil, err
-	}
-	return ln, nil
-}
-
 func (d *daemon) serveControl(ln net.Listener) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		if err := checkPeer(conn); err != nil {
-			log.Printf("control: refused a connection: %v", err)
-			conn.Close()
-			continue
-		}
-		go d.handleControl(conn)
+		go d.handleControl(conn, checkPeer)
 	}
 }
 
-func (d *daemon) handleControl(conn net.Conn) {
-	d.calls.Add(1)
-	defer d.calls.Add(-1)
+// handleControl answers one request once check, which reads who sent it, lets it in.
+func (d *daemon) handleControl(conn net.Conn, check func(net.Conn) error) {
 	defer conn.Close()
-	defer d.noteRequest()()
 	conn.SetDeadline(time.Now().Add(3 * time.Minute)) // make-shareable waits for a login
 	var req controlRequest
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
 		return
 	}
+	// After the read, which Windows needs before it says who the caller is, and before
+	// the connection counts as a call.
+	if err := check(conn); err != nil {
+		log.Printf("control: refused a connection: %v", err)
+		return
+	}
+	d.calls.Add(1)
+	defer d.calls.Add(-1)
+	defer d.noteRequest()()
 	reply := controlReply{OK: true, PID: os.Getpid(), Version: version(), Dev: d.dev.ControlURL != "", SelfUpdating: d.upd != nil}
 	switch req.Cmd {
 	case "update-now":
@@ -833,7 +821,7 @@ func callDaemon(stateDir, cmd string, timeout time.Duration) (*controlReply, err
 }
 
 func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) (*controlReply, error) {
-	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)
+	conn, err := dialControl(stateDir, time.Second)
 	if err != nil {
 		return nil, errDaemonDown
 	}

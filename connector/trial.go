@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -158,7 +157,7 @@ func beginTrial(dir, v string, now func() time.Time) (t *trial, exit bool) {
 	// would never count a start. A connector listening on the folder's socket is the
 	// service, though, even one that won't answer this process, as an elevated one on
 	// Windows won't answer one run by hand.
-	if c, err := net.DialTimeout("unix", socketPath(dir), time.Second); err == nil {
+	if c, err := dialControl(dir, time.Second); err == nil {
 		c.Close()
 		return nil, false
 	}
