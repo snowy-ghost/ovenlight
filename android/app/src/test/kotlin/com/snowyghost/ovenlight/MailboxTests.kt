@@ -477,7 +477,7 @@ class MailboxTests {
         val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
         val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
         CopyStore.shared = store
-        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID, at = Instant.now())
         val page = KeepWarmSession(app, { null }, backgroundScope)
         assertNotNull(page.open(app.name))
         val closed = mutableListOf<String>()
@@ -505,7 +505,7 @@ class MailboxTests {
         assertEquals("an off made before the direct copy leaves it open", emptyList<String>(), closed)
         assertEquals(Mailbox.Outcome.Off, refresh.revoke(off(seq = 3, made = "2026-10-23T18:45:00Z")))
         assertEquals(listOf("Chores"), closed)
-        assertNull("the copy is gone", store.copy(app.dataStoreID, now))
+        assertNull("the copy is gone", store.copy(app.dataStoreID))
     }
 
     /**
@@ -522,7 +522,7 @@ class MailboxTests {
         val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
         val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
         CopyStore.shared = store
-        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID, at = Instant.now())
         val first = KeepWarmSession(app, { null }, backgroundScope)
         val second = KeepWarmSession(app, { null }, backgroundScope)
         assertNotNull(first.open(app.name))
@@ -550,7 +550,7 @@ class MailboxTests {
             assertNull("the second open gets no copy", reopening.await().await())
             val ended = withContext(Dispatchers.Default) { withTimeoutOrNull(10.seconds) { waking.await() } }
             assertNotNull("the wake finished within its limit", ended)
-            assertNull("the revoked copy is gone from the mailbox's store", store.copy(app.dataStoreID, now))
+            assertNull("the revoked copy is gone from the mailbox's store", store.copy(app.dataStoreID))
         } finally {
             second.close()
         }
