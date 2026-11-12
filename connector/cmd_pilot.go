@@ -318,14 +318,27 @@ func clockAt(t, now time.Time) string {
 	return t.Format("3:04 PM on 2 Jan 2006")
 }
 
+// onComputer is the view with the times it carries on the relay's clock on this
+// computer's, to show them (see pilotView.RelayAheadSeconds).
+func (v pilotView) onComputer() *pilotView {
+	for _, t := range []**time.Time{&v.Expires, &v.MailboxHeldUntil, &v.MailboxDayEnd} {
+		if *t != nil {
+			u := (*t).Add(-time.Duration(v.RelayAheadSeconds) * time.Second)
+			*t = &u
+		}
+	}
+	return &v
+}
+
 // mailboxLine is what holds Pilot Light's mailbox back at now, for status and doctor: a
 // hold, or copies waiting for the relay's next day or thinned to last this one, and fix,
 // what the owner can do when the purchase's spending brought it. Empty while nothing
 // holds it back.
 func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	const fewer = "Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."
+	v = v.onComputer()
 	var day string
-	if v.MailboxDayEnd != nil { // the relay's 00:00 UTC, on this computer's clock
+	if v.MailboxDayEnd != nil {
 		day = clockAt(*v.MailboxDayEnd, now)
 	}
 	switch {
@@ -379,6 +392,7 @@ func pilotLine(v *pilotView, now time.Time) string {
 	if v == nil {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
+	v = v.onComputer()
 	devices := plural(v.Devices, "phone") + " registered"
 	// Without Pilot Light, the setting is what applies once it's on.
 	alert := "the sleep alert is "

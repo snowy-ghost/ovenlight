@@ -406,7 +406,9 @@ func wakeQuietFor() time.Duration {
 }
 
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
-// show it.
+// show it. The times the relay keeps, Expires, MailboxHeldUntil and MailboxDayEnd, are on
+// its clock, as the phones read them, and the times this computer heard an answer,
+// CheckedIn and LastRefusalAt, on this computer's.
 type pilotView struct {
 	// Active is whether this computer has Pilot Light (see pilot.standing): a purchase is
 	// stored and the relay didn't turn it down. Past Expires it stays on while the relay
@@ -415,7 +417,7 @@ type pilotView struct {
 	// Refused is a stored purchase the relay turned down, the last time it was asked.
 	Refused bool `json:"refused,omitempty"`
 	// Expires is when the stored purchase stops counting, as the relay last said, for any
-	// store, on this computer's clock: none before its first answer.
+	// store: none before its first answer.
 	Expires *time.Time `json:"expires,omitempty"`
 	// Alerts is whether this computer's sleep alert is on, and AlertsDefault whether that's
 	// its default, which a battery and a lid that sleeps turn off.
@@ -451,8 +453,11 @@ type pilotView struct {
 	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
 	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
-	// MailboxDayEnd is the relay's 00:00 UTC on this computer's clock, while Copies is set.
+	// MailboxDayEnd is the relay's 00:00 UTC, while Copies is set.
 	MailboxDayEnd *time.Time `json:"mailboxDayEnd,omitempty"`
+	// RelayAheadSeconds is the relay's time less this computer's, in whole seconds, 0 before
+	// its first answer: for display only, of the relay's times on this computer's clock.
+	RelayAheadSeconds int64 `json:"relayAheadSeconds,omitempty"`
 	// Copies is copiesThinned while a round of this pace or the last held a copy back for
 	// the budget, and copiesWaiting once the relay said none of its day's writes
 	// are left, so no copy goes until 00:00 UTC (see mailboxState.copies), which shows as
@@ -471,9 +476,10 @@ func (p *pilot) view() pilotView {
 	_, offset := now.In(p.loc).Zone()
 	p.mu.Lock()
 	v := pilotView{Alerts: on, AlertsDefault: byDefault, Quiet: p.st.Quiet, UTCOffset: offset / 60, Computer: computerName(), Apps: []appCounts{}}
+	relayNow, _ := p.relayNowLocked(now) // the computer's clock before the relay's first answer, so 0 ahead
+	v.RelayAheadSeconds = int64(mailbox.Wire(relayNow).Sub(now).Round(time.Second) / time.Second)
 	if until := p.st.Until; until != nil {
-		relayNow, _ := p.relayNowLocked(now)
-		expires := mailbox.OnComputer(now, relayNow, *until)
+		expires := mailbox.Wire(*until)
 		v.Expires = &expires
 	}
 	v.Active, v.Refused = p.standing()
@@ -489,7 +495,8 @@ func (p *pilot) view() pilotView {
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code, copyOnly, revocations := p.box.held(now, p.relayTime(now), proof); !until.IsZero() {
+	if hold, code, copyOnly, revocations := p.box.held(relayNow, proof); !hold.IsZero() {
+		until := mailbox.Wire(hold)
 		v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly, v.MailboxRemovalsHeld = &until, code, copyOnly, revocations
 	}
 	seen := map[string]bool{}
@@ -514,11 +521,10 @@ func (d *daemon) pilotView() pilotView {
 	}
 	if v.Active && v.MailboxHeldUntil == nil {
 		proof, _ := d.pilot.current()
-		now := d.pilot.now()
-		relayNow := d.pilot.relayTime(now)
+		relayNow := d.pilot.relayTime(d.pilot.now())
 		v.Copies = d.pilot.box.copies(relayNow, proof)
 		if v.Copies != "" {
-			until := mailbox.OnComputer(now, relayNow, dayEnd(relayNow))
+			until := mailbox.Wire(dayEnd(relayNow))
 			v.MailboxDayEnd = &until
 		}
 		if v.Copies == copiesWaiting {
@@ -1639,13 +1645,14 @@ func lineKey(proof string, phones []keyed) string {
 // time as it goes to it, relayNow being the relay's time at now. It reports whether the
 // relay took it.
 func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time, at int64, quietUntil time.Time, relayNow mailbox.RelayTime) bool {
+	var quietEnds time.Time // quietUntil on this computer's clock, for the alert's own waits
+	if !quietUntil.IsZero() {
+		quietEnds = mailbox.WireOnComputer(now, relayNow, quietUntil)
+	}
 	p.mu.Lock()
 	heard, prior := p.acked, p.st.Unanswered
 	if len(down) > 0 {
-		sent := &sentCheckIn{Proof: proof, At: now}
-		if !quietUntil.IsZero() {
-			sent.QuietUntil = mailbox.WireOnComputer(now, relayNow, quietUntil)
-		}
+		sent := &sentCheckIn{Proof: proof, At: now, QuietUntil: quietEnds}
 		for _, out := range down {
 			sent.To = append(sent.To, out.To.ID())
 		}
@@ -1705,7 +1712,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if watching {
 			st.Watched, st.Took = proof, now
 			if !quietUntil.IsZero() {
-				st.QuietUntil = mailbox.WireOnComputer(now, relayNow, quietUntil)
+				st.QuietUntil = quietEnds
 			}
 		}
 		// The relay delivered the sleep alert since, as it answers until a check-in or stop

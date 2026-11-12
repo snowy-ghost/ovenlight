@@ -222,17 +222,17 @@ func (p *pilot) pokeMailboxSoon(slug string) {
 	p.box.mu.Unlock()
 }
 
-// held is until when no round goes under proof, as the relay asked or refused this
-// computer, on the computer's clock at now, relayNow in the relay's time, the relay's code
-// for it, whether it holds only copies and starters, and whether it's a pause a
-// revocation's own 429 brought (see send). Nothing while none is held.
-func (b *mailboxState) held(now time.Time, relayNow mailbox.RelayTime, proof string) (until time.Time, code string, copyOnly, revocations bool) {
+// held is until when no round goes under proof at relayNow, both in the relay's time, as
+// the relay asked or refused this computer, the relay's code for it, whether it holds only
+// copies and starters, and whether it's a pause a revocation's own 429 brought (see
+// send). Nothing while none is held.
+func (b *mailboxState) held(relayNow mailbox.RelayTime, proof string) (until mailbox.RelayTime, code string, copyOnly, revocations bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.holdsLocked(relayNow, proof) {
-		return mailbox.OnComputer(now, relayNow, b.hold), b.holdCode, b.copyOnly && !b.revoked, b.copyOnly && b.revoked
+		return b.hold, b.holdCode, b.copyOnly && !b.revoked, b.copyOnly && b.revoked
 	}
-	return time.Time{}, "", false, false
+	return mailbox.RelayTime{}, "", false, false
 }
 
 // holdsLocked is whether the hold keeps a round under proof back at relayNow, in the
@@ -2513,9 +2513,20 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 	p, box := d.pilot, d.pilot.box
 	key := starterKey(inv, host)
 	proof, refused := p.current()
+	if key == "" || host == "" || proof == "" || refused {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), reserveTimeout)
+	defer cancel()
+	box.mu.Lock()
+	heard := box.heard
+	box.mu.Unlock()
+	if !heard {
+		p.relay.Send(ctx, proof, p.connectorID(), nil) // its answer dates the relay's clock, which sets the hold
+	}
 	now := p.now().Round(0)
 	relayNow := p.relayTime(now)
-	if until, _, _, _ := box.held(now, relayNow, proof); key == "" || host == "" || proof == "" || refused || !until.IsZero() || box.copies(relayNow, proof) == copiesWaiting {
+	if until, _, _, _ := box.held(relayNow, proof); !until.IsZero() || box.copies(relayNow, proof) == copiesWaiting {
 		return false
 	}
 	hold := starterHold(inv, relayNow)
@@ -2540,10 +2551,8 @@ func (d *daemon) reserveStarter(inv Invite, app App, host string, signer ed25519
 		object, err = t.seal(plain)
 	}
 	if err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), reserveTimeout)
 		_, name, _ := strings.Cut(key, "/")
 		err = (&boxRound{d: d, proof: proof}).store(ctx, p.connectorID(), push.BoxStarter, name, object, 0, hold, true)
-		cancel()
 	}
 	if saved := box.ledger.Edit(func(f *mailbox.Record) {
 		slot, ok := f.Slots[key]

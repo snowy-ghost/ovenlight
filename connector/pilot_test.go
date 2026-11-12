@@ -3380,7 +3380,8 @@ func TestNotifyDoesntWaitForTheNodesName(t *testing.T) {
 
 // A purchase's until is the relay's: with the computer's clock two days behind, the
 // connector asks about the purchase once the relay's clock passes it, and hourly after,
-// not two days later, and status shows it on the computer's clock.
+// not two days later. The view carries it as the relay said, which the phones compare
+// with their own clocks, and how far ahead the relay's clock is.
 func TestRenewalAskedByTheRelaysClock(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -3400,8 +3401,8 @@ func TestRenewalAskedByTheRelaysClock(t *testing.T) {
 	d.pilot.setProof("play:a")
 	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
 	d.pilot.askRenewal(context.Background())
-	if v := d.pilotView(); asks() != 0 || v.Expires == nil || v.Expires.Sub(until.Add(-ahead)).Abs() > time.Second { // a Date is in whole seconds
-		t.Errorf("while it counts: asks %d, expires %v, want %v", asks(), v.Expires, until.Add(-ahead))
+	if v := d.pilotView(); asks() != 0 || v.Expires == nil || !v.Expires.Equal(until) || v.RelayAheadSeconds != int64(ahead/time.Second) {
+		t.Errorf("while it counts: asks %d, expires %v, want %v, the relay %ds ahead", asks(), v.Expires, until, v.RelayAheadSeconds)
 	}
 	clock.add(until.Sub(clock.now().Add(ahead)) + time.Minute)
 	d.pilot.askRenewal(context.Background())

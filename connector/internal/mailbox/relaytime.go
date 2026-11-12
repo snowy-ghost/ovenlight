@@ -20,24 +20,21 @@ func TailscaleTime(t time.Time) RelayTime { return RelayTime{t} }
 // StandIn is the computer's clock at now standing in for the relay's before the relay's
 // first answer since the start dates it, which replaces it (see knowsLocked: there's no
 // word of the day's writes until then), and the clock a lying relay's time is held near.
+// An invite's starter hold isn't set by it (see reserveStarter), but a round's for a slot a
+// lost ledger dropped may be: a review invite's cap moves by the clock's error, which the
+// relay refuses past an hour ahead, and past 46 hours behind ends before claimGrace does.
 func StandIn(now time.Time) RelayTime { return RelayTime{now} }
 
-// Wire is t as it goes out, to the relay or to the phones: the relay reads it in its own
-// clock, and the phones go by the relay's, or by the later of it and the computer's for a
-// revocation's made (see boxRound.put).
+// Wire is t as it goes out, to the relay, the phones or the command line: the relay reads
+// it in its own clock, and the phones go by the relay's, or by the later of it and the
+// computer's for a revocation's made (see boxRound.put).
 func Wire(t RelayTime) time.Time { return t.t }
 
-// OnComputer is t as the computer's clock shows it at now, relayNow being the relay's time
-// then: a span between two relay times is as long on either clock. For what a person
-// reads, a status line's time of day.
-func OnComputer(now time.Time, relayNow, t RelayTime) time.Time {
-	return now.Add(t.Sub(relayNow))
-}
-
-// WireOnComputer is OnComputer for t as it went out (see Wire), worked out from the relay's
-// time of day by the calendar, as quiet hours' end is: it's still on the relay's clock.
+// WireOnComputer is t as it went out (see Wire) on the computer's clock at now, relayNow
+// being the relay's time then, as a span is as long on either clock: for the sleep alert's
+// own waits on a deadline the relay keeps, quiet hours' end (see pilot.alarmLocked).
 func WireOnComputer(now time.Time, relayNow RelayTime, t time.Time) time.Time {
-	return OnComputer(now, relayNow, RelayTime{t})
+	return now.Add(t.Sub(relayNow.t))
 }
 
 func (t RelayTime) Before(u RelayTime) bool            { return t.t.Before(u.t) }

@@ -6483,10 +6483,10 @@ func TestMailboxRebuildSpentDayInviteSignsInTheRelaysNewDay(t *testing.T) {
 // The status phones read after that restart holds no copies to a 00:00 guessed from the
 // computer's clock: before the relay's first answer there's no word.
 func TestMailboxRebuildSpentDayStatusBeforeTheFirstAnswer(t *testing.T) {
-	s, _, relay, end := spentRebuild(t)
+	s, _, _, end := spentRebuild(t)
 	v := s.d.pilotView()
-	if v.Copies == copiesWaiting && v.MailboxHeldUntil != nil && !v.MailboxHeldUntil.Equal(s.clock.now().Add(end.Sub(relay()))) {
-		t.Errorf("the status right after the restart holds copies until %s, the relay's 00:00 is %s on this computer's clock", v.MailboxHeldUntil.UTC().Format("15:04"), s.clock.now().Add(end.Sub(relay())).UTC().Format("15:04"))
+	if v.Copies == copiesWaiting && v.MailboxHeldUntil != nil && !v.MailboxHeldUntil.Equal(end) {
+		t.Errorf("the status right after the restart holds copies until %s, the relay's 00:00 is %s", v.MailboxHeldUntil.UTC().Format("15:04"), end.UTC().Format("15:04"))
 	}
 }
 
@@ -7814,6 +7814,61 @@ func TestStarterThatFindsTheOwnerNoCopyAfterTheOwnersJobBuiltOneLeavesTheOwner(t
 	copied := slices.ContainsFunc(r.targets, func(t *boxTarget) bool { return t.key == key && t.man.Kind == mailbox.KindCopy })
 	if r.owes(key) != "" || !copied {
 		t.Errorf("the owner's slot owes %q and gets a copy %v", r.owes(key), copied)
+	}
+}
+
+// A review invite's starter is held to the relay's longest expiry, by the relay's clock,
+// an hour behind this computer's, both once an answer dated it and when the invite comes
+// before any answer since the start: the relay would purge a hold set by the computer's
+// clock early, or refuse one set ahead of its own.
+func TestStarterHoldCapIsByTheRelaysClock(t *testing.T) {
+	for _, dated := range []bool{true, false} {
+		t.Run(fmt.Sprintf("dated %v", dated), func(t *testing.T) {
+			s := newScene(t, "")
+			s.relay.mu.Lock()
+			relay := func() time.Time { return s.clock.now().Add(-time.Hour) }
+			s.relay.date = relay
+			s.relay.mu.Unlock()
+			if dated {
+				s.round(0)
+			}
+			res, err := s.d.createInvite(guestRef{To: "App Review"}, "coach", "terminal", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := s.follow("coach", "App Review", res)
+			want := relay().Add(92*24*time.Hour - time.Hour)
+			puts := s.relay.calls("/v1/box/" + st.object)
+			if len(puts) == 0 {
+				t.Fatal("no starter reserved")
+			}
+			var ms int64
+			if fmt.Sscan(puts[0].Expires, &ms); time.UnixMilli(ms).Sub(want).Abs() > time.Second { // a Date is in whole seconds
+				t.Errorf("its PUT's Ovenlight-Expires is %v, want %v", time.UnixMilli(ms).UTC(), want.UTC())
+			}
+		})
+	}
+}
+
+// A pause the relay asked for is on its clock in the view, as the phones compare it with
+// theirs, and on this computer's in the status line: with the relay's clock two hours
+// ahead, the line says when the pause ends here.
+func TestMailboxPauseShowsOnEachClock(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	ahead := 2 * time.Hour
+	relay.mu.Lock()
+	relay.date = func() time.Time { return clock.now().Add(ahead) }
+	relay.mu.Unlock()
+	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour})
+	d.mailboxRound()
+	now := clock.now()
+	v := d.pilotView()
+	if v.MailboxHeldUntil == nil || v.MailboxHeldUntil.Sub(now.Add(ahead+10*time.Hour)).Abs() > time.Second { // a Date is in whole seconds
+		t.Fatalf("held until %v, want the relay's %v", v.MailboxHeldUntil, now.Add(ahead+10*time.Hour))
+	}
+	if line, _ := mailboxLine(&v, now); !strings.Contains(line, "until "+clockAt(now.Add(10*time.Hour), now)+":") {
+		t.Errorf("%q, want the pause's end on this computer's clock, %s", line, clockAt(now.Add(10*time.Hour), now))
 	}
 }
 
