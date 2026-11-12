@@ -1190,10 +1190,10 @@ class KeepWarmTests {
         // Saved by an earlier launch.
         val at = Instant.parse("2026-10-11T16:00:00Z")
         saveCopy(recipeBox, CopyStore(shared.root, sharedSeal), app.dataStoreID, fetched = at)
-        assertNull("read already", shared.stamp(app.dataStoreID))
+        assertNull("read already", shared.stamp(app.dataStoreID, at))
         val session = KeepWarmSession(app, { null }, this)
         assertNull("taken for no copy", session.miss(at))
-        assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID))
+        assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID, at))
     }
 
     /** From the moment the copy starts to open, no new copy is fetched under it. */
@@ -1749,7 +1749,8 @@ class KeepWarmTests {
         val id = phone.app.dataStoreID
         val box = Box(phone.app)
         box.serveCopy("2026-10-23T19:00:00Z", 1761244200001, "guest:p-annie")
-        assertEquals(Mailbox.Outcome.Refused, box.mailbox.refresh(box.target, unlocked = true))
+        // A minute after Annie's copy was made, so it isn't refused for its age.
+        assertEquals(Mailbox.Outcome.Refused, box.mailbox.refresh(box.target, unlocked = true, now = Instant.parse("2026-10-23T19:01:00Z")))
         assertFalse(CopyStore.shared.exists(id))
         phone.copy = mapOf("/__ovenlight/copy" to FetchResponse(200, manifest(recipeBox, person = "guest:p-annie"))) +
             recipeBox.associate { "/__ovenlight/copy/" + sha(it.body) to FetchResponse(200, it.body.toByteArray()) }
