@@ -448,18 +448,28 @@ release)
     refuse "$keydir still holds this key: the paper key signs only the release that brings in its successor"
   fi
   rulehas "$version" "$b/release_keys"
+  # abovereleased put every promoted release below this one. The commit the newest was built
+  # from is in this Air's history, which it wrote when it signed that release, so an older
+  # commit's build never goes out as a newer version and takes back what came after it.
+  prev="$(echo "$promoted" | tail -1)"
+  if [ -n "$prev" ]; then
+    prevc="$(/bin/cat "$records/$prev/commit")"
+    if [ "$commit" = "$prevc" ] || ! /usr/bin/git -C "$root" merge-base --is-ancestor "$prevc" "$commit"; then
+      refuse "$commit isn't a commit after $prevc, which $prev was built from: a release builds on the last one"
+    fi
+  fi
   checkbuild
 
   echo "connector $version, built from $commit"
   echo "  latest $version, secure $secure, reinstallBelow $reinstall"
   echo "release_keys:"
   ssh-keygen -lf "$b/release_keys" | sed 's/^/  /'
-  # abovereleased put every promoted release below this one.
-  prev="$(echo "$promoted" | tail -1)"
   if [ -n "$prev" ]; then
+    n="$(/usr/bin/git -C "$root" rev-list --count "$prevc..$commit")"
+    echo "$prev was built from $prevc, $n commit$([ "$n" = 1 ] || echo s) before $commit"
     # This Air's build of the commit is the release, so these are what it builds from.
     echo "changes to what the release is built from since $prev, with the files each changed:"
-    git -C "$root" log --oneline --name-only "$(cat "$records/$prev/commit")..$commit" -- connector LICENSE NOTICE \
+    git -C "$root" log --oneline --name-only "$prevc..$commit" -- connector LICENSE NOTICE \
       scripts/release-connector.sh scripts/connector-release-lib.sh scripts/third-party-notices.sh | sed 's/^/  /'
   else
     echo "no release promoted before $version"

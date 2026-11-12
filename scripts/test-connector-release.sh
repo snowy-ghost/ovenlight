@@ -163,10 +163,14 @@ land() {
 # steps a second on.
 tick() { ahead=$((ahead + 1)); }
 
-# build <version> <secure> [<reinstallBelow>]: built; signfolder <version> <key>: the folder
-# signed, then tagged on the build's commit as development.md says, never moved, as a
-# pushed tag can't be, then published.
-build() { run release "$@"; }
+# build <version> <secure> [<reinstallBelow>]: built from a commit of its own, as a release
+# builds on the last one; signfolder <version> <key>: the folder signed, then tagged on the
+# build's commit as development.md says, never moved, as a pushed tag can't be, then
+# published.
+build() {
+  commit "build $1"
+  run release "$@"
+}
 signfolder() {
   local c
   run sign "$2" "$1"
@@ -1275,6 +1279,21 @@ scenario_bytes() {
   signfolder 1.1.0 air1
   grep -qF "to check the mini's build against" "$dry/signed" || fail "the Air signed 1.1.0 without building it"
   pass "the Air built 1.1.0 itself, and signed the mini's archives as that build"
+  # A release built from an older commit than the last one's, or from the same one, which would
+  # take back what came after it under a newer version.
+  read -r c110 _ < "$dry/build/commit"
+  promote 1.1.0 air1
+  git -C "$repo" checkout -q "$named"
+  run release 1.1.1 1.0.6 1.1.0
+  git -C "$repo" checkout -q master
+  refused "$named isn't a commit after $c110, which 1.1.0 was built from" sign air1 1.1.1
+  run release 1.1.1 1.0.6 1.1.0
+  refused "$c110 isn't a commit after $c110" sign air1 1.1.1
+  build 1.1.1 1.0.6 1.1.0
+  signfolder 1.1.1 air1
+  grep -qxF "1.1.0 was built from $c110, 1 commit before $(git -C "$repo" rev-parse HEAD)" "$dry/signed" ||
+    { cat "$dry/signed" >&2; fail "the summary doesn't name 1.1.0's commit and how far 1.1.1's is from it"; }
+  pass "the Air signs 1.1.1, built from a commit after 1.1.0's, and says how many commits lie between"
 
   # The signed layers, with ad hoc and fake signatures in place of the real ones.
   d="$dry/layers"
