@@ -158,6 +158,8 @@ class MainActivity : ComponentActivity() {
         if (unlockPrompt.showingCredentialScreen) model.lifecycle.beginExcursion(forScreenLock = true)
         if (!unlockPrompt.showingCredentialScreen || unlockPrompt.confirming) lock.didEnterBackground()
         model.lifecycle.activityStopped()
+        // On every stop, an excursion's too: Android may freeze or end the process from here.
+        model.pool.flushCookies()
     }
 
     /**
