@@ -47,6 +47,10 @@
 # --key signs with a key other than this Air's Touch ID handle, such as the paper backup or
 # another Touch ID key's handle, with its public half beside it as <file>.pub.
 set -euo pipefail
+# Only the system's tools and the official Go run here, never one of the same name earlier on
+# the caller's PATH.
+system=/usr/bin:/bin:/usr/sbin:/sbin gobin=/usr/local/go/bin
+PATH="$system:$gobin"
 
 HANDLE="$HOME/.ssh/id_ecdsa_sk_rk_ovenlight-release"
 
@@ -70,6 +74,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
+# A dry run's Go is in its folder, after the system's, so it stands in for none of their tools.
+if [ -n "$dry" ]; then gobin="$dry/go/bin" PATH="$system:$dry/go/bin"; fi
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
 
 # fetchlive: latest.json, in $tmp/live.json.
@@ -369,6 +375,11 @@ sameps1() {
 # took of the archives it checked.
 checkbuild() {
   local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o x
+  [ -x "$gobin/go" ] || refuse "no Go in $gobin, which this Air builds the release with: install the official Go package from go.dev/dl"
+  # cgo compiles and links the macOS binary with these.
+  /usr/bin/codesign -v -R='anchor apple' "$(/usr/bin/xcrun -f clang)" "$(/usr/bin/xcrun -f ld)" 2> "$tmp/xcode" ||
+    refuse "$(/bin/cat "$tmp/xcode")
+the clang and ld xcrun names aren't both signed by Apple, so this Air won't build with them"
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")

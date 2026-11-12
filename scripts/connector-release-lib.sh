@@ -41,7 +41,7 @@ if [ -n "${OVENLIGHT_RELEASE_DRY+set}" ]; then
   sync="$dry/sync/releases"    # ~/Sync/ovenlight/releases
   minisync="$dry/mini"         # ~/Sync/ovenlight on the mini, from the Air
   keydir="$dry/keys"           # ~/.ssh/ovenlight-release-keys
-  rsync=rsync                  # the one on PATH, which the harness can make fail
+  rsync=rsync                  # by name, which the harness can make fail
   master=master
 else
   dry=

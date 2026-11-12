@@ -23,21 +23,16 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 fixtures="$root/scripts/testdata/release-keys"
 tmp="$(mktemp -d)"
 trap 'rm -r "$tmp"' EXIT
-# Every date +%s reads the scenario's clock, which later sets ahead of the real one.
-mkdir "$tmp/bin"
-cat > "$tmp/bin/date" <<'EOF'
-#!/bin/sh
-if [ "$1" = +%s ]; then echo $(($(/bin/date +%s) + ${ahead:-0})); else exec /bin/date "$@"; fi
-EOF
+# These stand in for tools as exported functions, since sign-connector.sh runs with a PATH of
+# the system's folders only. Every date +%s reads the scenario's clock, which later sets ahead
+# of the real one.
+date() { if [ "${1:-}" = +%s ]; then echo $(($(/bin/date +%s) + ${ahead:-0})); else /bin/date "$@"; fi; }
 # rsync fails while the scenario's folder holds a nosend file, as when the Air can't reach the
 # mini.
-cat > "$tmp/bin/rsync" <<'EOF'
-#!/bin/sh
-if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then exit 1; fi
-exec /usr/bin/rsync "$@"
-EOF
-chmod +x "$tmp/bin/date" "$tmp/bin/rsync"
-export PATH="$tmp/bin:$PATH"
+rsync() { if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then return 1; fi; /usr/bin/rsync "$@"; }
+export -f date rsync
+# The Go a dry run's sign-connector.sh finds in the scenario's folder.
+gotool="$(command -v go)"
 checks=0
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -50,8 +45,9 @@ fresh() {
   echo "$2"
   dry="$tmp/$1"
   repo="$dry/repo"
-  mkdir -p "$dry"/{build,sync/releases,mini,keys,private,bucket/connector/latest,headers/connector/latest} "$repo"
+  mkdir -p "$dry"/{build,sync/releases,mini,keys,private,bucket/connector/latest,headers/connector/latest,go/bin} "$repo"
   touch "$dry/.release-dry-run"
+  ln -s "$gotool" "$dry/go/bin/go"
   export OVENLIGHT_RELEASE_DRY="$dry" ahead=0
   echo '{"latest": "1.0.9", "secure": "1.0.6"}' > "$dry/bucket/connector/latest.json"
   echo "1.0.9's" > "$dry/bucket/connector/latest/SHA256SUMS"
@@ -1376,6 +1372,37 @@ scenario_bytes() {
   notours ps1 "our script unsigned" "$d/ours.ps1" "$d/ours.ps1"
   { cat "$d/ours.ps1"; printf '\r\n# SIG # Begin signature block\r\n# SIG # End signature block\r\n'; } > "$d/empty.ps1"
   notours ps1 "an empty signature block" "$d/empty.ps1" "$d/ours.ps1"
+}
+
+scenario_tools() {
+  fresh tools "the Air builds and signs with the system's tools, Apple's compiler and the official Go only"
+  keyfolder air1 paper1
+  keys air1 paper1
+  build 1.1.0 1.0.6 1.1.0
+  rm "$dry/go/bin/go"
+  refused "install the official Go package" sign air1 1.1.0
+  ln -s "$gotool" "$dry/go/bin/go"
+  # A Developer folder whose xcrun names a clang Apple didn't sign, and passes the rest on.
+  mkdir -p "$dry/xcode/usr/bin"
+  printf '#!/bin/sh\n' > "$dry/xcode/clang"
+  printf '#!/bin/sh\nif [ "$*" = "-f clang" ]; then echo %s; else exec /usr/bin/env -u DEVELOPER_DIR /usr/bin/xcrun "$@"; fi\n' \
+    "$dry/xcode/clang" > "$dry/xcode/usr/bin/xcrun"
+  chmod +x "$dry/xcode/clang" "$dry/xcode/usr/bin/xcrun"
+  DEVELOPER_DIR="$dry/xcode" refused "aren't both signed by Apple" sign air1 1.1.0
+  grep -qF "(a few minutes)" "$dry/log" && fail "it built with a clang Apple didn't sign"
+  [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
+  pass "nothing was built or signed"
+  # Tools of the same names earlier on PATH, which signing never runs.
+  mkdir "$dry/shims"
+  for t in ssh-keygen git go xcrun codesign; do
+    printf '#!/bin/sh\ntouch "%s/ran-%s"\nexec "%s" "$@"\n' "$dry" "$t" "$(command -v "$t")" > "$dry/shims/$t"
+    chmod +x "$dry/shims/$t"
+  done
+  PATH="$dry/shims:$PATH" run sign air1 1.1.0
+  [ -f "$dry/sync/releases/1.1.0/SHA256SUMS.sig" ] || fail "1.1.0 isn't signed"
+  ran=("$dry"/ran-*)
+  [ "${#ran[@]}" = 0 ] || fail "signing ran these earlier on PATH: ${ran[*]##*/ran-}"
+  pass "signing ran none of the tools earlier on PATH"
 }
 
 # resum <archive>: SHA256SUMS and index.json made to match a changed archive in the build.
