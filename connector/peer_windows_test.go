@@ -585,21 +585,24 @@ func logonSID(t *testing.T) *windows.SID {
 	return nil
 }
 
-// A sandboxed agent finds the installed binary in a labeled state folder, as PowerShell and
-// the plugin's mcp.cmd look for it first, and running it says why it can't be used.
+// A sandboxed agent below medium integrity finds the installed binary in a state folder the
+// connector labeled, as PowerShell and the plugin's mcp.cmd look for it on PATH first, and
+// running it says why it can't be used. The rest of the state folder stays unreadable to it.
+// The labels are set with the privileges the installed connector holds enabled, which
+// TestMain left, and the child runs on a token with none.
 func TestInstalledBinaryFoundFromLow(t *testing.T) {
 	switch os.Getenv("OVENLIGHT_TEST_LOW_RUN") {
 	case "find":
-		// Lowered as a sandbox lowers what it runs: a process started from a low-labeled
-		// binary instead still lists a folder labeled against it.
-		if err := lowerIntegrity(); err != nil {
-			fmt.Printf("lowering: %v\n", err)
-			return
-		}
-		installed := os.Getenv("OVENLIGHT_TEST_INSTALLED")
-		_, err := os.Stat(installed)
-		fmt.Printf("stat: %v\n", err)
-		cmd := exec.Command(installed, "-test.run=^TestInstalledBinaryFoundFromLow$")
+		state := os.Getenv("OVENLIGHT_TEST_STATE")
+		fmt.Println(enabledPrivileges())
+		os.Setenv("PATH", filepath.Dir(installedBinary(state)))
+		found, err := exec.LookPath("ovenlight")
+		fmt.Printf("found: %v\n", err)
+		_, err = os.ReadDir(filepath.Dir(installedBinary(state)))
+		fmt.Printf("listed: %v\n", err)
+		_, err = os.ReadFile(filepath.Join(state, "config.json"))
+		fmt.Printf("read config: %v\n", errors.Is(err, os.ErrPermission))
+		cmd := exec.Command(found, "-test.run=^TestInstalledBinaryFoundFromLow$")
 		cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_LOW_RUN=say")
 		out, err := cmd.Output()
 		fmt.Printf("ran: %v\n%s", err, out)
@@ -607,6 +610,9 @@ func TestInstalledBinaryFoundFromLow(t *testing.T) {
 	case "say":
 		fmt.Println(refuseSandboxed())
 		return
+	}
+	if on, err := privilegeEnabled(windows.GetCurrentProcessToken(), "SeSecurityPrivilege"); err != nil || on {
+		t.Fatalf("SeSecurityPrivilege enabled: %v, %v, which the installed connector doesn't have", on, err)
 	}
 	state := t.TempDir()
 	installed := installedBinary(state)
@@ -625,34 +631,22 @@ func TestInstalledBinaryFoundFromLow(t *testing.T) {
 	if err := os.WriteFile(installed, bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(state, "config.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// Twice, as at each start: the second finds both labels set and leaves them.
 	for range 2 {
 		if err := labelStateDir(state); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(exe, "-test.run=^TestInstalledBinaryFoundFromLow$")
-	cmd.Env = append(os.Environ(), "OVENLIGHT_TEST_LOW_RUN=find", "OVENLIGHT_TEST_INSTALLED="+installed)
-	out, _ := cmd.CombinedOutput()
-	want := "stat: <nil>\nran: <nil>\n" + sandboxedError{"below medium integrity"}.Error() + "\n"
+	said, wait := startChild(t, child{"below medium integrity", lowToken}, "TestInstalledBinaryFoundFromLow", "OVENLIGHT_TEST_LOW_RUN=find", "OVENLIGHT_TEST_STATE="+state)
+	out, _ := io.ReadAll(said)
+	wait()
+	want := "enabled: SeChangeNotifyPrivilege\nfound: <nil>\nlisted: <nil>\nread config: true\nran: <nil>\n" + sandboxedError{"below medium integrity"}.Error() + "\n"
 	if !strings.HasPrefix(string(out), want) {
 		t.Errorf("the low client said:\n%s\nwant:\n%s", out, want)
 	}
-}
-
-// lowerIntegrity drops this process's token to low integrity, as a sandbox runs it.
-func lowerIntegrity() error {
-	var token windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_QUERY, &token); err != nil {
-		return err
-	}
-	defer token.Close()
-	sid, err := windows.StringToSid("S-1-16-4096")
-	if err != nil {
-		return err
-	}
-	tml := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: sid, Attributes: windows.SE_GROUP_INTEGRITY}}
-	return windows.SetTokenInformation(token, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&tml)), tml.Size())
 }
 
 // openToOthers lets every account write into dir, and returns how CheckFolderOf says so.

@@ -85,10 +85,13 @@ func LabelPrivate(dir string) error {
 }
 
 // LabelReadable gives dir, inside a private one, back Windows' default: written but not
-// read only from medium integrity up. The label is protected, so the private parent's,
-// set again, doesn't pass over it, and what dir holds takes it.
+// read only from medium integrity up. Windows keeps a label set on dir itself in place of
+// the one it inherits, also when the private parent's is set again, and what dir holds
+// takes it. Like LabelPrivate it takes write-owner access and no privilege: protecting the
+// label from inheritance instead would take SeSecurityPrivilege enabled, which the
+// installed connector doesn't have.
 func LabelReadable(dir string) error {
-	return label(dir, "S:P(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION|windows.PROTECTED_SACL_SECURITY_INFORMATION)
+	return label(dir, "S:(ML;OICI;NW;;;ME)", windows.LABEL_SECURITY_INFORMATION)
 }
 
 // label gives dir the label sddl, unless dir has it already: Windows passes a label set on
