@@ -19,18 +19,22 @@ func openToOthers(t *testing.T, dir string) string {
 	return dir + " is a folder other users can write into (mode -rwxrwxrwx)"
 }
 
-// The connector takes group and others' write off its own state folder, as one made under
-// umask 002 has, and changes nothing else about its mode. Then it starts: here as far as the
-// state lock, which the test holds.
+// The connector makes its own state folder owner-only, as one made under umask 022 or 002
+// isn't, and keeps its sticky and setgid bits. Then it starts: here as far as the state
+// lock, which the test holds.
 func TestDaemonMakesItsFolderPrivate(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root leaves the folder alone")
 	}
 	for _, c := range []struct{ was, want fs.FileMode }{
-		{0o775, 0o755},
-		{0o777, 0o755},
-		{0o770, 0o750},
-		{0o777 | fs.ModeSticky, 0o755 | fs.ModeSticky},
+		{0o755, 0o700},
+		{0o775, 0o700},
+		{0o777, 0o700},
+		{0o770, 0o700},
+		{0o750, 0o700},
+		{0o700, 0o700},
+		{0o777 | fs.ModeSticky, 0o700 | fs.ModeSticky},
+		{0o775 | fs.ModeSetgid, 0o700 | fs.ModeSetgid},
 	} {
 		state, err := os.MkdirTemp("", "ol") // a socket path has to be short
 		if err != nil {

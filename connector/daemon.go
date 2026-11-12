@@ -865,22 +865,23 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
 
-// ownStateFolder takes group and others' write off the owner's state folder, which a
-// folder made under umask 002 has, and leaves the rest of its mode as it is. Only the
-// connector does: a command changes nothing. Another user's folder refuses the change,
-// and stateFolderPrivate refuses the folder. Root, who could change it, and Windows, whose
-// modes mean nothing, leave it alone.
+// ownStateFolder makes the owner's state folder theirs alone, as install.sh and
+// MkdirPrivate make it, and leaves its setuid, setgid and sticky bits as they are. The
+// folder holds the credentials, and no one else can then reach the control socket in the
+// moment between its bind and its chmod. Only the connector does: a command changes
+// nothing. Another user's folder refuses the change, and stateFolderPrivate refuses the
+// folder. Root, who could change it, and Windows, whose modes mean nothing, leave it alone.
 func ownStateFolder(stateDir string) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		return
 	}
 	info, err := os.Stat(stateDir)
-	if err != nil || info.Mode().Perm()&0o022 == 0 {
+	if err != nil || info.Mode().Perm()&0o077 == 0 {
 		return
 	}
-	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky) &^ 0o022
+	mode := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky) &^ 0o077
 	if os.Chmod(stateDir, mode) == nil {
-		log.Printf("took group and others' write off %s (mode was %v)", stateDir, info.Mode().Perm())
+		log.Printf("made %s yours alone (mode was %v)", stateDir, info.Mode().Perm())
 	}
 }
 
