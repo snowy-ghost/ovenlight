@@ -244,6 +244,15 @@ func portFree(port int) bool {
 	return false
 }
 
+// starterFolderPrivate refuses a folder for the starter that another account owns or can
+// write into.
+func starterFolderPrivate(dir string) error {
+	if err := jsonfile.CheckFolderOf(dir, os.Geteuid()); err != nil {
+		return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir", err)
+	}
+	return nil
+}
+
 // writeStarter writes the starter app into dir, which must be missing, or empty and the
 // owner's alone: another account that can write into it could change the app's code, which
 // the connector runs as the owner. When it fails, it removes what it wrote, so the same
@@ -257,8 +266,14 @@ func writeStarter(dir string, app starterApp) (err error) {
 	made := true
 	if err := os.Mkdir(dir, 0o755); errors.Is(err, fs.ErrExist) {
 		made = false
-		if err := jsonfile.CheckFolderOf(dir, os.Geteuid()); err != nil {
-			return fmt.Errorf("%w, so they could change the app's code: choose another name, or another folder with --dir", err)
+		// Not a link, which could lead to the owner's folder now and another's later.
+		if info, err := os.Lstat(dir); err != nil {
+			return err
+		} else if !info.IsDir() {
+			return fmt.Errorf("%s already exists as a link or a file, not a folder: choose another name, or another folder with --dir", dir)
+		}
+		if err := starterFolderPrivate(dir); err != nil {
+			return err
 		}
 		entries, err := os.ReadDir(dir)
 		switch {
@@ -283,6 +298,13 @@ func writeStarter(dir string, app starterApp) (err error) {
 			os.RemoveAll(filepath.Join(dir, e.Name()))
 		}
 	}()
+	// A folder made here inherits its parent's access, which on Windows can let others
+	// write into it, as under a drive root.
+	if made {
+		if err = starterFolderPrivate(dir); err != nil {
+			return err
+		}
+	}
 	h := fnv.New32a()
 	h.Write([]byte(app.Slug))
 	accent := starterAccents[h.Sum32()%uint32(len(starterAccents))]

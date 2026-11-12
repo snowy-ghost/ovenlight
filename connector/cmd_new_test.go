@@ -130,6 +130,30 @@ func TestWriteStarterRefusesAFolderOthersCanWrite(t *testing.T) {
 	}
 }
 
+// A link, which another account may have planted and can repoint later, is refused even
+// when it leads to an empty folder of the owner's.
+func TestWriteStarterRefusesALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need privileges on Windows")
+	}
+	target := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "list")
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
+	want := dir + " already exists as a link or a file, not a folder: choose another name, or another folder with --dir"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if entries, _ := os.ReadDir(target); len(entries) != 0 {
+		t.Errorf("wrote through the link: %d entries", len(entries))
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Errorf("removed the link: %v", err)
+	}
+}
+
 // A name that something already holds, which reading it as a folder can take for a
 // missing one, as a link to nothing, is refused and left as it is.
 func TestNewLeavesALinkToNothing(t *testing.T) {
