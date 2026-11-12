@@ -1494,11 +1494,11 @@ data class StaleSigns(
     /** Whether the node was in its map poll, and its health warnings. */
     fun mapPoll(): String = "In its map poll: ${self?.online ?: false}, health warnings: ${health.size}"
 
-    /** [host]'s relay and last handshake, the host hashed. */
+    /** [host]'s relay and last handshake, the host and relay hashed. */
     fun computer(host: String, now: Instant): String {
         val peer = peers.values.firstOrNull { Discovery.normalizedHost(it.dnsName) == host }
         val handshake = age(peer?.lastHandshake, now)?.let { "$it s ago" } ?: "none"
-        return "computer ${CopyManifest.sha256(host.toByteArray()).take(12)}: relay ${peer?.relay?.ifEmpty { null } ?: "-"}, handshake $handshake"
+        return "computer ${CopyManifest.sha256(host.toByteArray()).take(12)}: relay ${peer?.relay?.ifEmpty { null }?.let { CopyManifest.sha256(it.toByteArray()).take(12) } ?: "-"}, handshake $handshake"
     }
 
     companion object {

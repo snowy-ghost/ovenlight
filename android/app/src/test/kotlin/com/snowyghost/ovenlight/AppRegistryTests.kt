@@ -47,6 +47,23 @@ class AppRegistryTests {
     val temp = TemporaryFolder()
     private val dir: File get() = temp.root
 
+    /** A write the process died in leaves its temporary file, which the next launch's load of that list or of the icons removes. */
+    @Test
+    fun testALaunchRemovesTheTemporaryFilesAWriteLeft() {
+        val icon = File(dir, "icons/${UUID.randomUUID()}.png")
+        val kept = listOf(File(dir, "apps.json"), icon, File(dir, "notes.new"))
+        val left = listOf("apps.json", "dismissed-hosts.json", "memberships.json", "icons/${icon.name}")
+            .map { File(dir, "$it.${UUID.randomUUID()}.new") }
+        for (file in kept + left) {
+            file.parentFile?.mkdirs()
+            file.writeText("[]")
+        }
+        offlineRegistry(dir)
+        MembershipStore(dir)
+        assertEquals(emptyList<File>(), left.filter { it.exists() })
+        assertEquals(kept, kept.filter { it.exists() })
+    }
+
     /** An app's slug is kept only as the connector names one, from ovenlight.json, an invite or the saved list, so no computer can grow the file every launch reads. */
     @Test
     fun testASlugTheConnectorWouldntNameIsNotSaved() {

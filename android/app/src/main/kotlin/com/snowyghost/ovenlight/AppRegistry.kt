@@ -91,6 +91,7 @@ class AppRegistry(
 
     init {
         iconsDirectory.mkdirs()
+        CopyStore.sweepTemporaries(iconsDirectory)
         load()
     }
 

@@ -713,6 +713,14 @@ class CopyStore(val root: File, private val seal: CopySeal, launch: String = THI
             }
         }
 
+        /**
+         * Deletes the temporary files a [write] the process died in left in [directory], those whose
+         * name starts with [prefix]. Only where nothing writes there yet, as a store loads at launch.
+         */
+        fun sweepTemporaries(directory: File, prefix: String = "") {
+            directory.listFiles { file -> file.name.startsWith(prefix) && file.name.endsWith(".new") }?.forEach { it.delete() }
+        }
+
         /** What a file is sealed under: its store and its own name, so it opens only in its own place. */
         private fun sealedName(directory: File, name: String) = "${directory.name}/$name"
 
