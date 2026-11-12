@@ -377,9 +377,10 @@ final class GuestManager: ObservableObject {
         }
         // The connector can't say "not invited" through a path that's gone: the owner
         // stopped sharing an app with a guest who keeps another (see `GuestProbe.absentHosts`).
-        node.onPeersGone = { [weak self] hosts in
+        // A node renamed in Tailscale leaves under its old name and stays under its tag.
+        node.onPeersGone = { [weak self] hosts, status in
             guard let self, let membership = store[id], let apps = registry?.apps else { return }
-            let gone = GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: hosts)
+            let gone = GuestCleanup.untagged(GuestCleanup.revokedApps(in: membership, apps: apps, notInvited: hosts), in: status)
             guard !gone.isEmpty else { return }
             log.notice("\(id, privacy: .private(mask: .hash)): \(hosts.sorted().joined(separator: ", "), privacy: .private(mask: .hash)) left the peers")
             accessEnded(for: gone)

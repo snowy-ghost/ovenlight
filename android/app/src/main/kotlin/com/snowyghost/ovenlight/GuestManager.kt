@@ -99,10 +99,11 @@ class GuestManager(
             }
         }
         // The connector can't say "not invited" through a path that's gone: the owner stopped
-        // sharing an app with a guest who keeps another (see GuestProbe.absentHosts).
-        node.onPeersGone = { hosts ->
+        // sharing an app with a guest who keeps another (see GuestProbe.absentHosts). A node
+        // renamed in Tailscale leaves under its old name and stays under its tag.
+        node.onPeersGone = { hosts, status ->
             store[id]?.let { membership ->
-                val gone = GuestCleanup.revokedApps(membership, registry.apps, hosts)
+                val gone = GuestCleanup.untagged(GuestCleanup.revokedApps(membership, registry.apps, hosts), status)
                 if (gone.isNotEmpty()) {
                     log("$id: ${hosts.sorted().joinToString(", ")} left the peers")
                     accessEnded(gone)

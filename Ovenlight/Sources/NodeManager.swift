@@ -284,8 +284,9 @@ final class MembershipNode: ObservableObject {
     var onPersonID: (_ host: String, _ id: String, _ name: String?) -> Void = { _, _, _ in }
     /// For a guest: the backend has needed a login for a few polls in a row.
     var onLoginLost: () -> Void = {}
-    /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
-    var onPeersGone: (Set<String>) -> Void = { _ in }
+    /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`),
+    /// with the status that found them gone.
+    var onPeersGone: (Set<String>, TailnetStatus) -> Void = { _, _ in }
     /// For the owner: the launcher's apps, whose discovered tiles count as found (see
     /// `Discovery.watchedHosts`).
     var launcherApps: () -> [WebApp] = { [] }
@@ -768,7 +769,7 @@ final class MembershipNode: ObservableObject {
             return
         }
         let gone = absence.record(absent)
-        if !gone.isEmpty { onPeersGone(gone) }
+        if !gone.isEmpty { onPeersGone(gone, status) }
     }
 
     private var probeHosts: [String] {

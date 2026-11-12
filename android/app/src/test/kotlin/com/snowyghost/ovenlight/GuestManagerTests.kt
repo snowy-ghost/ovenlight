@@ -360,7 +360,8 @@ class GuestManagerTests {
     @Test
     fun testTheOwnerStoppingSharingTakesTheAppAway() = runTest {
         val s = setup()
-        s.clients.anyStatus = guestRunning
+        // Its node still carries its tag, as before the connector's retag lands, which keeps no app from the connector's word.
+        s.clients.anyStatus = status("Running", peers = echoPeer.replace("\"UserID\":1", "\"UserID\":1,\"Tags\":[\"tag:ovenlight-app-echo-board\"]"), suffix = "taildef456.ts.net")
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
         s.guests.accept(echoInvite)
         val app = s.registry.apps.single()
@@ -1178,6 +1179,45 @@ class GuestManagerTests {
         assertTrue(testScheduler.currentTime - started in 30_000..31_000)
         val app = s.registry.apps.single { it.host == echoInvite.host }
         assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[echoInvite.invite])
+    }
+
+    /**
+     * The owner renamed Echo Board's computer in Tailscale: its node keeps its tag under the new
+     * name, so the app stays with its data while House Guide's computer is among the peers. Once
+     * the guest is removed from it, the retag takes the node out of the peers, and the app goes.
+     */
+    @Test
+    fun testPeersGoneKeepsAnAppAPeerCarriesTheTagOf() = runTest {
+        val forgotten = mutableListOf<String>()
+        val s = setup(forgetPush = { forgotten += it.host })
+        var echoAnswers = true
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$echoPeer", suffix = "taildef456.ts.net")
+        s.clients.respond = { request ->
+            when {
+                request.url.host == echoInvite.host && !echoAnswers -> null
+                request.url.encodedPath == Claim.path || request.url.encodedPath == "/__ovenlight/whoami" -> answer(200, "{}")
+                else -> null
+            }
+        }
+        s.guests.accept(guideInvite)
+        s.guests.accept(echoInvite)
+        val echo = s.registry.apps.single { it.host == echoInvite.host }
+        assertEquals("echo-board", echo.slug)
+
+        // Its old name no longer resolves, and its node is a peer under the new one.
+        echoAnswers = false
+        val renamedPeer = """"k2":{"HostName":"echo-board-1","DNSName":"echo-board-1.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1,""" +
+            """"Tags":["tag:ovenlight-app-echo-board"]}"""
+        s.clients.anyStatus = status("Running", peers = "$guidePeer,$renamedPeer", suffix = "taildef456.ts.net")
+        advanceTimeBy((PeerAbsence.pollsToEnd + 3) * 10_000L)
+        assertEquals("a peer carries Echo Board's tag", echo.dataStoreID, s.registry.apps.singleOrNull { it.id == echo.id }?.dataStoreID)
+        assertEquals(emptyList<String>(), forgotten)
+        assertNull(s.guests.notice.value)
+
+        s.clients.anyStatus = status("Running", peers = guidePeer, suffix = "taildef456.ts.net")
+        advanceTimeBy((PeerAbsence.pollsToEnd + 3) * 10_000L)
+        assertEquals("the retag took it out of the peers", listOf(guideInvite.host), s.registry.apps.map { it.host })
+        assertEquals(listOf(echoInvite.host), forgotten)
     }
 
     /** A shared app's tile follows the name its connector gives it now, unless the guest renamed it. */

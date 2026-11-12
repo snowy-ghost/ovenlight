@@ -336,8 +336,8 @@ class MembershipNode(
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
 
-    /** For a guest: app hosts gone from the node's peers for a few minutes (see [PeerAbsence]). */
-    var onPeersGone: (Set<String>) -> Unit = {}
+    /** For a guest: app hosts gone from the node's peers for a few minutes (see [PeerAbsence]), with the status that found them gone. */
+    var onPeersGone: (Set<String>, TailnetStatus) -> Unit = { _, _ -> }
 
     private var node: TailnetNode? = null
     private var cachedFetch: Fetch? = null
@@ -690,7 +690,7 @@ class MembershipNode(
             return
         }
         val gone = absence.record(absent)
-        if (gone.isNotEmpty()) onPeersGone(gone)
+        if (gone.isNotEmpty()) onPeersGone(gone, status)
     }
 
     private val probeHosts: List<String>

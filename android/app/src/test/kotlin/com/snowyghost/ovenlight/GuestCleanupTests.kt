@@ -49,7 +49,8 @@ class GuestCleanupTests {
         }
     }
 
-    private fun app(host: String, membershipID: String?) = WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID)
+    private fun app(host: String, membershipID: String?, slug: String? = null) =
+        WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID, slug = slug)
 
     @Test
     fun testOrphansHaveNoAppsAndNoInviteWaiting() {
@@ -278,9 +279,11 @@ class GuestCleanupTests {
         assertEquals("the invite's where the answer has none", listOf("Riley", "Echo Board", "echo-board"), listOf(blank.owner, blank.appName, blank.app))
     }
 
-    /** A guest node's status, as the node reports it, with these peers online or not. */
-    private fun status(backend: String = "Running", peers: Map<String, Boolean>): TailnetStatus {
-        val list = peers.entries.joinToString(",") { """"${it.key}":{"DNSName":"${it.key}.","Online":${it.value}}""" }
+    /** A guest node's status, as the node reports it, with these peers online or not, and the tag each carries. */
+    private fun status(backend: String = "Running", peers: Map<String, Boolean>, tags: Map<String, String> = emptyMap()): TailnetStatus {
+        val list = peers.entries.joinToString(",") { (host, online) ->
+            """"$host":{"DNSName":"$host.","Online":$online,"Tags":[${tags[host]?.let { "\"$it\"" } ?: ""}]}"""
+        }
         return TailnetStatus.decode("""{"BackendState":"$backend","Peer":{$list}}""")!!
     }
 
@@ -301,6 +304,96 @@ class GuestCleanupTests {
         repeat(PeerAbsence.pollsToEnd - 1) { absence.record(setOf(notes)) }
         absence.record(emptySet())
         assertEquals("back in the list starts over", emptySet<String>(), absence.record(setOf(notes)))
+    }
+
+    /** Echo Board's computer under the name Tailscale gives it after the owner renamed it. */
+    private val renamed = "echo-board-1.taildef456.ts.net"
+
+    /**
+     * The peers-gone path as a guest's node runs it, for a membership holding [apps]: the hosts
+     * missing for the poll count, then the apps among them no peer carries the tag of.
+     */
+    private fun peersGone(apps: List<WebApp>, membership: Membership, status: TailnetStatus): List<String> {
+        val hosts = apps.map { Discovery.normalizedHost(it.host) }.toSet()
+        val absent = GuestProbe.absentHosts(hosts, status) ?: return emptyList()
+        val absence = PeerAbsence()
+        var gone = emptySet<String>()
+        repeat(PeerAbsence.pollsToEnd) { gone = absence.record(absent) }
+        val revoked = GuestCleanup.revokedApps(membership, apps, gone)
+        return GuestCleanup.untagged(revoked, status).map { it.host }
+    }
+
+    /**
+     * The owner renamed Echo Board's computer in Tailscale: its node keeps its tag under the new
+     * name, and the guest's access grant points at the tag, so the app stays.
+     */
+    @Test
+    fun testARenamedAppNodeKeepsItsApp() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val now = status(
+            peers = mapOf(renamed to true, notes to true),
+            tags = mapOf(renamed to "tag:ovenlight-app-echo-board", notes to "tag:ovenlight-app-notes"),
+        )
+        assertEquals("its old name left the peers", setOf(echo), GuestProbe.absentHosts(setOf(echo, notes), now))
+        assertEquals(emptyList<String>(), peersGone(apps, membership("a"), now))
+    }
+
+    /**
+     * Removed from Echo Board while keeping Notes, the guest's device is retagged, which takes Echo
+     * Board's node out of its peers under any name: the app goes.
+     */
+    @Test
+    fun testAGuestRemovedFromAnAppDropsIt() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val retagged = status(peers = mapOf(notes to true), tags = mapOf(notes to "tag:ovenlight-app-notes"))
+        assertEquals(listOf(echo), peersGone(apps, membership("a"), retagged))
+    }
+
+    /** An unpublished app's node is deleted, so no peer carries its tag. Another app's tag that only begins with it doesn't count. */
+    @Test
+    fun testAnUnpublishedAppDrops() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val other = "echo-board-2.taildef456.ts.net"
+        val unpublished = status(
+            peers = mapOf(notes to true, other to true),
+            tags = mapOf(notes to "tag:ovenlight-app-notes", other to "tag:ovenlight-app-echo-board-2"),
+        )
+        assertEquals(listOf(echo), peersGone(apps, membership("a"), unpublished))
+    }
+
+    /**
+     * The connector's "not invited" ends access whatever the peers say: a removal whose retag
+     * hasn't landed yet leaves the app's node among the peers, tag and all, and the apps to take
+     * away are read from the connector's answers alone. The whole path, through a node whose
+     * peer carries the tag: testTheOwnerStoppingSharingTakesTheAppAway.
+     */
+    @Test
+    fun testNotInvitedEndsAccessWhileAPeerCarriesTheTag() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        assertEquals(listOf(echo), GuestCleanup.revokedApps(membership("a"), apps, notInvited = setOf(echo)).map { it.host })
+    }
+
+    /**
+     * A guest whose renamed app is the only one of the owner's it holds, or a list missing every
+     * app: the list can't say, so nothing goes, as before.
+     */
+    @Test
+    fun testAPartialPeerListKeepsEveryApp() {
+        val apps = listOf(app(echo, "a", "echo-board"), app(notes, "a", "notes"))
+        val onlyRenamed = status(peers = mapOf(renamed to true), tags = mapOf(renamed to "tag:ovenlight-app-echo-board"))
+        assertEquals(emptyList<String>(), peersGone(apps, membership("a"), onlyRenamed))
+        assertEquals(emptyList<String>(), peersGone(apps, membership("a"), status(peers = emptyMap())))
+    }
+
+    /** An app saved with no slug has no tag to look for: its host decides, as before. */
+    @Test
+    fun testAnAppWithNoSlugGoesByItsHost() {
+        val apps = listOf(app(echo, "a"), app(notes, "a", "notes"))
+        val now = status(
+            peers = mapOf(renamed to true, notes to true),
+            tags = mapOf(renamed to "tag:ovenlight-app-echo-board", notes to "tag:ovenlight-app-notes"),
+        )
+        assertEquals(listOf(echo), peersGone(apps, membership("a"), now))
     }
 
     /**
