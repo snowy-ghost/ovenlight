@@ -3237,7 +3237,7 @@ func TestPilotRelayLines(t *testing.T) {
 		return &t
 	}
 	tomorrow := time.Date(2026, 10, 28, 15, 40, 0, 0, time.Local)
-	dayEnd := clockAt(*at(20, 0), now) // the relay's 00:00 UTC, as the view carries it
+	dayEnd := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now) // as this computer's clock says 00:00 UTC
 	for _, c := range []struct {
 		name string
 		v    *pilotView
@@ -3253,12 +3253,12 @@ func TestPilotRelayLines(t *testing.T) {
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
 		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
 			[]string{"Pilot Light sends no new copies to its mailbox until 3:40 PM on 28 Oct 2026: the relay asked for a pause. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
-		{"guests' copies thinned", &pilotView{Copies: copiesThinned, MailboxDayEnd: at(20, 0)},
+		{"guests' copies thinned", &pilotView{Copies: copiesThinned},
 			[]string{"Copies update less often so the relay's daily writes last until 00:00 UTC (" + dayEnd + "). Yours go first. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
-		{"guests' copies waiting", &pilotView{Copies: copiesWaiting, MailboxDayEnd: at(20, 0)},
+		{"guests' copies waiting", &pilotView{Copies: copiesWaiting},
 			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
-		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxDayEnd: at(15, 40), MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
-			[]string{"Your copies and guests' stop updating until 00:00 UTC (3:40 PM), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
+		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
+			[]string{"Your copies and guests' stop updating until 00:00 UTC (" + dayEnd + "), when the relay's daily writes start over. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
@@ -3401,8 +3401,12 @@ func TestRenewalAskedByTheRelaysClock(t *testing.T) {
 	d.pilot.setProof("play:a")
 	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
 	d.pilot.askRenewal(context.Background())
-	if v := d.pilotView(); asks() != 0 || v.Expires == nil || !v.Expires.Equal(until) || v.RelayAheadSeconds != int64(ahead/time.Second) {
+	v := d.pilotView()
+	if asks() != 0 || v.Expires == nil || !v.Expires.Equal(until) || v.RelayAheadSeconds != int64(ahead/time.Second) {
 		t.Errorf("while it counts: asks %d, expires %v, want %v, the relay %ds ahead", asks(), v.Expires, until, v.RelayAheadSeconds)
+	}
+	if day := until.Add(-ahead).Local().Format("2 Jan 2006"); !strings.Contains(pilotLine(&v, clock.now()), "on until "+day) {
+		t.Errorf("%q, want it on until %s, on this computer's clock", pilotLine(&v, clock.now()), day)
 	}
 	clock.add(until.Sub(clock.now().Add(ahead)) + time.Minute)
 	d.pilot.askRenewal(context.Background())

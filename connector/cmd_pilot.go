@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
@@ -321,7 +322,7 @@ func clockAt(t, now time.Time) string {
 // onComputer is the view with the times it carries on the relay's clock on this
 // computer's, to show them (see pilotView.RelayAheadSeconds).
 func (v pilotView) onComputer() *pilotView {
-	for _, t := range []**time.Time{&v.Expires, &v.MailboxHeldUntil, &v.MailboxDayEnd} {
+	for _, t := range []**time.Time{&v.Expires, &v.MailboxHeldUntil} {
 		if *t != nil {
 			u := (*t).Add(-time.Duration(v.RelayAheadSeconds) * time.Second)
 			*t = &u
@@ -336,11 +337,9 @@ func (v pilotView) onComputer() *pilotView {
 // holds it back.
 func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	const fewer = "Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."
+	relayNow := mailbox.RelayDate(now.Add(time.Duration(v.RelayAheadSeconds) * time.Second)) // as the relay's last answer put it
+	day := clockAt(mailbox.WireOnComputer(now, relayNow, mailbox.Wire(dayEnd(relayNow))), now)
 	v = v.onComputer()
-	var day string
-	if v.MailboxDayEnd != nil {
-		day = clockAt(*v.MailboxDayEnd, now)
-	}
 	switch {
 	case v.MailboxHeldUntil != nil && v.MailboxRemovalsHeld:
 		return fmt.Sprintf("Pilot Light's mailbox sends nothing until %s, removals included: the relay's daily room for them is spent.", clockAt(*v.MailboxHeldUntil, now)), ""

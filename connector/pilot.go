@@ -406,8 +406,7 @@ func wakeQuietFor() time.Duration {
 }
 
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
-// show it. The times the relay keeps, Expires, MailboxHeldUntil and MailboxDayEnd, are on
-// its clock, as the phones read them, and the times this computer heard an answer,
+// show it. The times the relay keeps, Expires and MailboxHeldUntil, are on its clock, as the phones read them, and the times this computer heard an answer,
 // CheckedIn and LastRefusalAt, on this computer's.
 type pilotView struct {
 	// Active is whether this computer has Pilot Light (see pilot.standing): a purchase is
@@ -453,8 +452,6 @@ type pilotView struct {
 	MailboxHeldFor      string     `json:"mailboxHeldFor,omitempty"`
 	MailboxCopiesOnly   bool       `json:"mailboxCopiesOnly,omitempty"`
 	MailboxRemovalsHeld bool       `json:"mailboxRemovalsHeld,omitempty"`
-	// MailboxDayEnd is the relay's 00:00 UTC, while Copies is set.
-	MailboxDayEnd *time.Time `json:"mailboxDayEnd,omitempty"`
 	// RelayAheadSeconds is the relay's time less this computer's, in whole seconds, 0 before
 	// its first answer: for display only, of the relay's times on this computer's clock.
 	RelayAheadSeconds int64 `json:"relayAheadSeconds,omitempty"`
@@ -523,14 +520,11 @@ func (d *daemon) pilotView() pilotView {
 		proof, _ := d.pilot.current()
 		relayNow := d.pilot.relayTime(d.pilot.now())
 		v.Copies = d.pilot.box.copies(relayNow, proof)
-		if v.Copies != "" {
-			until := mailbox.Wire(dayEnd(relayNow))
-			v.MailboxDayEnd = &until
-		}
 		if v.Copies == copiesWaiting {
 			// A spent day holds copies and starters to the relay's next, as its 429 did:
 			// the phones read the hold.
-			v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = v.MailboxDayEnd, push.CodeRateLimited, true
+			until := mailbox.Wire(dayEnd(relayNow))
+			v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, push.CodeRateLimited, true
 		}
 	}
 	return v

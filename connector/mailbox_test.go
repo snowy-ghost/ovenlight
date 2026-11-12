@@ -7832,9 +7832,22 @@ func TestStarterHoldCapIsByTheRelaysClock(t *testing.T) {
 			if dated {
 				s.round(0)
 			}
+			empty := func() (n int) {
+				for _, c := range s.relay.calls("/v1/send") {
+					if len(c.Body["messages"].([]any)) == 0 {
+						n++
+					}
+				}
+				return n
+			}
+			before := empty()
 			res, err := s.d.createInvite(guestRef{To: "App Review"}, "coach", "terminal", true)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// One empty send dates the relay's clock, only before its first answer.
+			if sent, want := empty()-before, map[bool]int{true: 0, false: 1}[dated]; sent != want {
+				t.Errorf("the invite sent the relay %d empty sends, want %d", sent, want)
 			}
 			st := s.follow("coach", "App Review", res)
 			want := relay().Add(92*24*time.Hour - time.Hour)
