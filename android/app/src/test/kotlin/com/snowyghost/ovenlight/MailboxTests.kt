@@ -850,9 +850,91 @@ class MailboxTests {
         mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
     }
 
-    /** Serves the vectors' copy as its computer would make it at [made], under [seq], sealed to this phone's key, built for [person]. */
-    private fun serveCopy(made: String, seq: Long, etag: String, person: String = MailboxVectors.person) {
-        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq, person), key), mapOf("ETag" to etag))
+    /** Serves the vectors' copy as its computer would make it at [made], under [seq], sealed to this phone's key, built for [person], its one page at [path]. */
+    private fun serveCopy(made: String, seq: Long, etag: String, person: String = MailboxVectors.person, path: String? = null) {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq, person, path = path), key), mapOf("ETag" to etag))
+    }
+
+    /** A newer copy without this phone's start page is never shown, and the copy here goes as an `off` takes it: the phone holds the newest its slot says, or nothing. */
+    @Test
+    fun testANewerCopyWithoutTheStartPageDeletesTheCopyHere() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", path = "/other")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /** A copy without the start page older than the copy here, by its `seq` or by when it was made as an `off` is judged, changes nothing. */
+    @Test
+    fun testAnOlderCopyWithoutTheStartPageChangesNothing() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        serveCopy(made = "2026-10-23T18:00:00Z", seq = 1761244199999, etag = "\"0\"", path = "/other")
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", path = "/other")
+        mailbox.refresh(target, unlocked = true, now)
+        assertEquals("made before the copy here", AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+    }
+
+    /** A newer copy with the start page replaces the copy here. */
+    @Test
+    fun testANewerCopyWithTheStartPageStillReplaces() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(AdminAPI.parseDate("2026-10-23T19:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+    }
+
+    /**
+     * A copy without the start page for the person this phone was before a move, made before the
+     * new person's copy came direct at the look, deletes nothing, as such an `off` doesn't.
+     */
+    @Test
+    fun testACopyWithoutTheStartPageForAnotherPersonDeletesNothing() = runTest {
+        look("guest:p-annie")
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", path = "/other")
+        mailbox.refresh(target, unlocked = true, now)
+        assertEquals("Sam's copy took Annie's", "guest:p-annie", store.stamp(storeID, now)?.person)
+    }
+
+    /**
+     * A phone whose start page isn't `/`, as for an app added by an address with a path: a newer
+     * copy with that page replaces the copy here, and one without it deletes it, though it holds
+     * `/`, which the computer counts as the start page.
+     */
+    @Test
+    fun testAStartPageElsewhereMissingFromANewerCopyDeletesTheCopyHere() = runTest {
+        target = Mailbox.Target(host, storeID, "/recipes", key, target.slot)
+        serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200000, etag = "\"1\"", path = "/recipes")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", path = "/recipes")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(AdminAPI.parseDate("2026-10-23T19:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+        serveCopy(made = "2026-10-23T19:30:00Z", seq = 1761244200002, etag = "\"3\"")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /**
+     * The cost of the rule above: a phone whose start page isn't `/` loses its copy when that page
+     * fails for a moment, as during a deploy, and takes the next copy that has it.
+     */
+    @Test
+    fun testAStartPageElsewhereComesBackWithTheNextCopyThatHasIt() = runTest {
+        target = Mailbox.Target(host, storeID, "/recipes", key, target.slot)
+        serveCopy(made = "2026-10-23T18:30:00Z", seq = 1761244200000, etag = "\"1\"", path = "/recipes")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"")
+        mailbox.refresh(target, unlocked = true, now)
+        assertNull("the copy outlived its start page", store.copy(storeID, now))
+        serveCopy(made = "2026-10-23T19:30:00Z", seq = 1761244200002, etag = "\"3\"", path = "/recipes")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        val copy = store.copy(storeID, now)!!
+        assertNotNull(copy.manifest.entry("/recipes"))
+        assertEquals(AdminAPI.parseDate("2026-10-23T19:30:00Z"), copy.manifest.made)
     }
 
     /** An `off` made before the copy here, as a move's before the new person's copy came direct at the look, is refused by fetch and by wake. */
@@ -1156,9 +1238,10 @@ class MailboxTests {
  * The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given, a copy
  * built for [person] if given, and for [host] if given.
  */
-internal fun remade(kind: String, made: String, seq: Long? = null, person: String? = null, host: String? = null): ByteArray {
+internal fun remade(kind: String, made: String, seq: Long? = null, person: String? = null, host: String? = null, path: String? = null): ByteArray {
     val plain = Json.parseToJsonElement(MailboxVectors.plain(kind).decodeToString()).jsonObject
     val whoami = person?.let { mapOf("whoami" to JsonObject(plain.getValue("whoami").jsonObject + ("userId" to JsonPrimitive(it)))) } ?: emptyMap()
+    val entries = path?.let { mapOf("entries" to JsonArray(plain.getValue("entries").jsonArray.map { JsonObject(it.jsonObject + ("path" to JsonPrimitive(path))) })) } ?: emptyMap()
     val changed = listOfNotNull("made" to JsonPrimitive(made), seq?.let { "seq" to JsonPrimitive(it) }, host?.let { "host" to JsonPrimitive(it) })
-    return JsonObject(plain + changed + whoami).toString().toByteArray()
+    return JsonObject(plain + changed + whoami + entries).toString().toByteArray()
 }

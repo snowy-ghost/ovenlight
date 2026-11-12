@@ -228,7 +228,7 @@ struct Mailbox: Sendable {
         case staged
         /// Access ended: the copy is gone, and the app goes as a 403 `not_invited` takes it.
         case removed
-        /// No copy is kept for this person any more: the copy is gone.
+        /// No copy is kept for this person any more, or the newest can't be shown here: the copy is gone.
         case off
         /// Older than one this iPhone took, or another person's (see `CopyStore.person(of:)`).
         case refused
@@ -291,7 +291,8 @@ struct Mailbox: Sendable {
         return untaken(manifest, record: records[target.slot], for: target) == nil
     }
 
-    /// What a `removed` or `off` comes to when it isn't taken, or nil when it wipes the copy.
+    /// What a `removed` or `off`, or a copy without this iPhone's start page, comes to when it
+    /// isn't taken, or nil when it wipes the copy.
     private func untaken(_ manifest: MailboxManifest, record: MailboxLedger.Record?, for target: Target) -> Outcome? {
         let last = record?.seq ?? 0
         guard manifest.seq >= last else { return .refused }
@@ -299,8 +300,9 @@ struct Mailbox: Sendable {
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if manifest.seq == last, record?.store == nil { return manifest.kind == "removed" ? .removed : .unchanged }
         // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
-        if manifest.kind == "off", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
+        // An `off` made before the copy, as a move's before the new person's direct one, would wipe
+        // it, and so would such a copy.
+        if manifest.kind != "removed", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
         return nil
     }
 
@@ -367,10 +369,14 @@ struct Mailbox: Sendable {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }
-            guard let copy = CopyManifest.decode(plain), copy.entry(for: target.start) != nil else {
-                // Never shown, and not asked for again until it changes.
+            let decoded = CopyManifest.decode(plain)
+            guard let copy = decoded, copy.entry(for: target.start) != nil else {
+                // Never shown, and not asked for again until it changes. One without the start page
+                // takes the copy here as an `off` would: the iPhone holds the newest its slot says, or nothing.
+                let ends = decoded != nil && untaken(manifest, record: record, for: target) == nil
+                if ends { deleteCopy(target.storeID) }
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
-                return .failed
+                return ends ? .off : .failed
             }
             // A copy this old would be deleted here, so the relay can't serve it again in
             // place of a newer one: a live app's connector sends a newly made one every 12 hours.

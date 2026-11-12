@@ -851,14 +851,14 @@ class KeepWarmTests {
             answers[path] ?: FetchResponse(404)
         }
 
-        fun serve(answers: List<Answer>) {
+        fun serve(answers: List<Answer>, person: String = "guest:p-sam") {
             this.answers.clear()
-            this.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(answers))
+            this.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(answers, person = person))
             for (answer in answers) this.answers["/__ovenlight/copy/" + sha(answer.body)] = FetchResponse(200, answer.body.toByteArray())
         }
     }
 
-    private fun refresh(stub: Stub, store: CopyStore, id: UUID) = runBlocking { CopyFetcher.refresh(appHost, "/", id, stub.send, store) }
+    private fun refresh(stub: Stub, store: CopyStore, id: UUID, start: String = "/") = runBlocking { CopyFetcher.refresh(appHost, start, id, stub.send, store) }
 
     @Test
     fun testBringsTheCopyAndChecksEachBody() {
@@ -880,14 +880,25 @@ class KeepWarmTests {
         assertEquals(recipeBox[0].body, kept.body(kept.manifest.entries[0])?.decodeToString())
     }
 
-    /** A copy without its start page is never shown, so it never replaces one. */
+    /**
+     * A copy without its start page, `/` or elsewhere, is never shown, and the one here goes, as
+     * the connector's 404 `not_found` takes it, when the copy is for the person this phone is at
+     * its computer, as only theirs would replace it. The next copy with the page comes in.
+     */
     @Test
-    fun testACopyWithoutItsStartPageIsLeftOut() {
+    fun testACopyWithoutItsStartPageDeletesTheOneHere() {
         val store = temporaryStore()
-        val id = saveCopy(recipeBox, store)
-        val stub = Stub().apply { serve(recipeBox.drop(1)) }
-        assertEquals(CopyFetcher.Outcome.Failed, refresh(stub, store, id))
-        assertEquals(recipeBox.size, store.copy(id)?.manifest?.entries?.size)
+        for (start in listOf("/", "/style.css")) {
+            val id = saveCopy(recipeBox, store)
+            val stub = Stub().apply { serve(recipeBox.filter { it.path != start }, person = "guest:p-annie") }
+            assertEquals(start, CopyFetcher.Outcome.Failed, refresh(stub, store, id, start))
+            assertEquals("another person's copy took the one here ($start)", recipeBox.size, store.copy(id)?.manifest?.entries?.size)
+            stub.serve(recipeBox.filter { it.path != start })
+            assertEquals(start, CopyFetcher.Outcome.Removed, refresh(stub, store, id, start))
+            assertNull(start, store.copy(id))
+            stub.serve(recipeBox)
+            assertEquals(start, CopyFetcher.Outcome.Updated, refresh(stub, store, id, start))
+        }
     }
 
     /** Only the connector's own 404 says there's no copy: any other 404 deletes nothing. */

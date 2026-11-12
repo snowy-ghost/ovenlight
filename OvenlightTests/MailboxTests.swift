@@ -772,6 +772,90 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
+    /// A newer copy without this iPhone's start page is never shown, and the copy here goes
+    /// as an `off` takes it: the iPhone holds the newest its slot says, or nothing.
+    func testANewerCopyWithoutTheStartPageDeletesTheCopyHere() async throws {
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"", path: "/other")
+        let startless = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(startless, .off)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+    }
+
+    /// A copy without the start page older than the copy here, by its `seq` or by when it was
+    /// made as an `off` is judged, changes nothing.
+    func testAnOlderCopyWithoutTheStartPageChangesNothing() async throws {
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        try serveCopy(made: "2026-10-23T18:00:00Z", seq: 1761244199999, etag: "\"0\"", path: "/other")
+        let rolledBack = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(rolledBack, .refused)
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"", path: "/other")
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"), "made before the copy here")
+    }
+
+    /// A newer copy with the start page replaces the copy here.
+    func testANewerCopyWithTheStartPageStillReplaces() async throws {
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"")
+        let newer = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(newer, .updated)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T19:00:00Z"))
+    }
+
+    /// A copy without the start page for the person this iPhone was before a move, made before
+    /// the new person's copy came direct at the look, deletes nothing, as such an `off` doesn't.
+    func testACopyWithoutTheStartPageForAnotherPersonDeletesNothing() async throws {
+        look("guest:p-annie")
+        let annie = try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
+        XCTAssertEqual(annie, .updated)
+        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"", path: "/other")
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, "guest:p-annie", "Sam's copy took Annie's")
+    }
+
+    /// An iPhone whose start page isn't `/`, as for an app added by an address with a path: a
+    /// newer copy with that page replaces the copy here, and one without it deletes it, though
+    /// it holds `/`, which the computer counts as the start page.
+    func testAStartPageElsewhereMissingFromANewerCopyDeletesTheCopyHere() async throws {
+        target.start = "/recipes"
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", path: "/recipes")
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"", path: "/recipes")
+        let newer = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(newer, .updated)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T19:00:00Z"))
+        try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761244200002, etag: "\"3\"")
+        let startless = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(startless, .off)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+    }
+
+    /// The cost of the rule above: an iPhone whose start page isn't `/` loses its copy when that
+    /// page fails for a moment, as during a deploy, and takes the next copy that has it.
+    func testAStartPageElsewhereComesBackWithTheNextCopyThatHasIt() async throws {
+        target.start = "/recipes"
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"", path: "/recipes")
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"")
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertNil(store.copy(for: storeID, now: now), "the copy outlived its start page")
+        try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761244200002, etag: "\"3\"", path: "/recipes")
+        let back = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(back, .updated)
+        let copy = try XCTUnwrap(store.copy(for: storeID, now: now))
+        XCTAssertNotNil(copy.manifest.entry(for: "/recipes"))
+        XCTAssertEqual(copy.manifest.made, AdminAPI.parseDate("2026-10-23T19:30:00Z"))
+    }
+
     /// A copy made while its computer's clock ran ahead counts as made when it came: a mailbox
     /// copy made after that replaces it, and one made before it came still doesn't.
     func testACopyFromAheadOfThePhonesClockHoldsBackNoLaterCopy() async throws {
@@ -1367,14 +1451,15 @@ final class MailboxFetchTests: XCTestCase {
 
     /// Serves the vectors' copy as its computer would make it at `made`, under `seq`, sealed
     /// to `recipient` (this iPhone's key in the vectors unless given), built for `person` (the
-    /// vectors' unless given).
-    private func serveCopy(made: String, seq: Int, etag: String, person: String? = nil,
+    /// vectors' unless given), its one page at `path`.
+    private func serveCopy(made: String, seq: Int, etag: String, person: String? = nil, path: String = "/",
                            to recipient: Curve25519.KeyAgreement.PublicKey? = nil) throws {
         let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
         var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
         plain["host"] = target.host
         plain["made"] = made
         plain["seq"] = seq
+        plain["entries"] = (plain["entries"] as? [[String: Any]])?.map { $0.merging(["path": path]) { $1 } }
         if let person, var whoami = plain["whoami"] as? [String: Any] {
             whoami["userId"] = person
             plain["whoami"] = whoami

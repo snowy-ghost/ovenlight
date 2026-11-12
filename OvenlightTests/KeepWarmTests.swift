@@ -450,8 +450,8 @@ final class SilentProtocol: URLProtocol {
 }
 
 final class CopyFetcherTests: XCTestCase {
-    private func serve(_ answers: [Answer]) throws {
-        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers))]
+    private func serve(_ answers: [Answer], person: String = "guest:p-sam") throws {
+        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers, person: person))]
         for answer in answers {
             let body = Data(answer.body.utf8)
             StubProtocol.answers["/__ovenlight/copy/" + sha(body)] = (200, [:], body)
@@ -476,14 +476,28 @@ final class CopyFetcherTests: XCTestCase {
         XCTAssertEqual(kept.body(of: kept.manifest.entries[0]).map { String(decoding: $0, as: UTF8.self) }, recipeBox[0].body)
     }
 
-    /// A copy without its start page is never shown, so it never replaces one.
-    func testACopyWithoutItsStartPageIsLeftOut() async throws {
+    /// A copy without its start page, `/` or elsewhere, is never shown, and the one here goes, as
+    /// the connector's 404 `not_found` takes it, when the copy is for the person this iPhone is at
+    /// its computer, as only theirs would replace it. The next copy with the page comes in.
+    func testACopyWithoutItsStartPageDeletesTheOneHere() async throws {
         let store = temporaryStore(self)
-        let id = try saveCopy(recipeBox, in: store)
-        try serve(Array(recipeBox.dropFirst()))
-        let fetched = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
-        XCTAssertEqual(fetched, .failed)
-        XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
+        for start in ["/", "/style.css"] {
+            let id = try saveCopy(recipeBox, in: store)
+            func refresh() async -> CopyFetcher.Outcome {
+                await CopyFetcher.refresh(host: appHost, start: start, storeID: id, session: StubProtocol.session(), store: store)
+            }
+            try serve(recipeBox.filter { $0.path != start }, person: "guest:p-annie")
+            let another = await refresh()
+            XCTAssertEqual(another, .failed, start)
+            XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count, "another person's copy took the one here (\(start))")
+            try serve(recipeBox.filter { $0.path != start })
+            let startless = await refresh()
+            XCTAssertEqual(startless, .removed, start)
+            XCTAssertNil(store.copy(for: id), start)
+            try serve(recipeBox)
+            let back = await refresh()
+            XCTAssertEqual(back, .updated, start)
+        }
     }
 
     /// A fetch that fails leaves at most its own manifest's bodies beside the copy here, for its

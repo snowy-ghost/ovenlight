@@ -145,7 +145,7 @@ class Mailbox(
         /** Access ended: the copy is gone, and the app goes as a 403 `not_invited` takes it. */
         Removed,
 
-        /** No copy is kept for this person any more: the copy is gone. */
+        /** No copy is kept for this person any more, or the newest can't be shown here: the copy is gone. */
         Off,
 
         /** Older than one this phone took, or another person's (see CopyStore.person). */
@@ -204,7 +204,7 @@ class Mailbox(
         return untaken(manifest, records[target.slot], target) == null
     }
 
-    /** What a `removed` or `off` comes to when it isn't taken, or null when it wipes the copy. */
+    /** What a `removed` or `off`, or a copy without this phone's start page, comes to when it isn't taken, or null when it wipes the copy. */
     private fun untaken(manifest: MailboxManifest, record: MailboxLedger.Record?, target: Target): Outcome? {
         val last = record?.seq ?: 0
         if (manifest.seq < last) return Outcome.Refused
@@ -212,8 +212,9 @@ class Mailbox(
         // Ovenlight was killed before ending access: ending it twice is harmless.
         if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
         // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-        // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
-        if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+        // An `off` made before the copy, as a move's before the new person's direct one, would wipe
+        // it, and so would such a copy.
+        if (manifest.kind != "removed" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
         return null
     }
 
@@ -279,9 +280,12 @@ class Mailbox(
                 }
                 val copy = CopyManifest.decode(plain)
                 if (copy?.entry(target.start) == null) {
-                    // Never shown, and not asked for again until it changes.
+                    // Never shown, and not asked for again until it changes. One without the start page
+                    // takes the copy here as an `off` would: the phone holds the newest its slot says, or nothing.
+                    val ends = copy != null && untaken(manifest, record, target) == null
+                    if (ends) deleteCopy(target.storeID)
                     ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
-                    return Outcome.Failed
+                    return if (ends) Outcome.Off else Outcome.Failed
                 }
                 // A copy this old would be deleted here, so the relay can't serve it again in
                 // place of a newer one: a live app's connector sends a newly made one every 12 hours.

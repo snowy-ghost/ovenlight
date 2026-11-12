@@ -7,7 +7,8 @@ enum CopyFetcher {
     enum Outcome: Equatable {
         case updated
         /// The connector keeps no copy for this person (Keep Warm off, or a connector
-        /// without it), and said so with 404 `not_found`: the one here was deleted.
+        /// without it), and said so with 404 `not_found`, or its copy lacks the start page:
+        /// the one here was deleted.
         case removed
         case failed
     }
@@ -15,7 +16,7 @@ enum CopyFetcher {
     static let parallel = 4
 
     /// `start` is the app's start page, as a request target: a copy without it is never
-    /// shown, so it never replaces one.
+    /// shown, and takes the one here as the 404 does.
     static func refresh(host: String, start: String, storeID: UUID, session: URLSession, store: CopyStore = .shared,
                         now: Date = .now) async -> Outcome {
         store.fetching(storeID, true)
@@ -29,7 +30,13 @@ enum CopyFetcher {
             store.remove(storeID)
             return .removed
         }
-        guard http.statusCode == 200, let manifest = CopyManifest.decode(data), manifest.entry(for: start) != nil else { return .failed }
+        guard http.statusCode == 200, let manifest = CopyManifest.decode(data) else { return .failed }
+        // Only for the person this iPhone is at its computer, as only theirs would replace it.
+        guard manifest.entry(for: start) != nil else {
+            guard store.person(of: storeID).map({ $0 == manifest.person }) ?? true else { return .failed }
+            store.remove(storeID)
+            return .removed
+        }
         store.collect(storeID, keeping: manifest)
         // Each body once, read up to the size its manifest gives it.
         let sizes = Dictionary(manifest.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
