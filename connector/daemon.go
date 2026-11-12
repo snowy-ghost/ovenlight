@@ -24,8 +24,7 @@ import (
 )
 
 // daemon runs one node per published app, keeps the sharing records (invites, guests,
-// feedback) and answers the CLI over a unix socket in the state directory, or on Windows
-// a named pipe.
+// feedback) and answers the CLI over a unix socket in the state directory.
 type daemon struct {
 	configPath string
 	stateDir   string
@@ -115,7 +114,7 @@ func maxSocketPath() int {
 }
 
 func runDaemon(configPath, stateDir string, dev devOptions, service bool) error {
-	if n := len(socketPath(stateDir)); runtime.GOOS != "windows" && n > maxSocketPath() {
+	if n := len(socketPath(stateDir)); n > maxSocketPath() {
 		return fmt.Errorf("the state directory's path is too long for its control socket (%d bytes, at most %d); use a shorter --state", n, maxSocketPath())
 	}
 	// Signals are caught from the start, so a SIGHUP while starting doesn't kill it.
@@ -127,6 +126,9 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := labelStateDir(stateDir); err != nil {
 		log.Printf("labeling %s so sandboxed programs can't read it: %v", stateDir, err)
 	}
+	if err := stateFolderPrivate(stateDir); err != nil {
+		return err
+	}
 	lock, err := lockStateDir(stateDir)
 	if err != nil {
 		return err
@@ -137,7 +139,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := keepOutOfBackups(filepath.Join(stateDir, "copies")); err != nil {
 		log.Printf("keeping the Keep Warm copies out of backups: %v", err)
 	}
-	ln, err := listenControl(stateDir)
+	ln, err := listenControl(socketPath(stateDir))
 	if err != nil {
 		return err
 	}
@@ -712,33 +714,47 @@ func labelStateDir(stateDir string) error {
 	return jsonfile.LabelReadable(bin)
 }
 
+// listenControl clears a stale socket and listens. The caller holds lockStateDir, so no
+// other daemon is using it. The socket's access list and its folder's are the only check
+// on who connects, on Windows too: there, measured on build 26300, connecting checks the
+// socket file's access list, against a restricted token's restricting SIDs as well, and
+// its mandatory label, and binding checks the folder's access list. So another account, an
+// AppContainer, a program below medium integrity and a restricted token whose restricting
+// SIDs the folder doesn't grant, as Codex's sandbox's, never reach the daemon, and
+// stateFolderPrivate keeps them from putting a socket of their own in its place.
+func listenControl(path string) (net.Listener, error) {
+	os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}
+
 func (d *daemon) serveControl(ln net.Listener) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		go d.handleControl(conn, checkPeer)
+		go d.handleControl(conn)
 	}
 }
 
-// handleControl answers one request once check, which reads who sent it, lets it in.
-func (d *daemon) handleControl(conn net.Conn, check func(net.Conn) error) {
+func (d *daemon) handleControl(conn net.Conn) {
+	d.calls.Add(1)
+	defer d.calls.Add(-1)
 	defer conn.Close()
+	defer d.noteRequest()()
 	conn.SetDeadline(time.Now().Add(3 * time.Minute)) // make-shareable waits for a login
 	var req controlRequest
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
 		return
 	}
-	// After the read, which Windows needs before it says who the caller is, and before
-	// the connection counts as a call.
-	if err := check(conn); err != nil {
-		log.Printf("control: refused a connection: %v", err)
-		return
-	}
-	d.calls.Add(1)
-	defer d.calls.Add(-1)
-	defer d.noteRequest()()
 	reply := controlReply{OK: true, PID: os.Getpid(), Version: version(), Dev: d.dev.ControlURL != "", SelfUpdating: d.upd != nil}
 	switch req.Cmd {
 	case "update-now":
@@ -821,7 +837,12 @@ func callDaemon(stateDir, cmd string, timeout time.Duration) (*controlReply, err
 }
 
 func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) (*controlReply, error) {
-	conn, err := dialControl(stateDir, time.Second)
+	if err := stateFolderPrivate(stateDir); errors.Is(err, os.ErrNotExist) {
+		return nil, errDaemonDown
+	} else if err != nil {
+		return nil, err
+	}
+	conn, err := net.DialTimeout("unix", socketPath(stateDir), time.Second)
 	if err != nil {
 		return nil, errDaemonDown
 	}
@@ -842,3 +863,13 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 }
 
 var errDaemonDown = errors.New("the Ovenlight connector isn't running")
+
+// stateFolderPrivate refuses a state folder that anyone but the owner (and on Windows,
+// SYSTEM and the Administrators) can write into, where they could put a socket of their
+// own in the connector's place and answer the CLI and the agent as it.
+func stateFolderPrivate(stateDir string) error {
+	if err := jsonfile.CheckFolderOf(stateDir, os.Geteuid()); err != nil {
+		return fmt.Errorf("%w, so another program could stand in for the connector: make the folder yours alone, or choose another with --state", err)
+	}
+	return nil
+}

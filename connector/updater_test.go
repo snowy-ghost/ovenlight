@@ -1139,7 +1139,7 @@ func TestRequestsAreNoted(t *testing.T) {
 func control(t *testing.T, d *daemon, req controlRequest) controlReply {
 	client, server := net.Pipe()
 	defer client.Close()
-	go d.handleControl(server, func(net.Conn) error { return nil })
+	go d.handleControl(server)
 	json.NewEncoder(client).Encode(req)
 	var reply controlReply
 	if err := json.NewDecoder(client).Decode(&reply); err != nil {
@@ -1260,7 +1260,7 @@ func TestUpdateOffAndOn(t *testing.T) {
 
 // silent has a connector for state take control connections and close them unanswered.
 func silent(t *testing.T, state string) {
-	ln, err := listenControl(state)
+	ln, err := net.Listen("unix", socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}

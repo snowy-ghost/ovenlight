@@ -1135,7 +1135,7 @@ func TestProofOnlyInTheAdminAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	ln, err := listenControl(state)
+	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3975,7 +3975,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 
 	client, server := net.Pipe()
 	defer client.Close()
-	go d.handleControl(server, func(net.Conn) error { return nil })
+	go d.handleControl(server)
 	json.NewEncoder(client).Encode(controlRequest{Cmd: "status"})
 	var reply controlReply
 	if err := json.NewDecoder(client).Decode(&reply); err != nil || reply.PilotLight == nil {

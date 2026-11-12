@@ -317,7 +317,7 @@ func TestTrialLocked(t *testing.T) {
 		rec := trialTo(t, "1.2.0", nsLatest)
 		rec.Starts, rec.Started = starts, at(0, 2, 31)
 		dir, installed := trialRig(t, rec)
-		ln, err := listenControl(dir)
+		ln, err := listenControl(socketPath(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -345,13 +345,11 @@ func TestTrialLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	ln, err := listenControl(dir)
+	ln, err := listenControl(socketPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ul, ok := ln.(*net.UnixListener); ok {
-		ul.SetUnlinkOnClose(false) // as a crash leaves it
-	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	ln.Close()
 	if _, exit := beginTrial(dir, "1.2.0", time.Now); !exit {
 		t.Error("a second start with the lock held and no connector listening went on")

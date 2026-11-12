@@ -1289,7 +1289,7 @@ func fakeConnector(t *testing.T, s *supervisors, dir string) *paths {
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
 	p := &paths{config: filepath.Join(dir, "config.json"), state: state}
-	control, err := listenControl(state)
+	control, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1838,7 +1838,7 @@ func TestPublishWithoutACommandChecksAfterTheReload(t *testing.T) {
 	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: port, Run: "npm start", Dir: dir}}}).Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	control, err := listenControl(state)
+	control, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2096,7 +2096,7 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	if err := cfg.Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	control, err := listenControl(state)
+	control, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2165,9 +2165,6 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 
 // A unix socket's path has a limit, which a long --state would pass.
 func TestDaemonRefusesALongSocketPath(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows serves control on a named pipe, whose name doesn't grow with the folder's path")
-	}
 	state := filepath.Join(t.TempDir(), strings.Repeat("s", 100))
 	err := runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false)
 	want := fmt.Sprintf("the state directory's path is too long for its control socket (%d bytes, at most %d); use a shorter --state", len(socketPath(state)), maxSocketPath())

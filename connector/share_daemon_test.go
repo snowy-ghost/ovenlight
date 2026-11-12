@@ -865,7 +865,7 @@ func TestOnlyShareableAppsVouchForATailnet(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	ln, err := listenControl(state)
+	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1736,7 +1736,7 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := listenControl(state)
+	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2385,7 +2385,7 @@ func serveCLI(t *testing.T, d *daemon) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	ln, err := listenControl(state)
+	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2991,7 +2991,7 @@ func TestStatusShowsSyncError(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	ln, err := listenControl(state)
+	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3023,7 +3023,7 @@ func TestAuthSetRefusesAnotherTailnet(t *testing.T) {
 	if err := verifyCredentials(f.TokenCredentials(), state); err != nil {
 		t.Errorf("with the connector down: %v", err)
 	}
-	ln, err := listenControl(state)
+	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3085,7 +3085,7 @@ func TestCertificateWarmUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	ln, err := listenControl(state)
+	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
 	}
