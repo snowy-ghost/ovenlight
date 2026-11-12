@@ -48,9 +48,11 @@
 # another Touch ID key's handle, with its public half beside it as <file>.pub.
 set -euo pipefail
 # Only the system's tools and the official Go run here, never one of the same name earlier on
-# the caller's PATH.
-system=/usr/bin:/bin:/usr/sbin:/sbin gobin=/usr/local/go/bin
+# the caller's PATH, and the system's git, clang, ld, lipo and vtool run from the Command Line
+# Tools, which only root can change, never from an Xcode an admin can replace.
+system=/usr/bin:/bin:/usr/sbin:/sbin gobin=/usr/local/go/bin clt=/Library/Developer/CommandLineTools
 PATH="$system:$gobin"
+export DEVELOPER_DIR="$clt"
 
 HANDLE="$HOME/.ssh/id_ecdsa_sk_rk_ovenlight-release"
 
@@ -74,8 +76,13 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 air=1
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
-# A dry run's Go is in its folder, after the system's, so it stands in for none of their tools.
-if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin"; fi
+# A dry run's Go is in its folder, after the system's, so it stands in for none of their tools,
+# and so are its Command Line Tools, which xcrun knows by their folder's name.
+if [ -n "$dry" ]; then PATH="${PATH%"$gobin"}$dry/go/bin" gobin="$dry/go/bin" clt="$dry/${clt##*/}" DEVELOPER_DIR="$dry/${DEVELOPER_DIR##*/}"; fi
+[ -x "$clt/usr/bin/clang" ] || refuse "no Command Line Tools in $clt, which this Air runs git and builds the release with: install them with xcode-select --install"
+/usr/bin/codesign -v -R='anchor apple' "$clt"/usr/bin/{git,clang,ld} 2> "$tmp/clt" ||
+  refuse "$(/bin/cat "$tmp/clt")
+the Command Line Tools' git, clang and ld aren't all signed by Apple, so this Air won't run them"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
 
 # fetchlive: latest.json, in $tmp/live.json.
@@ -337,6 +344,19 @@ samemac() {
   done
 }
 
+# sametools <mini's> <ours>: refuses two macOS builds whose linker or SDK differ, which come
+# with the Command Line Tools, naming the Mac whose are older.
+sametools() {
+  local m a x
+  { read -r m; read -r a; } < <(for x in "$1" "$2"; do
+    { /usr/bin/vtool -show-build "$x" 2> /dev/null || true; } | /usr/bin/awk '$1 == "version" { v = $2 } $1 == "sdk" { s = $2 } END { print v, s }'
+  done)
+  [ "$m" != "$a" ] || return 0
+  set -- "the mini built it with ld ${m% *} and the ${m#* } SDK, and this Air with ld ${a% *} and the ${a#* } SDK, from their Command Line Tools"
+  [ "$(printf '%s\n' "$m" "$a" | /usr/bin/sort -V | /usr/bin/head -1)" = "$a" ] || refuse "$1: update them on the mini (Software Update), then build again there"
+  refuse "$1: update them on this Air (Software Update), then sign again"
+}
+
 # samepe <signed> <ours>: whether the mini's Windows binary is ours plus an Authenticode
 # signature: ours to its end, but for the CheckSum and the security directory, which must
 # point at exactly what follows, in no section, so the loader never maps it. What follows must
@@ -381,12 +401,8 @@ sameps1() {
 # entry or a changed mode, owner or file shows. Only then does SHA256SUMS hold the sums it
 # took of the archives it checked.
 checkbuild() {
-  local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o x
+  local s="$tmp/src" own="$tmp/own" c="$tmp/check" name="ovenlight-connector-$version" names=() got=() list a f k m o
   [ -x "$gobin/go" ] || refuse "no Go in $gobin, which this Air builds the release with: install the official Go package from go.dev/dl"
-  # cgo compiles and links the macOS binary with these.
-  /usr/bin/codesign -v -R='anchor apple' "$(/usr/bin/xcrun -f clang)" "$(/usr/bin/xcrun -f ld)" 2> "$tmp/xcode" ||
-    refuse "$(/bin/cat "$tmp/xcode")
-the clang and ld xcrun names aren't both signed by Apple, so this Air won't build with them"
   echo "building $commit to check the mini's build against (a few minutes)"
   (umask 022 && /usr/bin/git clone -q --no-checkout "$root" "$s" && /usr/bin/git -C "$s" fetch -q origin "$master" &&
     /usr/bin/git -C "$s" -c advice.detachedHead=false checkout -q "$commit")
@@ -417,12 +433,7 @@ $(/usr/bin/diff "$tmp/built" "$tmp/named" | /usr/bin/sed -n 's/^</  missing/p; s
         refuse "$a from the mini isn't the build of $commit: it has no $name/$f"
       # A release always carries its signatures, so only a dry run's stand-ins pass unsigned.
       if ! { [ -n "$dry" ] && /usr/bin/cmp -s "$m" "$o"; } && ! "same$k" "$m" "$o"; then
-        if [ "$k" = mac ]; then
-          for x in "this Air's:$o" "the mini's:$m"; do
-            echo "the SDK and linker of ${x%%:*} build:"
-            { /usr/bin/vtool -show-build "${x#*:}" 2>&1 || true; } | /usr/bin/awk '$1 == "sdk" || $1 == "version"'
-          done >&2
-        fi
+        [ "$k" != mac ] || sametools "$m" "$o"
         refuse "$a from the mini isn't the build of $commit: its $f isn't this Air's build of it plus a signature"
       fi
       /bin/cp "$m" "$o"

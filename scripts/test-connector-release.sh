@@ -31,8 +31,11 @@ date() { if [ "${1:-}" = +%s ]; then echo $(($(/bin/date +%s) + ${ahead:-0})); e
 # mini.
 rsync() { if [ -e "$OVENLIGHT_RELEASE_DRY/nosend" ]; then return 1; fi; /usr/bin/rsync "$@"; }
 export -f date rsync
-# The Go a dry run's sign-connector.sh finds in the scenario's folder.
+# The Go a dry run's sign-connector.sh finds in the scenario's folder, as it does the Command
+# Line Tools, and Xcode's own app binary, which Apple signed as an App Store app and not as its
+# own code.
 gotool="$(command -v go)"
+xcodeapp="$(xcode-select -p)/../MacOS/Xcode"
 checks=0
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -48,6 +51,7 @@ fresh() {
   mkdir -p "$dry"/{build,sync/releases,mini,keys,private,bucket/connector/latest,headers/connector/latest,go/bin} "$repo"
   touch "$dry/.release-dry-run"
   ln -s "$gotool" "$dry/go/bin/go"
+  ln -s /Library/Developer/CommandLineTools "$dry/CommandLineTools"
   export OVENLIGHT_RELEASE_DRY="$dry" ahead=0
   echo '{"latest": "1.0.9", "secure": "1.0.6"}' > "$dry/bucket/connector/latest.json"
   echo "1.0.9's" > "$dry/bucket/connector/latest/SHA256SUMS"
@@ -1379,6 +1383,11 @@ scenario_bytes() {
   adhoc "$d/ours" "$d/other" com.example.other
   notours mac "our build signed as another identifier" "$d/other" "$d/ours"
   notours mac "our build unsigned" "$d/ours" "$d/ours"
+  # The mini's build linked by an older ld than this Air's, or a newer one.
+  vtool -set-build-version macos 13.0 27.0 -tool ld 1.0 -replace -output "$d/oldld" "$d/hello-arm64"
+  vtool -set-build-version macos 13.0 27.0 -tool ld 65535.1 -replace -output "$d/newld" "$d/hello-arm64"
+  refused "update them on the mini" layer tools "$d/oldld" "$d/hello-arm64"
+  refused "update them on this Air" layer tools "$d/newld" "$d/hello-arm64"
 
   printf 'package main\n\nfunc main() {}\n' > "$d/main.go"
   (cd "$d" && env -u GOFLAGS GOWORK=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o ours.exe main.go)
@@ -1408,23 +1417,35 @@ scenario_bytes() {
 }
 
 scenario_tools() {
-  fresh tools "the Air builds and signs with the system's tools, Apple's compiler and the official Go only"
+  fresh tools "the Air builds and signs with the system's tools, the Command Line Tools and the official Go only"
   keyfolder air1 paper1
   keys air1 paper1
+  # A Developer folder whose xcrun marks that it ran and names Xcode's app binary as clang,
+  # selected for the build and the signing alike, which take the Command Line Tools all the same.
+  mkdir -p "$dry/xcode/usr/bin"
+  printf '#!/bin/sh\ntouch "%s/ran-xcode"\nif [ "$*" = "-f clang" ]; then echo %s; else exec /usr/bin/env -u DEVELOPER_DIR /usr/bin/xcrun "$@"; fi\n' \
+    "$dry" "$xcodeapp" > "$dry/xcode/usr/bin/xcrun"
+  chmod +x "$dry/xcode/usr/bin/xcrun"
+  export DEVELOPER_DIR="$dry/xcode"
   build 1.1.0 1.0.6 1.1.0
+  tar -xOzf "$dry/build/ovenlight-connector-macos.tar.gz" ovenlight-connector-1.1.0/ovenlight |
+    grep -qxF "# clang /Library/Developer/CommandLineTools/usr/bin/clang" || fail "the build took its clang from the Xcode selected"
+  pass "the build takes the Command Line Tools' clang, whatever Xcode is selected"
   rm "$dry/go/bin/go"
   refused "install the official Go package" sign air1 1.1.0
   ln -s "$gotool" "$dry/go/bin/go"
-  # A Developer folder whose xcrun names as clang Xcode's own app binary, which Apple signed as
-  # an App Store app and not as its own code, and passes the rest on.
-  mkdir -p "$dry/xcode/usr/bin"
-  printf '#!/bin/sh\nif [ "$*" = "-f clang" ]; then echo %s; else exec /usr/bin/env -u DEVELOPER_DIR /usr/bin/xcrun "$@"; fi\n' \
-    "$(xcode-select -p)/../MacOS/Xcode" > "$dry/xcode/usr/bin/xcrun"
-  chmod +x "$dry/xcode/usr/bin/xcrun"
-  DEVELOPER_DIR="$dry/xcode" refused "aren't both signed by Apple" sign air1 1.1.0
+  rm "$dry/CommandLineTools"
+  refused "install them with xcode-select --install" sign air1 1.1.0
+  # Command Line Tools whose clang is Xcode's app binary.
+  mkdir -p "$dry/CommandLineTools/usr/bin"
+  ln -s /Library/Developer/CommandLineTools/usr/bin/git /Library/Developer/CommandLineTools/usr/bin/ld "$dry/CommandLineTools/usr/bin/"
+  ln -s "$xcodeapp" "$dry/CommandLineTools/usr/bin/clang"
+  refused "aren't all signed by Apple" sign air1 1.1.0
   grep -qF "(a few minutes)" "$dry/log" && fail "it built with a clang that isn't Apple's own code"
   [ -z "$(find "$dry/keys" "$dry/sync" "$dry/mini" -name '*.sig')" ] || fail "something was signed"
   pass "nothing was built or signed"
+  rm -r "$dry/CommandLineTools"
+  ln -s /Library/Developer/CommandLineTools "$dry/CommandLineTools"
   # Tools of the same names earlier on PATH, which signing never runs.
   mkdir "$dry/shims"
   for t in ssh-keygen git go; do
@@ -1434,8 +1455,8 @@ scenario_tools() {
   PATH="$dry/shims:$PATH" run sign air1 1.1.0
   [ -f "$dry/sync/releases/1.1.0/SHA256SUMS.sig" ] || fail "1.1.0 isn't signed"
   ran=("$dry"/ran-*)
-  [ "${#ran[@]}" = 0 ] || fail "signing ran these earlier on PATH: ${ran[*]##*/ran-}"
-  pass "signing ran none of the tools earlier on PATH"
+  [ "${#ran[@]}" = 0 ] || fail "signing ran these, earlier on PATH or selected: ${ran[*]##*/ran-}"
+  pass "signing ran none of the tools earlier on PATH, nor the Xcode selected"
 }
 
 # resum <archive>: SHA256SUMS and index.json made to match a changed archive in the build.
