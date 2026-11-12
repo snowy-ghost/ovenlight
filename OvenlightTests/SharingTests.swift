@@ -2110,6 +2110,21 @@ final class StaleNodeTests: XCTestCase {
         XCTAssertTrue(poll(&stale, at: 660))
     }
 
+    /// A look that answered holds off the restart until a later look hears no computer, as a
+    /// failed app open brings: the next poll then restarts the node.
+    func testAMissedLookAfterOneThatAnsweredRestartsTheNode() {
+        var stale = StaleNode()
+        for second in stride(from: 10, through: 50, by: 10) {
+            XCTAssertFalse(stale.polled(outOfMapPoll: true, canHear: true, now: at(second)))
+        }
+        stale.looked(answered: true)
+        for second in stride(from: 60, through: 120, by: 10) {
+            XCTAssertFalse(poll(&stale, at: second), "restarted after a look that answered at \(second) s")
+        }
+        stale.looked(answered: false)
+        XCTAssertTrue(poll(&stale, at: 130), "no restart after a missed look")
+    }
+
     /// A restart refused, as during a Sign Out, takes no turn: the next poll out of the map poll
     /// restarts the node.
     func testARefusedStaleRestartKeepsItsSlot() async {
