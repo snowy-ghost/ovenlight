@@ -374,8 +374,8 @@ final class TapAndVoiceOverTests: XCTestCase {
     }
 
     /// The top bar's failure and the invites banner's go unsaid under Settings, People & Sharing,
-    /// an app's People, Share and a Join screen, as under an open app, and are said again once
-    /// the launcher shows.
+    /// an app's People, Share and a Join screen, as under an open app. Once the launcher shows,
+    /// their later changes are said, but not a failure that began under the screen.
     func testTheLauncherIsQuietUnderAScreen() {
         XCTAssertTrue(LauncherView.statusSaid(locked: false, openApp: nil, sheet: nil))
         XCTAssertFalse(LauncherView.statusSaid(locked: true, openApp: nil, sheet: nil))

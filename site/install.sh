@@ -6,11 +6,11 @@
 # It takes the verified steps in docs/connector.md
 # (https://ovenlight.app/docs/connector#check-a-download-first) for you, all but comparing
 # the index's serial with the one your connector holds. It fetches the index the connector
-# updates from, latest.json, and checks its signature against the release keys below when
-# this computer's ssh-keygen can. It downloads this computer's archive of the release the
-# index names, checks it against the index, unpacks it into ~/ovenlight-connector and runs
-# its install.sh. Then, if ~/.local/bin isn't on your PATH, it adds the line for it to your
-# shell's profile.
+# updates from, latest.json, and checks its signature against the release keys below, or
+# installs nothing where this computer's ssh-keygen can't. It downloads this computer's
+# archive of the release the index names, checks it against the index, unpacks it into
+# ~/ovenlight-connector and runs its install.sh. Then, if ~/.local/bin isn't on your
+# PATH, it adds the line for it to your shell's profile.
 #
 # Everything happens in main, called on the last line, so a download cut short runs nothing.
 set -eu
@@ -68,15 +68,19 @@ main() {
   cut -d ' ' -f 3- "$tmp/allowed_signers" >"$tmp/keys.pub"
   # An ssh-keygen without security keys, from before OpenSSH 8.2 (RHEL 8's) or Apple's on
   # macOS 13, can't read the key that signs with Touch ID, and leaves it out here.
+  checked=
   if ! command -v ssh-keygen >/dev/null; then
-    echo "This computer has no ssh-keygen to check the release index's signature with (installing OpenSSH's client adds one). The download is checked against the index alone."
+    echo "This computer has no ssh-keygen to check the release index's signature with (installing OpenSSH's client adds one)."
   elif [ "$(ssh-keygen -l -f "$tmp/keys.pub" 2>/dev/null | wc -l)" -eq "$(wc -l <"$tmp/keys.pub")" ]; then
     ssh-keygen -Y verify -f "$tmp/allowed_signers" -I team@snowyghost.com -n ovenlight-latest \
       -s "$tmp/latest.json.sig" <"$tmp/latest.json" ||
       fail "the release index's signature doesn't check out, so nothing was installed. For five minutes after a release that can happen: try again, and if it keeps failing, write to team@snowyghost.com"
+    checked=1
   else
-    echo "This computer can't check the release index's signature: its ssh-keygen can't read the release key (that takes macOS 14 or later on a Mac, and OpenSSH 8.2 or later on Linux). The download is checked against the index alone."
+    echo "This computer can't check the release index's signature: its ssh-keygen can't read the release key (that takes macOS 14 or later on a Mac, and OpenSSH 8.2 or later on Linux)."
   fi
+  [ -n "$checked" ] ||
+    fail "the release index's signature couldn't be checked, so nothing was installed. Check a download by hand instead: https://ovenlight.app/docs/connector#check-a-download-first"
 
   version="$(sed -n 's/^{"latest": "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$tmp/latest.json")"
   [ -n "$version" ] || fail "the release index names no release"
