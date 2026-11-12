@@ -3638,6 +3638,26 @@ func TestInviteUndoneWhenItsSaveFails(t *testing.T) {
 	}
 }
 
+// Every auth key Tailscale makes expires, and a starter's hold takes that expiry as a
+// server's clock (see starterHold), so a key that came without one makes no invite, one
+// ending by the computer's clock, and is deleted.
+func TestInviteRefusesAKeyWithNoExpiry(t *testing.T) {
+	d, f := testDaemon(t)
+	f.Mu.Lock()
+	f.DropKeyExpiry = true
+	f.Mu.Unlock()
+	_, err1 := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	_, err2 := d.createGroupInvite("Family chat", "coach", "terminal")
+	d.sh.mu.Lock()
+	list := slices.Concat(d.sh.st.Invites, d.sh.st.Groups)
+	d.sh.mu.Unlock()
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	if err1 == nil || err2 == nil || len(list) != 0 || len(f.Keys) != 2 || !f.Keys[0].Deleted || !f.Keys[1].Deleted {
+		t.Errorf("%v, %v: invites %+v, keys %+v", err1, err2, list, f.Keys)
+	}
+}
+
 // Only Ovenlight sends feedback. A page on the app's own origin passes the cross-site
 // check, and its post would be filed in its viewer's name, the owner's included, for the
 // owner's agent to read.

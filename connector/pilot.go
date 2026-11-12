@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
@@ -512,7 +513,7 @@ func (d *daemon) pilotView() pilotView {
 		if v.Copies == copiesWaiting {
 			// A spent day holds copies and starters to the relay's next, as its 429 did:
 			// the phones read the hold.
-			until := now.Add(dayEnd(relayNow).Sub(relayNow))
+			until := mailbox.OnComputer(now, relayNow, dayEnd(relayNow))
 			v.MailboxHeldUntil, v.MailboxHeldFor, v.MailboxCopiesOnly = &until, push.CodeRateLimited, true
 		}
 	}
@@ -1483,8 +1484,9 @@ func (d *daemon) checkInFor(grace time.Duration) {
 // relayClock is the relay's time as an answer's Date header put it, and the computer's
 // wall clock and time since boot (see sinceBoot) as it came.
 type relayClock struct {
-	date, wall time.Time
-	boot       time.Duration
+	date mailbox.RelayTime
+	wall time.Time
+	boot time.Duration
 }
 
 // dated notes the relay's time an answer carried, and that the relay answered: one with
@@ -1493,7 +1495,7 @@ func (p *pilot) dated(date time.Time) {
 	now, boot := p.now().Round(0), p.wake.bootNow()
 	if !date.IsZero() {
 		p.mu.Lock()
-		p.clock = relayClock{date: date, wall: now, boot: boot}
+		p.clock = relayClock{date: mailbox.RelayDate(date), wall: now, boot: boot}
 		p.mu.Unlock()
 	}
 	p.box.mu.Lock()
@@ -1504,10 +1506,10 @@ func (p *pilot) dated(date time.Time) {
 // relayNowLocked is the relay's time at now, the computer's, as the last answer put it,
 // and whether any has: before the first since the connector started, the computer's clock
 // stands in. p.mu is held.
-func (p *pilot) relayNowLocked(now time.Time) (time.Time, bool) {
+func (p *pilot) relayNowLocked(now time.Time) (mailbox.RelayTime, bool) {
 	c := p.clock
 	if c.date.IsZero() {
-		return now, false
+		return mailbox.StandIn(now), false
 	}
 	since := now.Sub(c.wall)
 	if d, ok := bootSince(p.wake.bootNow(), c.boot); ok {
@@ -1532,7 +1534,7 @@ func bootSince(boot, base time.Duration) (time.Duration, bool) {
 }
 
 // relayTime is the relay's time at now (see relayNowLocked).
-func (p *pilot) relayTime(now time.Time) time.Time {
+func (p *pilot) relayTime(now time.Time) mailbox.RelayTime {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	t, _ := p.relayNowLocked(now)
@@ -1546,14 +1548,15 @@ func (p *pilot) relayTime(now time.Time) time.Time {
 // before the relay's first answer, while the computer's clock stands in). It returns the
 // relay's time, so cut, too. p.mu is held.
 func (p *pilot) stampLocked(st *pilotState, now time.Time) (int64, time.Time) {
-	t, known := p.relayNowLocked(now)
-	if limit := now.Round(0).Add(relayAhead); t.After(limit) {
-		t = limit
+	r, known := p.relayNowLocked(now)
+	if limit := mailbox.StandIn(now.Round(0)).Add(relayAhead); r.After(limit) {
+		r = limit
 	}
 	ahead := relayAhead
 	if known {
 		ahead = stampAhead
 	}
+	t := mailbox.Wire(r) // the alert's times go to the relay and the phones
 	at := max(t.Unix(), min(st.LastAt+1, t.Add(ahead).Unix()))
 	st.LastAt = at
 	return at, t

@@ -45,8 +45,9 @@ type Fake struct {
 	// block. Set it before the server gets requests.
 	BeforeCreateKey func()
 	// ForceReusable makes every minted key reusable, ForceSingleUse makes every one single
-	// use, and DropKeyTags mints them untagged, as a misbehaving server would.
-	ForceReusable, ForceSingleUse, DropKeyTags bool
+	// use, DropKeyTags mints them untagged, and DropKeyExpiry with no expiry, as a
+	// misbehaving server would.
+	ForceReusable, ForceSingleUse, DropKeyTags, DropKeyExpiry bool
 	// ListKeyIDsOnly makes the key list give only IDs, as older API versions do.
 	ListKeyIDsOnly bool
 
@@ -290,6 +291,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			Key: tsapi.Key{ID: "k" + randHex(6), Description: req.Description, Created: now, UserID: f.TokenUser,
 				Expires: now.Add(time.Duration(req.ExpirySeconds) * time.Second), Tags: c.Tags, Reusable: c.Reusable, Preauthorized: c.Preauthorized},
 			Secret: "tskey-auth-" + randHex(24),
+		}
+		if f.DropKeyExpiry {
+			k.Expires = time.Time{}
 		}
 		f.Keys = append(f.Keys, k)
 		writeJSON(w, http.StatusOK, keyAnswer(k, true))

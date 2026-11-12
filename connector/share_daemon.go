@@ -434,7 +434,10 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	inv.State, inv.KeyID, inv.KeyHash, inv.Reusable = inviteSent, key.ID, hashKey(key.Key), key.Reusable
 	inv.Expires = key.Expires
 	if inv.Expires.IsZero() {
-		inv.Expires = time.Now().Add(ttl)
+		// Every auth key expires, so the invite's end is on Tailscale's clock, which a
+		// starter's hold takes as the relay's (see starterHold): one without is refused.
+		api.DeleteKey(ctx, key.ID)
+		return shareResult{}, errors.New("couldn't create the invite key: Tailscale gave it no expiry; deleted it")
 	}
 	sign := d.inviteSign(inv, app, host)
 	inv.Signed, inv.Host = sign != "", host

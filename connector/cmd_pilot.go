@@ -324,7 +324,7 @@ func clockAt(t, now time.Time) string {
 // holds it back.
 func mailboxLine(v *pilotView, now time.Time) (line, fix string) {
 	const fewer = "Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."
-	day := clockAt(dayEnd(now), now)
+	day := clockAt(now.UTC().Truncate(24*time.Hour).Add(24*time.Hour), now) // the computer's 00:00 UTC: the view carries no relay time
 	switch {
 	case v.MailboxHeldUntil != nil && v.MailboxRemovalsHeld:
 		return fmt.Sprintf("Pilot Light's mailbox sends nothing until %s, removals included: the relay's daily room for them is spent.", clockAt(*v.MailboxHeldUntil, now)), ""

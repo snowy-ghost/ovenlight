@@ -59,7 +59,7 @@ func newSim(t *testing.T, seed int64) *sim {
 	cryptotest.SetGlobalRandom(t, uint64(seed))
 	m := &sim{seed: seed, scene: newScene(t, keepWarmEveryone), keep: keepWarmEveryone, rng: rand.New(rand.NewPCG(uint64(seed), 0)), orng: rand.New(rand.NewPCG(uint64(seed), 1)), nrng: rand.New(rand.NewPCG(uint64(seed), 2)), arng: rand.New(rand.NewPCG(uint64(seed), 3)), holding: map[string]*simHeld{}, preLost: map[[32]byte]bool{}, changed: map[string]time.Time{}, prints: map[string]string{}, failing: map[string][]byte{}, denied: map[string]*device{}, deniedHad: map[string]bool{}, lost: map[string]bool{}, failed: map[string]bool{},
 		copies: map[string][]time.Time{}, wakes: map[string][]time.Time{}, probed: map[time.Time]bool{}, slots: map[string]*simSlot{},
-		holds: map[string]time.Time{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
+		holds: map[string]mailbox.RelayTime{}, holdGens: map[string]uint64{}, landings: map[string]uint64{}, probes: map[time.Time]int{}, probeIDs: map[int]bool{}, unsettled: map[string]bool{}, lasts: map[string]simLast{}, tried: map[string]time.Time{}, unlearned: map[string]bool{}, dropped: map[string]int{}, renewed: map[time.Time]int{}, guessed: map[time.Time]int{}, newProof: map[int]bool{}, wiped: map[time.Time]int{}, unanswered: map[time.Time]int{}, held: map[string]time.Time{}, starters: map[string]*starter{}, forgot: map[string]bool{}, owed: map[string]bool{}, lostSeqs: map[string]int64{}, behind: map[string]simBehind{}}
 	// The relay's clock is the computer's, set back by back, and off by a skew of up to
 	// 40 minutes either way. The day's writes run short enough that pacing decides.
 	m.skew = time.Duration(m.rng.IntN(81)-40) * time.Minute
@@ -149,42 +149,42 @@ type sim struct {
 	unanswered map[time.Time]int
 	// newProof marks the copies that went as a new proof's probe on a day the connector had word of.
 	newProof     map[int]bool
-	probing      bool                 // whether the round now running sent a probe
-	probeCopy    bool                 // whether the probe's copy is still going up, its writes after its answer the probe's own
-	heard        bool                 // whether one of its writes was answered
-	probeDay     time.Time            // its relay day
-	probeGuessed bool                 // whether it went on a day the connector read off the relay's, or as a rebuild's first (see put)
-	crash        int                  // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
-	cutSeqs      map[string]int64     // the seqs the relay held then
-	unsettled    map[string]bool      // the slots whose copy landed after it, which the ledger never learned, until one lands again
-	cutPut       int                  // the first put of its round, whose revocations aren't written ahead
-	unlearned    map[string]bool      // the slots whose last landing the connector never learned: after it, or answered lost
-	dropped      map[string]int       // by slot, the minutes of a working relay since an index dropped a revocation record it was owed, until one lands
-	behind       map[string]simBehind // by slot, what its phone is owed for convergence, and for how long (see converge)
-	atProbe      simReading           // the day's writes left as the probe's answer said
-	holds        map[string]time.Time // each hold's paced stamp, by paced key, as watch last saw it
-	holdGens     map[string]uint64    // and its round
-	paces        map[string]pace      // the mailbox's paces as the last watch left them
-	landings     map[string]uint64    // the round of each paced key's last pace stamped as its copy landed
-	ahead        bool                 // whether the relay holds an index seq more than a day ahead
-	base         int64                // the round under way's first seq (see bounded)
-	fresh        bool                 // whether the round under way has sent no seq yet
-	slow         time.Duration        // how long each body takes to upload
-	drifted      time.Time            // when the relay's clock last drifted
-	slots        map[string]*simSlot  // by slot
-	watched      int                  // the puts watch has seen
-	seen1        time.Time            // when watch last ran
-	short        time.Time            // the day whose writes ran short of the copies due, until it ends
-	dawn         time.Time            // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
-	paceAt       time.Time            // the pace watch is in
-	top          time.Time            // the latest pace watch or the connector's reading of the relay's clock reached
-	reentered    bool                 // whether paceAt is one the relay's clock drifted back into
-	landed       bool                 // whether a copy or starter landed in it
-	first        *simSlot             // a slot stale and free to take a copy as the pace began
-	lasts        map[string]simLast   // by slot, its last landing of any kind since the ledger started over
-	tried        map[string]time.Time // by device, its last copy tried since the connector started, on the computer's clock as its pace stamps it (see put)
-	prevGuest    *simLast             // the last guest's copy that landed, with its slot's landing before it
-	firstAt      time.Time            // its since then
+	probing      bool                         // whether the round now running sent a probe
+	probeCopy    bool                         // whether the probe's copy is still going up, its writes after its answer the probe's own
+	heard        bool                         // whether one of its writes was answered
+	probeDay     time.Time                    // its relay day
+	probeGuessed bool                         // whether it went on a day the connector read off the relay's, or as a rebuild's first (see put)
+	crash        int                          // 1 while a restart is to cut the probe's round short after its answer, 2 once it has
+	cutSeqs      map[string]int64             // the seqs the relay held then
+	unsettled    map[string]bool              // the slots whose copy landed after it, which the ledger never learned, until one lands again
+	cutPut       int                          // the first put of its round, whose revocations aren't written ahead
+	unlearned    map[string]bool              // the slots whose last landing the connector never learned: after it, or answered lost
+	dropped      map[string]int               // by slot, the minutes of a working relay since an index dropped a revocation record it was owed, until one lands
+	behind       map[string]simBehind         // by slot, what its phone is owed for convergence, and for how long (see converge)
+	atProbe      simReading                   // the day's writes left as the probe's answer said
+	holds        map[string]mailbox.RelayTime // each hold's paced stamp, by paced key, as watch last saw it
+	holdGens     map[string]uint64            // and its round
+	paces        map[string]pace              // the mailbox's paces as the last watch left them
+	landings     map[string]uint64            // the round of each paced key's last pace stamped as its copy landed
+	ahead        bool                         // whether the relay holds an index seq more than a day ahead
+	base         int64                        // the round under way's first seq (see bounded)
+	fresh        bool                         // whether the round under way has sent no seq yet
+	slow         time.Duration                // how long each body takes to upload
+	drifted      time.Time                    // when the relay's clock last drifted
+	slots        map[string]*simSlot          // by slot
+	watched      int                          // the puts watch has seen
+	seen1        time.Time                    // when watch last ran
+	short        time.Time                    // the day whose writes ran short of the copies due, until it ends
+	dawn         time.Time                    // the 00:00 after a day that ran short, while a copy is due within 2 paces of it
+	paceAt       time.Time                    // the pace watch is in
+	top          time.Time                    // the latest pace watch or the connector's reading of the relay's clock reached
+	reentered    bool                         // whether paceAt is one the relay's clock drifted back into
+	landed       bool                         // whether a copy or starter landed in it
+	first        *simSlot                     // a slot stale and free to take a copy as the pace began
+	lasts        map[string]simLast           // by slot, its last landing of any kind since the ledger started over
+	tried        map[string]time.Time         // by device, its last copy tried since the connector started, on the computer's clock as its pace stamps it (see put)
+	prevGuest    *simLast                     // the last guest's copy that landed, with its slot's landing before it
+	firstAt      time.Time                    // its since then
 }
 
 // simPut is a box PUT as the relay took it: its manifest's or starter's slot, kind and
@@ -2111,7 +2111,7 @@ func (m *sim) watch() {
 		}
 		release := p.until
 		if early := release.Add(mailboxPace / 2).Truncate(mailboxPace).Sub(release); early > 5*time.Second {
-			m.fail("pace %s, slot %s: a copy held back goes again at %s, %v before the relay's next pace (ruling 5)", paceName(now), key, release.UTC().Format("15:04:05"), early)
+			m.fail("pace %s, slot %s: a copy held back goes again at %s, %v before the relay's next pace (ruling 5)", paceName(now), key, mailbox.Wire(release).UTC().Format("15:04:05"), early)
 		}
 	}
 	jumped := !m.seen1.IsZero() && now.Sub(m.seen1) > 2*time.Minute

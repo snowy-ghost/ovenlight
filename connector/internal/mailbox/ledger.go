@@ -64,10 +64,10 @@ type Writes struct {
 	Day       int64     `json:"day"`              // the relay's UTC day, as days since 1970
 	For       string    `json:"for"`              // the SHA-256, in hex, of the proof it said so under
 	Computers int       `json:"computers"`        // the purchase's computers that wrote that day, this one included
-	PaceAt    time.Time `json:"paceAt,omitzero"`  // when the pace now running began, in the relay's time
+	PaceAt    RelayTime `json:"paceAt,omitzero"`  // when the pace now running began, in the relay's time
 	PaceLeft  int       `json:"paceLeft"`         // Left as it began
-	OwnerAt   time.Time `json:"ownerAt,omitzero"` // the pace an owner's copy last went in
-	GuestAt   time.Time `json:"guestAt,omitzero"` // the pace a guest's copy or starter last went in
+	OwnerAt   RelayTime `json:"ownerAt,omitzero"` // the pace an owner's copy last went in
+	GuestAt   RelayTime `json:"guestAt,omitzero"` // the pace a guest's copy or starter last went in
 }
 
 // Chunk is a body's object name and key, in standard base64, and its size.
@@ -115,7 +115,7 @@ type Slot struct {
 	Revoked bool `json:"revoked,omitempty"`
 	// Hold is until when a starter slot keeps its name on the relay, whatever it holds
 	// there: the relay's expiry for it.
-	Hold time.Time `json:"hold,omitzero"`
+	Hold RelayTime `json:"hold,omitzero"`
 }
 
 // MayHold is whether the slot's phone may hold the copy of the person in As: one the relay
