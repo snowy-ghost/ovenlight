@@ -80,7 +80,7 @@ main() {
     echo "This computer can't check the release index's signature: its ssh-keygen can't read the release key (that takes macOS 14 or later on a Mac, and OpenSSH 8.2 or later on Linux)."
   fi
   [ -n "$checked" ] ||
-    fail "the release index's signature couldn't be checked, so nothing was installed. Install by hand instead: https://ovenlight.app/docs/connector#install-by-hand"
+    fail "the release index's signature couldn't be checked, so nothing was installed. Check a download by hand instead: https://ovenlight.app/docs/connector#check-a-download-first"
 
   version="$(sed -n 's/^{"latest": "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$tmp/latest.json")"
   [ -n "$version" ] || fail "the release index names no release"

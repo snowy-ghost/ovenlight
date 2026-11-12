@@ -391,7 +391,7 @@ func TestSiteInstallerWithoutSignatureCheck(t *testing.T) {
 			ran, _ := os.ReadFile(calls)
 			got, _ := os.ReadFile(fetched)
 			name := system + " with ssh-keygen " + keygen
-			if err == nil || len(ran) > 0 || !strings.Contains(string(out), "https://ovenlight.app/docs/connector#install-by-hand") {
+			if err == nil || len(ran) > 0 || !strings.Contains(string(out), "https://ovenlight.app/docs/connector#check-a-download-first") {
 				t.Errorf("%s: %v, ran %q\n%s", name, err, ran, out)
 			}
 			if string(got) != "latest.json\nlatest.json.sig\n" {

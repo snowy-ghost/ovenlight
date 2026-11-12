@@ -154,10 +154,10 @@ node state and update settings.
 
 Checking the signature needs an `ssh-keygen` that can read the release key: macOS 14 or
 later, or OpenSSH 8.2 or later on Linux and 8.9 or later on Windows. Without one, the
-script says so. On a Mac or Linux it then installs nothing: [install by
-hand](#install-by-hand) instead. On Windows it checks the download against the index alone,
-trusting HTTPS as installing by hand without the check does, and that Snowy Ghost LLC
-signed `ovenlight.exe`, `install.ps1` and `uninstall.ps1`.
+script says so. On a Mac or Linux it then installs nothing: [check a download by
+hand](#check-a-download-first) instead. On Windows it checks the download against the
+index alone, trusting HTTPS as installing by hand without the check does, and that Snowy
+Ghost LLC signed `ovenlight.exe`, `install.ps1` and `uninstall.ps1`.
 [What it trusts](security.md#what-it-trusts) has the rest.
 
 ## Publish an app
