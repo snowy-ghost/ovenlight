@@ -8,8 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StaleNodeTests {
-    /** A poll at [at] seconds. */
-    private fun StaleNode.poll(out: Boolean = true, canHear: Boolean = true, at: Long): Boolean = polled(outOfMapPoll = out, canHear = canHear, now = at * 1_000)
+    /** A poll at [at] seconds, then the look the node runs when [StaleNode.needsLook] asks for one, which hears no computer. */
+    private fun StaleNode.poll(out: Boolean = true, canHear: Boolean = true, at: Long): Boolean =
+        polled(outOfMapPoll = out, canHear = canHear, now = at * 1_000).also { if (needsLook) looked(answered = false) }
 
     /** Six polls in a row out of its map poll, a minute, restart the node; one back in it starts the count over. */
     @Test

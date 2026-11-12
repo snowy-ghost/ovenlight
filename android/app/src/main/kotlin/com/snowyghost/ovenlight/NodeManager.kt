@@ -649,6 +649,7 @@ class MembershipNode(
                 val outOfMapPoll = mutableState.value == NodeState.Ready && status.backendState == "Running" && status.selfNode?.online == false
                 // In front, off any excursion, with a network: only then does the node's silence say anything.
                 if (stale.polled(outOfMapPoll, canHear = canHear() && !pollingPaused(), now = now())) scope.launch { restartStale() }
+                if (stale.needsLook) rediscover()
                 if (isOwner) {
                     watchOwnerLogin(status, node)
                 } else {
@@ -746,6 +747,7 @@ class MembershipNode(
         // Seen only by a look whose path worked: one that failed outright says nothing of them.
         if (isOwner && outcome.reachable) seenHosts = seenHosts + hosts
         lastProbeMissed = watched.any { outcome.answered[it] != true }
+        stale.looked(answered = outcome.reachable)
         onLooked(outcome.answered.filterValues { it }.keys)
         return outcome
     }
@@ -1425,20 +1427,35 @@ class GuestSilence {
 }
 
 /**
- * A ready node out of its map poll, which only a restart cures: one that ended and hasn't come
- * back, leaving its computers listed as they were. Nothing in the node's status tells that from
- * a slow return, so the restarts are bounded: a minute out of the poll, only while Ovenlight is
- * in front with a network, and one per node every [spacing], counted from a restart that ran.
- * Times are in milliseconds on the node's monotonic clock.
+ * A ready node out of its map poll whose computers stopped answering, which only a restart cures:
+ * one whose poll ended and hasn't come back, leaving its computers listed as they were. One whose
+ * computers still answer, as in an outage of Tailscale's coordination servers, keeps working on
+ * the map it holds, and a restart would start it with none (Ovenlight saves no map), so it is left
+ * alone. Nothing in the node's status tells a stuck node from a slow return, so the restarts are
+ * bounded: a minute out of the poll, only while Ovenlight is in front with a network, after a look
+ * since it left the poll that heard no computer, and one per node every [spacing], counted from a
+ * restart that ran. Times are in milliseconds on the node's monotonic clock.
  */
 class StaleNode {
     private var lastRestart: Long? = null
     private var outOfPoll = 0
 
+    /** Whether the last look since the node left its map poll heard a computer, null before one. */
+    private var answered: Boolean? = null
+
     /** Records a poll of a ready node; true when the node should restart. */
     fun polled(outOfMapPoll: Boolean, canHear: Boolean, now: Long): Boolean {
         outOfPoll = if (outOfMapPoll && canHear) outOfPoll + 1 else 0
-        return outOfPoll >= outOfPollLimit && lastRestart.let { it == null || now - it >= spacing }
+        if (outOfPoll == 0) answered = null
+        return outOfPoll >= outOfPollLimit && answered == false && lastRestart.let { it == null || now - it >= spacing }
+    }
+
+    /** Whether the node looks at its computers now: no look has since it left its map poll, and the next poll could restart it, so that poll knows whether they answer. */
+    val needsLook: Boolean get() = outOfPoll >= outOfPollLimit - 1 && answered == null
+
+    /** The node looked at its computers, and [answered] says whether any did. Only a look while the node is out of its map poll counts. */
+    fun looked(answered: Boolean) {
+        if (outOfPoll > 0) this.answered = answered
     }
 
     /** A restart [polled] asked for ran: the next waits [spacing]. */
@@ -1449,6 +1466,7 @@ class StaleNode {
     /** Ovenlight came back to the front, or the node started: the polls out of the map poll count again from none. */
     fun reset() {
         outOfPoll = 0
+        answered = null
     }
 
     companion object {
